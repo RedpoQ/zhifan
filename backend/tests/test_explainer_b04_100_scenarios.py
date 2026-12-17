@@ -44,6 +44,82 @@ REPORT_PATH = (
 ALL_FIXTURES = {**B04_SAMPLE_BY_ID, **B04_100_FIXTURE_BY_ID}
 DOC_ID = "doc-b04-100"
 UNIT_ID = "doc-b04-100-rev1-lu-0001"
+DISTRIBUTION_HEADING = "## 1. 固定 100 场景分布与覆盖数"
+DISTRIBUTION_HEADER = [
+    "类别",
+    "目标数",
+    "已有确定性 fixture 覆盖",
+    "仅声明 shape（无 fixture）",
+    "含降级/限制原因",
+    "其中 `steps` 降级",
+]
+BOUNDARY_SENTENCES = (
+    "真实模型盲评与 95% 对标目标为 `NOT RUN`，本轮不宣称达成 100 场景盲评或 95%",
+    "真实模型盲评、真实桌面/WebView2 验收、3D、#04 单摆连续动画/拖拽均为 `NOT RUN`；"
+    "95% 对标目标没有实测比例，不宣称达成。",
+)
+FORBIDDEN_95_CLAIMS = (
+    "95% 已达成",
+    "95%已达成",
+    "已达到 95%",
+    "已达到95%",
+    "达成率 95%",
+    "达成率95%",
+)
+
+
+def _parse_distribution_rows(text: str) -> dict[str, list[int]]:
+    lines = text.splitlines()
+    assert DISTRIBUTION_HEADING in lines
+    start = lines.index(DISTRIBUTION_HEADING)
+    table_lines: list[str] = []
+    for line in lines[start + 1 :]:
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            table_lines.append(stripped)
+        elif table_lines:
+            break
+    assert table_lines
+    cells = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in table_lines
+    ]
+    assert cells[0] == DISTRIBUTION_HEADER
+    separator = cells[1]
+    assert len(separator) == len(DISTRIBUTION_HEADER)
+    assert all(cell and set(cell) <= {"-", ":"} for cell in separator)
+    rows: dict[str, list[int]] = {}
+    for row in cells[2:]:
+        assert len(row) == len(DISTRIBUTION_HEADER), row
+        assert row[0] not in rows, row[0]
+        rows[row[0]] = [int(value) for value in row[1:]]
+    return rows
+
+
+def _expected_distribution() -> dict[str, list[int]]:
+    rows: dict[str, list[int]] = {}
+    for category in SCENARIO_CATEGORY_COUNTS:
+        entries = [s for s in SCENARIOS if s["category"] == category]
+        rows[category] = [
+            len(entries),
+            sum(1 for s in entries if s["fixture"] is not None),
+            sum(
+                1
+                for s in entries
+                if s["fixture"] is None and s["degrade_reason"] is None
+            ),
+            sum(1 for s in entries if s["degrade_reason"] is not None),
+            sum(
+                1
+                for s in entries
+                if s["shape"] == "steps"
+                and s["degrade_reason"] is not None
+            ),
+        ]
+    rows["合计"] = [
+        sum(row[column] for row in rows.values()) for column in range(5)
+    ]
+    return rows
 
 
 def _fixture_document(fixture: dict) -> dict:
@@ -184,7 +260,19 @@ def test_catalog_is_fixed_100_with_benchmark_distribution() -> None:
         assert scenario["id"] in SCENARIO_BY_ID
 
 
-def test_catalog_covers_every_restricted_template_2d_subform() -> None:
+def test_catalog_fixtures_cover_every_restricted_template_2d_shape() -> None:
+    declared_only = [
+        scenario
+        for scenario in SCENARIOS
+        if scenario["fixture"] is None
+        and scenario["degrade_reason"] is None
+    ]
+    assert len(declared_only) == 29
+    assert {scenario["shape"] for scenario in declared_only} == {
+        "relation",
+        "process",
+        "trace",
+    }
     covered_shapes = {
         scenario["shape"] for scenario in SCENARIOS if scenario["fixture"]
     }
@@ -212,16 +300,28 @@ def test_catalog_covers_every_restricted_template_2d_subform() -> None:
     )
 
 
-def test_report_lists_every_degrade_reason_and_not_run_boundary() -> None:
+def test_report_distribution_table_and_not_run_boundary() -> None:
     assert REPORT_PATH.is_file()
     text = REPORT_PATH.read_text(encoding="utf-8")
-    assert "NOT RUN" in text
-    assert "95%" in text
+    rows = _parse_distribution_rows(text)
+    expected = _expected_distribution()
+    assert list(rows) == list(expected)
+    assert rows == expected
     for reason in DEGRADE_REASON_DETAILS:
         assert reason in text, reason
-    for category, count in SCENARIO_CATEGORY_COUNTS.items():
-        assert f"{category}" in text
-        assert str(count) in text
+    for sentence in BOUNDARY_SENTENCES:
+        assert sentence in text, sentence
+    lines_with_95 = [line for line in text.splitlines() if "95%" in line]
+    assert lines_with_95
+    for line in lines_with_95:
+        assert any(
+            marker in line for marker in ("不宣称", "NOT RUN", "未", "没有")
+        ), line
+    for claim in FORBIDDEN_95_CLAIMS:
+        assert claim not in text, claim
+    assert "仅验证了受限模板合同可表达" not in text
+    assert "仅受限模板合同可表达" not in text
+    assert "未验证实际可表达" in text
 
 
 @pytest.mark.parametrize(
