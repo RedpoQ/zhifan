@@ -1,60 +1,48 @@
-"""Trusted HTML shells for the generic interactive explainer (#132).
+"""Trusted HTML shells for the generic interactive explainer (#132, #886).
 
-Every byte of the generic iframe except the frozen runtime script is assembled
-here from validated declarative scene data: the three shells (one per
-visualization form), the SVG geometry, the fixed style block and the escaping
-rules. The model never writes markup; model text reaches the document only as
-escaped text/attribute nodes, and the ``explainer-data`` JSON node escapes
+The process and trace shells, their SVG geometry and the escaping rules live
+here; relation shells live in
+:mod:`app.services.explainer_generic_relation_templates` and vector shells in
+:mod:`app.services.explainer_generic_vector_templates`. Every byte of the generic
+iframe except the frozen runtime script is assembled from validated declarative
+scene data: the model never writes markup, model text reaches the document only
+as escaped text/attribute nodes, and the ``explainer-data`` JSON node escapes
 ``<``/``>``/``&`` so it cannot close its element.
 
 The style block is the same frozen bytes the legacy templates use
 (:func:`app.services.explainer_demo_templates.trusted_style`), so one
 ``style-src`` hash still covers every explainer iframe, and the CSP meta is the
 same deny-by-default policy: no network of any kind.
-
-The three forms render genuinely different visualizations rather than one
-template with a different title: ``process`` draws a participant lifeline
-diagram, ``trace`` draws an array with an interval band and pointer markers,
-``relation`` draws a function plot with variable sliders and deterministic
-readout rows computed by :mod:`app.services.explainer_generic_formula`.
 """
 from __future__ import annotations
 
-import html
-import json
-import re
 from collections.abc import Mapping
 from typing import Any
 
 from app.services.explainer_demo_templates import (
-    CONTENT_SECURITY_POLICY,
     SNAPSHOT_TEMPLATE,
     TRUSTED_STYLE_SHA256,
-    trusted_style,
 )
 from app.services.explainer_generic_contract import (
     GENERIC_KIND_PROCESS,
     GENERIC_KIND_RELATION,
     GENERIC_KIND_TRACE,
-    GENERIC_RUNTIME_MARKER,
-    GENERIC_RUNTIME_VERSION,
+    GENERIC_KIND_VECTOR,
     parse_generic_scene,
-    validate_generic_data,
+    trace_step_arrays,
 )
-from app.services.explainer_generic_formula import (
-    RELATION_HEIGHT,
-    RELATION_PAD,
-    RELATION_WIDTH,
-    FormulaError,
-    format_coordinate,
-    format_formula_number,
-    parse_formula,
-    relation_axis_ticks,
-    relation_curve_path,
+from app.services.explainer_generic_formula import format_coordinate
+from app.services.explainer_generic_relation_templates import render_relation_html
+from app.services.explainer_generic_template_support import (
+    data_payload as _data_payload,
+    fill_shell as _fill_shell,
+    generic_trusted_style as _generic_trusted_style,
+    text_attr as _text,
 )
-from app.services.explainer_generic_script import GENERIC_EXECUTABLE_SCRIPT
+from app.services.explainer_generic_vector_templates import render_vector_html
 
 GENERIC_TRUSTED_STYLE_SHA256 = TRUSTED_STYLE_SHA256
+generic_trusted_style = _generic_trusted_style
 
 _INK = "#18181b"
 _MUTED = "#71717a"
@@ -70,65 +58,6 @@ _PROCESS_INITIAL_TEXT = "初始状态：点击「下一步」或拖动进度条�
 _PROCESS_SVG_LABEL_LENGTH = 14
 
 
-def generic_trusted_style() -> str:
-    return trusted_style()
-
-
-def _text(value: Any) -> str:
-    return html.escape(str(value), quote=True)
-
-
-def _js_literal(value: Any) -> str:
-    return (
-        json.dumps(value, ensure_ascii=False)
-        .replace("&", "\\u0026")
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-    )
-
-
-def _compact_number(value: Any) -> str:
-    return f"{float(value):.12g}"
-
-
-def _fill_shell(
-    shell: str, *, replacements: Mapping[str, str], data: Mapping[str, Any]
-) -> str:
-    values = dict(replacements)
-    values.update(
-        {
-            "__CSP__": CONTENT_SECURITY_POLICY,
-            "__STYLE__": generic_trusted_style(),
-            "__EXECUTABLE_SCRIPT__": GENERIC_EXECUTABLE_SCRIPT,
-            "__DATA__": _js_literal(data),
-        }
-    )
-    return re.sub(
-        r"__[A-Z_]+__", lambda match: values[match.group(0)], shell
-    )
-
-
-def _data_payload(
-    *,
-    kind: str,
-    title: str,
-    summary: str,
-    snapshot_template: str,
-    scene: Mapping[str, Any],
-) -> dict[str, Any]:
-    data = {
-        "runtime": GENERIC_RUNTIME_MARKER,
-        "runtimeVersion": GENERIC_RUNTIME_VERSION,
-        "kind": kind,
-        "title": title,
-        "summary": summary,
-        "snapshotTemplate": snapshot_template,
-        "scene": dict(scene),
-    }
-    validate_generic_data(data)
-    return data
-
-
 PROCESS_SHELL = """<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -141,6 +70,7 @@ PROCESS_SHELL = """<!DOCTYPE html>
 <div class="explainer density-compact">
 <h1 id="title"></h1>
 <p class="summary" id="summary"></p>
+__MODE_CONTROLS__
 <div class="controls">
 <div class="btn-group">
 <button type="button" class="step-btn" id="step-prev" disabled>上一步</button>
@@ -215,40 +145,6 @@ __POINTER_BADGES__
 </html>
 """
 
-RELATION_SHELL = """<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="__CSP__">
-<style>__STYLE__</style>
-</head>
-<body>
-<div class="explainer">
-<h1 id="title"></h1>
-<p class="summary" id="summary"></p>
-<svg class="flow" viewBox="0 0 __WIDTH__ __HEIGHT__" width="__WIDTH__"
-height="__HEIGHT__" role="img" aria-label="变量关系与函数图像">
-__SVG__
-</svg>
-__SLIDERS__
-<div class="panel" aria-live="polite">
-<h2>读数</h2>
-<ul class="states">
-__READOUTS__
-</ul>
-</div>
-<div class="actions">
-<button type="button" id="reset-vars">恢复默认</button>
-<button type="button" id="snapshot">记录当前参数到笔记</button>
-</div>
-</div>
-<script type="application/json" id="explainer-data">__DATA__</script>
-<script>__EXECUTABLE_SCRIPT__</script>
-</body>
-</html>
-"""
-
 _PROCESS_WIDTH = 720
 _PROCESS_MARGIN = 84
 _PROCESS_MARGIN_WIDE = 70
@@ -301,7 +197,13 @@ def _process_svg_label(value: str) -> str:
 
 def _process_svg(scene: Mapping[str, Any]) -> tuple[str, int]:
     entities = scene["entities"]
-    steps = scene["steps"]
+    if "modes" in scene:
+        mode_groups: list[tuple[int | None, list[dict[str, Any]]]] = [
+            (index, mode["steps"]) for index, mode in enumerate(scene["modes"])
+        ]
+    else:
+        mode_groups = [(None, scene["steps"])]
+    max_steps = max(len(steps) for _index, steps in mode_groups)
     count = len(entities)
     margin = _PROCESS_MARGIN_WIDE if count > 4 else _PROCESS_MARGIN
     lanes = [_lane_x(index, count, margin) for index in range(count)]
@@ -309,7 +211,7 @@ def _process_svg(scene: Mapping[str, Any]) -> tuple[str, int]:
     span = _PROCESS_WIDTH - 2 * margin
     gap = span // (count - 1) if count > 1 else span
     header_width = min(124, max(56, gap - 8))
-    height = _PROCESS_LIFELINE_TOP + _PROCESS_ROW * len(steps) + 18
+    height = _PROCESS_LIFELINE_TOP + _PROCESS_ROW * max_steps + 18
     parts: list[str] = []
     for index, entity in enumerate(entities):
         x = lanes[index]
@@ -332,25 +234,27 @@ def _process_svg(scene: Mapping[str, Any]) -> tuple[str, int]:
             f'<line x1="{x}" y1="{_PROCESS_LIFELINE_TOP}" x2="{x}" y2="{height}" '
             f'stroke="{_BORDER}" stroke-width="1" stroke-dasharray="4 4"></line>'
         )
-    for index, step in enumerate(steps, start=1):
-        y = _PROCESS_LIFELINE_TOP + _PROCESS_ROW * (index - 1) + _PROCESS_ROW // 2
-        from_x = lanes[by_id[step["from"]]]
-        to_x = lanes[by_id[step["to"]]]
-        parts.append(
-            f'<g id="msg-{index}" data-after="{index}" visibility="hidden">'
-        )
-        parts.append(_process_arrow(from_x, to_x, y))
-        if from_x == to_x:
-            label_x = from_x + 68
-            anchor = "start"
-        else:
-            label_x = (from_x + to_x) // 2
-            anchor = "middle"
-        parts.append(
-            f'<text x="{label_x}" y="{y - 10}" font-size="12" fill="{_INK}" '
-            f'text-anchor="{anchor}">{_process_svg_label(step["label"])}</text>'
-        )
-        parts.append("</g>")
+    for mode_index, steps in mode_groups:
+        prefix = "msg-" if mode_index is None else f"mode-{mode_index}-msg-"
+        for index, step in enumerate(steps, start=1):
+            y = _PROCESS_LIFELINE_TOP + _PROCESS_ROW * (index - 1) + _PROCESS_ROW // 2
+            from_x = lanes[by_id[step["from"]]]
+            to_x = lanes[by_id[step["to"]]]
+            parts.append(
+                f'<g id="{prefix}{index}" data-after="{index}" visibility="hidden">'
+            )
+            parts.append(_process_arrow(from_x, to_x, y))
+            if from_x == to_x:
+                label_x = from_x + 68
+                anchor = "start"
+            else:
+                label_x = (from_x + to_x) // 2
+                anchor = "middle"
+            parts.append(
+                f'<text x="{label_x}" y="{y - 10}" font-size="12" fill="{_INK}" '
+                f'text-anchor="{anchor}">{_process_svg_label(step["label"])}</text>'
+            )
+            parts.append("</g>")
     return "\n".join(parts), height
 
 
@@ -359,6 +263,23 @@ def _process_states(scene: Mapping[str, Any]) -> str:
         f'<li><strong>{_text(entity["name"])}</strong>'
         f'<span id="state-{_text(entity["id"])}">—</span></li>'
         for entity in scene["entities"]
+    )
+
+
+def _process_modes(scene: Mapping[str, Any]) -> str:
+    modes = scene.get("modes")
+    if not modes:
+        return ""
+    buttons = "".join(
+        f'<button type="button" class="step-btn mode-btn" id="mode-{index}" '
+        f'aria-pressed="{"true" if index == 0 else "false"}">'
+        f'{_text(mode["label"])}</button>'
+        for index, mode in enumerate(modes)
+    )
+    return (
+        '<div class="controls" id="mode-controls" role="group" '
+        'aria-label="模式切换"><div class="btn-group">'
+        f"{buttons}</div></div>"
     )
 
 
@@ -378,14 +299,19 @@ def render_process_html(
         scene=validated,
     )
     svg, height = _process_svg(validated)
+    if "modes" in validated:
+        first_steps = validated["modes"][0]["steps"]
+    else:
+        first_steps = validated["steps"]
     replacements = {
-        "__MAX__": str(len(validated["steps"])),
+        "__MODE_CONTROLS__": _process_modes(validated),
+        "__MAX__": str(len(first_steps)),
         "__HEIGHT__": str(height),
         "__SVG__": svg,
         "__STATES__": _process_states(validated),
         "__PANEL_TITLE__": "起点",
         "__PANEL_TEXT__": _PROCESS_INITIAL_TEXT,
-        "__STEP_LABEL__": f"0 / {len(validated['steps'])}",
+        "__STEP_LABEL__": f"0 / {len(first_steps)}",
     }
     return _fill_shell(PROCESS_SHELL, replacements=replacements, data=data)
 
@@ -402,6 +328,7 @@ def _trace_svg(scene: Mapping[str, Any]) -> str:
     elements = scene["elements"]
     pointers = scene["pointers"]
     first = scene["steps"][0]
+    initial_array = trace_step_arrays(scene)[0]
     count = len(elements)
     slot = _trace_cell_geometry(count)
     interval = first.get("interval")
@@ -425,7 +352,7 @@ def _trace_svg(scene: Mapping[str, Any]) -> str:
             f'width="0" height="54" rx="8" fill="{_BAND}" '
             f'stroke="{_BAND_STROKE}"></rect></g>'
         )
-    for index, element in enumerate(elements):
+    for index in range(len(elements)):
         center = _TRACE_MARGIN + (index + 0.5) * slot
         active = index in highlight
         rect_fill = _ACCENT if active else _SOFT
@@ -439,7 +366,7 @@ def _trace_svg(scene: Mapping[str, Any]) -> str:
             f'<text id="trace-value-{index}" x="{format_coordinate(center)}" '
             f'y="{_TRACE_CELL_TOP + 29}" font-size="13" font-weight="600" '
             f'fill="{text_fill}" text-anchor="middle">'
-            f'{_text(element["label"])}</text>'
+            f'{_text(initial_array[index])}</text>'
             f'<text x="{format_coordinate(center)}" y="{_TRACE_INDEX_Y}" '
             f'font-size="10" fill="{_MUTED}" text-anchor="middle">'
             f'{index}</text>'
@@ -474,7 +401,7 @@ def _trace_svg(scene: Mapping[str, Any]) -> str:
 
 
 def _trace_pointer_badges(scene: Mapping[str, Any]) -> str:
-    elements = scene["elements"]
+    initial_array = trace_step_arrays(scene)[0]
     pointer_values = scene["steps"][0].get("pointers", {})
     badges: list[str] = []
     for pointer in scene["pointers"]:
@@ -490,7 +417,7 @@ def _trace_pointer_badges(scene: Mapping[str, Any]) -> str:
             badges.append(
                 f'<span class="trace-badge" id="trace-badge-{pointer_id}" '
                 f'data-active="true">{label} = {position}'
-                f'（{_text(elements[position]["label"])}）</span>'
+                f'（{_text(initial_array[position])}）</span>'
             )
     return "\n".join(badges)
 
@@ -522,156 +449,33 @@ def render_trace_html(
     return _fill_shell(TRACE_SHELL, replacements=replacements, data=data)
 
 
-def _relation_initial_values(scene: Mapping[str, Any]) -> dict[str, float]:
-    return {entry["id"]: float(entry["value"]) for entry in scene["variables"]}
-
-
-def _relation_readout_text(
-    readout: Mapping[str, Any],
-    variable_ids: set[str],
-    values: Mapping[str, float],
-) -> str:
-    try:
-        formula = parse_formula(readout["expression"], variable_ids)
-        return format_formula_number(formula.evaluate(values))
-    except FormulaError:
-        return "—"
-
-
-def _relation_svg(scene: Mapping[str, Any], values: Mapping[str, float]) -> str:
-    domain = scene["domain"]
-    plot = scene["plot"]
-    curve = relation_curve_path(
-        plot["expression"], plot["xVariable"], values, domain
-    )
-    plot_width = RELATION_WIDTH - RELATION_PAD * 2
-    plot_height = RELATION_HEIGHT - RELATION_PAD * 2
-    x_min, x_max = domain["xMin"], domain["xMax"]
-    y_min, y_max = domain["yMin"], domain["yMax"]
-    bottom = RELATION_PAD + plot_height
-    right = RELATION_PAD + plot_width
-
-    def pixel_x(value: float) -> float:
-        return RELATION_PAD + (value - x_min) / (x_max - x_min) * plot_width
-
-    def pixel_y(value: float) -> float:
-        return RELATION_PAD + (y_max - value) / (y_max - y_min) * plot_height
-
-    parts = [
-        f'<rect x="{RELATION_PAD}" y="{RELATION_PAD}" width="{plot_width}" '
-        f'height="{plot_height}" rx="8" fill="{_PAPER}" '
-        f'stroke="{_BORDER}"></rect>'
+def generic_fallback_points(generic: Mapping[str, Any] | None) -> list[str]:
+    """Visible text points for a generic scene, including every process mode."""
+    if not isinstance(generic, Mapping):
+        return []
+    modes = generic.get("modes")
+    if isinstance(modes, list):
+        points: list[str] = []
+        for mode in modes:
+            if not isinstance(mode, Mapping):
+                continue
+            label = mode.get("label")
+            if label:
+                points.append(label)
+            for step in mode.get("steps", []):
+                if not isinstance(step, Mapping):
+                    continue
+                parts = [
+                    part for part in (step.get("label"), step.get("note")) if part
+                ]
+                if parts:
+                    points.append("：".join(parts))
+        return points
+    return [
+        part
+        for step in generic.get("steps", generic.get("readouts", []))
+        for part in (step.get("note") or step.get("label"),) if part
     ]
-    for tick in relation_axis_ticks(x_min, x_max):
-        x = format_coordinate(pixel_x(tick))
-        zero = abs(tick) < 1e-9
-        stroke = _AXIS if zero else _BORDER
-        width = "1.5" if zero else "1"
-        dash = "" if zero else ' stroke-dasharray="3 3"'
-        parts.append(
-            f'<line x1="{x}" y1="{RELATION_PAD}" x2="{x}" y2="{bottom}" '
-            f'stroke="{stroke}" stroke-width="{width}"{dash}></line>'
-            f'<text x="{x}" y="{bottom + 16}" font-size="11" fill="{_MUTED}" '
-            f'text-anchor="middle">{format_formula_number(tick)}</text>'
-        )
-    for tick in relation_axis_ticks(y_min, y_max):
-        y = format_coordinate(pixel_y(tick))
-        zero = abs(tick) < 1e-9
-        stroke = _AXIS if zero else _BORDER
-        width = "1.5" if zero else "1"
-        dash = "" if zero else ' stroke-dasharray="3 3"'
-        parts.append(
-            f'<line x1="{RELATION_PAD}" y1="{y}" x2="{right}" y2="{y}" '
-            f'stroke="{stroke}" stroke-width="{width}"{dash}></line>'
-            f'<text x="{RELATION_PAD - 8}" y="{format_coordinate(pixel_y(tick) + 4)}" '
-            f'font-size="11" fill="{_MUTED}" text-anchor="end">'
-            f'{format_formula_number(tick)}</text>'
-        )
-    parts.append(
-        f'<path id="relation-curve" d="{_text(curve)}" fill="none" '
-        f'stroke="{_ACCENT}" stroke-width="2"></path>'
-    )
-    x_label = _text(plot.get("xLabel") or plot["xVariable"])
-    y_label = _text(plot.get("yLabel") or "y")
-    parts.append(
-        f'<text x="{RELATION_PAD}" y="{RELATION_PAD - 12}" font-size="12" '
-        f'font-weight="600" fill="{_INK}">{y_label}</text>'
-        f'<text x="{right}" y="{bottom + 34}" font-size="12" '
-        f'font-weight="600" fill="{_INK}" text-anchor="end">{x_label}</text>'
-    )
-    return "\n".join(parts)
-
-
-def _relation_sliders(scene: Mapping[str, Any]) -> str:
-    rows: list[str] = []
-    for variable in scene["variables"]:
-        variable_id = _text(variable["id"])
-        label = _text(variable["label"])
-        unit = variable.get("unit")
-        unit_suffix = f" {_text(unit)}" if unit else ""
-        min_text = format_formula_number(variable["min"])
-        max_text = format_formula_number(variable["max"])
-        default_text = format_formula_number(variable["value"])
-        rows.append(
-            '<div class="controls">'
-            f'<span class="step-label">{label}</span>'
-            f'<input type="range" id="var-{variable_id}" '
-            f'min="{_compact_number(variable["min"])}" '
-            f'max="{_compact_number(variable["max"])}" '
-            f'step="{_compact_number(variable["step"])}" '
-            f'value="{_compact_number(variable["value"])}" '
-            f'aria-label="参数 {label}">'
-            f'<span class="step-label" id="var-value-{variable_id}">'
-            f'{default_text}{unit_suffix}</span>'
-            f'<span class="range-hint" id="var-range-{variable_id}">'
-            f'范围 [{min_text} .. {max_text}]{unit_suffix} · '
-            f'默认 {default_text}{unit_suffix}</span>'
-            "</div>"
-        )
-    return "\n".join(rows)
-
-
-def _relation_readouts(
-    scene: Mapping[str, Any], values: Mapping[str, float]
-) -> str:
-    variable_ids = set(values)
-    rows: list[str] = []
-    for readout in scene["readouts"]:
-        initial = _relation_readout_text(readout, variable_ids, values)
-        unit = readout.get("unit")
-        unit_suffix = f" {_text(unit)}" if unit and initial != "—" else ""
-        rows.append(
-            f'<li><strong>{_text(readout["label"])}</strong>'
-            f'<span id="readout-{_text(readout["id"])}">'
-            f'{initial}{unit_suffix}</span></li>'
-        )
-    return "\n".join(rows)
-
-
-def render_relation_html(
-    *,
-    title: str,
-    summary: str,
-    scene: Mapping[str, Any],
-    snapshot_template: str = SNAPSHOT_TEMPLATE,
-) -> str:
-    validated = parse_generic_scene(GENERIC_KIND_RELATION, scene)
-    data = _data_payload(
-        kind=GENERIC_KIND_RELATION,
-        title=title,
-        summary=summary,
-        snapshot_template=snapshot_template,
-        scene=validated,
-    )
-    values = _relation_initial_values(validated)
-    replacements = {
-        "__WIDTH__": str(RELATION_WIDTH),
-        "__HEIGHT__": str(RELATION_HEIGHT),
-        "__SVG__": _relation_svg(validated, values),
-        "__SLIDERS__": _relation_sliders(validated),
-        "__READOUTS__": _relation_readouts(validated, values),
-    }
-    return _fill_shell(RELATION_SHELL, replacements=replacements, data=data)
 
 
 def render_generic_html(
@@ -681,7 +485,7 @@ def render_generic_html(
     scene: Mapping[str, Any],
     snapshot_template: str = SNAPSHOT_TEMPLATE,
 ) -> str:
-    """Render the trusted generic HTML for any of the three forms."""
+    """Render the trusted generic HTML for any of the four forms."""
     kind = scene.get("kind") if isinstance(scene, Mapping) else None
     if kind == GENERIC_KIND_PROCESS:
         return render_process_html(
@@ -699,6 +503,13 @@ def render_generic_html(
         )
     if kind == GENERIC_KIND_RELATION:
         return render_relation_html(
+            title=title,
+            summary=summary,
+            scene=scene,
+            snapshot_template=snapshot_template,
+        )
+    if kind == GENERIC_KIND_VECTOR:
+        return render_vector_html(
             title=title,
             summary=summary,
             scene=scene,
