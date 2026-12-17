@@ -80,7 +80,8 @@ def assert_size_budget(root: Path, baseline: dict[str, int]) -> None:
         if not path.is_file():
             problems.append(
                 f"  {relative}: registered ceiling {registered} is stale because the "
-                "file was deleted; remove the entry from architecture_baseline_g11.json"
+                "file was deleted; remove the entry from architecture_baseline_g11.json "
+                f"({TIGHTEN_COMMAND})"
             )
             continue
         current = len(path.read_text(encoding="utf-8").splitlines())
@@ -93,13 +94,55 @@ def assert_size_budget(root: Path, baseline: dict[str, int]) -> None:
         elif current < registered:
             problems.append(
                 f"  {relative}: registered ceiling {registered} is above the current "
-                f"{current} lines; tighten architecture_baseline_g11.json to {current}"
+                f"{current} lines; tighten architecture_baseline_g11.json to {current} "
+                f"({TIGHTEN_COMMAND})"
             )
     for relative, violation in sorted(by_path.items()):
         if relative not in baseline:
             problems.append(f"  {violation.render()}; registered ceiling: none")
     if problems:
         raise AssertionError("G11 failed:\n" + "\n".join(problems))
+
+
+TIGHTEN_COMMAND = (
+    'run from the repo root: bash scripts/backend-python.sh '
+    '"$PWD/scripts/tighten_g11_baseline.py"'
+)
+
+
+def tighten_size_baseline(root: Path, path: Path = BASELINE_FILE) -> dict[str, int]:
+    """Rewrite the shrink-only baseline from ``root``; refuse growth and new debt.
+
+    Deleted files lose their entry and shrunken files drop to the current count.
+    A file above its registered ceiling, or an unregistered file above the limit,
+    fails the run without writing, because the ratchet may not admit that debt.
+    """
+    baseline = json.loads(path.read_text(encoding="utf-8"))
+    tightened: dict[str, int] = {}
+    refusals: list[str] = []
+    for relative, registered in sorted(baseline.items()):
+        module = root / relative
+        if not module.is_file():
+            continue
+        current = len(module.read_text(encoding="utf-8").splitlines())
+        if current > registered:
+            refusals.append(
+                f"  {relative}: {current} lines exceeds the registered ceiling "
+                f"{registered}; split responsibilities instead of raising it"
+            )
+            continue
+        tightened[relative] = current
+    for violation in detect_file_size(root):
+        if violation.path not in baseline:
+            refusals.append(f"  {violation.render()}; a new file cannot be registered")
+    if refusals:
+        raise ValueError("G11 baseline cannot grow:\n" + "\n".join(refusals))
+    if tightened != baseline:
+        path.write_text(
+            json.dumps(tightened, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    return tightened
 
 
 def _write(root: Path, relative: str, lines: int) -> Path:
@@ -198,3 +241,53 @@ def test_g11_ignores_files_outside_app(tmp_path: Path) -> None:
     _write(root, "scripts/generated.py", LINE_LIMIT + 1)
 
     assert_size_budget(root, {})
+
+
+def test_g11_tighten_lowers_ceilings_and_drops_deleted_entries(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    _write(root, "app/registered.py", 50)
+    baseline_path = tmp_path / "baseline.json"
+    baseline_path.write_text(
+        json.dumps({"app/registered.py": 100, "app/deleted.py": 100}) + "\n",
+        encoding="utf-8",
+    )
+
+    tightened = tighten_size_baseline(root, baseline_path)
+
+    assert tightened == {"app/registered.py": 50}
+    assert load_size_baseline(baseline_path) == {"app/registered.py": 50}
+    assert_size_budget(root, tightened)
+
+
+def test_g11_tighten_refuses_to_raise_a_ceiling_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    root = _tree(tmp_path)
+    _write(root, "app/registered.py", 101)
+    baseline_path = tmp_path / "baseline.json"
+    original = '{\n  "app/registered.py": 100\n}\n'
+    baseline_path.write_text(original, encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        tighten_size_baseline(root, baseline_path)
+
+    assert "cannot grow" in str(error.value)
+    assert "app/registered.py" in str(error.value)
+    assert baseline_path.read_text(encoding="utf-8") == original
+
+
+def test_g11_tighten_refuses_to_register_a_new_oversized_file(
+    tmp_path: Path,
+) -> None:
+    root = _tree(tmp_path)
+    _write(root, "app/registered.py", 50)
+    _write(root, "app/new_debt.py", LINE_LIMIT + 1)
+    baseline_path = tmp_path / "baseline.json"
+    original = '{\n  "app/registered.py": 100\n}\n'
+    baseline_path.write_text(original, encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        tighten_size_baseline(root, baseline_path)
+
+    assert "app/new_debt.py" in str(error.value)
+    assert baseline_path.read_text(encoding="utf-8") == original

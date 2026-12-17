@@ -575,6 +575,11 @@ VALIDATION_TOOL_SELECTIONS = {
     ],
     "scripts/check_docs_links.py": ["tests/test_docs_links_check.py"],
     "scripts/check_new_python_comments.py": ["tests/test_new_python_comments_check.py"],
+    ".githooks/pre-commit": [
+        "tests/test_new_python_comments_check.py",
+        "tests/test_pre_commit_hook.py",
+    ],
+    "scripts/tighten_g11_baseline.py": ["tests/test_architecture_gate_file_size.py"],
     "scripts/plan-verification.py": [
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
@@ -667,6 +672,8 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
             "backend/tests/test_docs_links_check.py": "def test_links():\n    pass\n",
             "backend/tests/test_new_python_comments_check.py": "def test_comments():\n    pass\n",
+            "backend/tests/test_pre_commit_hook.py": "def test_hook():\n    pass\n",
+            "backend/tests/test_architecture_gate_file_size.py": "def test_size():\n    pass\n",
             "backend/tests/test_drive_feature_entries.py": "def test_entries():\n    pass\n",
             "backend/tests/test_drive_preview_and_errors.py": "def test_preview():\n    pass\n",
         },

@@ -142,9 +142,15 @@ def main() -> int:
             for path, lines in changed.items()
             for line, text in added_comments(path, lines, staged.get(path))
         ]
-    except (RuntimeError, OSError, tokenize.TokenError, IndentationError) as exc:
-        print(f"Python comment policy: FAIL — {exc}", file=sys.stderr)
-        return 1
+    except (
+        RuntimeError,
+        OSError,
+        UnicodeDecodeError,
+        tokenize.TokenError,
+        IndentationError,
+    ) as exc:
+        print(f"Python comment policy: ERROR — the check could not run: {exc}", file=sys.stderr)
+        return 2
     if violations:
         print("Python comment policy: FAIL — new comments are not allowed in backend/app Python code")
         for path, line, _text in sorted(violations):
