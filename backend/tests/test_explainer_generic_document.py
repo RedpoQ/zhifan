@@ -35,6 +35,10 @@ from app.services.explainer_generic_templates import (
 from tests.explainer_generic_samples import (
     DNS_MODEL_RESPONSE,
     MODEL_RESPONSES,
+    PROCESS_MODES_MODEL_RESPONSE,
+    SUPPLY_DEMAND_MODEL_RESPONSE,
+    TRACE_ARRAY_MODEL_RESPONSE,
+    VECTOR_MODEL_RESPONSE,
 )
 
 _DATA_NODE_RE = re.compile(
@@ -333,7 +337,7 @@ class _FakeClient:
         self.calls: list[dict] = []
 
     def answer_with_context(
-        self, *, question: str, context: str, budget: object
+        self, *, question: str, context: str, budget: object, **_kwargs: object
     ) -> str:
         self.calls.append(
             {"question": question, "context": context, "budget": budget}
@@ -467,4 +471,62 @@ def test_previous_style_bytes_stay_accepted_for_generic_rows() -> None:
             legacy_html.replace(
                 legacy_style, legacy_style + "body{background:red}", 1
             )
+        )
+
+
+def test_885_runtime_bytes_stay_accepted_for_cached_rows() -> None:
+    """Rows cached before #886 carry the real 240856d0 bytes; validation and
+    the read projection keep them interactive instead of degrading them."""
+    legacy_script = _legacy_fixture("generic_script_240856d0.js")
+    digest = hashlib.sha256(legacy_script.encode("utf-8")).hexdigest()
+    assert digest == "240856d04e854a40d3a50436700e0e1c8b4b1aec6dcd7a65657c03cb808055b1"
+    assert digest in explainer_document.GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
+    document = _relation_document()
+    legacy_html = document["html"].replace(
+        GENERIC_EXECUTABLE_SCRIPT, legacy_script, 1
+    )
+    assert legacy_html != document["html"]
+    legacy_document = {**document, "html": legacy_html}
+    explainer_document.validate_explainer_document(legacy_document)
+    assert explainer_projection.project_known_script(legacy_html) == legacy_html
+    wired = explainer_projection.wire_document({"document": legacy_document})
+    assert wired["complexity"] == "interactive"
+    assert wired["html"] == legacy_html
+    forged_html = document["html"].replace(
+        GENERIC_EXECUTABLE_SCRIPT, legacy_script + "\n// forged", 1
+    )
+    with pytest.raises(ValueError, match="固定可信脚本"):
+        explainer_document.validate_interactive_html(forged_html)
+    assert explainer_projection.project_known_script(forged_html) == ""
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    ["generic_script_9ba9acaf.js", "generic_script_240856d0.js"],
+)
+@pytest.mark.parametrize(
+    "raw",
+    [
+        PROCESS_MODES_MODEL_RESPONSE,
+        SUPPLY_DEMAND_MODEL_RESPONSE,
+        TRACE_ARRAY_MODEL_RESPONSE,
+        VECTOR_MODEL_RESPONSE,
+    ],
+)
+def test_legacy_script_refuses_extended_generic_data(fixture: str, raw: str) -> None:
+    payload = parse_generic_response(raw)
+    document = build_generic_document(
+        title=payload["title"],
+        summary=payload["summaryMarkdown"],
+        summary_markdown=payload["summaryMarkdown"],
+        scene=payload["scene"],
+    )
+    legacy_script = _legacy_fixture(fixture)
+    legacy_html = document["html"].replace(
+        GENERIC_EXECUTABLE_SCRIPT, legacy_script, 1
+    )
+    assert legacy_html != document["html"]
+    with pytest.raises(ValueError, match="旧脚本"):
+        explainer_document.validate_explainer_document(
+            {**document, "html": legacy_html}
         )

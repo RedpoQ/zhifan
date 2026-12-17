@@ -80,7 +80,7 @@ _ALLOWED_TAGS = {
 }
 
 _GLOBAL_ATTRS = {
-    "id", "class", "role", "title", "aria-label", "aria-live", "lang",
+    "id", "class", "role", "title", "aria-label", "aria-live", "aria-pressed", "lang",
 }
 
 #: Presentation attributes are allowed instead of a ``style`` attribute: the
@@ -235,17 +235,40 @@ def _validate_generic_executable_script(script: str) -> None:
             raise ValueError(f"通用脚本含禁用内容：{token}")
 
 
-def _validate_generic_data_script(raw: str) -> None:
+def _generic_data_uses_extended_features(data: Mapping[str, Any]) -> bool:
+    """Whether a validated generic data node needs the current runtime."""
+    kind = data.get("kind")
+    scene = data.get("scene")
+    if not isinstance(scene, Mapping):
+        return False
+    if kind == "vector":
+        return True
+    if kind == "process":
+        return "modes" in scene
+    if kind == "trace":
+        steps = scene.get("steps")
+        return isinstance(steps, list) and any(
+            isinstance(step, Mapping) and ("array" in step or "swap" in step)
+            for step in steps
+        )
+    if kind == "relation":
+        return bool(scene.get("series")) or bool(scene.get("keypoints"))
+    return False
+
+
+def _validate_generic_data_script(raw: str, *, legacy_script: bool = False) -> None:
     try:
-        data = json.loads(raw)
+        raw_data = json.loads(raw)
     except (TypeError, ValueError) as exc:
         raise ValueError("explainer-data 必须是合法 JSON。") from exc
-    if not isinstance(data, Mapping):
+    if not isinstance(raw_data, Mapping):
         raise ValueError("explainer-data 必须是 JSON 对象。")
     try:
-        validate_generic_data(data)
+        data = validate_generic_data(raw_data)
     except ValueError as exc:
         raise ValueError(f"generic explainer-data 不合法：{exc}") from exc
+    if legacy_script and _generic_data_uses_extended_features(data):
+        raise ValueError("generic explainer-data 使用了旧脚本不支持的能力。")
 
 
 def _validate_data_script(raw: str) -> None:
@@ -333,12 +356,13 @@ def validate_interactive_html(html: str) -> None:
     script = parser.executable_scripts[0]
     raw_data = parser.data_scripts[0]
     script_digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
-    if (
-        script == GENERIC_EXECUTABLE_SCRIPT
-        or script_digest in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
-    ):
+    legacy_generic = (
+        script != GENERIC_EXECUTABLE_SCRIPT
+        and script_digest in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
+    )
+    if script == GENERIC_EXECUTABLE_SCRIPT or legacy_generic:
         _validate_generic_executable_script(script)
-        _validate_generic_data_script(raw_data)
+        _validate_generic_data_script(raw_data, legacy_script=legacy_generic)
         for style in parser.styles:
             _validate_generic_style(style)
         return

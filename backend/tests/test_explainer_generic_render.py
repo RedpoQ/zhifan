@@ -17,7 +17,14 @@ from app.services.explainer_generic_templates import (
     build_generic_document,
     render_generic_html,
 )
-from tests.explainer_generic_samples import MODEL_RESPONSES
+from tests.explainer_generic_samples import (
+    EXTENDED_MODEL_RESPONSES,
+    MODEL_RESPONSES,
+    PROCESS_MODES_MODEL_RESPONSE,
+    SUPPLY_DEMAND_MODEL_RESPONSE,
+    TRACE_ARRAY_MODEL_RESPONSE,
+    VECTOR_MODEL_RESPONSE,
+)
 
 _DATA_NODE_RE = re.compile(
     r'<script type="application/json" id="explainer-data">(.*?)</script>',
@@ -978,3 +985,315 @@ def test_steps_fallback_shell_exposes_controls_keyboard_live_region_and_reset() 
     assert reset["after"]["step-label"]["text"] == "1 / 2"
     assert "disabled" in reset["after"]["step-prev"]["attributes"]
     assert "disabled" in reset["after"]["step-reset"]["attributes"]
+
+
+def _render_extended(raw: str) -> tuple[dict, str]:
+    payload = parse_generic_response(raw)
+    html = render_generic_html(
+        title=payload["title"],
+        summary=payload["summaryMarkdown"],
+        scene=payload["scene"],
+    )
+    explainer_document.validate_interactive_html(html)
+    return payload, html
+
+
+def test_extended_samples_render_and_validate() -> None:
+    rendered = [_render_extended(raw)[1] for raw in EXTENDED_MODEL_RESPONSES]
+    relation_html, vector_html, process_html, trace_html = rendered
+    assert 'id="relation-curve-supply"' in relation_html
+    assert 'id="relation-legend"' in relation_html
+    assert "均衡点" in relation_html
+    assert 'id="relation-keypoint-value-eq">x = 4, y = 6<' in relation_html
+    assert 'aria-label="平面向量与二维坐标"' in vector_html
+    assert 'id="vector-arrow-line"' in vector_html
+    assert 'id="vector-comp-x"' in vector_html
+    assert 'id="vector-comp-y"' in vector_html
+    assert 'id="vector-magnitude">5<' in vector_html
+    assert 'id="vector-angle">53.13°<' in vector_html
+    assert 'id="mode-controls"' in process_html
+    assert 'id="mode-0"' in process_html
+    assert 'aria-pressed="true"' in process_html
+    assert 'id="mode-0-msg-1"' in process_html
+    assert 'id="mode-1-msg-1"' in process_html
+    assert 'id="trace-value-0"' in trace_html
+    assert len(set(rendered)) == 4
+
+
+def test_relation_legend_wraps_inside_the_viewbox_for_four_curves() -> None:
+    payload = parse_generic_response(SUPPLY_DEMAND_MODEL_RESPONSE)
+    scene = copy.deepcopy(payload["scene"])
+    scene.pop("keypoints", None)
+    scene["plot"]["label"] = "主曲线" + "甲" * 13
+    scene["series"] = [
+        {"id": "s1", "label": "系列一" + "乙" * 13, "expression": "c + p"},
+        {"id": "s2", "label": "系列二" + "丙" * 13, "expression": "a - p"},
+        {"id": "s3", "label": "系列三" + "丁" * 13, "expression": "p"},
+    ]
+    html = render_generic_html(
+        title=payload["title"],
+        summary=payload["summaryMarkdown"],
+        scene=scene,
+    )
+    explainer_document.validate_interactive_html(html)
+    start = html.index('<g id="relation-legend">')
+    end = html.index("</g>", start) + len("</g>")
+    legend = html[start:end]
+    line_ys = {
+        float(match.group(2))
+        for match in re.finditer(
+            r'<line x1="([0-9.]+)" y1="([0-9.]+)" x2="([0-9.]+)" y2="([0-9.]+)"',
+            legend,
+        )
+    }
+    assert len(line_ys) >= 2
+    xs = [float(value) for value in re.findall(r'x[12]?="([0-9.]+)"', legend)]
+    assert xs
+    assert max(xs) <= 720.0 - 48.0
+
+
+def test_relation_multi_curve_runtime_recomputes_series_and_keypoint() -> None:
+    _payload, html = _render_extended(SUPPLY_DEMAND_MODEL_RESPONSE)
+    page = _run_runtime(
+        html,
+        capture=[
+            "relation-curve",
+            "relation-curve-supply",
+            "relation-keypoint-value-eq",
+            "relation-keypoint-eq-0",
+            "relation-keypoint-dot-eq-0",
+            "readout-demand0",
+        ],
+        capture_after=[
+            "relation-curve",
+            "relation-curve-supply",
+            "relation-keypoint-value-eq",
+            "relation-keypoint-eq-0",
+            "relation-keypoint-dot-eq-0",
+            "readout-demand0",
+        ],
+        interactions=[{"id": "var-a", "value": "12", "event": "input"}],
+    )
+    assert page["before"]["relation-keypoint-value-eq"]["text"] == "x = 4, y = 6"
+    assert page["before"]["relation-keypoint-eq-0"]["attributes"]["visibility"] == "visible"
+    assert page["before"]["readout-demand0"]["text"] == "10"
+    assert page["after"]["relation-keypoint-value-eq"]["text"] == "x = 5, y = 7"
+    assert page["after"]["readout-demand0"]["text"] == "12"
+    assert (
+        page["before"]["relation-curve"]["attributes"]["d"]
+        != page["after"]["relation-curve"]["attributes"]["d"]
+    )
+    assert (
+        page["before"]["relation-keypoint-dot-eq-0"]["attributes"]["points"]
+        != page["after"]["relation-keypoint-dot-eq-0"]["attributes"]["points"]
+    )
+    assert "zhifan:explainer:snapshot" in _message_types(page)
+    shifted = _run_runtime(
+        html,
+        capture=[
+            "relation-curve",
+            "relation-curve-supply",
+            "relation-keypoint-value-eq",
+        ],
+        capture_after=[
+            "relation-curve",
+            "relation-curve-supply",
+            "relation-keypoint-value-eq",
+        ],
+        interactions=[{"id": "var-c", "value": "4", "event": "input"}],
+    )
+    assert shifted["after"]["relation-keypoint-value-eq"]["text"] == "x = 3, y = 7"
+    assert (
+        shifted["before"]["relation-curve-supply"]["attributes"]["d"]
+        != shifted["after"]["relation-curve-supply"]["attributes"]["d"]
+    )
+    assert (
+        shifted["before"]["relation-curve"]["attributes"]["d"]
+        == shifted["after"]["relation-curve"]["attributes"]["d"]
+    )
+
+
+def test_relation_keypoint_without_intersection_is_honest() -> None:
+    scene = {
+        "kind": "relation",
+        "variables": [
+            {"id": "a", "label": "需求强度", "min": 6, "max": 14, "step": 0.5, "value": 10}
+        ],
+        "plot": {
+            "xVariable": "p",
+            "expression": "a - p",
+            "id": "main",
+            "label": "需求",
+        },
+        "series": [{"id": "supply", "label": "供给", "expression": "2 + p"}],
+        "keypoints": [{"id": "eq", "label": "均衡点", "curves": ["main", "supply"]}],
+        "domain": {"xMin": 0, "xMax": 20, "yMin": 0, "yMax": 5},
+    }
+    html = render_generic_html(title="无交点", summary="交点在图外", scene=scene)
+    explainer_document.validate_interactive_html(html)
+    assert 'id="relation-keypoint-value-eq">无交点<' in html
+    assert 'id="relation-keypoint-eq-0" visibility="hidden"' in html
+
+
+def test_vector_runtime_recomputes_arrow_magnitude_and_angle() -> None:
+    _payload, html = _render_extended(VECTOR_MODEL_RESPONSE)
+    page = _run_runtime(
+        html,
+        capture=[
+            "vector-magnitude",
+            "vector-angle",
+            "vector-arrow-line",
+            "vector-arrow-head",
+            "vector-comp-x",
+            "vector-comp-y",
+            "var-value-vx",
+        ],
+        capture_after=[
+            "vector-magnitude",
+            "vector-angle",
+            "vector-arrow-line",
+            "vector-arrow-head",
+            "vector-comp-x",
+            "vector-comp-y",
+            "var-value-vx",
+        ],
+        interactions=[{"id": "var-vx", "value": "0", "event": "input"}],
+    )
+    assert page["before"]["vector-magnitude"]["text"] == "5"
+    assert page["before"]["vector-angle"]["text"] == "53.13°"
+    assert page["before"]["var-value-vx"]["text"] == "3"
+    assert page["after"]["vector-magnitude"]["text"] == "4"
+    assert page["after"]["vector-angle"]["text"] == "90°"
+    assert page["after"]["var-value-vx"]["text"] == "0"
+    assert (
+        page["before"]["vector-arrow-line"]["attributes"]["x2"]
+        != page["after"]["vector-arrow-line"]["attributes"]["x2"]
+    )
+    assert (
+        page["before"]["vector-arrow-head"]["attributes"]["points"]
+        != page["after"]["vector-arrow-head"]["attributes"]["points"]
+    )
+    assert page["before"]["vector-comp-x"]["attributes"]["x2"] != page["after"]["vector-comp-x"]["attributes"]["x2"]
+    assert "zhifan:explainer:snapshot" in _message_types(page)
+    reset = _run_runtime(
+        html,
+        capture=["vector-magnitude", "vector-angle", "var-value-vx"],
+        capture_after=["vector-magnitude", "vector-angle", "var-value-vx"],
+        interactions=[
+            {"id": "var-vx", "value": "0", "event": "input"},
+            {"id": "reset-vars", "event": "click"},
+        ],
+    )
+    assert reset["after"]["vector-magnitude"]["text"] == "5"
+    assert reset["after"]["vector-angle"]["text"] == "53.13°"
+    assert reset["after"]["var-value-vx"]["text"] == "3"
+
+
+def test_vector_radian_unit_renders_rad_suffix() -> None:
+    scene = json.loads(VECTOR_MODEL_RESPONSE)["scene"]
+    scene["vector"]["angleUnit"] = "rad"
+    html = render_generic_html(title="弧度向量", summary="弧度", scene=scene)
+    explainer_document.validate_interactive_html(html)
+    assert 'id="vector-angle">0.93 rad<' in html
+
+
+def test_process_modes_runtime_switches_preset_and_resets_steps() -> None:
+    _payload, html = _render_extended(PROCESS_MODES_MODEL_RESPONSE)
+    assert 'id="mode-0" aria-pressed="true"' in html
+    assert 'id="mode-1" aria-pressed="false"' in html
+    page = _run_runtime(
+        html,
+        capture=[
+            "panel-title",
+            "step-label",
+            "mode-0",
+            "mode-1",
+            "mode-2",
+            "mode-0-msg-1",
+            "mode-1-msg-1",
+            "state-left",
+            "state-out",
+        ],
+        capture_after=[
+            "panel-title",
+            "step-label",
+            "mode-0",
+            "mode-1",
+            "mode-2",
+            "mode-0-msg-1",
+            "mode-1-msg-1",
+            "state-left",
+            "state-out",
+        ],
+        interactions=[
+            {"id": "mode-1", "event": "click"},
+            {"id": "step-next", "event": "click"},
+        ],
+    )
+    assert page["before"]["panel-title"]["text"] == "INNER JOIN · 起点"
+    assert page["before"]["step-label"]["text"] == "0 / 2"
+    assert page["before"]["mode-0"]["attributes"]["aria-pressed"] == "true"
+    assert page["after"]["mode-0"]["attributes"]["aria-pressed"] == "false"
+    assert page["after"]["mode-1"]["attributes"]["aria-pressed"] == "true"
+    assert page["after"]["mode-2"]["attributes"]["aria-pressed"] == "false"
+    assert page["after"]["panel-title"]["text"] == "LEFT JOIN · 按 user_id 匹配"
+    assert page["after"]["step-label"]["text"] == "1 / 2"
+    assert page["after"]["mode-1-msg-1"]["attributes"]["visibility"] == "visible"
+    assert page["after"]["mode-0-msg-1"]["attributes"]["visibility"] == "hidden"
+    assert page["after"]["state-left"]["text"] == "保留 3 行"
+    assert page["after"]["state-out"]["text"] == "—"
+    reset = _run_runtime(
+        html,
+        capture=["panel-title", "step-label", "mode-0", "mode-2"],
+        capture_after=["panel-title", "step-label", "mode-0", "mode-2"],
+        interactions=[
+            {"id": "step", "value": "2", "event": "input"},
+            {"id": "mode-2", "event": "click"},
+        ],
+    )
+    assert reset["after"]["panel-title"]["text"] == "RIGHT JOIN · 起点"
+    assert reset["after"]["step-label"]["text"] == "0 / 2"
+    assert reset["after"]["mode-2"]["attributes"]["aria-pressed"] == "true"
+    assert reset["after"]["mode-0"]["attributes"]["aria-pressed"] == "false"
+
+
+def test_trace_runtime_updates_array_values_for_swap_and_array_steps() -> None:
+    _payload, html = _render_extended(TRACE_ARRAY_MODEL_RESPONSE)
+    initial = _run_runtime(
+        html,
+        capture=["trace-value-0", "trace-value-1", "trace-value-2", "trace-value-3"],
+        capture_after=["trace-value-0"],
+        interactions=[],
+    )
+    assert [initial["before"][f"trace-value-{index}"]["text"] for index in range(4)] == [
+        "4",
+        "2",
+        "7",
+        "1",
+    ]
+    swapped = _run_runtime(
+        html,
+        capture=["trace-value-0", "trace-value-1", "trace-value-2", "trace-value-3", "trace-badge-j", "panel-title"],
+        capture_after=["trace-value-0", "trace-value-1", "trace-value-2", "trace-value-3", "trace-badge-j", "panel-title"],
+        interactions=[{"id": "step", "value": "2", "event": "input"}],
+    )
+    assert [swapped["after"][f"trace-value-{index}"]["text"] for index in range(4)] == [
+        "1",
+        "2",
+        "7",
+        "4",
+    ]
+    assert swapped["after"]["trace-badge-j"]["text"] == "j = 3（4）"
+    assert swapped["after"]["panel-title"]["text"] == "右指针找到 1"
+    final = _run_runtime(
+        html,
+        capture=["trace-value-1", "trace-value-2", "trace-value-3", "trace-cell-2"],
+        capture_after=["trace-value-1", "trace-value-2", "trace-value-3", "trace-cell-2"],
+        interactions=[{"id": "step", "value": "4", "event": "input"}],
+    )
+    assert [final["after"][f"trace-value-{index}"]["text"] for index in (1, 2, 3)] == [
+        "2",
+        "4",
+        "7",
+    ]
+    assert final["after"]["trace-cell-2"]["attributes"]["fill"] == "#1d4ed8"

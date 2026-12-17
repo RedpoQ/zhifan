@@ -1,7 +1,7 @@
 # 文档地图
 
 更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）；2026-11-30 补 §5 ADR 与 §7.1 裁决行（#277）；
-2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界；2026-12-15 补双视角教练 ADR 索引与 §7.1 裁决行。本文件只回答「想知道 X 该读哪里」，
+2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界；2026-12-15 补双视角教练 ADR 索引与 §7.1 裁决行；2026-12-17 补 A11 12 题实测与 B04 路线 ADR 索引及 §7.1 裁决行。本文件只回答「想知道 X 该读哪里」，
 每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实现事实以源码与
 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准；任务状态以 Git、GitHub 与 Herdr 为准。
 
@@ -103,7 +103,7 @@
 
 `ADR-ai-native-single-track`、`ADR-model-is-required`、`ADR-provider-config-source-of-truth`、`ADR-agent-runtime-assembly`、
 `ADR-agent-learning-loop-continuity`、`ADR-agent-tool-policy-snapshot`、`ADR-openui-catalog-v2-and-agent-skills`、
-`ADR-coach-dual-view-and-adaptive-initiative`、
+`ADR-coach-dual-view-and-adaptive-initiative`、`ADR-a11-12-bench-and-b04-route`、
 `R1-005-review-task-shape`（`DRAFT`）、`R1-005-implementation-plan`（阶段 1 已在 main 执行）。
 索引与背景见 [DECISIONS.md](DECISIONS.md)。
 
@@ -145,6 +145,7 @@
 | 主动教学与长期适配 | 2026-12-08 裁决；产品定义看 [PRODUCT_DEFINITION](PRODUCT_DEFINITION.md)，行为看 [PRD](PRD.md) §3.5，证据语义看 [LEARNING_MODEL_V1](LEARNING_MODEL_V1.md)；实现边界另见 §7.2 | [DECISIONS.md](DECISIONS.md) |
 | 自适应教学技术原则 | 2026-12-08 产品负责人审查通过五轮原则。教学与正式判定以 [学习模型](LEARNING_MODEL_V1.md#13-llm-algorithms-and-agent) 为准；执行以 [架构契约](ARCHITECTURE_CONTRACT.md) 为准。已裁决不等于已实现，差距见 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md)；机制与验收未决项见 §7.2。 | [DECISIONS.md](DECISIONS.md) |
 | 双视角教练与动态主动性 | 2026-12-15 裁决：全局学习导航与局部任务指导是两大并列核心能力，共享同一教练与学习事实；主动性随长期偏好、情境与实际表现调整，即时指令优先；跨上下文推断保留不确定性。产品定义见 [PRODUCT_DEFINITION](PRODUCT_DEFINITION.md) `DEF-08`，行为见 [PRD.md](PRD.md) §3.5，决策见 [ADR](decisions/ADR-coach-dual-view-and-adaptive-initiative.md) | [DECISIONS.md](DECISIONS.md) |
+| A11 12 题实测与 B04 可视化路线 | 2026-12-17 已采纳：B04 先以受限模板扩展为基线推进 2D 正确性、首轮可用与多轮编辑小样；仅当动画/复杂直接操纵成为必须且对比小样证明收益时再单独立项评估 sandbox+离线图形库；不开放任意脚本/CSP；#04 保持 `NOT RUN`；B04/B05 未开始。 | [ADR](decisions/ADR-a11-12-bench-and-b04-route.md) |
 
 ### 7.2 未裁决（裁决前不要选边）
 

@@ -15,7 +15,12 @@ from app.storage import database, init_database
 from tests.explainer_generic_samples import (
     BINARY_SEARCH_MODEL_RESPONSE,
     DNS_MODEL_RESPONSE,
+    EXTENDED_MODEL_RESPONSES,
+    PROCESS_MODES_MODEL_RESPONSE,
     RELATION_MODEL_RESPONSE,
+    SUPPLY_DEMAND_MODEL_RESPONSE,
+    TRACE_ARRAY_MODEL_RESPONSE,
+    VECTOR_MODEL_RESPONSE,
 )
 
 DOC_ID = "doc-generic"
@@ -64,6 +69,19 @@ def db_path(tmp_path: Path) -> Path:
             ),
         )
     return path
+
+
+def _insert_material_chunk(path: Path, *, chunk_id: str, content: str) -> None:
+    with database.connection(path) as conn:
+        conn.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
+            " content, token_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (chunk_id, DOC_ID, 3, 3, "SQL JOIN", content, 10, "t"),
+        )
+        conn.execute(
+            "UPDATE learning_units SET source_refs_json = ? WHERE id = ?",
+            (json.dumps([{"chunkId": chunk_id}]), UNIT_ID),
+        )
 
 
 def _insert_thread(path: Path, *, thread_id: str = THREAD_ID) -> None:
@@ -197,9 +215,11 @@ def test_generic_shape_is_part_of_the_cache_key(db_path: Path) -> None:
     )
     keys = {
         explainer._demo_cache_key(binding, shape)
-        for shape in ("steps", "mechanism", "param", "process", "trace", "relation")
+        for shape in (
+            "steps", "mechanism", "param", "process", "trace", "relation", "vector"
+        )
     }
-    assert len(keys) == 6
+    assert len(keys) == 7
 
 
 def test_generic_force_interactive_upgrades_a_row_from_previous_build(
@@ -574,3 +594,98 @@ def test_degraded_regenerate_keeps_the_usable_interactive_version(
     read = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
     assert read["artifact"]["revision"] == first["artifact"]["revision"]
     assert read["artifact"]["document"]["html"] == before_html
+
+
+@pytest.mark.parametrize(
+    ("raw", "shape", "marker"),
+    [
+        (
+            SUPPLY_DEMAND_MODEL_RESPONSE,
+            "relation",
+            'id="relation-keypoint-value-eq">x = 4, y = 6<',
+        ),
+        (VECTOR_MODEL_RESPONSE, "vector", 'id="vector-magnitude">5<'),
+        (PROCESS_MODES_MODEL_RESPONSE, "process", 'id="mode-1"'),
+        (TRACE_ARRAY_MODEL_RESPONSE, "trace", 'id="trace-value-0"'),
+    ],
+)
+def test_extended_generic_samples_generate_and_validate(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str, shape: str, marker: str
+) -> None:
+    model = _stub_model(monkeypatch, [raw])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert result["status"] == "generated"
+    assert result["complexity"] == "interactive"
+    assert result["demoShape"] == shape
+    assert result["demoFallbackReason"] is None
+    assert len(model.calls) == 1
+    document = result["artifact"]["document"]
+    assert document["demoShape"] == shape
+    assert document["demoShapeVersion"] == DEMO_CAPABILITY_VERSION
+    assert marker in document["html"]
+    explainer.validate_interactive_html(document["html"])
+
+
+@pytest.mark.parametrize("excerpt", ["按 user_id 匹配", "只保留匹配上的行"])
+def test_process_modes_steps_enter_fallback_rendered_text_and_citations(
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    excerpt: str,
+) -> None:
+    scene = json.loads(PROCESS_MODES_MODEL_RESPONSE)["scene"]
+    chunk_id = "chunk-join"
+    _insert_material_chunk(
+        db_path,
+        chunk_id=chunk_id,
+        content="SQL JOIN 中 INNER JOIN 先按 user_id 匹配，只保留匹配上的行。",
+    )
+    response = json.loads(PROCESS_MODES_MODEL_RESPONSE)
+    response["citations"] = [
+        {"chunkId": chunk_id, "page": 3, "excerpt": excerpt}
+    ]
+    _stub_model(monkeypatch, [json.dumps(response, ensure_ascii=False)])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["demoShape"] == "process"
+    document = result["artifact"]["document"]
+    steps_block = next(
+        block
+        for block in document["fallbackBlocks"]
+        if block.get("component") == "steps"
+    )
+    points = steps_block["props"]["steps"]
+    joined = "\n".join(points)
+    for mode in scene["modes"]:
+        assert mode["label"] in joined
+        for step in mode["steps"]:
+            assert step["label"] in joined
+            assert step["note"] in joined
+    assert any(excerpt in point for point in points)
+    assert [
+        source
+        for source in result["artifact"]["sources"]
+        if source.get("kind") == "chunk"
+    ] == [
+        {
+            "kind": "chunk",
+            "chunkId": chunk_id,
+            "documentId": DOC_ID,
+            "contentRevisionId": "rev1",
+            "learningUnitId": UNIT_ID,
+            "page": 3,
+            "excerpt": excerpt,
+        }
+    ]
+
+
+def test_extended_capabilities_are_in_the_generation_prompt() -> None:
+    for prompt in (explainer._MODEL_PROMPT, explainer._NO_MATERIAL_MODEL_PROMPT):
+        for token in ("vector", "series", "keypoints", "modes", "swap", "atan2"):
+            assert token in prompt
+        assert "没有时间动画或拖拽" in prompt
+    assert "向量→vector" in explainer._MODEL_PROMPT
