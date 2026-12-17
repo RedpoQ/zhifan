@@ -755,10 +755,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   }
 
   const topbarToolbar = (
-    <div className="@container flex min-w-0 flex-1 items-center justify-between gap-2">
+    <div className="@container flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden">
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
         <h1
-          className={`min-w-[8rem] flex-1 truncate ${WORKBENCH_HEADER_TITLE}`}
+          className={`min-w-0 flex-1 truncate ${WORKBENCH_HEADER_TITLE}`}
           title={thread.title || '学习记录'}
           data-thread-revision={thread.revision}
         >
@@ -787,7 +787,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         </Button>
       </div>
 
-      <div className="flex min-w-0 shrink-0 items-center gap-2">
+      <div className="flex min-w-0 shrink items-center gap-2">
         <WorkbenchViewBar active={view} onSelect={selectView} onOpenMap={() => setMapOpen(true)} statuses={viewStatuses} />
         {!topNavSlot && (
           <Button
