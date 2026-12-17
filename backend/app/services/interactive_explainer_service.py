@@ -1354,11 +1354,9 @@ def _generate_and_store(
     provenance = PROVENANCE_MODEL
     # The static OpenUI read of the same explanation: step texts, or the message
     # labels when the model answered with a mechanism demo and no steps.
-    fallback_points = [step["text"] for step in steps] or [
-        part
-        for step in (generic or {}).get("steps", (generic or {}).get("readouts", []))
-        for part in (step.get("note") or step.get("label"),) if part
-    ] or [
+    fallback_points = [step["text"] for step in steps] or (
+        explainer_generic_templates.generic_fallback_points(generic)
+    ) or [
         "：".join(part for part in (message["label"], message.get("note")) if part)
         for message in (demo or {}).get("messages", [])
     ]

@@ -1,8 +1,9 @@
 """Trusted HTML shells for the generic interactive explainer (#132, #886).
 
 The process and trace shells, their SVG geometry and the escaping rules live
-here; relation and vector shells plus their plots live in
-:mod:`app.services.explainer_generic_plot_templates`. Every byte of the generic
+here; relation shells live in
+:mod:`app.services.explainer_generic_relation_templates` and vector shells in
+:mod:`app.services.explainer_generic_vector_templates`. Every byte of the generic
 iframe except the frozen runtime script is assembled from validated declarative
 scene data: the model never writes markup, model text reaches the document only
 as escaped text/attribute nodes, and the ``explainer-data`` JSON node escapes
@@ -446,6 +447,35 @@ def render_trace_html(
         "__STEP_LABEL__": f"1 / {len(validated['steps'])}",
     }
     return _fill_shell(TRACE_SHELL, replacements=replacements, data=data)
+
+
+def generic_fallback_points(generic: Mapping[str, Any] | None) -> list[str]:
+    """Visible text points for a generic scene, including every process mode."""
+    if not isinstance(generic, Mapping):
+        return []
+    modes = generic.get("modes")
+    if isinstance(modes, list):
+        points: list[str] = []
+        for mode in modes:
+            if not isinstance(mode, Mapping):
+                continue
+            label = mode.get("label")
+            if label:
+                points.append(label)
+            for step in mode.get("steps", []):
+                if not isinstance(step, Mapping):
+                    continue
+                parts = [
+                    part for part in (step.get("label"), step.get("note")) if part
+                ]
+                if parts:
+                    points.append("：".join(parts))
+        return points
+    return [
+        part
+        for step in generic.get("steps", generic.get("readouts", []))
+        for part in (step.get("note") or step.get("label"),) if part
+    ]
 
 
 def render_generic_html(

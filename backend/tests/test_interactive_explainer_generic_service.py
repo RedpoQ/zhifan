@@ -71,6 +71,19 @@ def db_path(tmp_path: Path) -> Path:
     return path
 
 
+def _insert_material_chunk(path: Path, *, chunk_id: str, content: str) -> None:
+    with database.connection(path) as conn:
+        conn.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
+            " content, token_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (chunk_id, DOC_ID, 3, 3, "SQL JOIN", content, 10, "t"),
+        )
+        conn.execute(
+            "UPDATE learning_units SET source_refs_json = ? WHERE id = ?",
+            (json.dumps([{"chunkId": chunk_id}]), UNIT_ID),
+        )
+
+
 def _insert_thread(path: Path, *, thread_id: str = THREAD_ID) -> None:
     with database.connection(path) as conn:
         conn.execute(
@@ -613,6 +626,61 @@ def test_extended_generic_samples_generate_and_validate(
     assert document["demoShapeVersion"] == DEMO_CAPABILITY_VERSION
     assert marker in document["html"]
     explainer.validate_interactive_html(document["html"])
+
+
+@pytest.mark.parametrize("excerpt", ["按 user_id 匹配", "只保留匹配上的行"])
+def test_process_modes_steps_enter_fallback_rendered_text_and_citations(
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    excerpt: str,
+) -> None:
+    scene = json.loads(PROCESS_MODES_MODEL_RESPONSE)["scene"]
+    chunk_id = "chunk-join"
+    _insert_material_chunk(
+        db_path,
+        chunk_id=chunk_id,
+        content="SQL JOIN 中 INNER JOIN 先按 user_id 匹配，只保留匹配上的行。",
+    )
+    response = json.loads(PROCESS_MODES_MODEL_RESPONSE)
+    response["citations"] = [
+        {"chunkId": chunk_id, "page": 3, "excerpt": excerpt}
+    ]
+    _stub_model(monkeypatch, [json.dumps(response, ensure_ascii=False)])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["demoShape"] == "process"
+    document = result["artifact"]["document"]
+    steps_block = next(
+        block
+        for block in document["fallbackBlocks"]
+        if block.get("component") == "steps"
+    )
+    points = steps_block["props"]["steps"]
+    joined = "\n".join(points)
+    for mode in scene["modes"]:
+        assert mode["label"] in joined
+        for step in mode["steps"]:
+            assert step["label"] in joined
+            assert step["note"] in joined
+    assert any(excerpt in point for point in points)
+    assert [
+        source
+        for source in result["artifact"]["sources"]
+        if source.get("kind") == "chunk"
+    ] == [
+        {
+            "kind": "chunk",
+            "chunkId": chunk_id,
+            "documentId": DOC_ID,
+            "contentRevisionId": "rev1",
+            "learningUnitId": UNIT_ID,
+            "page": 3,
+            "excerpt": excerpt,
+        }
+    ]
 
 
 def test_extended_capabilities_are_in_the_generation_prompt() -> None:

@@ -1020,6 +1020,38 @@ def test_extended_samples_render_and_validate() -> None:
     assert len(set(rendered)) == 4
 
 
+def test_relation_legend_wraps_inside_the_viewbox_for_four_curves() -> None:
+    payload = parse_generic_response(SUPPLY_DEMAND_MODEL_RESPONSE)
+    scene = copy.deepcopy(payload["scene"])
+    scene.pop("keypoints", None)
+    scene["plot"]["label"] = "主曲线" + "甲" * 13
+    scene["series"] = [
+        {"id": "s1", "label": "系列一" + "乙" * 13, "expression": "c + p"},
+        {"id": "s2", "label": "系列二" + "丙" * 13, "expression": "a - p"},
+        {"id": "s3", "label": "系列三" + "丁" * 13, "expression": "p"},
+    ]
+    html = render_generic_html(
+        title=payload["title"],
+        summary=payload["summaryMarkdown"],
+        scene=scene,
+    )
+    explainer_document.validate_interactive_html(html)
+    start = html.index('<g id="relation-legend">')
+    end = html.index("</g>", start) + len("</g>")
+    legend = html[start:end]
+    line_ys = {
+        float(match.group(2))
+        for match in re.finditer(
+            r'<line x1="([0-9.]+)" y1="([0-9.]+)" x2="([0-9.]+)" y2="([0-9.]+)"',
+            legend,
+        )
+    }
+    assert len(line_ys) >= 2
+    xs = [float(value) for value in re.findall(r'x[12]?="([0-9.]+)"', legend)]
+    assert xs
+    assert max(xs) <= 720.0 - 48.0
+
+
 def test_relation_multi_curve_runtime_recomputes_series_and_keypoint() -> None:
     _payload, html = _render_extended(SUPPLY_DEMAND_MODEL_RESPONSE)
     page = _run_runtime(

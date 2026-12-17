@@ -64,6 +64,54 @@ def test_generic_selection_prompt_covers_the_three_visual_forms() -> None:
     assert "派生数值" in GENERIC_CONTRACT_PROMPT
 
 
+def _prompt_examples() -> list[dict]:
+    decoder = json.JSONDecoder()
+    examples: list[dict] = []
+    index = 0
+    while True:
+        start = GENERIC_CONTRACT_PROMPT.find('{"kind":', index)
+        if start == -1:
+            return examples
+        example, index = decoder.raw_decode(GENERIC_CONTRACT_PROMPT, start)
+        examples.append(example)
+
+
+def test_prompt_json_examples_are_valid_scenes() -> None:
+    examples = _prompt_examples()
+    assert {example["kind"] for example in examples} == {
+        GENERIC_KIND_PROCESS,
+        GENERIC_KIND_TRACE,
+        GENERIC_KIND_RELATION,
+        GENERIC_KIND_VECTOR,
+    }
+    for example in examples:
+        parsed = parse_generic_scene(example["kind"], example)
+        assert parsed["kind"] == example["kind"]
+        assert parse_generic_scene(example["kind"], parsed) == parsed
+
+
+def test_prompt_examples_cover_minimum_steps_and_relation_constraints() -> None:
+    examples = {
+        example["kind"]: example for example in _prompt_examples()
+    }
+    assert len(examples[GENERIC_KIND_PROCESS]["steps"]) >= 2
+    assert len(examples[GENERIC_KIND_TRACE]["steps"]) >= 2
+    relation = examples[GENERIC_KIND_RELATION]
+    assert relation["plot"]["id"][0].islower()
+    assert len(relation["plot"]["id"]) <= 8
+    for series in relation["series"]:
+        assert series["id"][0].islower()
+        assert len(series["id"]) <= 8
+        assert relation["plot"]["xVariable"] in series["expression"]
+    for keypoint in relation["keypoints"]:
+        assert keypoint["id"][0].islower()
+        assert len(keypoint["id"]) <= 8
+    for readout in relation["readouts"]:
+        assert readout["id"][0].islower()
+        assert len(readout["id"]) <= 8
+    assert "外扩" in GENERIC_CONTRACT_PROMPT
+
+
 def test_process_scene_accepts_five_entities_and_legacy_keeps_its_five_cap() -> None:
     scene = parse_generic_scene(GENERIC_KIND_PROCESS, _scene_of(DNS_MODEL_RESPONSE))
     assert scene["kind"] == GENERIC_KIND_PROCESS
@@ -845,6 +893,28 @@ def test_generic_selection_prompt_covers_extended_capabilities_and_honesty() -> 
         assert token in GENERIC_CONTRACT_PROMPT
     assert "仅支持单条曲线" not in GENERIC_CONTRACT_PROMPT
     assert "严禁声称存在未声明的滑块、动画播放、多条曲线" in GENERIC_CONTRACT_PROMPT
+
+
+def test_relation_series_keypoint_plot_ids_and_readout_finite_are_enforced() -> None:
+    scene = json.loads(SUPPLY_DEMAND_MODEL_RESPONSE)["scene"]
+    bad = copy.deepcopy(scene)
+    bad["plot"]["id"] = "Main"
+    _expect("relation:plot", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(scene)
+    bad["series"][0]["id"] = "too_long_id"
+    _expect("relation:series", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(scene)
+    bad["keypoints"][0]["id"] = "Eq"
+    _expect("relation:keypoints", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(scene)
+    bad["keypoints"][0]["id"] = "too_long_eq"
+    _expect("relation:keypoints", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(scene)
+    bad["readouts"][0]["expression"] = "a / (a - a)"
+    _expect("relation:readouts", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(scene)
+    bad["plot"]["expression"] = "a + 1"
+    _expect("relation:plot", bad, GENERIC_KIND_RELATION)
 
 
 def test_relation_intersections_are_computed_not_declared() -> None:

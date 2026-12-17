@@ -461,8 +461,11 @@ GENERIC_CONTRACT_PROMPT = (
     '{"id": "tld", "name": ".com 服务器"}, '
     '{"id": "auth", "name": "权威服务器"}], '
     '"steps": [{"from": "client", "to": "resolver", '
-    '"label": "查询 example.com", "note": "递归查询开始"}], '
-    '"states": [{"after": 1, "values": {"client": "等待应答"}}]}。'
+    '"label": "查询 example.com", "note": "递归查询开始"}, '
+    '{"from": "resolver", "to": "auth", '
+    '"label": "返回解析结果", "note": "逐级查询结束"}], '
+    '"states": [{"after": 1, "values": {"client": "等待应答"}}, '
+    '{"after": 2, "values": {"client": "拿到结果"}}]}。'
     "process 边界：entities 2..8 个（id 字母/数字/下划线/短横线，<=16；"
     "name<=24；sub<=32）；steps 2..12 条（from/to 必须是实体 id；"
     "label<=60；note<=160）；states 可选 0..12 条（after 取 1..步骤条数；"
@@ -478,9 +481,12 @@ GENERIC_CONTRACT_PROMPT = (
     '{"id": "high", "label": "high"}, {"id": "mid", "label": "mid"}], '
     '"steps": [{"label": "取中点", "note": "比较 a[mid] 与目标", '
     '"pointers": {"low": 0, "high": 4, "mid": 2}, '
-    '"interval": [0, 4], "highlight": [2]}]}。'
+    '"interval": [0, 4], "highlight": [2]}, '
+    '{"label": "锁定左半", "note": "目标小于 a[mid]，区间缩小", '
+    '"pointers": {"low": 0, "high": 1, "mid": 0}, '
+    '"interval": [0, 1], "highlight": [0]}]}。'
     "trace 边界：elements 2..24 个（label<=12）；"
-    "pointers 0..4 个（id 小写字母开头，<=8；label<=8）；"
+    "pointers 0..4 个（id 小写字母开头，仅小写字母/数字/下划线，<=8；label<=8）；"
     "steps 2..16 条（label<=40；note<=160；"
     "pointers 的键必须是已声明指针，值为 0..元素数-1 或 null；"
     "interval 为 [lo, hi] 且 0<=lo<=hi<元素数；highlight 为不重复下标列表；"
@@ -500,23 +506,30 @@ GENERIC_CONTRACT_PROMPT = (
     '"keypoints": [{"id": "cross", "label": "交点", "curves": ["main", "base"]}], '
     '"readouts": [{"id": "amp", "label": "振幅", "expression": "a"}], '
     '"domain": {"xMin": -6, "xMax": 6, "yMin": -4, "yMax": 8}}。'
-    "relation 边界：plot 是第一条曲线；variables 1..3 个（id 小写字母开头，<=6；"
-    "label<=8；可选 unit<=8；min<max 且 max-min>=step；step 在 0.01..100；"
+    "relation 边界：plot 是第一条曲线；variables 1..3 个（id 小写字母开头，"
+    "仅小写字母/数字/下划线，<=6；label<=8；可选 unit<=8；"
+    "min<max 且 max-min>=step；step 在 0.01..100；"
     "value 在 [min,max] 且 (value-min)/step 建议为整数，"
     "否则契约会把范围对齐到 value 所在网格；"
-    "数值绝对值<=1000）；"
+    "若声明范围放不下两个网格点，契约会把 min/max 向两侧外扩到相邻网格点，"
+    "可能超出声明的 [min,max]；数值绝对值<=1000）；"
     "plot.xVariable 是公式里的横轴自由变量，不能与变量 id 重名，"
-    "可选 xLabel/yLabel<=16，可选 plot.id（默认 main，<=8）与 plot.label<=16；"
-    "expression 只能用已声明变量、xVariable、数字、+ - * / ^、"
-    "括号与 sin/cos/sqrt/abs；可选 series 0..3 条额外曲线"
-    "（每条 {id, label<=16, expression}，id<=8 且不与主曲线重名，"
-    "expression 必须引用 xVariable 且初始取值下有限）；"
+    "可选 xLabel/yLabel<=16；可选 plot.id（默认 main；小写字母开头，"
+    "仅小写字母/数字/下划线，<=8）与 plot.label<=16；"
+    "plot.expression 必须引用 plot.xVariable，且只能用已声明变量、xVariable、"
+    "数字、+ - * / ^、括号与 sin/cos/sqrt/abs，公式长度<=200；"
+    "可选 series 0..3 条额外曲线（每条 {id, label<=16, expression}，"
+    "id 小写字母开头，仅小写字母/数字/下划线，<=8 且不与主曲线重名、不重复；"
+    "expression 必须引用 xVariable，且初始取值下在 domain 内整条曲线有限）；"
     "可选 keypoints 0..2 条（{id, label<=16, curves: [idA, idB]}，"
-    "引用两条不同已声明曲线，交点由运行时按 domain 计算，不要写交点数值；"
+    "id 小写字母开头，仅小写字母/数字/下划线，<=8 且不重复；"
+    "curves 引用两条不同已声明曲线，交点由运行时按 domain 计算，不要写交点数值；"
     "初始取值无交点时如实显示无交点）；"
-    "readouts 可选 0..4 条（id 小写字母开头，<=8；"
-    "label<=16；可选 unit<=8；expression 只能用已声明变量）；"
-    "domain 的 xMin<xMax、yMin<yMax 且绝对值<=1000；初始取值下整条曲线必须有限。"
+    "readouts 可选 0..4 条（id 小写字母开头，仅小写字母/数字/下划线，<=8 且不重复；"
+    "label<=16；可选 unit<=8；expression 只能用已声明变量，"
+    "且初始取值下必须为有限数值）；"
+    "domain 的 xMin<xMax、yMin<yMax 且绝对值<=1000；"
+    "初始取值下 plot 与每条 series 曲线在 domain 内整条曲线必须有限。"
     "vector 示例（可调分量）："
     '{"kind": "vector", "variables": ['
     '{"id": "vx", "label": "x 分量", "min": -5, "max": 5, '
@@ -525,7 +538,10 @@ GENERIC_CONTRACT_PROMPT = (
     '"step": 0.5, "value": 4}], '
     '"vector": {"xVariable": "vx", "yVariable": "vy", "angleUnit": "deg"}, '
     '"domain": {"xMin": -6, "xMax": 6, "yMin": -6, "yMax": 6}}。'
-    "vector 边界：variables 恰好 2 个（同一套滑块边界）；"
+    "vector 边界：variables 恰好 2 个（同一套滑块边界：id 小写字母开头，"
+    "仅小写字母/数字/下划线，<=6；label<=8；可选 unit<=8；"
+    "min<max 且 max-min>=step；step 在 0.01..100；value 在 [min,max]；"
+    "数值绝对值<=1000）；"
     "vector.xVariable/yVariable 分别引用两个不同变量；"
     "angleUnit 可选 deg/rad（默认 deg）；domain 必须包含原点；"
     "运行时只显示二维坐标轴、向量箭头与分量辅助线、模长与 atan2 夹角读数，"

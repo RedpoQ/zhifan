@@ -35,6 +35,10 @@ from app.services.explainer_generic_templates import (
 from tests.explainer_generic_samples import (
     DNS_MODEL_RESPONSE,
     MODEL_RESPONSES,
+    PROCESS_MODES_MODEL_RESPONSE,
+    SUPPLY_DEMAND_MODEL_RESPONSE,
+    TRACE_ARRAY_MODEL_RESPONSE,
+    VECTOR_MODEL_RESPONSE,
 )
 
 _DATA_NODE_RE = re.compile(
@@ -494,3 +498,35 @@ def test_885_runtime_bytes_stay_accepted_for_cached_rows() -> None:
     with pytest.raises(ValueError, match="固定可信脚本"):
         explainer_document.validate_interactive_html(forged_html)
     assert explainer_projection.project_known_script(forged_html) == ""
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    ["generic_script_9ba9acaf.js", "generic_script_240856d0.js"],
+)
+@pytest.mark.parametrize(
+    "raw",
+    [
+        PROCESS_MODES_MODEL_RESPONSE,
+        SUPPLY_DEMAND_MODEL_RESPONSE,
+        TRACE_ARRAY_MODEL_RESPONSE,
+        VECTOR_MODEL_RESPONSE,
+    ],
+)
+def test_legacy_script_refuses_extended_generic_data(fixture: str, raw: str) -> None:
+    payload = parse_generic_response(raw)
+    document = build_generic_document(
+        title=payload["title"],
+        summary=payload["summaryMarkdown"],
+        summary_markdown=payload["summaryMarkdown"],
+        scene=payload["scene"],
+    )
+    legacy_script = _legacy_fixture(fixture)
+    legacy_html = document["html"].replace(
+        GENERIC_EXECUTABLE_SCRIPT, legacy_script, 1
+    )
+    assert legacy_html != document["html"]
+    with pytest.raises(ValueError, match="旧脚本"):
+        explainer_document.validate_explainer_document(
+            {**document, "html": legacy_html}
+        )

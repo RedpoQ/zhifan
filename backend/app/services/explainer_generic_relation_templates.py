@@ -213,17 +213,34 @@ def _relation_svg(scene: Mapping[str, Any], values: Mapping[str, float]) -> str:
             )
             for curve in curves
         ]
-        total_width = sum(entry[2] for entry in entries)
-        legend_x = max(RELATION_PAD + 80, right - total_width)
+        available_width = right - (RELATION_PAD + 80)
+        rows: list[list[tuple[str, str, int]]] = []
+        current_row: list[tuple[str, str, int]] = []
+        current_width = 0
+        for entry in entries:
+            if current_row and current_width + entry[2] > available_width:
+                rows.append(current_row)
+                current_row = []
+                current_width = 0
+            current_row.append(entry)
+            current_width += entry[2]
+        if current_row:
+            rows.append(current_row)
+        baseline = 28 - 14 * (len(rows) - 1)
         parts.append('<g id="relation-legend">')
-        for color, label, width in entries:
-            parts.append(
-                f'<line x1="{legend_x}" y1="24" x2="{legend_x + 14}" y2="24" '
-                f'stroke="{color}" stroke-width="2"></line>'
-                f'<text x="{legend_x + 18}" y="28" font-size="11" '
-                f'fill="{_INK}">{text_attr(label)}</text>'
-            )
-            legend_x += width
+        for row in rows:
+            row_width = sum(entry[2] for entry in row)
+            legend_x = max(RELATION_PAD + 80, right - row_width)
+            for color, label, width in row:
+                parts.append(
+                    f'<line x1="{legend_x}" y1="{baseline - 4}" '
+                    f'x2="{legend_x + 14}" y2="{baseline - 4}" '
+                    f'stroke="{color}" stroke-width="2"></line>'
+                    f'<text x="{legend_x + 18}" y="{baseline}" font-size="11" '
+                    f'fill="{_INK}">{text_attr(label)}</text>'
+                )
+                legend_x += width
+            baseline += 14
         parts.append("</g>")
     expressions = _relation_curve_expressions(scene)
     for keypoint in scene.get("keypoints", []):
