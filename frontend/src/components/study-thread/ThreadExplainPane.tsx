@@ -60,7 +60,8 @@ interface ThreadExplainPaneProps {
   sourceState: SourceState
   showModelBlocker?: boolean
   onBindSource: (sourceRef: StudyThreadSourceRef | null) => Promise<void>
-  onAppendToNote: (text: string) => void
+  /** 追加文本到当前线程笔记；返回 `false` 表示当前笔记未就绪、未能实际写入。 */
+  onAppendToNote: (text: string) => boolean | void
   onExplainExcerpt?: (payload: {
     excerpt: string
     sourceTitle: string
@@ -312,12 +313,17 @@ export function ThreadExplainPane({
     refsState && refsState.conversationId === thread.conversationId ? refsState.refs : []
 
   const activeIframeRef = useRef<HTMLIFrameElement | null>(null)
+  const onAppendToNoteRef = useRef(onAppendToNote)
   const pendingSnapshotRef = useRef<{ requestId: string; timer: number } | null>(null)
   const snapshotSeqRef = useRef(0)
   const [snapshotNotice, setSnapshotNotice] = useState<{
     key: string
-    kind: 'requesting' | 'saved' | 'unavailable'
+    kind: 'requesting' | 'saved' | 'unavailable' | 'write-failed'
   } | null>(null)
+
+  useLayoutEffect(() => {
+    onAppendToNoteRef.current = onAppendToNote
+  }, [onAppendToNote])
 
   const doc = explainer?.artifact.document
   const currentModelId = explainer?.artifact.artifactId ?? null
@@ -341,10 +347,10 @@ export function ThreadExplainPane({
     : isInteractive
   const activeFrameKey = showingSelected
     ? selectedState?.status === 'ready'
-      ? `selected:${selectedState.artifact.artifactId}@${selectedState.artifact.revision}`
+      ? `selected:${selectedState.artifact.artifactId}@${selectedState.artifact.revision}:${activeInteractive ? 'i' : 's'}`
       : 'selected:none'
     : doc
-      ? `current:${currentModelId ?? thread.id}@${explainer?.artifact.revision ?? 0}`
+      ? `current:${currentModelId ?? thread.id}@${explainer?.artifact.revision ?? 0}:${activeInteractive ? 'i' : 's'}`
       : 'current:none'
   const activeSnapshotNotice =
     snapshotNotice && snapshotNotice.key === activeFrameKey ? snapshotNotice.kind : null
@@ -363,8 +369,8 @@ export function ThreadExplainPane({
         window.clearTimeout(pending.timer)
         pendingSnapshotRef.current = null
       }
-      onAppendToNote(parsed.summary)
-      setSnapshotNotice({ key: activeFrameKey, kind: 'saved' })
+      const written = onAppendToNoteRef.current(parsed.summary) !== false
+      setSnapshotNotice({ key: activeFrameKey, kind: written ? 'saved' : 'write-failed' })
     }
     window.addEventListener('message', handleMessage)
     return () => {
@@ -373,8 +379,10 @@ export function ThreadExplainPane({
         window.clearTimeout(pendingSnapshotRef.current.timer)
         pendingSnapshotRef.current = null
       }
+      // 切换模型/iframe 时清除上一模型的提示与在途 requesting，避免 A→B→A 复现旧状态或永久禁用按钮。
+      setSnapshotNotice((prev) => (prev && prev.key === activeFrameKey ? null : prev))
     }
-  }, [activeFrameKey, onAppendToNote])
+  }, [activeFrameKey])
 
   // 选中的工件（右栏入口或胶囊选中）：只有它是真实存在的 artifact 时才去读；
   // 读失败说清楚。渲染器按 `kind` 分派：`openui` 交 OpenUI，其余交讲解解码器。
@@ -583,19 +591,24 @@ export function ThreadExplainPane({
         )}
       </div>
 
-      {!sourceOpen && (activeSnapshotNotice === 'saved' || activeSnapshotNotice === 'unavailable') && (
-        <p
-          role="status"
-          aria-live="polite"
-          data-testid="explainer-snapshot-notice"
-          data-snapshot-state={activeSnapshotNotice}
-          className="border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
-        >
-          {activeSnapshotNotice === 'saved'
-            ? '已将当前演示状态记入笔记。'
-            : '当前演示未返回实时状态，未写入笔记；请直接点击演示卡底部的「记录当前步骤/参数到笔记」，或使用正文右侧的「记入笔记」。'}
-        </p>
-      )}
+      {!sourceOpen &&
+        (activeSnapshotNotice === 'saved' ||
+          activeSnapshotNotice === 'unavailable' ||
+          activeSnapshotNotice === 'write-failed') && (
+          <p
+            role="status"
+            aria-live="polite"
+            data-testid="explainer-snapshot-notice"
+            data-snapshot-state={activeSnapshotNotice}
+            className="border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+          >
+            {activeSnapshotNotice === 'saved'
+              ? '已将当前演示状态记入笔记。'
+              : activeSnapshotNotice === 'write-failed'
+                ? '已读取演示状态，但当前笔记尚未就绪，未能写入笔记；请打开笔记确认后再试。'
+                : '当前演示未返回实时状态，未写入笔记；请直接点击演示卡底部的「记录当前步骤/参数到笔记」，或使用正文右侧的「记入笔记」。'}
+          </p>
+        )}
 
       {!sourceOpen && (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="explain-coach-quick-actions">

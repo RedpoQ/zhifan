@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ExplainerView } from './ExplainerView'
@@ -8,14 +8,16 @@ import {
   EXPLAINER_FRAME_MIN_HEIGHT,
 } from './explainer-frame-protocol'
 import * as artifacts from '@/lib/clients/artifacts'
+import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 
 vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
-  return { ...actual, getArtifact: vi.fn() }
+  return { ...actual, getArtifact: vi.fn(), generateUnitExplanation: vi.fn() }
 })
 
 const getArtifact = vi.mocked(artifacts.getArtifact)
+const generateUnitExplanation = vi.mocked(artifacts.generateUnitExplanation)
 
 const ARTIFACT = {
   artifactId: 'art_html_1',
@@ -56,7 +58,9 @@ function renderView(content: ContentRef, onTitle = vi.fn()) {
 }
 
 beforeEach(() => {
+  paneContentStore.resetForTests()
   getArtifact.mockReset()
+  generateUnitExplanation.mockReset()
   getArtifact.mockResolvedValue(ARTIFACT as never)
 })
 
@@ -414,5 +418,91 @@ describe('讲解标签页：动态高度、降级前置与容器自适应（#884
 
     const summaryHint = screen.getByTestId('explainer-view-summary-degraded-hint')
     expect(summaryHint).toHaveTextContent('以当前界面实际可见控件为准')
+    // 没有线程/章节来源时不展示无效的重新生成按钮。
+    expect(screen.queryByTestId('explainer-view-degraded-regenerate')).toBeNull()
+  })
+
+  it('降级演示携带服务端线程来源时，工作区标签页提供「重新生成演示」入口并原地更新版本与 paneContentStore', async () => {
+    const onTitle = vi.fn()
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      revision: 1,
+      sources: [{ kind: 'study_thread', id: 'th_workspace_1' }],
+      document: {
+        ...ARTIFACT.document,
+        complexity: 'interactive',
+        html: '<html><body><p>降级步骤卡</p></body></html>',
+        summaryMarkdown: '降级前摘要',
+        demoFallbackReason: 'scene:relation:plot',
+      },
+    } as never)
+
+    generateUnitExplanation.mockResolvedValue({
+      status: 'generated',
+      complexity: 'interactive',
+      provenance: 'model',
+      artifact: {
+        ...ARTIFACT,
+        kind: 'lesson',
+        rendererKind: 'interactive_html',
+        title: '重新生成后的二维图示',
+        revision: 2,
+        sources: [{ kind: 'study_thread', id: 'th_workspace_1' }],
+        document: {
+          ...ARTIFACT.document,
+          title: '重新生成后的二维图示',
+          complexity: 'interactive',
+          html: '<html><body><p>完整参数图</p></body></html>',
+          summaryMarkdown: '重新生成后的完整摘要',
+          demoFallbackReason: null,
+        },
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 }, onTitle)
+
+    const regenBtn = await screen.findByTestId('explainer-view-degraded-regenerate')
+    expect(regenBtn.closest('[role="status"]')).toBeNull()
+    fireEvent.click(regenBtn)
+
+    await waitFor(() =>
+      expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent(
+        '重新生成后的完整摘要',
+      ),
+    )
+    expect(generateUnitExplanation).toHaveBeenCalledWith({
+      studyThreadId: 'th_workspace_1',
+      regenerate: true,
+    })
+    expect(screen.getByTestId('explainer-view-meta')).toHaveTextContent('版本 2')
+    expect(screen.queryByTestId('explainer-view-degraded')).toBeNull()
+    expect(onTitle).toHaveBeenLastCalledWith('重新生成后的二维图示')
+    expect(paneContentStore.read('th_workspace_1').explain.phase).toBe('ready')
+  })
+
+  it('工作区降级重新生成失败时保留已有内容并展示清晰告警', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      revision: 1,
+      sources: [{ kind: 'learning_unit', id: 'lu_workspace_1' }],
+      document: {
+        ...ARTIFACT.document,
+        summaryMarkdown: '降级前保留内容',
+        demoFallbackReason: 'param:family',
+      },
+    } as never)
+    generateUnitExplanation.mockRejectedValue(new Error('network timeout'))
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 })
+
+    fireEvent.click(await screen.findByTestId('explainer-view-degraded-regenerate'))
+
+    const alert = await screen.findByTestId('explainer-view-regenerate-error')
+    expect(alert).toHaveTextContent('重新生成讲解失败，已有内容已保留，可重试。')
+    expect(generateUnitExplanation).toHaveBeenCalledWith({
+      learningUnitId: 'lu_workspace_1',
+      regenerate: true,
+    })
+    expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent('降级前保留内容')
   })
 })

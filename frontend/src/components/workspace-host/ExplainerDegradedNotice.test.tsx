@@ -1,11 +1,16 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
   ExplainerDegradedNotice,
   ExplainerSummaryDegradedHint,
 } from './ExplainerDegradedNotice'
-import { describeExplainerDegradedReason } from './explainer-frame-protocol'
+import { ExplainerSandboxFrame } from './ExplainerSandboxFrame'
+import {
+  describeExplainerDegradedReason,
+  EXPLAINER_FRAME_DEFAULT_HEIGHT,
+  parseExplainerSnapshotMessage,
+} from './explainer-frame-protocol'
 
 describe('ExplainerDegradedNotice（#884）', () => {
   it('把服务端降级原因码映射成用户可理解说明并保留核心语义', () => {
@@ -30,7 +35,7 @@ describe('ExplainerDegradedNotice（#884）', () => {
     }
   })
 
-  it('reason 为空时不渲染任何提示；有 reason 且提供重新生成回调时给出可操作入口', () => {
+  it('reason 为空时不渲染；有 reason 时状态区与可聚焦重新生成按钮分离（按钮不在 role="status" 内）', () => {
     const { rerender } = render(
       <>
         <ExplainerDegradedNotice reason={null} testId="degraded" />
@@ -53,14 +58,95 @@ describe('ExplainerDegradedNotice（#884）', () => {
     )
 
     const notice = screen.getByTestId('degraded')
-    expect(notice).toHaveAttribute('role', 'status')
-    expect(notice).toHaveAttribute('aria-live', 'polite')
     expect(notice).toHaveAttribute('data-degraded-reason', 'scene:relation:plot')
     expect(notice).toHaveTextContent('二维图示未生成')
 
-    fireEvent.click(screen.getByTestId('degraded-regenerate'))
+    const status = screen.getByRole('status')
+    expect(notice.contains(status)).toBe(true)
+    expect(status).toHaveAttribute('aria-live', 'polite')
+
+    const button = screen.getByTestId('degraded-regenerate')
+    expect(button.closest('[role="status"]')).toBeNull()
+    fireEvent.click(button)
     expect(onRegenerate).toHaveBeenCalledTimes(1)
 
     expect(screen.getByTestId('hint')).toHaveTextContent('以当前界面实际可见控件为准')
+  })
+})
+
+describe('parseExplainerSnapshotMessage 与同实例 srcDoc 复位（#884）', () => {
+  it('忽略非对象、错误 type、非字符串/空白 summary 等畸形快照 payload，并支持 snapshot.markdown 回退', () => {
+    for (const bad of [
+      null,
+      undefined,
+      'text',
+      123,
+      [],
+      { type: 'other', summary: 'x' },
+      { type: 'zhifan:explainer:snapshot' },
+      { type: 'zhifan:explainer:snapshot', summary: 42 },
+      { type: 'zhifan:explainer:snapshot', summary: '   \n\t  ' },
+      { type: 'zhifan:explainer:snapshot', summary: null, snapshot: null },
+      { type: 'zhifan:explainer:snapshot', summary: '', snapshot: { markdown: '   ' } },
+      { type: 'zhifan:explainer:snapshot', summary: '', snapshot: [] },
+    ]) {
+      expect(parseExplainerSnapshotMessage(bad)).toBeNull()
+    }
+
+    expect(
+      parseExplainerSnapshotMessage({
+        type: 'zhifan:explainer:snapshot',
+        summary: '  ## 状态  ',
+        requestId: '  req-1  ',
+      }),
+    ).toEqual({ summary: '## 状态', requestId: 'req-1' })
+
+    expect(
+      parseExplainerSnapshotMessage({
+        type: 'zhifan:explainer:snapshot',
+        snapshot: { markdown: '## 来自 snapshot.markdown' },
+        requestId: 99,
+      }),
+    ).toEqual({ summary: '## 来自 snapshot.markdown', requestId: null })
+  })
+
+  it('同一个 iframe 实例的 html/srcDoc 变化时原地复位高度（不依赖卸载重挂载）', () => {
+    const { rerender } = render(
+      <ExplainerSandboxFrame
+        title="演示"
+        html="<html><head></head><body><p>v1</p></body></html>"
+        testId="sandbox-frame"
+      />,
+    )
+
+    const frameBefore = screen.getByTestId('sandbox-frame') as HTMLIFrameElement
+    const fakeWin = { postMessage: vi.fn() } as unknown as Window
+    Object.defineProperty(frameBefore, 'contentWindow', {
+      configurable: true,
+      get: () => fakeWin,
+    })
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'zhifan:explainer-height', height: 920 },
+          source: fakeWin,
+          origin: 'null',
+        }),
+      )
+    })
+    expect(frameBefore.style.height).toBe('920px')
+
+    rerender(
+      <ExplainerSandboxFrame
+        title="演示"
+        html="<html><head></head><body><p>v2</p></body></html>"
+        testId="sandbox-frame"
+      />,
+    )
+
+    const frameAfter = screen.getByTestId('sandbox-frame') as HTMLIFrameElement
+    expect(frameAfter).toBe(frameBefore)
+    expect(frameAfter.style.height).toBe(`${EXPLAINER_FRAME_DEFAULT_HEIGHT}px`)
   })
 })

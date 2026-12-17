@@ -12,6 +12,11 @@
  * - 不推断学习结论。讲解是内容，不是掌握度判定。
  */
 
+/** 可用于触发「重新生成讲解」的服务端身份来源（来自 `artifact.sources`）。 */
+export type ExplainerRegenerateTarget =
+  | { studyThreadId: string }
+  | { learningUnitId: string }
+
 /** 解码后可用于渲染的讲解。 */
 export type ExplainerArtifact = {
   artifactId: string
@@ -26,6 +31,8 @@ export type ExplainerArtifact = {
   provenance: string
   /** 请求的演示形态没能渲染时服务端记录的原因；没有降级则为 `null`。 */
   demoFallbackReason: string | null
+  /** 服务端 `sources` 记录的线程或章节身份；存在时工作区标签也可直接重新生成。 */
+  regenerateTarget: ExplainerRegenerateTarget | null
 }
 
 /**
@@ -72,6 +79,20 @@ function stepTexts(value: unknown): string[] {
     if (candidate) texts.push(candidate)
   }
   return texts
+}
+
+function decodeRegenerateTarget(sources: unknown): ExplainerRegenerateTarget | null {
+  if (!Array.isArray(sources)) return null
+  let learningUnitId: string | null = null
+  for (const entry of sources) {
+    if (!isRecord(entry)) continue
+    const kind = text(entry.kind).trim()
+    const id = text(entry.id).trim()
+    if (!id) continue
+    if (kind === 'study_thread') return { studyThreadId: id }
+    if (kind === 'learning_unit' && learningUnitId === null) learningUnitId = id
+  }
+  return learningUnitId ? { learningUnitId } : null
 }
 
 function decodeFallbackBlocks(value: unknown): { kind: string; text: string }[] {
@@ -211,6 +232,7 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
       fallbackBlocks,
       provenance: text(document.provenance),
       demoFallbackReason,
+      regenerateTarget: decodeRegenerateTarget(raw.sources),
     },
   }
 }

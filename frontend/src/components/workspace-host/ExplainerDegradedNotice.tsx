@@ -24,13 +24,11 @@ export function ExplainerDegradedNotice({
   const copy = describeExplainerDegradedReason(reason)
   return (
     <div
-      role="status"
-      aria-live="polite"
       data-testid={testId}
       data-degraded-reason={reason}
       className="flex flex-wrap items-start justify-between gap-2 rounded-control border border-[var(--warning-border)] border-l-2 bg-[var(--warning-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--warning-text)]"
     >
-      <div className="min-w-0 flex-1 space-y-0.5">
+      <div role="status" aria-live="polite" className="min-w-0 flex-1 space-y-0.5">
         <p className="font-medium">{copy.headline}</p>
         <p className="text-[var(--secondary)]">{copy.detail}</p>
       </div>

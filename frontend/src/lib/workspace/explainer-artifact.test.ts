@@ -98,6 +98,30 @@ describe('可渲染的讲解', () => {
     if (!decoded.ok) throw new Error(decoded.detail)
     expect(decoded.artifact.title).toBe('讲解')
   })
+
+  it('从服务端 sources 提取重新生成目标（优先 study_thread，其次 learning_unit，缺失为 null）', () => {
+    const fromThread = decodeExplainerArtifact({
+      ...STATIC,
+      sources: [
+        { kind: 'learning_unit', id: 'lu_1' },
+        { kind: 'study_thread', id: 'th_1' },
+      ],
+    })
+    expect(fromThread.ok && fromThread.artifact.regenerateTarget).toEqual({
+      studyThreadId: 'th_1',
+    })
+
+    const fromUnit = decodeExplainerArtifact({
+      ...STATIC,
+      sources: [{ kind: 'learning_unit', id: 'lu_2' }],
+    })
+    expect(fromUnit.ok && fromUnit.artifact.regenerateTarget).toEqual({
+      learningUnitId: 'lu_2',
+    })
+
+    const none = decodeExplainerArtifact({ ...STATIC, sources: [] })
+    expect(none.ok && none.artifact.regenerateTarget).toBeNull()
+  })
 })
 
 describe('不可渲染的输入', () => {

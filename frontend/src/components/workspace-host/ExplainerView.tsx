@@ -18,11 +18,17 @@
  *   先闪一帧上一份内容，也不触发 `react-hooks/set-state-in-effect`。
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
+import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { MarkdownText } from '@/components/ui/markdown-text'
 import type { TabRendererProps } from '@/components/workspace-host/registry'
-import { getArtifact } from '@/lib/clients/artifacts'
+import { generateUnitExplanation, getArtifact } from '@/lib/clients/artifacts'
+import {
+  describePaneContentFailure,
+  paneContentStore,
+  type PaneContentFailure,
+} from '@/lib/study-thread/pane-content-state'
 import {
   decodeExplainerArtifact,
   isDeterministicFallback,
@@ -50,7 +56,25 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
   const requestedRevision = ref?.revision
   /** 结果连同它的请求键：键不同 = 还没读到这一份。 */
   const [loaded, setLoaded] = useState<{ key: string; result: Loaded } | null>(null)
+  const [regeneratingKey, setRegeneratingKey] = useState<string | null>(null)
+  const [regenerateFailure, setRegenerateFailure] = useState<{
+    key: string
+    failure: PaneContentFailure
+  } | null>(null)
+  const activeKeyRef = useRef('')
+  const mountedRef = useRef(true)
   const key = `${artifactId}@${requestedRevision ?? ''}`
+
+  useEffect(() => {
+    activeKeyRef.current = key
+  }, [key])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     if (!artifactId) return
@@ -130,6 +154,67 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
   const { artifact, servedRevisionMismatch } = state
 
   const isInteractive = artifact.complexity === 'interactive' && Boolean(artifact.html.trim())
+  const isRegenerating = regeneratingKey === key
+  const activeRegenerateFailure =
+    regenerateFailure && regenerateFailure.key === key ? regenerateFailure.failure : null
+
+  async function handleRegenerate() {
+    const target = artifact.regenerateTarget
+    if (!target || isRegenerating) return
+    const keyAtStart = key
+    setRegeneratingKey(keyAtStart)
+    setRegenerateFailure(null)
+    if ('studyThreadId' in target) {
+      paneContentStore.beginExplainerGeneration(target.studyThreadId)
+    }
+    try {
+      const res = await generateUnitExplanation({ ...target, regenerate: true })
+      if ('studyThreadId' in target) {
+        paneContentStore.resolveExplainerGeneration(target.studyThreadId, res)
+      }
+      if (!mountedRef.current || activeKeyRef.current !== keyAtStart) return
+      const normalizedRaw = {
+        ...res.artifact,
+        kind:
+          res.artifact.rendererKind === 'interactive_html'
+            ? 'interactive_html'
+            : res.artifact.kind,
+      }
+      const decoded = decodeExplainerArtifact(normalizedRaw)
+      if (!decoded.ok) {
+        setRegenerateFailure({
+          key: keyAtStart,
+          failure: { kind: 'message', message: decoded.detail, retry: 'regenerate' },
+        })
+        return
+      }
+      const nextArtifact: ExplainerArtifact = {
+        ...decoded.artifact,
+        regenerateTarget: decoded.artifact.regenerateTarget ?? target,
+      }
+      reportTitle?.(nextArtifact.title)
+      setLoaded({
+        key: keyAtStart,
+        result: { status: 'ready', artifact: nextArtifact, servedRevisionMismatch: false },
+      })
+    } catch (reason: unknown) {
+      if ('studyThreadId' in target) {
+        paneContentStore.failExplainer(target.studyThreadId, reason, 'regenerate')
+      }
+      if (!mountedRef.current || activeKeyRef.current !== keyAtStart) return
+      setRegenerateFailure({
+        key: keyAtStart,
+        failure: describePaneContentFailure(reason, {
+          fallback: '重新生成讲解失败，已有内容已保留，可重试。',
+          retry: 'regenerate',
+        }),
+      })
+    } finally {
+      if (mountedRef.current) {
+        setRegeneratingKey((current) => (current === keyAtStart ? null : current))
+      }
+    }
+  }
 
   return (
     <div
@@ -172,9 +257,35 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
               {requestedRevision}。下面是服务端当前的版本；想并排比较可以再打开一次。
             </p>
           ) : null}
+          {isRegenerating ? (
+            <p
+              role="status"
+              aria-live="polite"
+              data-testid="explainer-view-regenerating"
+              className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+            >
+              正在重新生成讲解，当前内容保留到新版本返回。
+            </p>
+          ) : null}
+          {activeRegenerateFailure ? (
+            <div
+              role="alert"
+              data-testid="explainer-view-regenerate-error"
+              data-failure-kind={activeRegenerateFailure.kind}
+              className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+            >
+              {activeRegenerateFailure.kind === 'model' ? (
+                <ModelGuidance reason={activeRegenerateFailure.reason} forExplanation />
+              ) : (
+                <p>{activeRegenerateFailure.message}</p>
+              )}
+            </div>
+          ) : null}
           <ExplainerDegradedNotice
             reason={artifact.demoFallbackReason}
             testId="explainer-view-degraded"
+            onRegenerate={artifact.regenerateTarget ? () => void handleRegenerate() : undefined}
+            regenerating={isRegenerating}
           />
         </header>
 
