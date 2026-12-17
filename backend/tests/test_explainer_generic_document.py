@@ -337,7 +337,7 @@ class _FakeClient:
         self.calls: list[dict] = []
 
     def answer_with_context(
-        self, *, question: str, context: str, budget: object
+        self, *, question: str, context: str, budget: object, **_kwargs: object
     ) -> str:
         self.calls.append(
             {"question": question, "context": context, "budget": budget}
