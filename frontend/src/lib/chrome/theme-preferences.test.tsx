@@ -8,6 +8,7 @@ import {
   initThemePreference,
   resolveTheme,
   setThemePreference,
+  THEME_OPTIONS,
   THEME_STORAGE_KEY,
 } from '@/lib/chrome/theme-preferences'
 import { SettingsPage } from '@/pages/SettingsPage'
@@ -60,7 +61,7 @@ describe('theme preferences', () => {
       </MemoryRouter>,
     )
 
-    for (const id of ['paper', 'sage', 'ink', 'system']) {
+    for (const { id } of THEME_OPTIONS) {
       const radio = screen.getByTestId(`theme-option-${id}`)
       const preview = radio.closest('label')?.querySelector('span[aria-hidden="true"]')
       expect(preview).not.toBeNull()

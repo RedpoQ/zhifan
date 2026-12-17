@@ -536,3 +536,23 @@ describe('生命周期', () => {
     expect(store.getViewState(viewStateKey('pane_3', 'tab_3'))).toBeUndefined()
   })
 })
+
+describe('笔记在宿主滚动容器里的可用高度', () => {
+  it('笔记落在 PaneView 的 overflow 滚动容器里，并保留编辑器最小高度', async () => {
+    const store = createWorkspaceStore({ workspaceId: 'ws_1' })
+    store.openTab(NOTE_REF)
+    mountHost(store)
+
+    const editor = await liveNoteEditor()
+    const scrollContainer = screen.getByTestId('workspace-panel-pane_1')
+    expect(scrollContainer.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(['min-h-0', 'flex-1', 'overflow-auto']),
+    )
+    const surface = screen.getByTestId('note-view')
+    expect(scrollContainer.contains(surface)).toBe(true)
+    expect(surface.className.split(/\s+/)).toContain('min-h-full')
+    expect(surface.className.split(/\s+/)).not.toContain('h-full')
+    expect(editor.className.split(/\s+/)).toContain('min-h-64')
+    expect(editor.className.split(/\s+/)).not.toContain('min-h-0')
+  })
+})
