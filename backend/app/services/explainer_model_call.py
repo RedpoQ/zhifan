@@ -17,7 +17,11 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from app.services import model_budget
-from app.services.agent.provider_failures import call_failure
+from app.services.agent.provider_failures import (
+    CALL_REQUEST_FAILED_CODE,
+    CALL_REQUEST_FAILED_MESSAGE,
+    call_failure,
+)
 from app.services.llm_client import (
     LLMClientError,
     LLMRequestError,
@@ -45,7 +49,7 @@ def failure(cause: BaseException) -> tuple[str, str, int]:
 
     if isinstance(cause, LLMRequestError):
         return call_failure(cause, timed_out=isinstance(cause, LLMTimeoutError))
-    return ("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502)
+    return (CALL_REQUEST_FAILED_CODE, CALL_REQUEST_FAILED_MESSAGE, 502)
 
 
 def reply_note(client: Any) -> str:
