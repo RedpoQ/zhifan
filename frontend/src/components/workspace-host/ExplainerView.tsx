@@ -18,19 +18,28 @@
  *   先闪一帧上一份内容，也不触发 `react-hooks/set-state-in-effect`。
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
+import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { MarkdownText } from '@/components/ui/markdown-text'
 import type { TabRendererProps } from '@/components/workspace-host/registry'
-import { getArtifact } from '@/lib/clients/artifacts'
+import { generateUnitExplanation, getArtifact } from '@/lib/clients/artifacts'
+import {
+  describePaneContentFailure,
+  paneContentStore,
+  type PaneContentFailure,
+} from '@/lib/study-thread/pane-content-state'
 import {
   decodeExplainerArtifact,
-  interactiveFrameSrcDoc,
   isDeterministicFallback,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
 } from '@/lib/workspace/explainer-artifact'
-import { ExplainerDegradedNotice } from './ExplainerDegradedNotice'
+import {
+  ExplainerDegradedNotice,
+  ExplainerSummaryDegradedHint,
+} from './ExplainerDegradedNotice'
+import { ExplainerSandboxFrame } from './ExplainerSandboxFrame'
 
 type Loaded =
   | { status: 'ready'; artifact: ExplainerArtifact; servedRevisionMismatch: boolean }
@@ -47,7 +56,25 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
   const requestedRevision = ref?.revision
   /** 结果连同它的请求键：键不同 = 还没读到这一份。 */
   const [loaded, setLoaded] = useState<{ key: string; result: Loaded } | null>(null)
+  const [regeneratingKey, setRegeneratingKey] = useState<string | null>(null)
+  const [regenerateFailure, setRegenerateFailure] = useState<{
+    key: string
+    failure: PaneContentFailure
+  } | null>(null)
+  const activeKeyRef = useRef('')
+  const mountedRef = useRef(true)
   const key = `${artifactId}@${requestedRevision ?? ''}`
+
+  useEffect(() => {
+    activeKeyRef.current = key
+  }, [key])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     if (!artifactId) return
@@ -126,80 +153,179 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
 
   const { artifact, servedRevisionMismatch } = state
 
+  const isInteractive = artifact.complexity === 'interactive' && Boolean(artifact.html.trim())
+  const isRegenerating = regeneratingKey === key
+  const activeRegenerateFailure =
+    regenerateFailure && regenerateFailure.key === key ? regenerateFailure.failure : null
+
+  async function handleRegenerate() {
+    const target = artifact.regenerateTarget
+    if (!target || isRegenerating) return
+    const keyAtStart = key
+    setRegeneratingKey(keyAtStart)
+    setRegenerateFailure(null)
+    if ('studyThreadId' in target) {
+      paneContentStore.beginExplainerGeneration(target.studyThreadId)
+    }
+    try {
+      const res = await generateUnitExplanation({ ...target, regenerate: true })
+      if ('studyThreadId' in target) {
+        paneContentStore.resolveExplainerGeneration(target.studyThreadId, res)
+      }
+      if (!mountedRef.current || activeKeyRef.current !== keyAtStart) return
+      const normalizedRaw = {
+        ...res.artifact,
+        kind:
+          res.artifact.rendererKind === 'interactive_html'
+            ? 'interactive_html'
+            : res.artifact.kind,
+      }
+      const decoded = decodeExplainerArtifact(normalizedRaw)
+      if (!decoded.ok) {
+        setRegenerateFailure({
+          key: keyAtStart,
+          failure: { kind: 'message', message: decoded.detail, retry: 'regenerate' },
+        })
+        return
+      }
+      const nextArtifact: ExplainerArtifact = {
+        ...decoded.artifact,
+        regenerateTarget: decoded.artifact.regenerateTarget ?? target,
+      }
+      reportTitle?.(nextArtifact.title)
+      setLoaded({
+        key: keyAtStart,
+        result: { status: 'ready', artifact: nextArtifact, servedRevisionMismatch: false },
+      })
+    } catch (reason: unknown) {
+      if ('studyThreadId' in target) {
+        paneContentStore.failExplainer(target.studyThreadId, reason, 'regenerate')
+      }
+      if (!mountedRef.current || activeKeyRef.current !== keyAtStart) return
+      setRegenerateFailure({
+        key: keyAtStart,
+        failure: describePaneContentFailure(reason, {
+          fallback: '重新生成讲解失败，已有内容已保留，可重试。',
+          retry: 'regenerate',
+        }),
+      })
+    } finally {
+      if (mountedRef.current) {
+        setRegeneratingKey((current) => (current === keyAtStart ? null : current))
+      }
+    }
+  }
+
   return (
     <div
       data-testid="explainer-view"
       data-artifact-id={artifact.artifactId}
       data-revision={artifact.revision}
       data-complexity={artifact.complexity}
-      className="h-full min-h-0 overflow-y-auto bg-[var(--panel-bg)] p-5"
+      className="h-full min-h-0 overflow-y-auto bg-[var(--panel-bg)] px-4 py-4 sm:px-5 sm:py-5"
     >
-      <header className="space-y-1 border-b border-[var(--border-soft)] pb-2.5">
-        <h2 className="text-base font-semibold text-[var(--ink)]">{artifact.title}</h2>
-        <p className="text-xs text-[var(--secondary)]" data-testid="explainer-view-meta">
-          讲解 · 版本 {artifact.revision}
-          {artifact.complexity === 'interactive' ? ' · 可交互演示' : ' · 静态讲解'}
-        </p>
-        {/* 来源是服务端事实：只标认得出的旧版占位，不推断、不标“AI 生成”。 */}
-        {isDeterministicFallback(artifact.provenance) ? (
-          <p
-            role="status"
-            data-testid="explainer-view-provenance"
-            className="text-xs leading-5 text-[var(--secondary)]"
-          >
-            {LEGACY_FALLBACK_NOTICE}
-          </p>
-        ) : null}
-        {servedRevisionMismatch ? (
-          <p
-            role="status"
-            data-testid="explainer-view-revision-notice"
-            className="text-xs leading-5 text-[var(--secondary)]"
-          >
-            这次讲解服务端已经更新到版本 {artifact.revision}；这个标签打开时是版本{' '}
-            {requestedRevision}。下面是服务端当前的版本；想并排比较可以再打开一次。
-          </p>
-        ) : null}
-        <ExplainerDegradedNotice
-          reason={artifact.demoFallbackReason}
-          testId="explainer-view-degraded"
-        />
-      </header>
-
-      {artifact.complexity === 'interactive' ? (
-        <iframe
-          title={artifact.title}
-          sandbox="allow-scripts"
-          srcDoc={interactiveFrameSrcDoc(artifact.html)}
-          className="mt-3 h-[720px] min-h-[720px] w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
-          data-testid="explainer-view-frame"
-        />
-      ) : null}
-
-      {artifact.summaryMarkdown ? (
-        <div data-testid="explainer-view-summary" className="mt-3">
-          <MarkdownText
-            className="space-y-2 break-words text-sm leading-relaxed text-[var(--ink)]"
-            text={artifact.summaryMarkdown}
+      <div
+        className={`mx-auto w-full min-w-0 space-y-3 ${
+          isInteractive ? 'max-w-[56rem]' : 'max-w-[68ch]'
+        }`}
+      >
+        <header className="space-y-2 border-b border-[var(--border-soft)] pb-3">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-[var(--ink)]">{artifact.title}</h2>
+            <p className="text-xs text-[var(--secondary)]" data-testid="explainer-view-meta">
+              讲解 · 版本 {artifact.revision}
+              {isInteractive ? ' · 可交互演示' : ' · 静态讲解'}
+            </p>
+          </div>
+          {/* 来源是服务端事实：只标认得出的旧版占位，不推断、不标“AI 生成”。 */}
+          {isDeterministicFallback(artifact.provenance) ? (
+            <p
+              role="status"
+              data-testid="explainer-view-provenance"
+              className="text-xs leading-5 text-[var(--secondary)]"
+            >
+              {LEGACY_FALLBACK_NOTICE}
+            </p>
+          ) : null}
+          {servedRevisionMismatch ? (
+            <p
+              role="status"
+              data-testid="explainer-view-revision-notice"
+              className="text-xs leading-5 text-[var(--secondary)]"
+            >
+              这次讲解服务端已经更新到版本 {artifact.revision}；这个标签打开时是版本{' '}
+              {requestedRevision}。下面是服务端当前的版本；想并排比较可以再打开一次。
+            </p>
+          ) : null}
+          {isRegenerating ? (
+            <p
+              role="status"
+              aria-live="polite"
+              data-testid="explainer-view-regenerating"
+              className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+            >
+              正在重新生成讲解，当前内容保留到新版本返回。
+            </p>
+          ) : null}
+          {activeRegenerateFailure ? (
+            <div
+              role="alert"
+              data-testid="explainer-view-regenerate-error"
+              data-failure-kind={activeRegenerateFailure.kind}
+              className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+            >
+              {activeRegenerateFailure.kind === 'model' ? (
+                <ModelGuidance reason={activeRegenerateFailure.reason} forExplanation />
+              ) : (
+                <p>{activeRegenerateFailure.message}</p>
+              )}
+            </div>
+          ) : null}
+          <ExplainerDegradedNotice
+            reason={artifact.demoFallbackReason}
+            testId="explainer-view-degraded"
+            onRegenerate={artifact.regenerateTarget ? () => void handleRegenerate() : undefined}
+            regenerating={isRegenerating}
           />
-        </div>
-      ) : null}
+        </header>
 
-      {artifact.fallbackBlocks.length > 0 ? (
-        <ul
-          data-testid="explainer-view-blocks"
-          className="mt-3 space-y-1.5 text-sm leading-relaxed text-[var(--ink)]"
-        >
-          {artifact.fallbackBlocks.map((block, index) => (
-            <li key={`${block.kind}#${index}`}>
-              <MarkdownText
-                className="space-y-1 break-words text-sm leading-relaxed text-[var(--ink)]"
-                text={block.text}
-              />
-            </li>
-          ))}
-        </ul>
-      ) : null}
+        {isInteractive ? (
+          <ExplainerSandboxFrame
+            title={artifact.title}
+            html={artifact.html}
+            testId="explainer-view-frame"
+          />
+        ) : null}
+
+        {artifact.summaryMarkdown ? (
+          <div data-testid="explainer-view-summary" className="mx-auto w-full max-w-[68ch]">
+            <ExplainerSummaryDegradedHint
+              reason={artifact.demoFallbackReason}
+              testId="explainer-view-summary-degraded-hint"
+            />
+            <MarkdownText
+              className="mt-2 space-y-2 break-words text-sm leading-relaxed text-[var(--ink)]"
+              text={artifact.summaryMarkdown}
+            />
+          </div>
+        ) : null}
+
+        {artifact.fallbackBlocks.length > 0 ? (
+          <ul
+            data-testid="explainer-view-blocks"
+            className="mx-auto w-full max-w-[68ch] space-y-1.5 text-sm leading-relaxed text-[var(--ink)]"
+          >
+            {artifact.fallbackBlocks.map((block, index) => (
+              <li key={`${block.kind}#${index}`}>
+                <MarkdownText
+                  className="space-y-1 break-words text-sm leading-relaxed text-[var(--ink)]"
+                  text={block.text}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
     </div>
   )
 }

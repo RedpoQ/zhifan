@@ -12,6 +12,11 @@
  * - 不推断学习结论。讲解是内容，不是掌握度判定。
  */
 
+/** 可用于触发「重新生成讲解」的服务端身份来源（来自 `artifact.sources`）。 */
+export type ExplainerRegenerateTarget =
+  | { studyThreadId: string }
+  | { learningUnitId: string }
+
 /** 解码后可用于渲染的讲解。 */
 export type ExplainerArtifact = {
   artifactId: string
@@ -26,6 +31,8 @@ export type ExplainerArtifact = {
   provenance: string
   /** 请求的演示形态没能渲染时服务端记录的原因；没有降级则为 `null`。 */
   demoFallbackReason: string | null
+  /** 服务端 `sources` 记录的线程或章节身份；存在时工作区标签也可直接重新生成。 */
+  regenerateTarget: ExplainerRegenerateTarget | null
 }
 
 /**
@@ -74,6 +81,20 @@ function stepTexts(value: unknown): string[] {
   return texts
 }
 
+function decodeRegenerateTarget(sources: unknown): ExplainerRegenerateTarget | null {
+  if (!Array.isArray(sources)) return null
+  let learningUnitId: string | null = null
+  for (const entry of sources) {
+    if (!isRecord(entry)) continue
+    const kind = text(entry.kind).trim()
+    const id = text(entry.id).trim()
+    if (!id) continue
+    if (kind === 'study_thread') return { studyThreadId: id }
+    if (kind === 'learning_unit' && learningUnitId === null) learningUnitId = id
+  }
+  return learningUnitId ? { learningUnitId } : null
+}
+
 function decodeFallbackBlocks(value: unknown): { kind: string; text: string }[] {
   if (!Array.isArray(value)) return []
   const blocks: { kind: string; text: string }[] = []
@@ -119,9 +140,18 @@ export function dropSummaryDuplicates<T extends { kind: string; text: string }>(
   return blocks.filter((block) => comparableBlockText(block.text) !== summaryKey)
 }
 
-/** 只隐藏 iframe 内模板自带的标题与摘要，控件、图示、数据节点与脚本保持不变。 */
+/**
+ * 嵌入展示的纯 CSS 调整：隐藏模板自带标题与摘要（唯一展示位是外层 MarkdownText），
+ * 并去掉内层重复的卡片边框与大边距，让画布占满外层容器并在窄屏下紧凑自适应。
+ * 控件、图示、数据节点、脚本与 CSP meta 均保持不变。
+ */
 const FRAME_HIDE_HEAD_STYLE =
-  '<style data-zhifan-frame-hide-head>.explainer > h1,.explainer > .summary{display:none}</style>'
+  '<style data-zhifan-frame-hide-head>' +
+  '.explainer > h1,.explainer > .summary{display:none}' +
+  'body{background:transparent;padding:0}' +
+  '.explainer{max-width:none;border:0;border-radius:0;padding:16px}' +
+  '@media (max-width:520px){.explainer{padding:12px}}' +
+  '</style>'
 
 /**
  * 生成 iframe 嵌入用的 `srcDoc`。
@@ -202,6 +232,7 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
       fallbackBlocks,
       provenance: text(document.provenance),
       demoFallbackReason,
+      regenerateTarget: decodeRegenerateTarget(raw.sources),
     },
   }
 }
