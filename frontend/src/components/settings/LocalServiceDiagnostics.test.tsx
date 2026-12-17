@@ -1,7 +1,9 @@
+import { StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as desktopApi from '@/lib/desktop-api'
+import type { BackendStatus } from '@/lib/desktop-api'
 import { LocalServiceDiagnostics } from './LocalServiceDiagnostics'
 
 const desktopMock = vi.hoisted(() => ({
@@ -114,5 +116,67 @@ describe('LocalServiceDiagnostics', () => {
 
     fireEvent.click(within(card).getByRole('button', { name: '清除诊断日志' }))
     expect(await within(card).findByText('已清除 1 个日志文件')).toBeInTheDocument()
+  })
+
+  it('shows healthy on first mount under StrictMode with concurrent status reads', async () => {
+    desktopMock.isTauri = true
+    const pending: Array<(status: BackendStatus) => void> = []
+    getBackendStatus.mockImplementation(
+      () => new Promise<BackendStatus>((resolve) => {
+        pending.push(resolve)
+      }),
+    )
+    getDiagnosticLogInfo.mockResolvedValue({
+      directory: '/tmp/logs',
+      file_name: 'zhifan-desktop.log',
+      max_file_bytes: 512 * 1024,
+      max_rotated_files: 3,
+      max_total_bytes: 2 * 1024 * 1024,
+      files: [],
+      total_bytes: 0,
+    })
+
+    const healthyStatus: BackendStatus = {
+      running: true,
+      healthy: true,
+      has_child: true,
+      controlled_by_desktop: true,
+      port: 8010,
+      port_in_use: true,
+      status: 'running',
+      message: '后端服务运行中',
+      recent_logs: [],
+      last_error: null,
+      last_health_error: null,
+      last_exit_code: null,
+      command: null,
+      cwd: null,
+    }
+    const staleFailure: BackendStatus = {
+      ...healthyStatus,
+      running: false,
+      healthy: false,
+      status: 'starting',
+      message: '后端正在启动',
+      last_health_error: 'backend IPC health check failed',
+    }
+
+    render(
+      <StrictMode>
+        <LocalServiceDiagnostics />
+      </StrictMode>,
+    )
+    await waitFor(() => expect(getBackendStatus).toHaveBeenCalledTimes(2))
+
+    pending[1](healthyStatus)
+    const badge = screen.getByTestId('local-service-status-badge')
+    await waitFor(() => expect(badge).toHaveTextContent('运行中'))
+    expect(screen.getByText('正常')).toBeInTheDocument()
+
+    // The discarded first mount's late answer must not overwrite the live read.
+    pending[0](staleFailure)
+    await waitFor(() => expect(badge).toHaveTextContent('运行中'))
+    expect(screen.getByText('正常')).toBeInTheDocument()
+    expect(screen.queryByText('backend IPC health check failed')).toBeNull()
   })
 })

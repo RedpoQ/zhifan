@@ -202,6 +202,79 @@ func TestStopWithoutAWorkerIsQuiet(t *testing.T) {
 	}
 }
 
+// TestHealthProbeIDsAreUnique pins the correlation id the identity probe sends:
+// a fixed id makes the bridge refuse the second concurrent probe, which the
+// settings page then reads as a health failure.
+func TestHealthProbeIDsAreUnique(t *testing.T) {
+	const probes = 64
+	ids := make(chan string, probes)
+	var wg sync.WaitGroup
+	for i := 0; i < probes; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ids <- nextHealthProbeID()
+		}()
+	}
+	wg.Wait()
+	close(ids)
+	seen := make(map[string]bool, probes)
+	for id := range ids {
+		if seen[id] {
+			t.Fatalf("health probe id %q was handed out twice", id)
+		}
+		seen[id] = true
+	}
+}
+
+// TestConcurrentStatusQueriesAllHealthy pins the first screen of 设置 → 运行与诊断:
+// React StrictMode and concurrent callers ask for the backend status at the same
+// time, and every probe must answer healthy instead of one failing with
+// `duplicate request id`.
+func TestConcurrentStatusQueriesAllHealthy(t *testing.T) {
+	backend, python := testSpec(t)
+	isolate(t, backend, python)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	if _, err := manager.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	const callers = 8
+	statuses := make([]BackendStatus, callers)
+	statusErrs := make([]error, callers)
+	healths := make([]bool, callers)
+	healthErrs := make([]error, callers)
+	var wg sync.WaitGroup
+	service := DesktopService{}
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			statuses[index], statusErrs[index] = service.GetBackendStatus(ctx)
+			healths[index], healthErrs[index] = service.CheckBackendHealth(ctx, 0)
+		}(i)
+	}
+	wg.Wait()
+
+	for i := 0; i < callers; i++ {
+		if statusErrs[i] != nil {
+			t.Fatalf("caller %d: GetBackendStatus: %v", i, statusErrs[i])
+		}
+		status := statuses[i]
+		if !status.Running || !status.Healthy {
+			t.Fatalf("caller %d: status = %+v, want running and healthy", i, status)
+		}
+		if status.LastHealthError != nil {
+			t.Fatalf("caller %d: last_health_error = %v, want none", i, *status.LastHealthError)
+		}
+		if healthErrs[i] != nil || !healths[i] {
+			t.Fatalf("caller %d: CheckBackendHealth = (%v, %v), want healthy", i, healths[i], healthErrs[i])
+		}
+	}
+}
+
 // Alive reports whether a pid still exists on this platform.
 func Alive(pid int) bool {
 	if pid <= 0 {

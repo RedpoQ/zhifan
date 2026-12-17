@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/RedpoQ/zhifan/desktop/internal/host"
@@ -48,16 +50,26 @@ type backendManager struct {
 	// the session is not published yet, so stopping only the published session
 	// left the spawned worker behind on POSIX (no job object to reap it).
 	startCancel context.CancelFunc
-	mu       sync.Mutex
-	session  *worker.Session
-	starting bool
-	lastErr  *string
-	exitCode *int
-	lastLogs []string
+	mu          sync.Mutex
+	session     *worker.Session
+	starting    bool
+	lastErr     *string
+	exitCode    *int
+	lastLogs    []string
 }
 
 // manager is this process's backend owner.
 var manager = &backendManager{}
+
+// healthProbeSeq numbers the internal identity probes: two concurrent status
+// reads each send their own probe, and the bridge refuses a correlation id that
+// is still pending. A per-call id keeps them distinct without serializing.
+var healthProbeSeq atomic.Uint64
+
+// nextHealthProbeID names one identity probe.
+func nextHealthProbeID() string {
+	return "health-probe-" + strconv.FormatUint(healthProbeSeq.Add(1), 10)
+}
 
 // Resolve answers the launch facts the worker needs, or a coded failure naming
 // what is missing. Nothing is created here: a missing backend directory or
@@ -320,7 +332,7 @@ func (m *backendManager) health(ctx context.Context) bool {
 	// The identity probe is the one call outside `/api/`; the bridge owns it, so
 	// the path rule stays single-valued (A1) instead of growing an exception in
 	// every caller.
-	result, err := session.Bridge().SendHealth(probeCtx, "health-probe", healthTimeout)
+	result, err := session.Bridge().SendHealth(probeCtx, nextHealthProbeID(), healthTimeout)
 	if err != nil || result.Status != 200 {
 		return false
 	}
