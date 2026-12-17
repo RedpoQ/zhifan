@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import {
   nextIdempotencyKey,
   notifyStudyThreadsChanged,
@@ -133,19 +135,38 @@ export function ThreadContinuitySection({
     <section
       data-testid="thread-continuity"
       aria-label="疑问与收尾"
-      className="mx-auto w-full max-w-[68ch] space-y-3 border-t border-[var(--border-soft)] pt-4 text-sm"
+      className="mx-auto w-full max-w-[68ch] border-t border-[var(--border-soft)] pt-4 text-sm"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-xs font-semibold tracking-wide text-[var(--secondary)]">
-          疑问与收尾
-        </h2>
-        <p
-          data-testid="mainline-position"
-          className="text-xs leading-relaxed text-[var(--secondary)]"
-        >
-          主线位置：{mainlinePosition}
-        </p>
-      </div>
+      <details
+        open={Boolean(activeQuestion || notice || error)}
+        className="group rounded-card border border-[var(--border-soft)] bg-[var(--surface)]"
+      >
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-2.5 text-xs select-none hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
+          <div className="flex min-w-0 items-center gap-2">
+            <Icon
+              icon={ChevronDown}
+              className="size-4 shrink-0 text-[var(--secondary)] transition-transform duration-[var(--duration-micro)] group-open:rotate-180"
+              iconClassName="size-4"
+            />
+            <h2 className="shrink-0 font-semibold tracking-wide text-[var(--ink)]">
+              疑问与收尾
+            </h2>
+            {activeQuestion ? (
+              <span className="shrink-0 rounded-control bg-[var(--brand-blue-soft)] px-2 py-0.5 font-medium text-[var(--primary)]">
+                1 条搁置疑问
+              </span>
+            ) : null}
+          </div>
+          <p
+            data-testid="mainline-position"
+            className="min-w-0 truncate text-xs text-[var(--secondary)]"
+            title={mainlinePosition}
+          >
+            主线位置：{mainlinePosition}
+          </p>
+        </summary>
+
+        <div className="space-y-3 border-t border-[var(--border-soft)] px-4 py-3.5">
 
       {activeQuestion && (
         <div
@@ -246,7 +267,7 @@ export function ThreadContinuitySection({
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
-            variant="ghost"
+            variant="secondary"
             data-testid="wrap-up-skip-summary"
             disabled={Boolean(busy) || !nextAction.trim()}
             onClick={() => void handleWrapUp(false)}
@@ -256,7 +277,7 @@ export function ThreadContinuitySection({
           </Button>
           <Button
             type="submit"
-            variant="secondary"
+            variant="primary"
             data-testid="wrap-up-submit"
             disabled={Boolean(busy) || !nextAction.trim()}
             className="h-9 min-h-9 shrink-0 whitespace-nowrap px-3 text-xs"
@@ -276,6 +297,8 @@ export function ThreadContinuitySection({
           {notice}
         </p>
       )}
+        </div>
+      </details>
     </section>
   )
 }

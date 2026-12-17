@@ -72,8 +72,7 @@ export type EditorAdapter = {
 }
 
 export const TEMPORARY_TEXTAREA_EDITOR_KEY = 'temporary-textarea'
-export const TEMPORARY_EDITOR_NOTICE =
-  '临时适配器：CodeMirror 6 未获依赖授权（DESKTOP_V1_CONTRACTS §5），当前使用原生 textarea。'
+export const TEMPORARY_EDITOR_NOTICE = '支持标准 Markdown 语法编辑。'
 
 function clampIndex(element: HTMLTextAreaElement, value: number): number {
   const length = element.value.length
