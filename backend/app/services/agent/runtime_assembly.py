@@ -72,6 +72,7 @@ from app.storage.database import infer_data_dir_from_db_path
 logger = logging.getLogger(__name__)
 
 DSH_BIN_ENV = "ZHIFAN_DSH_BIN"
+AGENT_RUNTIME_ENV = "ZHIFAN_AGENT_RUNTIME"
 EXPECTED_DSH_VERSION = "0.2.1-rc.5"
 #: Pinned from the DSH 0.2.1-rc.5 runtime used for the product security
 #: acceptance (2026-11-15); any binary change requires re-running that review.
@@ -489,6 +490,20 @@ def _publish_rejection(services, detail: str) -> None:
         note(detail)
 
 
+def _register_native_runtime(services) -> bool:
+    from app.services.agent.native_runtime import NativePythonRuntime
+
+    adapter = NativePythonRuntime(
+        providers=services.providers,
+        catalog=services.catalog,
+        context=services.context,
+        dispatcher=services.dispatcher,
+    )
+    services.runtimes.register(adapter)
+    logger.info("agent runtime assembled: kind=%s in-process", adapter.kind)
+    return True
+
+
 def register_persisted_runtime(
     services,
     *,
@@ -503,6 +518,8 @@ def register_persisted_runtime(
     was assembled; ``False`` is the honest ``no_runtime`` state.
     """
 
+    if os.environ.get(AGENT_RUNTIME_ENV, "").strip().lower() == "native":
+        return _register_native_runtime(services)
     launch = resolve_dsh_launch(dsh_bin)
     if not launch:
         reason = "找不到可执行的 DSH 运行时（既没有显式 dsh_bin，也没有安装 runtime 包）"
@@ -625,6 +642,7 @@ def _chmod_private(path: Path) -> None:
 
 
 __all__ = [
+    "AGENT_RUNTIME_ENV",
     "CONVERGENCE_DISABLED_MODULES",
     "CONVERGENCE_PATCH_FILENAME",
     "DSH_BIN_ENV",

@@ -1215,6 +1215,130 @@ def persistence_facts(
     return facts
 
 
+def _comparison_cells(results: list[dict[str, Any]]) -> dict[str, Any]:
+    cells: dict[str, Any] = {}
+    for entry in results:
+        coach = entry.get("gateway", {}).get("coach", {})
+        tools = entry.get("tools", {})
+        steps = entry.get("steps", [])
+        coach_seconds = round(
+            sum(float(step.get("seconds") or 0) for step in steps
+                if str(step.get("name", "")).startswith("coach")),
+            2,
+        )
+        cells[str(entry.get("scenario"))] = {
+            "runStates": entry.get("persistence", {}).get("runStates"),
+            "failedSteps": entry.get("failedSteps", []),
+            "coachRequests": coach.get("requests"),
+            "coachTotalSeconds": coach_seconds,
+            "cacheHitRate": coach.get("cacheHitRate"),
+            "toolCalls": tools.get("calls"),
+            "toolOk": tools.get("ok"),
+            "toolSuccessRate": tools.get("successRate"),
+            "toolUnsettled": tools.get("unsettled"),
+            "ttftMs": None,
+            "memoryMiB": None,
+            "packageSizeMiB": None,
+        }
+    return cells
+
+
+def compare_runs(
+    dsh_results: list[dict[str, Any]], native_results: list[dict[str, Any]]
+) -> dict[str, Any]:
+    dsh = _comparison_cells(dsh_results)
+    native = _comparison_cells(native_results)
+    scenarios = sorted(set(dsh) | set(native))
+    return {
+        "runtimes": {"dsh": dsh, "native": native},
+        "scenarios": scenarios,
+        "notMeasured": {
+            "ttftMs": "the benchmark records total request latency, not first-token time",
+            "memoryMiB": "the benchmark does not sample runtime process memory",
+            "packageSizeMiB": "package size is a Windows portable build artifact, not measured by this driver",
+        },
+    }
+
+
+def _ab_markdown(args, comparison: dict[str, Any], out: Path) -> str:
+    lines = [
+        "# Runtime AB — 同一份 Harness Benchmark，同模型同六场景",
+        "",
+        f"- 模型：`{args.model}`　网关：`{args.gateway.rstrip('/')}`",
+        f"- 证据目录：`{out}`",
+        "- 三个指标本驱动不采集，明确写 NOT RUN，不用其它平台的数字代替："
+        + "、".join(f"`{key}`" for key in comparison["notMeasured"]),
+        "",
+        "| 场景 | 运行时 | 状态 | 教练请求 | 教练总耗时(s) | 缓存命中 | 工具成功 | 总耗时 | TTFT | 内存 | 包体积 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for scenario in comparison["scenarios"]:
+        for runtime in ("dsh", "native"):
+            cell = comparison["runtimes"][runtime].get(scenario)
+            if cell is None:
+                continue
+            cache = cell["cacheHitRate"]
+            success = cell["toolSuccessRate"]
+            lines.append(
+                f"| {scenario} | {runtime} | {_cell(cell['runStates'])} | "
+                f"{_cell(cell['coachRequests'])} | {_cell(cell['coachTotalSeconds'])} | "
+                f"{'—' if cache is None else f'{cache * 100:.1f}%'} | "
+                f"{'—' if success is None else f'{success * 100:.1f}%'} | "
+                f"{_cell(cell['coachTotalSeconds'])} | NOT RUN | NOT RUN | NOT RUN |"
+            )
+    lines += ["", "## 未采集项原因", ""]
+    for key, reason in comparison["notMeasured"].items():
+        lines.append(f"- `{key}`：{reason}")
+    return "\n".join(lines) + "\n"
+
+
+def _ab_child_argv(args, runtime: str, out: Path) -> list[str]:
+    argv = [sys.executable, "-u", str(Path(__file__).resolve())]
+    argv += ["--gateway", str(args.gateway)]
+    if args.gateway_admission_key:
+        argv += ["--gateway-admission-key", str(args.gateway_admission_key)]
+    argv += ["--api-key-prefix", str(args.api_key_prefix), "--model", str(args.model)]
+    if args.fixture is not None:
+        argv += ["--fixture", str(args.fixture)]
+    argv += ["--dsh-bin", str(args.dsh_bin), "--port", str(args.port)]
+    for name in args.only or []:
+        argv += ["--only", name]
+    if args.keep:
+        argv += ["--keep"]
+    argv += ["--timeout", str(args.timeout), "--run-timeout", str(args.run_timeout)]
+    argv += ["--runtime", runtime, "--out", str(out)]
+    return argv
+
+
+def run_ab(args) -> int:
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = args.out or (ROOT / ".logs" / "harness-benchmark" / f"{stamp}-ab")
+    out.mkdir(parents=True, exist_ok=True)
+    results: dict[str, list[dict[str, Any]]] = {}
+    failures = 0
+    for runtime in ("dsh", "native"):
+        child_out = out / runtime
+        completed = subprocess.run(
+            _ab_child_argv(args, runtime, child_out), check=False
+        )
+        failures += completed.returncode
+        scenarios_path = child_out / "scenarios.json"
+        try:
+            loaded = json.loads(scenarios_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            loaded = []
+        results[runtime] = loaded if isinstance(loaded, list) else []
+    comparison = compare_runs(results.get("dsh", []), results.get("native", []))
+    (out / "comparison.json").write_text(
+        json.dumps(comparison, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (out / "comparison.md").write_text(
+        _ab_markdown(args, comparison, out), encoding="utf-8"
+    )
+    print(f"\nAB evidence {out}")
+    return 1 if failures else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gateway", default=os.environ.get("HARNESS_GATEWAY", "http://127.0.0.1:3425"))
@@ -1244,10 +1368,16 @@ def main() -> int:
         help="one coach run's budget; a run still going when it expires is reported as "
         "abandoned, and its remaining requests can land in the next step's window",
     )
+    parser.add_argument("--runtime", choices=("dsh", "native"), default="dsh",
+                        help="agent runtime adapter used by the backend under test")
+    parser.add_argument("--ab", action="store_true",
+                        help="run both runtimes with this same benchmark script and write comparison")
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
     global RUN_TIMEOUT
     RUN_TIMEOUT = args.run_timeout
+    if args.ab:
+        return run_ab(args)
 
     chosen = tuple(args.only or SCENARIOS)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -1276,7 +1406,10 @@ def main() -> int:
         "ZHIFAN_LLM_ENABLED": "1",
         "PYTHONUNBUFFERED": "1",
     }
-    if args.dsh_bin.exists():
+    env.pop("ZHIFAN_AGENT_RUNTIME", None)
+    if args.runtime == "native":
+        env["ZHIFAN_AGENT_RUNTIME"] = "native"
+    elif args.dsh_bin.exists():
         env["ZHIFAN_DSH_BIN"] = str(args.dsh_bin)
         env["ZHIFAN_DSH_HOME"] = str(home / ".dsh")
     else:
@@ -1333,7 +1466,7 @@ def main() -> int:
     try:
         VF.wait_health(http, proc)
         print(f"backend  http://127.0.0.1:{port}  data={data}")
-        print(f"gateway  {args.gateway.rstrip('/')}  model={args.model}")
+        print(f"gateway  {args.gateway.rstrip('/')}  model={args.model}  runtime={args.runtime}")
         for name in chosen:
             key = f"{args.api_key_prefix}-{name}"
             sc = Scenario(name, key, args.model)
@@ -1470,6 +1603,7 @@ def _markdown(results: list[dict[str, Any]], args, port: int) -> str:
         "# Harness Benchmark V1 — 本次运行",
         "",
         f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"- 运行时：`{getattr(args, 'runtime', 'dsh')}`",
         f"- 模型：`{args.model}`　网关：`{args.gateway.rstrip('/')}`（每个场景一个身份键）",
         f"- 后端：`http://127.0.0.1:{port}`，独立数据根",
         "",
