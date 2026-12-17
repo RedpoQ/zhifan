@@ -856,10 +856,6 @@ def _argument_row(case: Mapping[str, Any]) -> dict[str, Any]:
     )
 
 
-class _NativeEvalRuntime(FakeRuntime):
-    kind = "native"
-
-
 def _count_records(db_path: Path) -> int:
     with sqlite3.connect(db_path) as conn:
         return int(conn.execute("SELECT COUNT(*) FROM external_learning_records").fetchone()[0])
@@ -870,7 +866,9 @@ def _new_dispatch_env(base_dir: Path):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     init_database(db_path)
     catalog = build_default_catalog()
-    runtime = _NativeEvalRuntime(mode="hang")
+    # The dispatcher cases exercise non-DSH, non-native tool dispatch: the
+    # native runtime's model surface excludes write tools it cannot execute.
+    runtime = FakeRuntime(mode="hang")
     services, store, _clock = make_services(
         store=build_store(db_path),
         db_path=db_path,

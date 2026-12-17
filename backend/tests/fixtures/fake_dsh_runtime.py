@@ -33,8 +33,10 @@ Behaviour is selected with ``FAKE_DSH_MODE``:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -394,6 +396,132 @@ def emit_turn(with_deltas: bool = True) -> None:
     event("step/end", 14, {"turn": 1, "step": 1})
 
 
+
+def mcp_tool_call(tool: str, arguments: dict) -> tuple[bool, str]:
+    config_path = os.environ.get("ZHIFAN_MCP_CONFIG")
+    if not config_path:
+        return True, "missing mcp config"
+    python = os.environ.get("STUB_DSH_MCP_PYTHON", sys.executable)
+    cwd = os.environ.get("STUB_DSH_MCP_BACKEND")
+    env = {**os.environ, "ZHIFAN_MCP_CONFIG": config_path}
+    proc = subprocess.Popen(
+        [python, "-m", "app.services.agent.mcp_stdio"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        bufsize=1,
+        cwd=cwd,
+        env=env,
+    )
+
+    def send(message: dict) -> None:
+        assert proc.stdin is not None
+        proc.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
+        proc.stdin.flush()
+
+    def read() -> dict:
+        assert proc.stdout is not None
+        line = proc.stdout.readline()
+        if not line:
+            return {}
+        try:
+            value = json.loads(line)
+        except ValueError:
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    try:
+        send({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "fake-dsh", "version": "0"},
+            },
+        })
+        read()
+        send({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+        send({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments},
+        })
+        response = read()
+        result = response.get("result")
+        if not isinstance(result, dict):
+            error = response.get("error")
+            return True, json.dumps(error or {"error": "no response"}, ensure_ascii=False)
+        content = result.get("content")
+        parts = []
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and isinstance(block.get("text"), str):
+                    parts.append(block["text"])
+        text = "".join(parts) or json.dumps(result, ensure_ascii=False)
+        return bool(result.get("isError")), text
+    finally:
+        if proc.stdin is not None:
+            with contextlib.suppress(Exception):
+                proc.stdin.close()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+
+def emit_mcp_call_turn() -> None:
+    seq = 1
+
+    def emit(event_type: str, data: dict) -> None:
+        nonlocal seq
+        event(event_type, seq, data)
+        seq += 1
+
+    tool = os.environ.get("STUB_DSH_MCP_TOOL", "note_create")
+    try:
+        arguments = json.loads(os.environ.get("STUB_DSH_MCP_ARGS", "{}"))
+    except ValueError:
+        arguments = {}
+    call_id = os.environ.get("STUB_DSH_MCP_CALL_ID", "call-1")
+    emit("turn/start", {"turn": 1})
+    emit("step/start", {"turn": 1, "step": 1})
+    emit("tool/call", {
+        "turn": 1,
+        "step": 1,
+        "callId": call_id,
+        "name": f"mcp__zhifan__{tool}",
+        "arguments": json.dumps(arguments, ensure_ascii=False),
+    })
+    is_error, text = mcp_tool_call(tool, arguments)
+    emit("tool/result", {
+        "turn": 1,
+        "step": 1,
+        "message": {
+            "id": "m-tool-1",
+            "role": "tool",
+            "toolCallId": call_id,
+            "content": [{"type": "text", "text": text}],
+            "isError": is_error,
+        },
+    })
+    final = os.environ.get("STUB_DSH_MCP_FINAL", "已完成。")
+    emit("assistant/message", {
+        "turn": 1,
+        "step": 1,
+        "message": {"role": "assistant", "content": [{"type": "text", "text": final}]},
+        "usage": {"inputTokens": 10, "outputTokens": 3, "totalTokens": 13},
+    })
+    emit("turn/end", {"turn": 1, "reason": {"kind": "completed"}})
+    emit("step/end", {"turn": 1, "step": 1})
+
+
 def main(argv: list[str]) -> int:
     # The adapter speaks UTF-8 over the pipe and decodes with encoding="utf-8".
     # Python's console streams use the locale encoding instead (cp1252, cp936,
@@ -527,6 +655,8 @@ def main(argv: list[str]) -> int:
                     time.sleep(0.2)
             if MODE == "gateway_replay":
                 emit_gateway_turn(SESSION)
+            elif MODE == "mcp_call":
+                emit_mcp_call_turn()
             else:
                 emit_turn(with_deltas=MODE != "message_only")
             status("idle")

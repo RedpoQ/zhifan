@@ -900,3 +900,83 @@ describe('ThreadPracticePackPane 题号导航、进度与简答提交（#893）'
     expect(screen.queryByText('需复盘', { exact: false, selector: '[data-testid="practice-verdict-banner"]' })).toBeNull()
   })
 })
+
+describe('ThreadPracticePackPane 判定徽章不污染可访问名称（#905）', () => {
+  function trueFalsePack(): PracticePack {
+    return {
+      packId: 'pack-tf-905',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-tf',
+          questionId: 'q-tf',
+          kind: 'true_false',
+          prompt: '相关性可以直接推导因果性。',
+          options: [
+            { key: 'true', label: '正确' },
+            { key: 'false', label: '错误' },
+          ],
+        },
+      ],
+    }
+  }
+
+  function receipt(selectedKey: 'true' | 'false', correctKey: 'true' | 'false', result: 'correct' | 'wrong') {
+    const labelOf = (key: 'true' | 'false') => (key === 'true' ? '正确' : '错误')
+    return {
+      status: 'applied' as const,
+      itemId: 'item-tf',
+      questionId: 'q-tf',
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result,
+      selectedKey,
+      selectedLabel: labelOf(selectedKey),
+      selectedKeys: [selectedKey],
+      selectedLabels: [labelOf(selectedKey)],
+      correctKey,
+      correctLabel: labelOf(correctKey),
+      correctKeys: [correctKey],
+      correctLabels: [labelOf(correctKey)],
+      correctExplanation: '相关性不排除混杂因素。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: result === 'wrong',
+      review: null,
+    }
+  }
+
+  it('判错后正确项徽章「正确」与错选项徽章「已选」都不进入按钮可访问名', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(trueFalsePack()),
+      submissions: { 'item-tf': receipt('true', 'false', 'wrong') },
+    })
+
+    renderPane()
+    await screen.findByText('相关性可以直接推导因果性。')
+
+    expect(screen.getByText('已选')).toBeInTheDocument()
+    const chosen = screen.getByRole('button', { name: '正确' })
+    const correct = screen.getByRole('button', { name: '错误' })
+    expect(chosen).toBeDisabled()
+    expect(correct).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /已选/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /错误正确/ })).toBeNull()
+  })
+
+  it('判对后正确项徽章「正确」不进入按钮可访问名', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(trueFalsePack()),
+      submissions: { 'item-tf': receipt('false', 'false', 'correct') },
+    })
+
+    renderPane()
+    await screen.findByText('相关性可以直接推导因果性。')
+
+    expect(screen.getByRole('button', { name: '错误' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '正确' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /错误正确/ })).toBeNull()
+  })
+})
