@@ -1,9 +1,61 @@
+import { RefreshCw } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
+import { describeExplainerDegradedReason } from './explainer-frame-protocol'
+
 /**
  * 讲解降级说明：服务端把请求的演示形态降级为文字/步骤时，在两种讲解展示里
- * 用同一段提示说清“现在看到的是降级后的可读内容”，不把降级结果伪装成正常演示。
+ * 用同一段提示说清“为什么降级、现在看到的是什么”，前置到演示卡上方，
+ * 不把降级结果伪装成正常演示。
  */
-
 export function ExplainerDegradedNotice({
+  reason,
+  testId,
+  onRegenerate,
+  regenerating = false,
+}: {
+  reason: string | null
+  testId: string
+  onRegenerate?: () => void
+  regenerating?: boolean
+}) {
+  if (!reason) return null
+  const copy = describeExplainerDegradedReason(reason)
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid={testId}
+      data-degraded-reason={reason}
+      className="flex flex-wrap items-start justify-between gap-2 rounded-control border border-[var(--warning-border)] border-l-2 bg-[var(--warning-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--warning-text)]"
+    >
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className="font-medium">{copy.headline}</p>
+        <p className="text-[var(--secondary)]">{copy.detail}</p>
+      </div>
+      {onRegenerate && (
+        <Button
+          type="button"
+          variant="secondary"
+          className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+          disabled={regenerating}
+          data-testid={`${testId}-regenerate`}
+          onClick={onRegenerate}
+        >
+          <Icon icon={RefreshCw} className="h-4 w-4" />
+          {regenerating ? '正在重新生成…' : '重新生成演示'}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/**
+ * 摘要上方降级提示：当后端降级为分步/静态内容，但摘要正文可能仍提及滑块或参数图时，
+ * 立即在正文前说清控件以当前界面实际可见为准，避免承诺与控件不一致（#884）。
+ */
+export function ExplainerSummaryDegradedHint({
   reason,
   testId,
 }: {
@@ -13,12 +65,11 @@ export function ExplainerDegradedNotice({
   if (!reason) return null
   return (
     <p
-      role="status"
+      role="note"
       data-testid={testId}
-      data-degraded-reason={reason}
-      className="mt-2 border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+      className="mt-2 border-l-2 border-[var(--warning-border)] bg-[var(--surface)] px-3 py-1.5 text-xs leading-relaxed text-[var(--secondary)]"
     >
-      这次演示形态没能完整渲染，已降级为可读内容；可以重新生成再试。
+      提示：当前演示已降级，下方正文如提及拖动滑块、参数图或交互控件，以当前界面实际可见控件为准。
     </p>
   )
 }

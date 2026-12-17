@@ -767,13 +767,39 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     renderThread()
 
-    const iframe = await screen.findByTitle('二分查找边界演示')
+    const iframe = (await screen.findByTitle('二分查找边界演示')) as HTMLIFrameElement
     expect(iframe).toHaveAttribute('sandbox', 'allow-scripts')
 
+    const postMessage = vi.fn()
+    const fakeFrameWin = { postMessage } as unknown as Window
+    Object.defineProperty(iframe, 'contentWindow', {
+      configurable: true,
+      get: () => fakeFrameWin,
+    })
+
     fireEvent.click(screen.getByRole('button', { name: /演示状态记入笔记/ }))
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'zhifan:explainer:request-snapshot' }),
+      '*',
+    )
+    const [{ requestId }] = postMessage.mock.calls[0] as [{ requestId: string }]
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'zhifan:explainer:snapshot',
+            summary: '## 二分查找边界演示\n\n- 步骤 2/4：右边界收缩',
+            requestId,
+          },
+          source: fakeFrameWin,
+          origin: 'null',
+        }),
+      )
+    })
     await openView('坑点笔记')
     const draftBody = await openNoteEditor()
-    expect(draftBody.value).toContain('【演示要点 · 二分查找边界演示】')
+    expect(draftBody.value).toContain('## 二分查找边界演示')
+    expect(draftBody.value).toContain('右边界收缩')
     await openView('讲解')
 
     // 原文对照可展开/收起，展开时讲解仍显示（对照，不是替换）

@@ -119,9 +119,18 @@ export function dropSummaryDuplicates<T extends { kind: string; text: string }>(
   return blocks.filter((block) => comparableBlockText(block.text) !== summaryKey)
 }
 
-/** 只隐藏 iframe 内模板自带的标题与摘要，控件、图示、数据节点与脚本保持不变。 */
+/**
+ * 嵌入展示的纯 CSS 调整：隐藏模板自带标题与摘要（唯一展示位是外层 MarkdownText），
+ * 并去掉内层重复的卡片边框与大边距，让画布占满外层容器并在窄屏下紧凑自适应。
+ * 控件、图示、数据节点、脚本与 CSP meta 均保持不变。
+ */
 const FRAME_HIDE_HEAD_STYLE =
-  '<style data-zhifan-frame-hide-head>.explainer > h1,.explainer > .summary{display:none}</style>'
+  '<style data-zhifan-frame-hide-head>' +
+  '.explainer > h1,.explainer > .summary{display:none}' +
+  'body{background:transparent;padding:0}' +
+  '.explainer{max-width:none;border:0;border-radius:0;padding:16px}' +
+  '@media (max-width:520px){.explainer{padding:12px}}' +
+  '</style>'
 
 /**
  * 生成 iframe 嵌入用的 `srcDoc`。

@@ -1,0 +1,156 @@
+/**
+ * 沙箱讲解 iframe 与宿主之间的 `postMessage` 协议与高度边界。
+ *
+ * 安全边界：
+ * - 讲解 iframe 固定为 `sandbox="allow-scripts"`（无 `allow-same-origin`），
+ *   因此在浏览器里它的 `event.origin` 是不透明来源 `'null'`。
+ * - 宿主既不能用“仅允许同源”把合法沙箱消息误拒，也不能放任任意来源消息进入；
+ *   唯一可信的来源校验是 `event.source === iframe.contentWindow`（精确绑定到当前
+ *   挂载的 iframe 实例）。
+ */
+
+export const EXPLAINER_HEIGHT_MESSAGE_TYPE = 'zhifan:explainer-height'
+export const EXPLAINER_SNAPSHOT_MESSAGE_TYPE = 'zhifan:explainer:snapshot'
+export const EXPLAINER_SNAPSHOT_REQUEST_TYPE = 'zhifan:explainer:request-snapshot'
+
+/** 高度上下限（px）：短卡不留大空白，#10 十步流程卡首屏可达且无双滚动，超长内容仅超上限内滚。 */
+export const EXPLAINER_FRAME_MIN_HEIGHT = 220
+export const EXPLAINER_FRAME_DEFAULT_HEIGHT = 360
+export const EXPLAINER_FRAME_MAX_HEIGHT = 1200
+
+/** 顶栏请求实时演示状态快照的等待上限（ms）：超时不伪造状态。 */
+export const EXPLAINER_SNAPSHOT_TIMEOUT_MS = 800
+
+export type ClampedFrameHeight = {
+  height: number
+  clamped: boolean
+}
+
+export type ParsedExplainerSnapshot = {
+  summary: string
+  requestId: string | null
+}
+
+/** 校验消息是否来自当前挂载的这个沙箱 iframe（兼容不透明 `'null'` origin）。 */
+export function isMessageFromFrame(
+  event: Pick<MessageEvent, 'source'>,
+  iframe: HTMLIFrameElement | null,
+): boolean {
+  const frameWindow = iframe?.contentWindow ?? null
+  return frameWindow !== null && event.source === frameWindow
+}
+
+/** 将内容汇报的高度钳制到合理区间；仅超上限时 `clamped` 为真（允许内滚）。 */
+export function clampExplainerFrameHeight(rawHeight: number): ClampedFrameHeight {
+  const rounded = Math.ceil(rawHeight)
+  if (rounded > EXPLAINER_FRAME_MAX_HEIGHT) {
+    return { height: EXPLAINER_FRAME_MAX_HEIGHT, clamped: true }
+  }
+  if (rounded < EXPLAINER_FRAME_MIN_HEIGHT) {
+    return { height: EXPLAINER_FRAME_MIN_HEIGHT, clamped: false }
+  }
+  return { height: rounded, clamped: false }
+}
+
+/** 解析并校验 `zhifan:explainer-height` 消息；畸形或非正有限数返回 `null`。 */
+export function parseExplainerHeightMessage(data: unknown): number | null {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null
+  const record = data as Record<string, unknown>
+  if (record.type !== EXPLAINER_HEIGHT_MESSAGE_TYPE) return null
+  const raw = record.height
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return null
+  return Math.ceil(raw)
+}
+
+/** 解析并校验 `zhifan:explainer:snapshot` 消息；无有效正文时返回 `null`。 */
+export function parseExplainerSnapshotMessage(data: unknown): ParsedExplainerSnapshot | null {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null
+  const record = data as Record<string, unknown>
+  if (record.type !== EXPLAINER_SNAPSHOT_MESSAGE_TYPE) return null
+
+  const directSummary = typeof record.summary === 'string' ? record.summary.trim() : ''
+  const snapshotObj =
+    typeof record.snapshot === 'object' &&
+    record.snapshot !== null &&
+    !Array.isArray(record.snapshot)
+      ? (record.snapshot as Record<string, unknown>)
+      : null
+  const nestedMarkdown =
+    snapshotObj && typeof snapshotObj.markdown === 'string' ? snapshotObj.markdown.trim() : ''
+  const summary = directSummary || nestedMarkdown
+  if (!summary) return null
+
+  const requestId =
+    typeof record.requestId === 'string' && record.requestId.trim()
+      ? record.requestId.trim()
+      : null
+  return { summary, requestId }
+}
+
+export type DegradedReasonCopy = {
+  headline: string
+  detail: string
+}
+
+/** 将服务端 `demoFallbackReason` 码转成用户可理解的说明（均保留「已降级为可读内容」核心语义）。 */
+export function describeExplainerDegradedReason(reason: string): DegradedReasonCopy {
+  const normalized = reason.trim().toLowerCase()
+  if (normalized === 'scene:relation:plot') {
+    return {
+      headline: '二维图示未生成，已降级为可读内容（分步文字）。',
+      detail: '当前不包含二维坐标图或参数滑块；可以重新生成再试。',
+    }
+  }
+  if (normalized.startsWith('scene:relation:')) {
+    return {
+      headline: '参数关系图示未通过校验，已降级为可读内容（分步文字）。',
+      detail: '当前不包含可调参数滑块或函数图像；可以重新生成再试。',
+    }
+  }
+  if (normalized.startsWith('scene:process:')) {
+    return {
+      headline: '流程时序图示未通过校验，已降级为可读内容（分步文字）。',
+      detail: '当前不包含多角色时序图示；可以重新生成再试。',
+    }
+  }
+  if (normalized.startsWith('scene:trace:')) {
+    return {
+      headline: '步骤追踪图示未通过校验，已降级为可读内容（分步文字）。',
+      detail: '当前不包含数组或指针追踪图示；可以重新生成再试。',
+    }
+  }
+  if (normalized.startsWith('scene:')) {
+    return {
+      headline: '交互图示未通过校验，已降级为可读内容（分步文字）。',
+      detail: '当前以分步文字展示；可以重新生成再试。',
+    }
+  }
+  if (normalized.startsWith('param:')) {
+    return {
+      headline: '参数交互演示未能完整生成，已降级为可读内容。',
+      detail: '当前不包含参数滑块演示；可以重新生成再试。',
+    }
+  }
+  if (normalized.startsWith('mechanism:')) {
+    return {
+      headline: '机制交互图示未能完整生成，已降级为可读内容。',
+      detail: '当前不包含机制演进图示；可以重新生成再试。',
+    }
+  }
+  if (normalized === 'html:untrusted') {
+    return {
+      headline: '演示内容未通过安全校验，已降级为可读内容。',
+      detail: '已保留安全可读文本；可以重新生成再试。',
+    }
+  }
+  if (normalized.startsWith('retry:')) {
+    return {
+      headline: '交互演示重试生成未成功，已降级为可读内容。',
+      detail: '当前保留可读讲解；可以稍后重新生成再试。',
+    }
+  }
+  return {
+    headline: '这次演示形态没能完整渲染，已降级为可读内容。',
+    detail: '可以重新生成再试。',
+  }
+}

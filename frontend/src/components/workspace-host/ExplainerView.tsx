@@ -25,12 +25,15 @@ import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { getArtifact } from '@/lib/clients/artifacts'
 import {
   decodeExplainerArtifact,
-  interactiveFrameSrcDoc,
   isDeterministicFallback,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
 } from '@/lib/workspace/explainer-artifact'
-import { ExplainerDegradedNotice } from './ExplainerDegradedNotice'
+import {
+  ExplainerDegradedNotice,
+  ExplainerSummaryDegradedHint,
+} from './ExplainerDegradedNotice'
+import { ExplainerSandboxFrame } from './ExplainerSandboxFrame'
 
 type Loaded =
   | { status: 'ready'; artifact: ExplainerArtifact; servedRevisionMismatch: boolean }
@@ -126,80 +129,92 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
 
   const { artifact, servedRevisionMismatch } = state
 
+  const isInteractive = artifact.complexity === 'interactive' && Boolean(artifact.html.trim())
+
   return (
     <div
       data-testid="explainer-view"
       data-artifact-id={artifact.artifactId}
       data-revision={artifact.revision}
       data-complexity={artifact.complexity}
-      className="h-full min-h-0 overflow-y-auto bg-[var(--panel-bg)] p-5"
+      className="h-full min-h-0 overflow-y-auto bg-[var(--panel-bg)] px-4 py-4 sm:px-5 sm:py-5"
     >
-      <header className="space-y-1 border-b border-[var(--border-soft)] pb-2.5">
-        <h2 className="text-base font-semibold text-[var(--ink)]">{artifact.title}</h2>
-        <p className="text-xs text-[var(--secondary)]" data-testid="explainer-view-meta">
-          讲解 · 版本 {artifact.revision}
-          {artifact.complexity === 'interactive' ? ' · 可交互演示' : ' · 静态讲解'}
-        </p>
-        {/* 来源是服务端事实：只标认得出的旧版占位，不推断、不标“AI 生成”。 */}
-        {isDeterministicFallback(artifact.provenance) ? (
-          <p
-            role="status"
-            data-testid="explainer-view-provenance"
-            className="text-xs leading-5 text-[var(--secondary)]"
-          >
-            {LEGACY_FALLBACK_NOTICE}
-          </p>
-        ) : null}
-        {servedRevisionMismatch ? (
-          <p
-            role="status"
-            data-testid="explainer-view-revision-notice"
-            className="text-xs leading-5 text-[var(--secondary)]"
-          >
-            这次讲解服务端已经更新到版本 {artifact.revision}；这个标签打开时是版本{' '}
-            {requestedRevision}。下面是服务端当前的版本；想并排比较可以再打开一次。
-          </p>
-        ) : null}
-        <ExplainerDegradedNotice
-          reason={artifact.demoFallbackReason}
-          testId="explainer-view-degraded"
-        />
-      </header>
-
-      {artifact.complexity === 'interactive' ? (
-        <iframe
-          title={artifact.title}
-          sandbox="allow-scripts"
-          srcDoc={interactiveFrameSrcDoc(artifact.html)}
-          className="mt-3 h-[720px] min-h-[720px] w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
-          data-testid="explainer-view-frame"
-        />
-      ) : null}
-
-      {artifact.summaryMarkdown ? (
-        <div data-testid="explainer-view-summary" className="mt-3">
-          <MarkdownText
-            className="space-y-2 break-words text-sm leading-relaxed text-[var(--ink)]"
-            text={artifact.summaryMarkdown}
+      <div
+        className={`mx-auto w-full min-w-0 space-y-3 ${
+          isInteractive ? 'max-w-[56rem]' : 'max-w-[68ch]'
+        }`}
+      >
+        <header className="space-y-2 border-b border-[var(--border-soft)] pb-3">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-[var(--ink)]">{artifact.title}</h2>
+            <p className="text-xs text-[var(--secondary)]" data-testid="explainer-view-meta">
+              讲解 · 版本 {artifact.revision}
+              {isInteractive ? ' · 可交互演示' : ' · 静态讲解'}
+            </p>
+          </div>
+          {/* 来源是服务端事实：只标认得出的旧版占位，不推断、不标“AI 生成”。 */}
+          {isDeterministicFallback(artifact.provenance) ? (
+            <p
+              role="status"
+              data-testid="explainer-view-provenance"
+              className="text-xs leading-5 text-[var(--secondary)]"
+            >
+              {LEGACY_FALLBACK_NOTICE}
+            </p>
+          ) : null}
+          {servedRevisionMismatch ? (
+            <p
+              role="status"
+              data-testid="explainer-view-revision-notice"
+              className="text-xs leading-5 text-[var(--secondary)]"
+            >
+              这次讲解服务端已经更新到版本 {artifact.revision}；这个标签打开时是版本{' '}
+              {requestedRevision}。下面是服务端当前的版本；想并排比较可以再打开一次。
+            </p>
+          ) : null}
+          <ExplainerDegradedNotice
+            reason={artifact.demoFallbackReason}
+            testId="explainer-view-degraded"
           />
-        </div>
-      ) : null}
+        </header>
 
-      {artifact.fallbackBlocks.length > 0 ? (
-        <ul
-          data-testid="explainer-view-blocks"
-          className="mt-3 space-y-1.5 text-sm leading-relaxed text-[var(--ink)]"
-        >
-          {artifact.fallbackBlocks.map((block, index) => (
-            <li key={`${block.kind}#${index}`}>
-              <MarkdownText
-                className="space-y-1 break-words text-sm leading-relaxed text-[var(--ink)]"
-                text={block.text}
-              />
-            </li>
-          ))}
-        </ul>
-      ) : null}
+        {isInteractive ? (
+          <ExplainerSandboxFrame
+            title={artifact.title}
+            html={artifact.html}
+            testId="explainer-view-frame"
+          />
+        ) : null}
+
+        {artifact.summaryMarkdown ? (
+          <div data-testid="explainer-view-summary" className="mx-auto w-full max-w-[68ch]">
+            <ExplainerSummaryDegradedHint
+              reason={artifact.demoFallbackReason}
+              testId="explainer-view-summary-degraded-hint"
+            />
+            <MarkdownText
+              className="mt-2 space-y-2 break-words text-sm leading-relaxed text-[var(--ink)]"
+              text={artifact.summaryMarkdown}
+            />
+          </div>
+        ) : null}
+
+        {artifact.fallbackBlocks.length > 0 ? (
+          <ul
+            data-testid="explainer-view-blocks"
+            className="mx-auto w-full max-w-[68ch] space-y-1.5 text-sm leading-relaxed text-[var(--ink)]"
+          >
+            {artifact.fallbackBlocks.map((block, index) => (
+              <li key={`${block.kind}#${index}`}>
+                <MarkdownText
+                  className="space-y-1 break-words text-sm leading-relaxed text-[var(--ink)]"
+                  text={block.text}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
     </div>
   )
 }

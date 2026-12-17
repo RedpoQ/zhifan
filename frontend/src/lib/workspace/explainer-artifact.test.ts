@@ -247,11 +247,13 @@ const TEMPLATE_HTML = `<!DOCTYPE html>
 </html>`
 
 describe('iframe 嵌入的 srcDoc（#788）', () => {
-  it('在 </head> 前注入只隐藏模板头部标题与摘要的样式', () => {
+  it('在 </head> 前注入隐藏模板头部并去掉内层重复边框/边距的纯样式', () => {
     const srcDoc = interactiveFrameSrcDoc(TEMPLATE_HTML)
     const rule = '.explainer > h1,.explainer > .summary{display:none}'
     expect(srcDoc.split(rule)).toHaveLength(2)
     expect(srcDoc.indexOf(rule)).toBeLessThan(srcDoc.indexOf('</head>'))
+    expect(srcDoc).toContain('body{background:transparent;padding:0}')
+    expect(srcDoc).toContain('.explainer{max-width:none;border:0;border-radius:0;padding:16px}')
     expect(srcDoc).not.toContain('<script data-')
   })
 
