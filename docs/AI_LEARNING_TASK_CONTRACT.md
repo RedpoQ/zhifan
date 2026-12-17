@@ -33,12 +33,16 @@ All paths below use the `/api` prefix.
 
 Errors use `{detail: {code, message}}`; no model error body, credentials or guessed
 reference is returned. `AI_DISABLED`, `API_KEY_MISSING`, `PROVIDER_NOT_CONFIGURED`
-and `NO_RELIABLE_TASK` are 422; provider request failure/timeout and invalid model
-response are 502 (`PROVIDER_REQUEST_FAILED`, `PROVIDER_TIMEOUT`,
-`INVALID_MODEL_RESPONSE`); all rejected/empty candidates are 422
-`CANDIDATES_REJECTED`. A concurrent revision change returns 409
-`CONTENT_REVISION_SUPERSEDED`. No rule fallback is called by this AI API.
-The UI renders generating, saved, historical reuse and actual failure messages.
+and `NO_RELIABLE_TASK` are 422; provider failures are classified by the single owner
+`backend/app/services/agent/provider_failures.py`: a refused key is 401
+`AUTH_INVALID`, a model unavailable to the key is 403 `MODEL_NOT_ENTITLED`, a model
+request over budget is 502 `PROVIDER_TIMEOUT`, other 4xx rejections are 502
+`PROVIDER_REQUEST_FAILED`, and 5xx/network/unclassified failures are 502
+`PROVIDER_UNAVAILABLE`; invalid model response is 502 `INVALID_MODEL_RESPONSE`; all
+rejected/empty candidates are 422 `CANDIDATES_REJECTED`. A concurrent revision
+change returns 409 `CONTENT_REVISION_SUPERSEDED`. No rule fallback is called by
+this AI API. The UI renders generating, saved, historical reuse and actual failure
+messages.
 
 ## Provider and provenance
 

@@ -99,6 +99,7 @@ class ProviderErrorKind(StrEnum):
     MISSING_CREDENTIAL = "MISSING_CREDENTIAL"
     AUTH_INVALID = "AUTH_INVALID"
     MODEL_NOT_ENTITLED = "MODEL_NOT_ENTITLED"
+    REQUEST_FAILED = "REQUEST_FAILED"
     PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
     MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED"
 
@@ -111,6 +112,7 @@ PROVIDER_ERROR_TO_DOMAIN: Mapping[ProviderErrorKind, str] = {
     # The credential was accepted, this model is not allowed to it: the caller
     # must act on the model, not on the key (#173).
     ProviderErrorKind.MODEL_NOT_ENTITLED: "MODEL_NOT_ENTITLED",
+    ProviderErrorKind.REQUEST_FAILED: "PROVIDER_REQUEST_FAILED",
     ProviderErrorKind.PROVIDER_UNAVAILABLE: "PROVIDER_UNAVAILABLE",
     ProviderErrorKind.MODEL_NOT_CONFIGURED: "MODEL_NOT_CONFIGURED",
 }
