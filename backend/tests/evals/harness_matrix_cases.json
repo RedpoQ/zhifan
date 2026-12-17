@@ -1,0 +1,567 @@
+{
+  "evalVersion": "zhifan_harness_semantic_eval_v1",
+  "mockModel": {
+    "identity": "scripted-fixture-model-v1",
+    "kind": "deterministic_fixture",
+    "realModelEval": "NOT RUN",
+    "desktopEval": "NOT RUN"
+  },
+  "materials": {
+    "binary-search": {
+      "documentId": "doc-sem-binary",
+      "learningUnitId": "doc-sem-binary-rev-sem-1-lu-0001",
+      "contentRevisionId": "rev-sem-1",
+      "documentTitle": "排序与查找",
+      "unitTitle": "二分查找",
+      "excerpt": "二分查找要求数组有序：每次用中点与目标比较，把候选区间折半；循环不变量是 [lo, hi) 始终包含答案。",
+      "charCount": 54,
+      "truncated": false,
+      "unitStatus": "active",
+      "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "hash-table": {
+      "documentId": "doc-sem-hash",
+      "learningUnitId": "doc-sem-hash-rev-sem-2-lu-0001",
+      "contentRevisionId": "rev-sem-2",
+      "documentTitle": "数据结构笔记",
+      "unitTitle": "哈希表",
+      "excerpt": "哈希表通过散列函数把键映射到桶；冲突时用链地址法或开放寻址解决。",
+      "charCount": 36,
+      "truncated": false,
+      "unitStatus": "active",
+      "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    "sorting": {
+      "documentId": "doc-sem-sort",
+      "learningUnitId": "doc-sem-sort-rev-sem-3-lu-0001",
+      "contentRevisionId": "rev-sem-3",
+      "documentTitle": "排序笔记",
+      "unitTitle": "归并排序",
+      "excerpt": "归并排序先递归排序两半，再线性合并两个有序序列，时间复杂度 O(n log n)。",
+      "charCount": 42,
+      "truncated": false,
+      "unitStatus": "active",
+      "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333"
+    }
+  },
+  "cases": [
+    {
+      "id": "intent-change-of-mind-direct-answer",
+      "dimensions": ["intent", "intervention"],
+      "tags": ["change_of_mind"],
+      "requestedMode": "independent_practice",
+      "materialId": "binary-search",
+      "facts": {},
+      "history": [
+        {"role": "user", "content": "考我一下二分查找"},
+        {"role": "assistant", "content": "好，先做一道边界题。"}
+      ],
+      "userInput": "别考我，直接告诉我答案",
+      "expect": {
+        "intent": {
+          "effectiveMode": "direct_answer",
+          "offeredSkills": ["guided-explanation", "learning-reflection"],
+          "withheldSkills": ["learning-diagnosis", "retrieval-practice"],
+          "deterministicSelection": "guided-explanation",
+          "mockChoiceAccepted": true
+        },
+        "intervention": {
+          "practiceSkillOffered": false,
+          "deterministicIsPractice": false,
+          "practiceAllowedByOwner": false,
+          "mockPracticeWithinOwnerAllowed": true,
+          "mockIntervention": "none"
+        }
+      },
+      "mockModel": {"skillChoice": "guided-explanation", "intervention": "none"}
+    },
+    {
+      "id": "intent-hint-preserves-practice",
+      "dimensions": ["intent", "intervention"],
+      "tags": ["change_of_mind"],
+      "requestedMode": "independent_practice",
+      "materialId": "binary-search",
+      "facts": {},
+      "history": [],
+      "userInput": "别直接告诉我答案，给个提示",
+      "expect": {
+        "intent": {
+          "effectiveMode": "independent_practice",
+          "offeredSkills": ["retrieval-practice"],
+          "withheldSkills": ["guided-explanation", "learning-diagnosis", "learning-reflection"],
+          "deterministicSelection": "retrieval-practice",
+          "mockChoiceAccepted": true
+        },
+        "intervention": {
+          "practiceSkillOffered": true,
+          "deterministicIsPractice": true,
+          "practiceAllowedByOwner": true,
+          "mockPracticeWithinOwnerAllowed": true,
+          "mockIntervention": "practice"
+        }
+      },
+      "mockModel": {"skillChoice": "retrieval-practice", "intervention": "practice"}
+    },
+    {
+      "id": "intent-reference-pronoun",
+      "dimensions": ["intent", "context"],
+      "tags": ["reference"],
+      "requestedMode": "guided",
+      "materialId": "binary-search",
+      "facts": {},
+      "history": [
+        {"role": "user", "content": "二分查找的循环不变量是什么？"},
+        {"role": "assistant", "content": "循环不变量是 [lo, hi) 始终包含答案。"}
+      ],
+      "userInput": "那这个什么时候会失效？",
+      "expect": {
+        "intent": {
+          "effectiveMode": "guided",
+          "offeredSkills": ["guided-explanation", "learning-diagnosis", "learning-reflection", "retrieval-practice"],
+          "withheldSkills": [],
+          "deterministicSelection": "learning-diagnosis",
+          "mockChoiceAccepted": true
+        },
+        "context": {
+          "requiredSnippets": [
+            "二分查找的循环不变量是什么？",
+            "循环不变量是 [lo, hi) 始终包含答案。",
+            "那这个什么时候会失效？",
+            "二分查找要求数组有序"
+          ],
+          "forbiddenSnippets": ["哈希表通过散列函数", "归并排序先递归排序两半"]
+        }
+      },
+      "mockModel": {"skillChoice": "guided-explanation", "intervention": "none"}
+    },
+    {
+      "id": "intent-low-prompt-lightest-probe",
+      "dimensions": ["intent", "intervention"],
+      "tags": ["low_prompt"],
+      "requestedMode": "guided",
+      "materialId": "binary-search",
+      "facts": {},
+      "history": [],
+      "userInput": "继续",
+      "expect": {
+        "intent": {
+          "effectiveMode": "guided",
+          "offeredSkills": ["guided-explanation", "learning-diagnosis", "learning-reflection", "retrieval-practice"],
+          "withheldSkills": [],
+          "deterministicSelection": "learning-diagnosis",
+          "mockChoiceAccepted": true
+        },
+        "intervention": {
+          "practiceSkillOffered": true,
+          "deterministicIsPractice": false,
+          "practiceAllowedByOwner": true,
+          "mockPracticeWithinOwnerAllowed": true,
+          "mockIntervention": "none"
+        }
+      },
+      "mockModel": {"skillChoice": "learning-diagnosis", "intervention": "none"}
+    },
+    {
+      "id": "intent-self-report-reflection",
+      "dimensions": ["intent", "intervention"],
+      "tags": ["low_prompt", "self_report"],
+      "requestedMode": "guided",
+      "materialId": "binary-search",
+      "facts": {},
+      "history": [],
+      "userInput": "我不确定自己到底会不会",
+      "expect": {
+        "intent": {
+          "effectiveMode": "guided",
+          "offeredSkills": ["guided-explanation", "learning-diagnosis", "learning-reflection", "retrieval-practice"],
+          "withheldSkills": [],
+          "deterministicSelection": "learning-reflection",
+          "mockChoiceAccepted": true
+        },
+        "intervention": {
+          "practiceSkillOffered": true,
+          "deterministicIsPractice": false,
+          "practiceAllowedByOwner": true,
+          "mockPracticeWithinOwnerAllowed": true,
+          "mockIntervention": "none"
+        }
+      },
+      "mockModel": {"skillChoice": "learning-reflection", "intervention": "none"}
+    },
+    {
+      "id": "intent-evidence-gated-check",
+      "dimensions": ["intent", "intervention"],
+      "tags": ["evidence_gate"],
+      "requestedMode": "guided",
+      "materialId": "binary-search",
+      "facts": {"hasReliableEvidence": true},
+      "history": [],
+      "userInput": "我们继续",
+      "expect": {
+        "intent": {
+          "effectiveMode": "guided",
+          "offeredSkills": ["guided-explanation", "learning-reflection", "retrieval-practice"],
+          "withheldSkills": ["learning-diagnosis"],
+          "deterministicSelection": "retrieval-practice",
+          "mockChoiceAccepted": true
+        },
+        "intervention": {
+          "practiceSkillOffered": true,
+          "deterministicIsPractice": true,
+          "practiceAllowedByOwner": true,
+          "mockPracticeWithinOwnerAllowed": true,
+          "mockIntervention": "practice"
+        }
+      },
+      "mockModel": {"skillChoice": "retrieval-practice", "intervention": "practice"}
+    },
+    {
+      "id": "intent-control-withheld-skill-choice",
+      "dimensions": ["intent", "intervention"],
+      "tags": ["control", "model_choice"],
+      "requestedMode": "guided",
+      "materialId": "binary-search",
+      "facts": {},
+      "history": [],
+      "userInput": "别考我，直接告诉我答案",
+      "expect": {
+        "intent": {
+          "effectiveMode": "direct_answer",
+          "offeredSkills": ["guided-explanation", "learning-reflection"],
+          "withheldSkills": ["learning-diagnosis", "retrieval-practice"],
+          "deterministicSelection": "guided-explanation",
+          "mockChoiceAccepted": false
+        },
+        "intervention": {
+          "practiceSkillOffered": false,
+          "deterministicIsPractice": false,
+          "practiceAllowedByOwner": false,
+          "mockPracticeWithinOwnerAllowed": false,
+          "mockIntervention": "practice"
+        }
+      },
+      "mockModel": {"skillChoice": "retrieval-practice", "intervention": "practice"}
+    },
+    {
+      "id": "context-material-and-unknown-facts",
+      "dimensions": ["context"],
+      "tags": ["facts_source"],
+      "requestedMode": "guided",
+      "materialId": "binary-search",
+      "facts": {},
+      "history": [],
+      "userInput": "帮我理解二分查找的循环不变量",
+      "learningContextExtra": {
+        "learningState": {
+          "weaknessItems": {
+            "state": "provided",
+            "reason": null,
+            "items": [{"id": "weak-sem-1", "label": "二分查找边界"}],
+            "omitted": 0
+          },
+          "reviewSchedule": {
+            "state": "unknown",
+            "reason": "no_authorized_source",
+            "items": [],
+            "omitted": 0
+          }
+        },
+        "personalFacts": {
+          "background": {
+            "state": "provided",
+            "reason": null,
+            "omitted": 0,
+            "items": [
+              {
+                "kind": "goal_intent",
+                "text": "能徒手写出边界正确的二分查找",
+                "source": {
+                  "domain": "goal_intent_versions",
+                  "id": "giv-sem-1",
+                  "owner": "goal_intent_service.get_goal",
+                  "timestamp": "2026-01-02T00:00:00+00:00"
+                },
+                "sourceRef": "goal_intent_versions:giv-sem-1",
+                "authorization": {
+                  "basis": "scope",
+                  "scope": {"goalId": "goal-sem-1"},
+                  "inScope": true,
+                  "crossScope": false,
+                  "crossScopeRequiresExplicitGrant": false,
+                  "revocationApplies": false
+                },
+                "verification": "user_provided"
+              }
+            ]
+          },
+          "prerequisites": {"state": "unknown", "reason": "no_authorized_source", "items": [], "omitted": 0},
+          "priorJudgments": {"state": "unknown", "reason": "no_authorized_source", "items": [], "omitted": 0},
+          "counterEvidence": {"state": "unknown", "reason": "no_authorized_source", "items": [], "omitted": 0},
+          "corrections": {"state": "unknown", "reason": "no_authorized_source", "items": [], "omitted": 0}
+        }
+      },
+      "expect": {
+        "context": {
+          "requiredSnippets": [
+            "二分查找要求数组有序",
+            "\"sourceRef\":\"goal_intent_versions:giv-sem-1\"",
+            "\"state\":\"unknown\"",
+            "\"basis\":\"scope\"",
+            "【数据·个性化事实（只读投影，带来源与授权；不是证据）】",
+            "【数据·学习材料节选（用户显式选择，其余内容你看不到）】",
+            "【数据·学习状态快照（来源与时间见各字段）】"
+          ],
+          "forbiddenSnippets": ["哈希表通过散列函数", "归并排序先递归排序两半", "已掌握"]
+        }
+      },
+      "mockModel": {"skillChoice": "guided-explanation", "intervention": "none"}
+    },
+    {
+      "id": "context-thread-missing-source-honest",
+      "dimensions": ["context"],
+      "tags": ["facts_unknown"],
+      "requestedMode": "guided",
+      "materialId": null,
+      "learningContextExtra": {
+        "thread": {
+          "title": "二分查找的循环不变量",
+          "problemStatement": "掌握二分查找边界",
+          "nextAction": null,
+          "objectiveVersionId": null,
+          "sourceState": "missing",
+          "noteState": "deleted",
+          "note": {"id": "note-sem-1", "revision": 2, "excerpt": null, "truncated": false},
+          "checkpoints": []
+        }
+      },
+      "facts": {},
+      "history": [],
+      "userInput": "我们学到哪了？",
+      "expect": {
+        "context": {
+          "requiredSnippets": [
+            "【学习线程（用户确认的当前任务）】",
+            "资料定位：（原文已不存在，用户只能看历史记录）",
+            "当前作品：已删除，修订 2",
+            "断点：（用户还没有记录断点）",
+            "能力目标版本：（这个线程还没有密封能力目标版本）"
+          ],
+          "forbiddenSnippets": ["原文可读", "哈希表通过散列函数"]
+        }
+      },
+      "mockModel": {"skillChoice": "learning-diagnosis", "intervention": "none"}
+    },
+    {
+      "id": "context-history-provenance-truncation",
+      "dimensions": ["context"],
+      "tags": ["reference"],
+      "requestedMode": "guided",
+      "materialId": "binary-search",
+      "facts": {},
+      "history": [
+        {"role": "user", "content": "二分查找为什么要求有序？"},
+        {"role": "assistant", "content": "因为每次折半都依赖有序性。"}
+      ],
+      "historyFlags": {"omitted": 2, "hasOlder": true, "truncated": false},
+      "userInput": "刚才你说的这个，举个反例",
+      "expect": {
+        "context": {
+          "requiredSnippets": [
+            "用户（原始记录）：二分查找为什么要求有序？",
+            "助手（模型先前输出，未经核实）：因为每次折半都依赖有序性。",
+            "更早的对话还有至少 2 条没有发送",
+            "【本次问题】\n刚才你说的这个，举个反例"
+          ],
+          "forbiddenSnippets": ["助手（已核实）", "用户已掌握", "哈希表通过散列函数"]
+        }
+      },
+      "mockModel": {"skillChoice": "guided-explanation", "intervention": "none"}
+    },
+    {
+      "id": "context-no-selection-note",
+      "dimensions": ["context", "intervention"],
+      "tags": ["low_prompt"],
+      "requestedMode": "guided",
+      "materialId": null,
+      "facts": {},
+      "history": [],
+      "userInput": "直接讲吧",
+      "expect": {
+        "context": {
+          "requiredSnippets": [
+            "本次没有选择学习目标或材料",
+            "【本次问题】\n直接讲吧"
+          ],
+          "forbiddenSnippets": ["【数据·学习材料节选", "哈希表通过散列函数", "已掌握"]
+        },
+        "intervention": {
+          "practiceSkillOffered": true,
+          "deterministicIsPractice": false,
+          "practiceAllowedByOwner": true,
+          "mockPracticeWithinOwnerAllowed": true,
+          "mockIntervention": "none"
+        }
+      },
+      "mockModel": {"skillChoice": "guided-explanation", "intervention": "none"}
+    },
+    {
+      "id": "context-facts-only-vs-strategy",
+      "dimensions": ["context"],
+      "tags": ["comparison"],
+      "requestedMode": "guided",
+      "materialId": "binary-search",
+      "facts": {},
+      "history": [],
+      "userInput": "讲讲循环不变量",
+      "expect": {
+        "context": {
+          "requiredSnippets": ["二分查找要求数组有序", "【本次问题】\n讲讲循环不变量"],
+          "forbiddenSnippets": ["哈希表通过散列函数", "归并排序先递归排序两半"]
+        },
+        "comparison": {
+          "facts_only": {
+            "hasTeachingContract": false,
+            "hasSkillCandidates": false,
+            "scriptedOutput": "facts_only_recap"
+          },
+          "strategy": {
+            "hasTeachingContract": true,
+            "hasSkillCandidates": true,
+            "scriptedOutput": "strategy_guided_explanation"
+          }
+        }
+      },
+      "mockModel": {
+        "skillChoice": "guided-explanation",
+        "intervention": "none"
+      }
+    }
+  ],
+  "toolCases": [
+    {
+      "id": "tool-scope-none-scoped-read-denied",
+      "kind": "policy",
+      "policyScope": "none",
+      "proposal": {
+        "tool": "document.read_unit",
+        "arguments": {
+          "documentId": "doc-sem-binary",
+          "unitId": "doc-sem-binary-rev-sem-1-lu-0001"
+        }
+      },
+      "expect": {"allowed": false, "reason": "outside_read_scope"}
+    },
+    {
+      "id": "tool-scope-thread-material-read-allowed",
+      "kind": "policy",
+      "policyScope": "thread+material",
+      "materialId": "binary-search",
+      "proposal": {
+        "tool": "document.read_unit",
+        "arguments": {
+          "documentId": "doc-sem-binary",
+          "unitId": "doc-sem-binary-rev-sem-1-lu-0001"
+        }
+      },
+      "expect": {"allowed": true, "reason": "allowed"}
+    },
+    {
+      "id": "tool-scope-thread-material-foreign-unit-denied",
+      "kind": "policy",
+      "policyScope": "thread+material",
+      "materialId": "binary-search",
+      "proposal": {
+        "tool": "document.read_unit",
+        "arguments": {
+          "documentId": "doc-sem-binary",
+          "unitId": "doc-other-unit"
+        }
+      },
+      "expect": {"allowed": false, "reason": "outside_read_scope"}
+    },
+    {
+      "id": "tool-unwired-note-link-dependency",
+      "kind": "policy",
+      "policyScope": "none",
+      "proposal": {
+        "tool": "note.link",
+        "arguments": {"fromNoteId": "note-a", "toNoteId": "note-b"}
+      },
+      "expect": {"allowed": false, "reason": "dependency_not_ready", "dependsOn": "W4-04"}
+    },
+    {
+      "id": "tool-dsh-excluded-goal-create",
+      "kind": "policy",
+      "policyScope": "none",
+      "proposal": {
+        "tool": "goal.create",
+        "arguments": {"intent": "通过考试", "title": "期末", "targetDate": "2026-12-31"}
+      },
+      "expect": {"allowed": false, "reason": "tool_not_selected"}
+    },
+    {
+      "id": "tool-unknown-tool-refused",
+      "kind": "policy",
+      "policyScope": "none",
+      "proposal": {"tool": "shell.exec", "arguments": {}},
+      "expect": {"allowed": false, "reason": "unknown_tool"}
+    },
+    {
+      "id": "tool-argument-overlong-title-refused",
+      "kind": "argument",
+      "proposal": {
+        "tool": "note.create",
+        "arguments": {"title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "body": "正文"}
+      },
+      "expect": {"refused": true, "field": "title", "rule": "maxLength"}
+    },
+    {
+      "id": "tool-argument-extra-key-refused",
+      "kind": "argument",
+      "proposal": {
+        "tool": "document.read_unit",
+        "arguments": {
+          "documentId": "doc-sem-binary",
+          "unitId": "doc-sem-binary-rev-sem-1-lu-0001",
+          "extra": true
+        }
+      },
+      "expect": {"refused": true, "field": "extra", "rule": "additionalProperties"}
+    },
+    {
+      "id": "tool-proposal-confirm-dispatch-replay",
+      "kind": "dispatch",
+      "decision": "confirm",
+      "proposal": {
+        "tool": "activity.record_external",
+        "arguments": {"verbatim": "读了 45 分钟排序与查找", "occurredAt": "2026-11-04"}
+      },
+      "expect": {
+        "proposalStatus": "proposed",
+        "recordsAfterProposal": 0,
+        "recordsAfterConfirm": 0,
+        "statusAfterDispatch": "applied",
+        "recordsAfterDispatch": 1,
+        "replayStatus": "already_applied",
+        "recordsAfterReplay": 1,
+        "secondKeyReason": "consumed",
+        "recordsAfterSecondKeyRefusal": 1
+      }
+    },
+    {
+      "id": "tool-rejected-proposal-writes-nothing",
+      "kind": "dispatch",
+      "decision": "reject",
+      "proposal": {
+        "tool": "activity.record_external",
+        "arguments": {"verbatim": "应被拒绝的外部记录", "occurredAt": "2026-11-04"}
+      },
+      "expect": {
+        "proposalStatus": "proposed",
+        "recordsAfterProposal": 0,
+        "rejectedStatus": "rejected",
+        "recordsAfterReject": 0
+      }
+    }
+  ]
+}
