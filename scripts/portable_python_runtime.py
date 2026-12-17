@@ -31,8 +31,11 @@ desktop verification drives the packaged app.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
+import struct
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -50,6 +53,42 @@ ROOT_DIRS = {
     "DLLs",
     "Lib",
     "libs",
+}
+
+# The C++ runtime DLLs PyMuPDF's ``_extra.pyd`` imports, plus the companions
+# ``msvcp140.dll`` loads itself. The python.org embeddable zip only carries
+# ``vcruntime140*.dll``; a Windows machine without the VC++ redistributable has
+# no ``msvcp140.dll`` in System32 and ``import fitz`` fails. These files are
+# redistributable under the Visual Studio redistributable terms and are taken from
+# the build machine at packaging time instead of being committed here.
+VC_RUNTIME_DLLS = (
+    "concrt140.dll",
+    "msvcp140.dll",
+    "msvcp140_1.dll",
+    "msvcp140_2.dll",
+    "msvcp140_atomic_wait.dll",
+    "msvcp140_codecvt_ids.dll",
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+)
+
+VC_RUNTIME_SOURCE_GUIDANCE = (
+    "Pass --vc-runtime-dir <dir> (or -VcRuntimeDir to "
+    "scripts/package_windows_portable.ps1) pointing at the x64 "
+    "Microsoft.VC143.CRT folder of the Visual Studio 2019/2022 redistributable "
+    "(or an extracted x64 msvc-runtime wheel), or install the x64 VC++ "
+    "redistributable on the build machine."
+)
+
+VC_RUNTIME_REQUIRED_MACHINE = 0x8664
+
+_PE_MACHINE_NAMES = {
+    0x014C: "x86 (I386)",
+    0x01C0: "ARM",
+    0x01C4: "ARMNT",
+    0x0200: "IA64",
+    0xAA64: "ARM64",
+    0x8664: "AMD64",
 }
 
 SKIP_DIR_NAMES = {
@@ -587,15 +626,154 @@ def _remove_editable_metadata(site_packages_dir: Path) -> None:
             direct_url.unlink()
 
 
+def _dll_lookup(directory: Path) -> dict[str, Path]:
+    if not directory.is_dir():
+        return {}
+    return {
+        entry.name.casefold(): entry
+        for entry in directory.iterdir()
+        if entry.is_file()
+    }
+
+
+def missing_vc_runtime_dlls(directory: Path) -> tuple[str, ...]:
+    present = _dll_lookup(directory)
+    return tuple(
+        name for name in VC_RUNTIME_DLLS if name.casefold() not in present
+    )
+
+
+def pe_machine(path: Path) -> int | None:
+    """Return the COFF Machine field of a PE image, or None if unreadable."""
+    try:
+        with path.open("rb") as handle:
+            dos_header = handle.read(64)
+            if len(dos_header) < 64 or dos_header[:2] != b"MZ":
+                return None
+            pe_offset = struct.unpack_from("<I", dos_header, 0x3C)[0]
+            handle.seek(pe_offset)
+            pe_header = handle.read(6)
+    except OSError:
+        return None
+    if len(pe_header) < 6 or pe_header[:4] != b"PE\0\0":
+        return None
+    return struct.unpack_from("<H", pe_header, 4)[0]
+
+
+def vc_runtime_architecture_problems(directory: Path) -> tuple[str, ...]:
+    present = _dll_lookup(directory)
+    problems: list[str] = []
+    for name in VC_RUNTIME_DLLS:
+        entry = present.get(name.casefold())
+        if entry is None:
+            continue
+        machine = pe_machine(entry)
+        if machine is None:
+            problems.append(f"{name} is not a valid PE image")
+        elif machine != VC_RUNTIME_REQUIRED_MACHINE:
+            label = _PE_MACHINE_NAMES.get(machine, f"machine 0x{machine:04X}")
+            problems.append(
+                f"{name} targets {label}, expected AMD64 (0x8664)"
+            )
+    return tuple(problems)
+
+
+def _vc_runtime_problems(directory: Path) -> tuple[str, ...]:
+    problems = [
+        f"missing {name}" for name in missing_vc_runtime_dlls(directory)
+    ]
+    problems.extend(vc_runtime_architecture_problems(directory))
+    return tuple(problems)
+
+
+def _windows_vc_redist_candidates() -> tuple[Path, ...]:
+    if os.name != "nt":
+        return ()
+    candidates: list[Path] = []
+    vctools = os.environ.get("VCToolsRedistDir")
+    if vctools:
+        candidates.extend(sorted(Path(vctools).glob("x64/Microsoft.VC*.CRT")))
+    program_files_x86 = os.environ.get("ProgramFiles(x86)")
+    if program_files_x86:
+        visual_studio = Path(program_files_x86) / "Microsoft Visual Studio"
+        for year in ("2022", "2019", "2017"):
+            year_dir = visual_studio / year
+            if year_dir.is_dir():
+                candidates.extend(
+                    sorted(
+                        year_dir.glob(
+                            "*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT"
+                        ),
+                        reverse=True,
+                    )
+                )
+    system_root = os.environ.get("SystemRoot")
+    if system_root:
+        candidates.append(Path(system_root) / "System32")
+    return tuple(candidates)
+
+
+def resolve_vc_runtime_source(
+    *, base_python_dir: Path, vc_runtime_dir: Path | None = None
+) -> Path:
+    if vc_runtime_dir is not None:
+        problems = _vc_runtime_problems(vc_runtime_dir)
+        if problems:
+            raise RuntimeError(
+                f"VC++ runtime directory {vc_runtime_dir} is unusable: "
+                f"{'; '.join(problems)}. {VC_RUNTIME_SOURCE_GUIDANCE}"
+            )
+        return vc_runtime_dir.resolve()
+
+    candidates = (base_python_dir, *_windows_vc_redist_candidates())
+    rejected: list[str] = []
+    for candidate in candidates:
+        problems = _vc_runtime_problems(candidate)
+        if not problems:
+            return candidate.resolve()
+        rejected.append(f"{candidate} ({'; '.join(problems)})")
+    searched = ", ".join(rejected) if rejected else "none"
+    raise RuntimeError(
+        "No directory with the complete x64 VC++ runtime DLL set was found "
+        f"(required: {', '.join(VC_RUNTIME_DLLS)}; searched: {searched}). "
+        f"{VC_RUNTIME_SOURCE_GUIDANCE}"
+    )
+
+
+def stage_vc_runtime_dlls(source_dir: Path, destination_dir: Path) -> None:
+    problems = _vc_runtime_problems(source_dir)
+    if problems:
+        raise RuntimeError(
+            f"VC++ runtime directory {source_dir} is unusable: "
+            f"{'; '.join(problems)}. {VC_RUNTIME_SOURCE_GUIDANCE}"
+        )
+    present = _dll_lookup(source_dir)
+    for name in VC_RUNTIME_DLLS:
+        shutil.copy2(present[name.casefold()], destination_dir / name)
+
+
+def verify_vc_runtime_layout(directory: Path) -> None:
+    problems = _vc_runtime_problems(directory)
+    if problems:
+        raise RuntimeError(
+            f"portable Python runtime at {directory} fails the VC++ runtime "
+            f"check: {'; '.join(problems)}. {VC_RUNTIME_SOURCE_GUIDANCE}"
+        )
+
+
 def build_portable_python_runtime(
     *,
     base_python_dir: Path,
     source_site_packages_dir: Path,
     destination_dir: Path,
+    vc_runtime_dir: Path | None = None,
 ) -> SitePackagesPrunePlan:
     base_python_dir = base_python_dir.resolve()
     source_site_packages_dir = source_site_packages_dir.resolve()
     destination_dir = destination_dir.resolve()
+    vc_source_dir = resolve_vc_runtime_source(
+        base_python_dir=base_python_dir, vc_runtime_dir=vc_runtime_dir
+    )
 
     _reset_dir(destination_dir)
 
@@ -603,6 +781,12 @@ def build_portable_python_runtime(
         source = base_python_dir / name
         if source.exists():
             shutil.copy2(source, destination_dir / name)
+    stage_vc_runtime_dlls(vc_source_dir, destination_dir)
+    verify_vc_runtime_layout(destination_dir)
+    print(
+        f"portable python VC runtime: staged {len(VC_RUNTIME_DLLS)} DLLs "
+        f"from {vc_source_dir}"
+    )
 
     root_dir_exclusions = {
         "DLLs": _excluded_dll_names(base_python_dir / "DLLs"),
@@ -658,15 +842,44 @@ def build_portable_python_runtime(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base-python-dir", required=True)
-    parser.add_argument("--source-site-packages-dir", required=True)
-    parser.add_argument("--destination-dir", required=True)
+    parser.add_argument("--base-python-dir")
+    parser.add_argument("--source-site-packages-dir")
+    parser.add_argument("--destination-dir")
+    parser.add_argument("--vc-runtime-dir")
+    parser.add_argument(
+        "--check-vc-runtime",
+        metavar="DIR",
+        help="verify DIR carries every required VC++ runtime DLL and exit",
+    )
     args = parser.parse_args()
+
+    if args.check_vc_runtime:
+        try:
+            verify_vc_runtime_layout(Path(args.check_vc_runtime))
+        except RuntimeError as error:
+            print(str(error), file=sys.stderr)
+            raise SystemExit(1) from None
+        return
+
+    missing = [
+        flag
+        for flag, value in (
+            ("--base-python-dir", args.base_python_dir),
+            ("--source-site-packages-dir", args.source_site_packages_dir),
+            ("--destination-dir", args.destination_dir),
+        )
+        if not value
+    ]
+    if missing:
+        parser.error(f"required arguments missing: {', '.join(missing)}")
 
     build_portable_python_runtime(
         base_python_dir=Path(args.base_python_dir),
         source_site_packages_dir=Path(args.source_site_packages_dir),
         destination_dir=Path(args.destination_dir),
+        vc_runtime_dir=(
+            Path(args.vc_runtime_dir) if args.vc_runtime_dir else None
+        ),
     )
 
 

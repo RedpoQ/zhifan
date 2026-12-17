@@ -67,6 +67,11 @@ Assert-Path (Join-Path $DshRuntime 'node_modules\@deepseek-ai\dsh\lib\bin.js') '
 Assert-Path (Join-Path $backendSource 'app\ipc_worker.py') 'backend worker entry'
 Assert-Path $versionManifest 'VERSION.json'
 Assert-Path (Join-Path $frontendDist 'index.html') 'frontend dist (run `npm run build` in frontend first)'
+$vcRuntimeChecker = Join-Path $RepoRoot 'scripts\portable_python_runtime.py'
+Assert-Path $vcRuntimeChecker 'portable VC runtime layout checker'
+$portablePythonExe = Join-Path $PortablePython 'python.exe'
+& $portablePythonExe $vcRuntimeChecker --check-vc-runtime $PortablePython
+if ($LASTEXITCODE -ne 0) { throw 'portable interpreter is missing required VC++ runtime DLLs' }
 
 Write-Host '==> Staging desktop\resources'
 if (Test-Path -LiteralPath $resources) { Remove-Item -Recurse -Force $resources }
@@ -96,6 +101,8 @@ Copy-Item -LiteralPath $versionManifest -Destination (Join-Path $resources 'VERS
 Write-Host '==> Checking the staged layout against the failures seen on a real machine'
 Assert-Path (Join-Path $backendTarget 'app\main.py') 'staged backend app'
 Assert-Path (Join-Path $pythonTarget 'python.exe') 'staged interpreter under its visible name'
+& $portablePythonExe $vcRuntimeChecker --check-vc-runtime $pythonTarget
+if ($LASTEXITCODE -ne 0) { throw 'staged interpreter is missing required VC++ runtime DLLs' }
 if (Test-Path -LiteralPath (Join-Path $backendTarget '.portable-python')) {
     throw 'staged backend holds a hidden .portable-python: mygo build would drop it'
 }
@@ -129,5 +136,7 @@ foreach ($required in @(
         'VERSION.json')) {
     Assert-Path (Join-Path $dist $required) "built artifact is missing $required"
 }
+& $portablePythonExe $vcRuntimeChecker --check-vc-runtime (Join-Path $dist 'backend\portable-python')
+if ($LASTEXITCODE -ne 0) { throw 'built artifact is missing required VC++ runtime DLLs' }
 
 Write-Host 'OK: the installer carries the backend, its interpreter, the DSH runtime and VERSION.json.'
