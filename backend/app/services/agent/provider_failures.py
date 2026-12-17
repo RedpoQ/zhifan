@@ -91,6 +91,8 @@ def call_failure(
     status = getattr(exc, "http_status", None)
     if not isinstance(status, int) or isinstance(status, bool):
         status = None
+    if status is None:
+        status = extract_http_status(str(exc) or None)
     failure = classify_provider_error(
         http_status=status, message=str(exc) or None, model_id=model_id
     )
@@ -109,9 +111,9 @@ def call_failure(
             f"模型不可用：这个密钥没有模型{model}的权限；请换一个模型，或确认套餐后再试。",
             403,
         )
-    if status is None or status >= 500:
-        return ("PROVIDER_UNAVAILABLE", CALL_UNAVAILABLE_MESSAGE, 502)
-    return (CALL_REQUEST_FAILED_CODE, CALL_REQUEST_FAILED_MESSAGE, 502)
+    if failure.kind is ProviderErrorKind.REQUEST_FAILED:
+        return (CALL_REQUEST_FAILED_CODE, CALL_REQUEST_FAILED_MESSAGE, 502)
+    return ("PROVIDER_UNAVAILABLE", CALL_UNAVAILABLE_MESSAGE, 502)
 
 # Message shapes that identify a local configuration problem rather than an
 # outage. Kept as patterns, not equality checks, because the wording belongs to
@@ -236,10 +238,9 @@ def classify_provider_error(
     elif any(hint in lowered for hint in _AUTH_HINTS):
         kind = ProviderErrorKind.AUTH_INVALID
         status = status or 401
+    elif status is not None and 400 <= status < 500:
+        kind = ProviderErrorKind.REQUEST_FAILED
     else:
-        # 5xx, timeouts and rate limits are all "the provider did not answer",
-        # and an unclassified failure is not a reason to tell the user anything
-        # more specific than that.
         kind = ProviderErrorKind.PROVIDER_UNAVAILABLE
 
     return ProviderFailure(
