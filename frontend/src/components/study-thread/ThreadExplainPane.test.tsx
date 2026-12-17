@@ -1,9 +1,15 @@
 import { useState } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
+import {
+  EXPLAINER_FRAME_DEFAULT_HEIGHT,
+  EXPLAINER_FRAME_MAX_HEIGHT,
+  EXPLAINER_SNAPSHOT_REQUEST_TYPE,
+  EXPLAINER_SNAPSHOT_TIMEOUT_MS,
+} from '@/components/workspace-host/explainer-frame-protocol'
 import {
   ArtifactApiError,
   generateUnitExplanation,
@@ -95,10 +101,21 @@ function explainerResponse(summary: string): UnitExplainerResponse {
   } as UnitExplainerResponse
 }
 
-function PaneHarness({ hasMaterial = false }: { hasMaterial?: boolean }) {
+function PaneHarness({
+  hasMaterial = false,
+  onAppendToNote = vi.fn(),
+  recreateAppendCallback = false,
+}: {
+  hasMaterial?: boolean
+  onAppendToNote?: (text: string) => boolean | void
+  recreateAppendCallback?: boolean
+}) {
   // 原文对照的开合由宿主持有（线程页 / 工作区标签各一份），这里模拟宿主。
   const [sourceOpen, setSourceOpen] = useState(false)
   useExplainerCache(THREAD.id)
+  const appendHandler = recreateAppendCallback
+    ? (text: string) => onAppendToNote(text)
+    : onAppendToNote
   return (
     <ThreadExplainPane
       sourceOpen={sourceOpen}
@@ -114,15 +131,23 @@ function PaneHarness({ hasMaterial = false }: { hasMaterial?: boolean }) {
           : { status: 'none', source: null, detail: null }
       }
       onBindSource={vi.fn().mockResolvedValue(undefined)}
-      onAppendToNote={vi.fn()}
+      onAppendToNote={appendHandler}
     />
   )
 }
 
-function renderPane(hasMaterial = false) {
+function renderPane(
+  hasMaterial = false,
+  onAppendToNote?: (text: string) => boolean | void,
+  recreateAppendCallback = false,
+) {
   return render(
     <MemoryRouter>
-      <PaneHarness hasMaterial={hasMaterial} />
+      <PaneHarness
+        hasMaterial={hasMaterial}
+        onAppendToNote={onAppendToNote}
+        recreateAppendCallback={recreateAppendCallback}
+      />
     </MemoryRouter>,
   )
 }
@@ -633,5 +658,465 @@ describe('建模理解视图：右栏图解锚点（#217）', () => {
 
     expect(await screen.findByText('新讲解')).toBeInTheDocument()
     expect(threadWorkbenchBridge.getArtifactAnchor(THREAD.id)).toBeNull()
+  })
+})
+
+describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、实时快照与宽窄布局', () => {
+  const INTERACTIVE_HTML = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>.explainer{}</style>
+</head>
+<body>
+<div class="explainer">
+<h1 id="title"></h1>
+<p class="summary" id="summary"></p>
+<button type="button" id="snapshot">记录当前步骤到笔记</button>
+</div>
+</body>
+</html>`
+
+  function interactiveResponse(
+    summary: string,
+    overrides: Partial<UnitExplainerResponse['artifact']['document']> = {},
+  ): UnitExplainerResponse {
+    const base = explainerResponse(summary)
+    base.complexity = 'interactive'
+    base.artifact.document.complexity = 'interactive'
+    base.artifact.document.html = INTERACTIVE_HTML
+    Object.assign(base.artifact.document, overrides)
+    return base
+  }
+
+  function attachFakeWindow(frame: HTMLIFrameElement) {
+    const postMessage = vi.fn()
+    const fakeWin = { postMessage } as unknown as Window
+    Object.defineProperty(frame, 'contentWindow', {
+      configurable: true,
+      get: () => fakeWin,
+    })
+    return { fakeWin, postMessage }
+  }
+
+  it('消费 zhifan:explainer-height 动态调整高度（不透明 null origin），忽略错误来源与畸形 payload 并钳制上限', async () => {
+    getExplanationMock.mockResolvedValue(interactiveResponse('交互讲解摘要'))
+
+    const { unmount } = renderPane()
+
+    const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const { fakeWin } = attachFakeWindow(frame)
+    const otherWin = { postMessage: vi.fn() } as unknown as Window
+
+    expect(frame.className).not.toContain('h-[720px]')
+    expect(frame.style.height).toBe(`${EXPLAINER_FRAME_DEFAULT_HEIGHT}px`)
+
+    // 交互态外层允许桌面宽屏加宽，正文摘要仍保持 68ch。
+    const article = frame.closest('article')
+    expect(article?.className).toContain('max-w-[56rem]')
+    expect(article?.className).toContain('min-w-0')
+    expect(screen.getByText('交互讲解摘要').closest('.max-w-\\[68ch\\]')).not.toBeNull()
+
+    // 合法消息更新高度（例如 #10 十步流程卡 ~1020px 不再被 720px 截断）。
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'zhifan:explainer-height', height: 1020 },
+          source: fakeWin,
+          origin: 'null',
+        }),
+      )
+    })
+    expect(frame.style.height).toBe('1020px')
+    expect(frame).toHaveAttribute('data-frame-clamped', 'false')
+
+    // 错误来源与畸形消息均忽略。
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'zhifan:explainer-height', height: 600 },
+          source: otherWin,
+          origin: 'null',
+        }),
+      )
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'zhifan:explainer-height', height: -10 },
+          source: fakeWin,
+          origin: 'null',
+        }),
+      )
+    })
+    expect(frame.style.height).toBe('1020px')
+
+    // 超上限时钳制并标记允许内滚。
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'zhifan:explainer-height', height: 3200 },
+          source: fakeWin,
+          origin: 'null',
+        }),
+      )
+    })
+    expect(frame.style.height).toBe(`${EXPLAINER_FRAME_MAX_HEIGHT}px`)
+    expect(frame).toHaveAttribute('data-frame-clamped', 'true')
+
+    const removeSpy = vi.spyOn(window, 'removeEventListener')
+    unmount()
+    expect(removeSpy).toHaveBeenCalledWith('message', expect.any(Function))
+    removeSpy.mockRestore()
+  })
+
+  it('降级提示前置到演示 iframe 上方，给出可读原因、重新生成入口及摘要控件差异提示', async () => {
+    getExplanationMock.mockResolvedValue(
+      interactiveResponse('下面的参数图里拖 x、y 两个滑块观察模长变化。', {
+        demoFallbackReason: 'scene:relation:plot',
+      }),
+    )
+    generateExplanationMock.mockResolvedValue(
+      interactiveResponse('重新生成后的完整讲解', { demoFallbackReason: null }),
+    )
+
+    renderPane()
+
+    const notice = await screen.findByTestId('explainer-degraded')
+    const frame = screen.getByTestId('explainer-frame')
+    expect(notice).toHaveAttribute('data-degraded-reason', 'scene:relation:plot')
+    expect(notice).toHaveTextContent('二维图示未生成')
+    expect(notice).toHaveTextContent('已降级为可读内容')
+    // 降级提示必须在 iframe 之前。
+    expect(
+      notice.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    const summaryHint = screen.getByTestId('explainer-summary-degraded-hint')
+    expect(summaryHint).toHaveTextContent('以当前界面实际可见控件为准')
+
+    // 点击降级提示内的重新生成入口触发重新生成。
+    fireEvent.click(screen.getByTestId('explainer-degraded-regenerate'))
+    expect(await screen.findByText('重新生成后的完整讲解')).toBeInTheDocument()
+    expect(generateExplanationMock).toHaveBeenCalledWith({
+      studyThreadId: THREAD.id,
+      forceInteractive: undefined,
+      regenerate: true,
+    })
+    expect(screen.queryByTestId('explainer-degraded')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('explainer-summary-degraded-hint')).not.toBeInTheDocument()
+  })
+
+  it('顶栏「演示状态记入笔记」通过 postMessage 请求真实状态快照，不再切片摘要', async () => {
+    const onAppendToNote = vi.fn()
+    getExplanationMock.mockResolvedValue(
+      interactiveResponse('这是很长的讲解摘要，绝对不应该被 slice(0, 200) 当成实时演示状态。'),
+    )
+
+    renderPane(false, onAppendToNote)
+
+    const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const { fakeWin, postMessage } = attachFakeWindow(frame)
+
+    fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+
+    expect(postMessage).toHaveBeenCalledTimes(1)
+    const [payload, targetOrigin] = postMessage.mock.calls[0] as [
+      { type: string; requestId: string },
+      string,
+    ]
+    expect(payload.type).toBe(EXPLAINER_SNAPSHOT_REQUEST_TYPE)
+    expect(typeof payload.requestId).toBe('string')
+    expect(targetOrigin).toBe('*')
+    // 收到 iframe 真实快照前，绝不写入摘要切片。
+    expect(onAppendToNote).not.toHaveBeenCalled()
+
+    // 来自其他来源或错误 requestId 的旧消息必须忽略。
+    const otherWin = { postMessage: vi.fn() } as unknown as Window
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'zhifan:explainer:snapshot',
+            summary: '恶意来源快照',
+            requestId: payload.requestId,
+          },
+          source: otherWin,
+          origin: 'null',
+        }),
+      )
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'zhifan:explainer:snapshot',
+            summary: '过期旧请求快照',
+            requestId: 'stale-request-id',
+          },
+          source: fakeWin,
+          origin: 'null',
+        }),
+      )
+    })
+    expect(onAppendToNote).not.toHaveBeenCalled()
+
+    // 匹配来源与 requestId 的真实快照写入笔记。
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'zhifan:explainer:snapshot',
+            summary: '## 二次函数\n\n- 当前参数：a=2, b=-1, c=0',
+            requestId: payload.requestId,
+          },
+          source: fakeWin,
+          origin: 'null',
+        }),
+      )
+    })
+
+    expect(onAppendToNote).toHaveBeenCalledTimes(1)
+    expect(onAppendToNote).toHaveBeenCalledWith('## 二次函数\n\n- 当前参数：a=2, b=-1, c=0')
+    expect(screen.getByTestId('explainer-snapshot-notice')).toHaveAttribute(
+      'data-snapshot-state',
+      'saved',
+    )
+  })
+
+  it('顶栏请求快照超时无响应时不伪造笔记，且丢弃超时后迟到的旧响应', async () => {
+    const onAppendToNote = vi.fn()
+    getExplanationMock.mockResolvedValue(
+      interactiveResponse('不应被写入笔记的摘要切片内容。'),
+    )
+
+    renderPane(false, onAppendToNote)
+
+    const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const { fakeWin, postMessage } = attachFakeWindow(frame)
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+      const [payload] = postMessage.mock.calls[0] as [{ requestId: string }]
+
+      act(() => {
+        vi.advanceTimersByTime(EXPLAINER_SNAPSHOT_TIMEOUT_MS + 10)
+      })
+
+      expect(onAppendToNote).not.toHaveBeenCalled()
+      const notice = screen.getByTestId('explainer-snapshot-notice')
+      expect(notice).toHaveAttribute('data-snapshot-state', 'unavailable')
+      expect(notice).toHaveTextContent('未写入笔记')
+
+      // 超时之后迟到的带旧 requestId 消息必须丢弃，不得偷偷写入。
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: {
+              type: 'zhifan:explainer:snapshot',
+              summary: '迟到的快照',
+              requestId: payload.requestId,
+            },
+            source: fakeWin,
+            origin: 'null',
+          }),
+        )
+      })
+      expect(onAppendToNote).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('用户在 iframe 内点击自带快照按钮（无 requestId、合法 source）时正常写入笔记', async () => {
+    const onAppendToNote = vi.fn()
+    getExplanationMock.mockResolvedValue(interactiveResponse('交互讲解摘要'))
+
+    renderPane(false, onAppendToNote)
+
+    const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const { fakeWin } = attachFakeWindow(frame)
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'zhifan:explainer:snapshot',
+            summary: '## 缓存失效\n\n- 步骤 5/10：MISS（key 已过期）',
+          },
+          source: fakeWin,
+          origin: 'null',
+        }),
+      )
+    })
+
+    expect(onAppendToNote).toHaveBeenCalledTimes(1)
+    expect(onAppendToNote).toHaveBeenCalledWith('## 缓存失效\n\n- 步骤 5/10：MISS（key 已过期）')
+  })
+
+  it('请求快照等待期间父组件重渲染更换 onAppendToNote 引用不卡死，超时与响应均能恢复按钮', async () => {
+    const onAppendToNote = vi.fn(() => true)
+    getExplanationMock.mockResolvedValue(interactiveResponse('交互讲解摘要'))
+
+    // recreateAppendCallback=true 模拟工作区 LessonTabContent 每次渲染传入新回调引用的场景。
+    renderPane(false, onAppendToNote, true)
+
+    const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const { fakeWin, postMessage } = attachFakeWindow(frame)
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+      const [payload] = postMessage.mock.calls[0] as [{ requestId: string }]
+
+      // 等待窗口内点击「原文对照」再收起，触发父组件重渲染与新 onAppendToNote 引用。
+      fireEvent.click(screen.getByRole('button', { name: '原文对照' }))
+      fireEvent.click(screen.getByRole('button', { name: '收起原文对照' }))
+
+      // 在途请求未被误清理：收到匹配响应后仍正常写入并恢复按钮。
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: {
+              type: 'zhifan:explainer:snapshot',
+              summary: '## 重渲染后的实时快照',
+              requestId: payload.requestId,
+            },
+            source: fakeWin,
+            origin: 'null',
+          }),
+        )
+      })
+      expect(onAppendToNote).toHaveBeenCalledWith('## 重渲染后的实时快照')
+      expect(screen.getByRole('button', { name: '演示状态记入笔记' })).toBeEnabled()
+
+      // 再试一次无响应超时：等待期重渲染后计时器仍兜底，不永久停在 requesting。
+      fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+      fireEvent.click(screen.getByRole('button', { name: '原文对照' }))
+      fireEvent.click(screen.getByRole('button', { name: '收起原文对照' }))
+
+      act(() => {
+        vi.advanceTimersByTime(EXPLAINER_SNAPSHOT_TIMEOUT_MS + 10)
+      })
+      expect(screen.getByRole('button', { name: '演示状态记入笔记' })).toBeEnabled()
+      expect(screen.getByTestId('explainer-snapshot-notice')).toHaveAttribute(
+        'data-snapshot-state',
+        'unavailable',
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('切换模型 A→B→A 时清理旧请求与旧提示，不复现旧状态且丢弃旧 requestId 响应', async () => {
+    const onAppendToNote = vi.fn(() => true)
+    const currentResp = interactiveResponse('当前模型 A 摘要')
+    getExplanationMock.mockResolvedValue(currentResp)
+    listArtifactsMock.mockResolvedValue([
+      { artifactId: currentResp.artifact.artifactId, artifactKind: 'interactive_html', title: '模型 A' },
+      { artifactId: 'art-model-b', artifactKind: 'interactive_html', title: '模型 B' },
+    ])
+    getArtifactMock.mockResolvedValue({
+      artifactId: 'art-model-b',
+      kind: 'interactive_html',
+      title: '模型 B',
+      rendererKind: 'interactive_html',
+      schemaVersion: 1,
+      catalogVersion: 1,
+      raw: '',
+      document: {
+        kind: 'interactive_html',
+        complexity: 'interactive',
+        title: '模型 B',
+        summaryMarkdown: '模型 B 摘要',
+        html: INTERACTIVE_HTML,
+        fallbackBlocks: [],
+        provenance: 'model',
+      },
+      sources: [],
+      ephemeral: false,
+      revision: 1,
+      runId: null,
+      createdAt: '2026-11-28T00:00:00Z',
+      updatedAt: '2026-11-28T00:00:00Z',
+    })
+
+    renderPane(false, onAppendToNote)
+
+    const frameA = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const { fakeWin: winA, postMessage: postA } = attachFakeWindow(frameA)
+    await screen.findByTestId('explainer-model-2')
+
+    // 在模型 A 发起快照请求并处于 requesting 时切到模型 B，再切回模型 A。
+    fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+    const [reqA] = postA.mock.calls[0] as [{ requestId: string }]
+
+    fireEvent.click(screen.getByTestId('explainer-model-2'))
+    expect(await screen.findByText('模型 B 摘要')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('explainer-model-1'))
+    const frameAAgain = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const { fakeWin: winAAgain } = attachFakeWindow(frameAAgain)
+
+    // 切回 A 后按钮必须立即可用，不能卡在 requesting，也不能重显旧提示。
+    expect(screen.getByRole('button', { name: '演示状态记入笔记' })).toBeEnabled()
+    expect(screen.queryByTestId('explainer-snapshot-notice')).not.toBeInTheDocument()
+
+    // 迟到的旧 requestId 响应必须丢弃。
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'zhifan:explainer:snapshot',
+            summary: '旧请求迟到快照',
+            requestId: reqA.requestId,
+          },
+          source: winA,
+          origin: 'null',
+        }),
+      )
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'zhifan:explainer:snapshot',
+            summary: '旧请求迟到快照2',
+            requestId: reqA.requestId,
+          },
+          source: winAAgain,
+          origin: 'null',
+        }),
+      )
+    })
+    expect(onAppendToNote).not.toHaveBeenCalled()
+  })
+
+  it('onAppendToNote 返回 false（笔记未就绪/无活动笔记）时诚实提示未写入，不假报 saved', async () => {
+    const onAppendToNote = vi.fn(() => false)
+    getExplanationMock.mockResolvedValue(interactiveResponse('交互讲解摘要'))
+
+    renderPane(false, onAppendToNote)
+
+    const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const { fakeWin, postMessage } = attachFakeWindow(frame)
+
+    fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+    const [payload] = postMessage.mock.calls[0] as [{ requestId: string }]
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'zhifan:explainer:snapshot',
+            summary: '## 演示实时状态',
+            requestId: payload.requestId,
+          },
+          source: fakeWin,
+          origin: 'null',
+        }),
+      )
+    })
+
+    expect(onAppendToNote).toHaveBeenCalledWith('## 演示实时状态')
+    const notice = screen.getByTestId('explainer-snapshot-notice')
+    expect(notice).toHaveAttribute('data-snapshot-state', 'write-failed')
+    expect(notice).toHaveTextContent('未能写入笔记')
+    expect(notice).not.toHaveTextContent('已将当前演示状态记入笔记')
   })
 })

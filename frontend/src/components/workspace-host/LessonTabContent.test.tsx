@@ -1,0 +1,210 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { LessonTabContent } from './LessonTabContent'
+import { getUnitExplanation } from '@/lib/clients/artifacts'
+import { listConversationArtifacts } from '@/lib/clients/agent'
+import { getStudyThreadBundle, type StudyThreadBundle } from '@/lib/clients/study-threads'
+import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
+import { paneContentStore } from '@/lib/study-thread/pane-content-state'
+
+vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
+  return { ...actual, getStudyThreadBundle: vi.fn() }
+})
+
+vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
+  return { ...actual, getUnitExplanation: vi.fn() }
+})
+
+vi.mock('@/lib/clients/agent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/agent')>()
+  return { ...actual, listConversationArtifacts: vi.fn() }
+})
+
+const getBundleMock = vi.mocked(getStudyThreadBundle)
+const getExplanationMock = vi.mocked(getUnitExplanation)
+const listArtifactsMock = vi.mocked(listConversationArtifacts)
+
+function makeBundle(noteReady: boolean): StudyThreadBundle {
+  return {
+    thread: {
+      id: 'thread-lesson-tab-1',
+      title: '工作区讲解标签测试',
+      problemStatement: '验证笔记未就绪时不假报已写入',
+      checkpointSummary: null,
+      nextAction: null,
+      revision: 1,
+      sourceRef: null,
+      noteId: noteReady ? 'note-tab-1' : null,
+      conversationId: 'conv-tab-1',
+      reviewSessionId: null,
+      objectiveVersionId: null,
+      createdAt: '2026-12-17T00:00:00Z',
+      updatedAt: '2026-12-17T00:00:00Z',
+    },
+    sourceState: { status: 'none', source: null, detail: null },
+    artifactNoteState: noteReady
+      ? {
+          status: 'ready',
+          note: {
+            id: 'note-tab-1',
+            title: '本节笔记',
+            bodyMarkdown: '已有内容',
+            revision: 1,
+            createdAt: '2026-12-17T00:00:00Z',
+            updatedAt: '2026-12-17T00:00:00Z',
+          },
+          error: null,
+        }
+      : {
+          status: 'error',
+          note: null,
+          error: '笔记加载失败',
+        },
+    explainerState: null,
+    practicePackState: null,
+    latestSubmission: null,
+    checkpoints: [],
+    reviewSummary: null,
+    objective: null,
+    continuity: null,
+  } as unknown as StudyThreadBundle
+}
+
+const INTERACTIVE_EXPLAINER = {
+  status: 'cached',
+  complexity: 'interactive',
+  provenance: 'model',
+  materialScope: 'none',
+  artifact: {
+    artifactId: 'art-tab-1',
+    kind: 'lesson',
+    title: '二次函数演示',
+    rendererKind: 'interactive_html',
+    schemaVersion: 1,
+    catalogVersion: 1,
+    raw: '',
+    document: {
+      kind: 'interactive_html',
+      complexity: 'interactive',
+      materialScope: 'none',
+      title: '二次函数演示',
+      summaryMarkdown: '拖动参数观察图像变化。',
+      html: '<!DOCTYPE html><html><head></head><body><div class="explainer"></div></body></html>',
+      fallbackBlocks: [],
+      provenance: 'model',
+    },
+    sources: [{ kind: 'study_thread', id: 'thread-lesson-tab-1' }],
+    ephemeral: false,
+    revision: 1,
+    runId: null,
+    createdAt: '2026-12-17T00:00:00Z',
+    updatedAt: '2026-12-17T00:00:00Z',
+  },
+}
+
+beforeEach(() => {
+  paneContentStore.resetForTests()
+  getBundleMock.mockReset()
+  getExplanationMock.mockReset()
+  listArtifactsMock.mockReset()
+  listArtifactsMock.mockResolvedValue([])
+  getExplanationMock.mockResolvedValue(INTERACTIVE_EXPLAINER as never)
+})
+
+describe('LessonTabContent 快照写入结果诚实反馈（#884 WARNING 2）', () => {
+  it('artifactNoteState 非 ready 时收到快照不假报 saved，明确提示未能写入', async () => {
+    getBundleMock.mockResolvedValue(makeBundle(false))
+
+    render(
+      <MemoryRouter>
+        <LessonTabContent
+          content={{ kind: 'lesson', id: 'thread-lesson-tab-1' }}
+          paneId="pane-1"
+          tabId="tab-1"
+          active
+          adapter={null}
+          reportTitle={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const postMessage = vi.fn()
+    const fakeWin = { postMessage } as unknown as Window
+    Object.defineProperty(frame, 'contentWindow', {
+      configurable: true,
+      get: () => fakeWin,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+    const [{ requestId }] = postMessage.mock.calls[0] as [{ requestId: string }]
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'zhifan:explainer:snapshot',
+            summary: '## 二次函数\n\n- a=2',
+            requestId,
+          },
+          source: fakeWin,
+          origin: 'null',
+        }),
+      )
+    })
+
+    const notice = screen.getByTestId('explainer-snapshot-notice')
+    expect(notice).toHaveAttribute('data-snapshot-state', 'write-failed')
+    expect(notice).toHaveTextContent('未能写入笔记')
+  })
+
+  it('artifactNoteState 为 ready 时真实写入草稿并显示 saved', async () => {
+    getBundleMock.mockResolvedValue(makeBundle(true))
+
+    render(
+      <MemoryRouter>
+        <LessonTabContent
+          content={{ kind: 'lesson', id: 'thread-lesson-tab-1' }}
+          paneId="pane-1"
+          tabId="tab-1"
+          active
+          adapter={null}
+          reportTitle={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const postMessage = vi.fn()
+    const fakeWin = { postMessage } as unknown as Window
+    Object.defineProperty(frame, 'contentWindow', {
+      configurable: true,
+      get: () => fakeWin,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+    const [{ requestId }] = postMessage.mock.calls[0] as [{ requestId: string }]
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'zhifan:explainer:snapshot',
+            summary: '## 二次函数\n\n- a=3',
+            requestId,
+          },
+          source: fakeWin,
+          origin: 'null',
+        }),
+      )
+    })
+
+    const notice = screen.getByTestId('explainer-snapshot-notice')
+    expect(notice).toHaveAttribute('data-snapshot-state', 'saved')
+    expect(studyThreadDraftStore.getSnapshot('note-tab-1')?.body).toContain('## 二次函数')
+  })
+})
