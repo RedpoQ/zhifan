@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { SourceCard } from '@/components/source/SourceCard'
 import { Button } from '@/components/ui/button'
-import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { SURFACE_FLAT } from '@/components/ui/surface'
 import { ArrowUpRight, FileText } from 'lucide-react'
 import type { SourceResponse } from '@/lib/api-types'
 
@@ -38,7 +38,7 @@ export function SourcePanel({
   const relatedSource = sources[0]
 
   return (
-    <aside className={`${SURFACE_SECTION} min-w-0 w-full p-5 @[920px]:sticky @[920px]:top-24`}>
+    <aside className="min-w-0 w-full p-5 @[920px]:sticky @[920px]:top-24">
       <div className="flex items-center justify-between border-b border-[var(--border)] pb-4">
         <p className="text-base font-semibold text-[var(--ink)]">{title}</p>
       </div>
@@ -52,7 +52,7 @@ export function SourcePanel({
           {showRelatedDocument && relatedSource ? (
             <div className="pt-3">
               <p className="mb-3 text-sm font-semibold text-[var(--secondary)]">关联文档</p>
-              <div className={`${SURFACE_BLOCK} p-4`}>
+              <div className={`${SURFACE_FLAT} p-4`}>
                 <div className="flex items-start gap-3">
                   <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] text-[var(--primary-dark)]">
                     <FileText className="h-5 w-5" />

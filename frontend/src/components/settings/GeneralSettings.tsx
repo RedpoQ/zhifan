@@ -58,7 +58,7 @@ function ThemeCards() {
             )}>
               <span
                 aria-hidden="true"
-                className="relative block h-[60px] overflow-hidden rounded-[6px] border border-[var(--border-soft)] px-4 pt-3"
+                className="relative block h-[60px] overflow-hidden rounded-[6px] px-4 pt-3"
                 style={
                   option.id === 'system'
                     ? { background: 'linear-gradient(90deg, #F5F6F8 50%, #14181F 50%)' }

@@ -1,7 +1,7 @@
 /**
  * 内容面的层级（单一所有者）。
  *
- * 内容卡共用两级，规则写在这里：页面与组件只引用这两个常量，不再各自拼
+ * 内容卡共用两级，外加一个无边框扁平变体，规则写在这里：页面与组件只引用这些常量，不再各自拼
  * `rounded-card border border-[var(--border)] bg-white shadow-card` 这类字面值。
  * 之前的问题正是每个 section 都长成同一个圆角、同一道阴影的重复卡片，读起来像
  * 一套默认 SaaS 卡片。现在靠三组 design token 把主/次分开：
@@ -32,3 +32,10 @@ export const SURFACE_GROUP =
 /** 次层级：分区内部的块——工具条、列表条目、提示条、汇总卡。不用阴影。 */
 export const SURFACE_BLOCK =
   'rounded-card border border-[var(--border)] bg-[var(--surface-soft)]'
+
+/**
+ * 无边框扁平表面：已经嵌在容器（阅读区、侧栏）里的内容块。
+ * 与 `SURFACE_BLOCK` 同圆角同底色，只是不画边框——再叠一条边线就会出现
+ * 「框里套框」。阅读出处卡这类内容用它，不再各自拼字面值。
+ */
+export const SURFACE_FLAT = 'rounded-card bg-[var(--surface-soft)]'

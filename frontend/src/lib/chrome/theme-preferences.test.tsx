@@ -8,6 +8,7 @@ import {
   initThemePreference,
   resolveTheme,
   setThemePreference,
+  THEME_OPTIONS,
   THEME_STORAGE_KEY,
 } from '@/lib/chrome/theme-preferences'
 import { SettingsPage } from '@/pages/SettingsPage'
@@ -51,6 +52,21 @@ describe('theme preferences', () => {
     expect(resolveTheme('system')).toBe('ink')
     setThemePreference('system')
     expect(document.documentElement).toHaveAttribute('data-theme', 'ink')
+  })
+
+  it('renders theme preview swatches without an inner frame border', () => {
+    render(
+      <MemoryRouter initialEntries={['/settings']}>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    for (const { id } of THEME_OPTIONS) {
+      const radio = screen.getByTestId(`theme-option-${id}`)
+      const preview = radio.closest('label')?.querySelector('span[aria-hidden="true"]')
+      expect(preview).not.toBeNull()
+      expect(preview?.className).not.toMatch(/(^|\s)border(\s|$)/)
+    }
   })
 
   it('renders interactive theme selector in SettingsPage and switches theme', () => {

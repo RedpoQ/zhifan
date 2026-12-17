@@ -172,6 +172,18 @@ afterEach(() => {
 })
 
 describe('读取', () => {
+  it('keeps a usable editor height and lets the whole note surface scroll', async () => {
+    stubApi({ get: () => ({ body: notePayload() }) })
+    renderNote(await hostView())
+
+    const editor = await liveEditor()
+    const surface = screen.getByTestId('note-view')
+    expect(surface.className.split(/\s+/)).toContain('min-h-full')
+    expect(surface.className.split(/\s+/)).not.toContain('h-full')
+    expect(editor.className.split(/\s+/)).toContain('min-h-64')
+    expect(editor.className.split(/\s+/)).not.toContain('min-h-0')
+  })
+
   it('显示保存的正文，加载中与失败都是显式状态', async () => {
     stubApi({ get: () => ({ body: notePayload() }) })
     renderNote(await hostView())
