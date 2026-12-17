@@ -25,6 +25,7 @@
 | [HARNESS_BENCHMARK_V1_2026-12-09.md](HARNESS_BENCHMARK_V1_2026-12-09.md) | 六场景 Harness 基线（只测量，不含优化）与优化候选 | `origin/main@13f31b0c` |
 | [HARNESS_SEMANTIC_EVAL_MATRIX_2026-12-16.md](HARNESS_SEMANTIC_EVAL_MATRIX_2026-12-16.md) | 确定性 Mock 模型的 Harness 四维语义/行为评测矩阵、真实所有者覆盖与未覆盖缺口（B02 #882） | `main@63f985b1` |
 | [B04_2D_SAMPLE_2026-12-17.md](B04_2D_SAMPLE_2026-12-17.md) | 受限模板 2D 固定小样、降级 reason 与修订/恢复复用证据（B04 #911） | `main@27973397` |
+| [B04_100_SCENARIOS_BATCH1_2026-12-18.md](B04_100_SCENARIOS_BATCH1_2026-12-18.md) | 固定 100 场景清单、23 个新增 2D 固定 fixture、降级/覆盖与未覆盖差距（B04 #933） | `main@e712774a` |
 | [PHASE_3B_READING_REPORT.md](PHASE_3B_READING_REPORT.md) | 3B 可靠阅读候选 | 2026-10-10 |
 | [PHASE_3D_AI_TASKS_REPORT.md](PHASE_3D_AI_TASKS_REPORT.md) | 3D AI 学习任务候选 | 2026-10-10 |
 | [U2_REVIEW_2026-11-09.md](U2_REVIEW_2026-11-09.md) | U2（下一题失败）修复的独立复核 | 2026-11-09 |
