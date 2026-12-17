@@ -50,16 +50,24 @@
 
   /* ---------- 间距：严格 4px 网格 + 格式塔语义阶梯（内紧外松，含嵌套递进） ---------- */
   --spacing: 0.25rem;
-  --space-tight: 4px;     /* 1: 强绑定微距（图标与文字、动作条相邻按钮） */
-  --space-inline: 8px;    /* 2: 同组元素距（按钮组、列表项、表单标签与输入、气泡纵边距） */
-  --space-stack: 12px;    /* 3: 块内节奏（段落、同轮问答、紧凑工作台内边距） */
-  --space-region: 16px;   /* 4: 共同区域（气泡横边距、面板留白、卡片内边距、字段组距） */
-  --space-group: 24px;    /* 6: 同级区块分离（设置分组、单栏阅读内边距、跨轮额外留白） */
-  --space-section: 32px;  /* 8: 跨区大留白（页面级大分区、阅读底缓冲） */
-  --space-reading-padding: var(--space-group);
-  --space-reading-gap: var(--space-section);
-  --space-workbench-padding: var(--space-stack);
-  --space-workbench-gap: var(--space-region);
+  /* Tailwind v4 `--spacing-*` 语义阶梯：生成 `gap-tight`、`p-region`、`space-y-group` 等原生工具类。 */
+  --spacing-tight: 4px;     /* 1: 强绑定微距（图标与文字、动作条相邻按钮） */
+  --spacing-inline: 8px;    /* 2: 同组元素距（按钮组、列表项、表单标签与输入、气泡纵边距） */
+  --spacing-stack: 12px;    /* 3: 块内节奏（段落、同轮问答、紧凑工作台内边距） */
+  --spacing-region: 16px;   /* 4: 共同区域（气泡横边距、面板留白、卡片内边距、字段组距） */
+  --spacing-group: 24px;    /* 6: 同级区块分离（设置分组、单栏阅读内边距、跨轮额外留白） */
+  --spacing-section: 32px;  /* 8: 跨区大留白（页面级大分区、阅读底缓冲） */
+  /* 兼容既有 `--space-*` 自定义属性引用。 */
+  --space-tight: var(--spacing-tight);
+  --space-inline: var(--spacing-inline);
+  --space-stack: var(--spacing-stack);
+  --space-region: var(--spacing-region);
+  --space-group: var(--spacing-group);
+  --space-section: var(--spacing-section);
+  --space-reading-padding: var(--spacing-group);
+  --space-reading-gap: var(--spacing-section);
+  --space-workbench-padding: var(--spacing-stack);
+  --space-workbench-gap: var(--spacing-region);
   --measure-reading: 68ch;
   --leading-reading: 1.7;
 
