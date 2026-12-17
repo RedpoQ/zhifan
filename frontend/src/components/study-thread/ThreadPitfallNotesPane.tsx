@@ -67,9 +67,9 @@ function SaveStatus({ draft }: { draft: StudyThreadDraftSnapshot }) {
           ? draft.recoveredFromLocal && !draft.saveError
             ? '已从本地恢复未保存草稿'
             : '有未保存更改'
-          : draft.revision
+          : draft.revision && draft.body.trim()
             ? '已自动保存'
-            : '就绪'}
+            : '未写'}
     </span>
   )
 }

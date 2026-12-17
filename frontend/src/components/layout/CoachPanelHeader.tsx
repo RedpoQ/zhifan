@@ -233,9 +233,22 @@ export function CoachPanelHeader({
           </>
         ) : !inThread && !preview?.material ? (
           <span className="min-w-0 break-words">当前未关联学习内容</span>
+        ) : !unit && !preview?.material ? (
+          <>
+            <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 font-medium text-[var(--ink)]">
+              自由学习
+            </span>
+            <span className="min-w-0 break-words">当前线程</span>
+            {weakness ? (
+              <>
+                <span aria-hidden="true" className="shrink-0">{' · '}</span>
+                <span className="min-w-0 break-words" title={weakness}>最近错因 {weakness}</span>
+              </>
+            ) : null}
+          </>
         ) : (
           <>
-            <span className="min-w-0 break-words font-medium text-[var(--ink)]" title={unit}>{unit ?? '未关联学习单元'}</span>
+            <span className="min-w-0 break-words font-medium text-[var(--ink)]" title={unit}>{unit ?? '当前线程'}</span>
             <span aria-hidden="true" className="shrink-0">{' · '}</span>
             <span className="shrink-0">{source}</span>
             <span aria-hidden="true" className="shrink-0">{' · '}</span>

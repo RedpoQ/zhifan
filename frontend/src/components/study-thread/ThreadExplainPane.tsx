@@ -610,7 +610,7 @@ export function ThreadExplainPane({
           </p>
         )}
 
-      {!sourceOpen && (
+      {!sourceOpen && !modelBlocked && (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="explain-coach-quick-actions">
           <span className="mr-1 text-xs text-[var(--muted)]">问教练：</span>
           {[
@@ -638,7 +638,11 @@ export function ThreadExplainPane({
           role="alert"
           data-testid="explainer-failure"
           data-failure-kind={failure.kind}
-          className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+          className={
+            failure.kind === 'model'
+              ? 'space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs text-[var(--secondary)]'
+              : 'space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]'
+          }
         >
           {failure.kind === 'model' ? (
             <ModelGuidance reason={failure.reason} forExplanation={modelBlocked} />
@@ -825,10 +829,11 @@ export function ThreadExplainPane({
               !sourceOpen && (
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant={modelBlocked ? 'primary' : 'secondary'}
                   className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
                   onClick={() => onSourceOpenChange(true)}
                 >
+                  <Icon icon={BookOpen} className="size-4" iconClassName="size-4" />
                   查看原文对照
                 </Button>
               )
