@@ -34,7 +34,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from app.services import os_file_lock, review_session_service
+from app.services import model_call_record, os_file_lock, review_session_service
 from app.services.review_session_service import ReviewSessionError
 from app.services.study_thread_challenge_projection import (
     get_challenge_submission,
@@ -154,7 +154,7 @@ def model_comment(
             "MODEL_COMMENTARY_FAILED", "模型点评暂不可用，已保存的作答不受影响。", 503
         ) from exc
     except Exception as exc:  # noqa: BLE001 - map the owner's failure vocabulary
-        from app.services.llm_client import LLMClientError
+        from app.services.llm_client import LLMClientError, LLMResponseError
         from app.services.model_access import ModelUnavailable
 
         if isinstance(exc, ModelUnavailable):
@@ -164,23 +164,54 @@ def model_comment(
                 503,
                 details={"reason": exc.reason, "settingsPath": exc.settings_path},
             ) from exc
-        if isinstance(exc, LLMClientError):
+        position = getattr(exc, "position", None)
+        if (
+            isinstance(exc, LLMResponseError)
+            and position in model_call_record.REPLY_REJECTION_POSITIONS
+        ):
+            subject = (
+                "错因与纠正"
+                if position in model_call_record.CORRECTION_REPLY_POSITIONS
+                else "点评"
+            )
             raise StudyThreadError(
                 "MODEL_COMMENTARY_FAILED",
-                "模型点评失败，已保存的作答不受影响。",
+                f"模型返回的{subject}未通过校验，没有保存；已保存的作答不受影响，可稍后重试。",
                 503,
-                details={"reason": type(exc).__name__},
+                details={
+                    "reason": "commentary_reply_rejected",
+                    "rule": str(exc),
+                    "position": position,
+                },
+            ) from exc
+        if isinstance(exc, LLMClientError):
+            details: dict[str, Any] = {"reason": type(exc).__name__}
+            if position:
+                details["position"] = position
+            raise StudyThreadError(
+                "MODEL_COMMENTARY_FAILED",
+                "模型点评失败，已保存的作答不受影响，可稍后重试。",
+                503,
+                details=details,
             ) from exc
         raise StudyThreadError(
-            "MODEL_COMMENTARY_FAILED", "模型点评失败，已保存的作答不受影响。", 503
+            "MODEL_COMMENTARY_FAILED",
+            "模型点评失败，已保存的作答不受影响，可稍后重试。",
+            503,
         ) from exc
     if not isinstance(body, str) or not body.strip():
         raise StudyThreadError(
-            "MODEL_COMMENTARY_FAILED", "模型没有返回可用点评，已保存的作答不受影响。", 503
+            "MODEL_COMMENTARY_FAILED",
+            "模型没有返回可用点评，已保存的作答不受影响，可稍后重试。",
+            503,
+            details={"reason": "commentary_reply_empty"},
         )
     if not isinstance(model_ref, str) or not model_ref.strip():
         raise StudyThreadError(
-            "MODEL_COMMENTARY_FAILED", "模型点评缺少来源标识，已保存的作答不受影响。", 503
+            "MODEL_COMMENTARY_FAILED",
+            "模型点评缺少来源标识，已保存的作答不受影响。",
+            503,
+            details={"reason": "commentary_model_ref_missing"},
         )
     return body.strip(), model_ref.strip()
 
@@ -197,11 +228,19 @@ def transfer_question_id_for(response_id: str) -> str:
     return f"question-transfer-{digest[:16]}"
 
 
-def _correction_failure() -> StudyThreadError:
+def _correction_failure(
+    rule: str,
+    position: str = model_call_record.POSITION_CORRECTION_REPLY,
+) -> StudyThreadError:
     return StudyThreadError(
         "MODEL_COMMENTARY_FAILED",
-        "模型没有返回可用的错因与纠正，已保存的作答不受影响。",
+        "模型没有返回可用的错因与纠正，已保存的作答不受影响，可稍后重试。",
         503,
+        details={
+            "reason": "commentary_reply_rejected",
+            "rule": rule,
+            "position": position,
+        },
     )
 
 
@@ -211,19 +250,34 @@ def _correction_payload(body: str, *, transfer_required: bool) -> dict[str, Any]
     try:
         payload = json.loads(body)
     except (TypeError, ValueError) as exc:
-        raise _correction_failure() from exc
+        raise _correction_failure("模型返回的纠错不是有效 JSON。") from exc
     if not isinstance(payload, dict):
-        raise _correction_failure()
+        raise _correction_failure("模型返回的纠错不是有效 JSON。")
     if payload.get("status") != "correction":
-        raise _correction_failure()
-    for field in ("cause", "correction"):
+        raise _correction_failure("模型没有声明它给出了错因与纠正。")
+    for field, position, rule in (
+        (
+            "cause",
+            model_call_record.POSITION_CORRECTION_CAUSE,
+            "模型没有给出可用的错因（cause）。",
+        ),
+        (
+            "correction",
+            model_call_record.POSITION_CORRECTION_CORRECTION,
+            "模型没有给出可用的纠正（correction）。",
+        ),
+    ):
         value = payload.get(field)
         if not isinstance(value, str) or not value.strip():
-            raise _correction_failure()
+            raise _correction_failure(rule, position)
     approach = payload.get("approach")
     if not isinstance(approach, str) or not approach.strip():
-        raise _correction_failure()
+        raise _correction_failure(
+            "模型没有声明有效的讲解方式（approach）。",
+            model_call_record.POSITION_CORRECTION_APPROACH,
+        )
     transfer = payload.get("transfer")
+    transfer_position = model_call_record.POSITION_CORRECTION_TRANSFER
     if transfer is not None:
         if (
             not isinstance(transfer, Mapping)
@@ -232,9 +286,13 @@ def _correction_payload(body: str, *, transfer_required: bool) -> dict[str, Any]
             or not isinstance(transfer.get("questionId"), str)
             or not str(transfer["questionId"]).strip()
         ):
-            raise _correction_failure()
+            raise _correction_failure(
+                "模型返回的迁移题缺少可用题面或题目标识。", transfer_position
+            )
     elif transfer_required:
-        raise _correction_failure()
+        raise _correction_failure(
+            "答错后的纠错必须附一道可判定的迁移题（transfer）。", transfer_position
+        )
     return payload
 
 
@@ -317,8 +375,13 @@ def _persist_transfer_question(
             except (LearnerTextContractError, ValueError) as exc:
                 raise StudyThreadError(
                     "MODEL_COMMENTARY_FAILED",
-                    "模型返回的迁移题面不符合题面要求，已保存的作答不受影响。",
+                    "模型返回的迁移题面不符合题面要求，已保存的作答不受影响，可稍后重试。",
                     503,
+                    details={
+                        "reason": "commentary_reply_rejected",
+                        "rule": str(exc),
+                        "position": model_call_record.POSITION_CORRECTION_TRANSFER,
+                    },
                 ) from exc
         conn.commit()
     return question_id

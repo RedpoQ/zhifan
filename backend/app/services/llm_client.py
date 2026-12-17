@@ -327,6 +327,26 @@ class DeepSeekClient:
         self._notify_settled(budget, started_at, "ok")
         return result
 
+    def record_reply_rejection(
+        self, *, budget: Budget, started_at: datetime, error: LLMResponseError
+    ) -> None:
+        """Record one reply the caller's content validator refused after the call."""
+
+        metadata = self.last_response_metadata or {}
+        ended_at = datetime.now(UTC)
+        model_call_record.record_failure(
+            entry=budget.action,
+            model_id=self._model,
+            known_model_ids=frozenset({self._model}),
+            started_at=started_at,
+            ended_at=ended_at,
+            elapsed_ms=max(0, int((ended_at - started_at).total_seconds() * 1000)),
+            reason=type(error).__name__,
+            position=getattr(error, "position", model_call_record.UNKNOWN),
+            finish_reason=metadata.get("finishReason"),
+            usage=metadata.get("tokenUsage"),
+        )
+
     def _notify_settled(
         self, budget: Budget, started_at: datetime, status: str
     ) -> None:
