@@ -188,18 +188,23 @@ def _sanitize_payload_for_debug(payload: dict) -> str:
     return "\n".join(lines)
 
 
-def _cached_tokens(usage: Mapping[str, object]) -> int | None:
-    """The cached prompt tokens this reply reported, or ``None`` if unmeasured."""
+def cached_tokens_from_usage(usage: Mapping[str, object]) -> int | None:
+    """The cached prompt tokens this reply reported, or ``None`` if unmeasured.
+
+    This is the only reader of the provider alias names; accounting paths call
+    it instead of carrying a second copy of the alias list.
+    """
 
     details = usage.get("prompt_tokens_details")
     nested = details.get("cached_tokens") if isinstance(details, Mapping) else None
     for candidate in (
         usage.get("cached_tokens"),
+        usage.get("cachedTokens"),
         usage.get("prompt_cache_hit_tokens"),
         usage.get("cache_read_input_tokens"),
         nested,
     ):
-        if type(candidate) is int and candidate >= 0:
+        if type(candidate) is int and not isinstance(candidate, bool) and candidate >= 0:
             return candidate
     return None
 
@@ -216,7 +221,7 @@ def _token_usage(raw: object) -> dict[str, int] | None:
         and type(value) is int
         and value >= 0
     }
-    cached = _cached_tokens(raw)
+    cached = cached_tokens_from_usage(raw)
     if cached is not None:
         measured["cached_tokens"] = cached
     return measured

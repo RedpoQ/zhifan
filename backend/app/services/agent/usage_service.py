@@ -32,6 +32,7 @@ from app.services.agent.direct_usage import (
 )
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import RunState, RuntimeConfigSnapshot
+from app.services.llm_client import cached_tokens_from_usage
 
 logger = logging.getLogger(__name__)
 
@@ -300,22 +301,6 @@ def _token(value: object) -> int | None:
     return value
 
 
-def _cached_token(usage: Mapping[str, object]) -> int | None:
-    details = usage.get("prompt_tokens_details")
-    nested = details.get("cached_tokens") if isinstance(details, Mapping) else None
-    for value in (
-        usage.get("cached_tokens"),
-        usage.get("cachedTokens"),
-        usage.get("prompt_cache_hit_tokens"),
-        usage.get("cache_read_input_tokens"),
-        nested,
-    ):
-        token = _token(value)
-        if token is not None:
-            return token
-    return None
-
-
 @dataclass(frozen=True, slots=True)
 class UsagePage:
     calls: tuple[ProviderCallRecord, ...]
@@ -575,7 +560,7 @@ class UsageService:
                 usage.get("completion_tokens", usage.get("completionTokens"))
             )
             total = _token(usage.get("total_tokens", usage.get("totalTokens")))
-            cached = _cached_token(usage)
+            cached = cached_tokens_from_usage(usage)
             if any(value is not None for value in (prompt, completion, total, cached)):
                 usage_source = USAGE_SOURCE_PROVIDER
         cost, currency, price_version = self._estimate(

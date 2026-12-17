@@ -253,3 +253,19 @@ def test_direct_paths_without_a_model_stay_503_and_write_nothing(tmp_path: Path)
     with database.get_connection(db_path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM provider_calls").fetchone()[0] == 0
+
+
+def test_provider_cached_token_aliases_have_one_reader() -> None:
+    """Both direct and run accounting call the same alias table (review warning)."""
+    from app.services.llm_client import cached_tokens_from_usage
+
+    for usage in (
+        {"cached_tokens": 5},
+        {"cachedTokens": 5},
+        {"prompt_cache_hit_tokens": 5},
+        {"cache_read_input_tokens": 5},
+        {"prompt_tokens_details": {"cached_tokens": 5}},
+    ):
+        assert cached_tokens_from_usage(usage) == 5
+    assert cached_tokens_from_usage({"prompt_tokens": 5}) is None
+    assert cached_tokens_from_usage({"cached_tokens": True}) is None
