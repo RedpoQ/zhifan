@@ -119,6 +119,12 @@ export function describeExplainerDegradedReason(reason: string): DegradedReasonC
       detail: '当前不包含数组或指针追踪图示；可以重新生成再试。',
     }
   }
+  if (normalized.startsWith('scene:vector:')) {
+    return {
+      headline: '二维向量图示未通过校验，已降级为可读内容（分步文字）。',
+      detail: '当前不包含平面向量箭头、分量辅助线或参数滑块；可以重新生成再试。',
+    }
+  }
   if (normalized.startsWith('scene:')) {
     return {
       headline: '交互图示未通过校验，已降级为可读内容（分步文字）。',
