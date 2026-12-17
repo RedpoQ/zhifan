@@ -4,8 +4,10 @@
 # 规则：一个文件如果在你改它之前是干净的，改完也必须干净。
 # 这样存量债不会拦人，新债进不来。
 #
-# 现在只查 I001（import 排序）——它语义为零、修复成本最低。
-# F401 暂时不开：本仓库大量转发导出，机械删除会断调用方（见 PR #693）。
+# 两道检查：
+#   1. backend/app 新增 Python 注释（scripts/check_new_python_comments.py --staged）
+#   2. 文件改前无 I001 时改后也不许新引入 I001——它语义为零、修复成本最低。
+#      F401 暂时不开：本仓库大量转发导出，机械删除会断调用方（见 PR #693）。
 #
 # 跳过一次：SKIP_LINT=1 git commit ...
 set -uo pipefail
@@ -14,6 +16,24 @@ set -uo pipefail
 
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 cd "$root" || exit 0
+
+policy_python=""
+for c in backend/.venv/bin/python ../zhifan-learning/backend/.venv/bin/python; do
+  [ -x "$c" ] && { policy_python="$c"; break; }
+done
+if [ -z "$policy_python" ] && command -v python3 >/dev/null 2>&1; then
+  policy_python="$(command -v python3)"
+fi
+if [ -n "$policy_python" ]; then
+  if ! "$policy_python" scripts/check_new_python_comments.py --staged --quiet; then
+    echo >&2
+    echo "pre-commit 拦下了：本次提交在 backend/app 新增了注释。上面每行给出了文件、行号与修法。" >&2
+    echo "急可 SKIP_LINT=1 git commit ..." >&2
+    exit 1
+  fi
+else
+  echo "pre-commit: 找不到 python，跳过注释策略检查（不阻塞提交）" >&2
+fi
 
 ruff=""
 for c in backend/.venv/bin/ruff ../zhifan-learning/backend/.venv/bin/ruff; do
