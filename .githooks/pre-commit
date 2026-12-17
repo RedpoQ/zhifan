@@ -17,29 +17,35 @@ set -uo pipefail
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 cd "$root" || exit 0
 
-policy_python=""
-for c in backend/.venv/bin/python ../zhifan-learning/backend/.venv/bin/python; do
-  [ -x "$c" ] && { policy_python="$c"; break; }
-done
-if [ -z "$policy_python" ] && command -v python3 >/dev/null 2>&1; then
-  policy_python="$(command -v python3)"
-fi
+find_tool() { # $1=executable name under a venv bin dir; $2=fallback command name
+  local c
+  for c in "backend/.venv/bin/$1" "../zhifan-learning/backend/.venv/bin/$1"; do
+    [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+  done
+  command -v "$2" 2>/dev/null || true
+}
+
+policy_python="$(find_tool python python3)"
 if [ -n "$policy_python" ]; then
-  if ! "$policy_python" scripts/check_new_python_comments.py --staged --quiet; then
+  "$policy_python" scripts/check_new_python_comments.py --staged --quiet
+  policy_status=$?
+  if [ "$policy_status" -eq 1 ]; then
     echo >&2
     echo "pre-commit 拦下了：本次提交在 backend/app 新增了注释。上面每行给出了文件、行号与修法。" >&2
     echo "急可 SKIP_LINT=1 git commit ..." >&2
+    exit 1
+  fi
+  if [ "$policy_status" -ne 0 ]; then
+    echo >&2
+    echo "pre-commit 拦下了：注释策略检查自身无法运行（退出码 $policy_status，不是发现了新注释）。" >&2
+    echo "先修好上面报的错，再提交；急可 SKIP_LINT=1 git commit ..." >&2
     exit 1
   fi
 else
   echo "pre-commit: 找不到 python，跳过注释策略检查（不阻塞提交）" >&2
 fi
 
-ruff=""
-for c in backend/.venv/bin/ruff ../zhifan-learning/backend/.venv/bin/ruff; do
-  [ -x "$c" ] && { ruff="$c"; break; }
-done
-[ -z "$ruff" ] && command -v ruff >/dev/null 2>&1 && ruff="$(command -v ruff)"
+ruff="$(find_tool ruff ruff)"
 if [ -z "$ruff" ]; then
   echo "pre-commit: 找不到 ruff，跳过（不阻塞提交）"
   exit 0

@@ -273,3 +273,14 @@ def test_a_non_ascii_path_cannot_hide_a_staged_comment(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "backend/app/讲解服务.py:2" in result.stdout
+
+
+def test_an_undecodable_file_cannot_be_judged_and_exits_two(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    (root / "backend" / "app" / "sample.py").write_bytes(b"value = 1\n# caf\xe9\n")
+    _git(root, "add", "-A")
+
+    result = _policy(root, arguments=("--staged",))
+
+    assert result.returncode == 2
+    assert "could not run" in result.stderr
