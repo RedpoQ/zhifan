@@ -15,10 +15,12 @@ from app.services.explainer_generic_contract import (
     GENERIC_KIND_PROCESS,
     GENERIC_KIND_RELATION,
     GENERIC_KIND_TRACE,
+    GENERIC_KIND_VECTOR,
     GENERIC_RUNTIME_MARKER,
     GENERIC_RUNTIME_VERSION,
     GenericContractError,
     parse_generic_scene,
+    trace_step_arrays,
     validate_generic_data,
 )
 from app.services.explainer_generic_formula import (
@@ -28,12 +30,19 @@ from app.services.explainer_generic_formula import (
     parse_formula,
     relation_axis_ticks,
     relation_curve_path,
+    relation_intersections,
+    vector_readings,
 )
 from app.services.explainer_generic_script import GENERIC_EXECUTABLE_SCRIPT
 from tests.explainer_generic_samples import (
     BINARY_SEARCH_MODEL_RESPONSE,
     DNS_MODEL_RESPONSE,
+    EXTENDED_MODEL_RESPONSES,
+    PROCESS_MODES_MODEL_RESPONSE,
     RELATION_MODEL_RESPONSE,
+    SUPPLY_DEMAND_MODEL_RESPONSE,
+    TRACE_ARRAY_MODEL_RESPONSE,
+    VECTOR_MODEL_RESPONSE,
 )
 
 
@@ -53,6 +62,54 @@ def test_generic_selection_prompt_covers_the_three_visual_forms() -> None:
     assert "DNS" in GENERIC_CONTRACT_PROMPT
     assert "二分查找" in GENERIC_CONTRACT_PROMPT
     assert "派生数值" in GENERIC_CONTRACT_PROMPT
+
+
+def _prompt_examples() -> list[dict]:
+    decoder = json.JSONDecoder()
+    examples: list[dict] = []
+    index = 0
+    while True:
+        start = GENERIC_CONTRACT_PROMPT.find('{"kind":', index)
+        if start == -1:
+            return examples
+        example, index = decoder.raw_decode(GENERIC_CONTRACT_PROMPT, start)
+        examples.append(example)
+
+
+def test_prompt_json_examples_are_valid_scenes() -> None:
+    examples = _prompt_examples()
+    assert {example["kind"] for example in examples} == {
+        GENERIC_KIND_PROCESS,
+        GENERIC_KIND_TRACE,
+        GENERIC_KIND_RELATION,
+        GENERIC_KIND_VECTOR,
+    }
+    for example in examples:
+        parsed = parse_generic_scene(example["kind"], example)
+        assert parsed["kind"] == example["kind"]
+        assert parse_generic_scene(example["kind"], parsed) == parsed
+
+
+def test_prompt_examples_cover_minimum_steps_and_relation_constraints() -> None:
+    examples = {
+        example["kind"]: example for example in _prompt_examples()
+    }
+    assert len(examples[GENERIC_KIND_PROCESS]["steps"]) >= 2
+    assert len(examples[GENERIC_KIND_TRACE]["steps"]) >= 2
+    relation = examples[GENERIC_KIND_RELATION]
+    assert relation["plot"]["id"][0].islower()
+    assert len(relation["plot"]["id"]) <= 8
+    for series in relation["series"]:
+        assert series["id"][0].islower()
+        assert len(series["id"]) <= 8
+        assert relation["plot"]["xVariable"] in series["expression"]
+    for keypoint in relation["keypoints"]:
+        assert keypoint["id"][0].islower()
+        assert len(keypoint["id"]) <= 8
+    for readout in relation["readouts"]:
+        assert readout["id"][0].islower()
+        assert len(readout["id"]) <= 8
+    assert "外扩" in GENERIC_CONTRACT_PROMPT
 
 
 def test_process_scene_accepts_five_entities_and_legacy_keeps_its_five_cap() -> None:
@@ -674,3 +731,286 @@ def test_relation_optional_labels_and_units_are_validated() -> None:
     invalid = copy.deepcopy(_scene_of(RELATION_MODEL_RESPONSE))
     invalid["readouts"][0].update({"unit": "m" * 9})
     _expect("relation:readouts", invalid, GENERIC_KIND_RELATION)
+
+
+def _extended_scene(raw: str) -> dict:
+    return json.loads(raw)["scene"]
+
+
+def test_extended_samples_parse_round_trip_and_keep_kind() -> None:
+    expected_kinds = ["relation", "vector", "process", "trace"]
+    for raw, kind in zip(EXTENDED_MODEL_RESPONSES, expected_kinds):
+        scene = parse_generic_scene(kind, _extended_scene(raw))
+        assert scene["kind"] == kind
+        assert parse_generic_scene(kind, scene) == scene
+
+
+def test_relation_series_and_keypoints_are_declared_and_bounded() -> None:
+    scene = parse_generic_scene(
+        GENERIC_KIND_RELATION, _extended_scene(SUPPLY_DEMAND_MODEL_RESPONSE)
+    )
+    assert scene["plot"]["id"] == "main"
+    assert scene["plot"]["label"] == "需求"
+    assert scene["series"] == [
+        {"id": "supply", "label": "供给", "expression": "c + p"}
+    ]
+    assert scene["keypoints"] == [
+        {"id": "eq", "label": "均衡点", "curves": ["main", "supply"]}
+    ]
+    bad = copy.deepcopy(_extended_scene(SUPPLY_DEMAND_MODEL_RESPONSE))
+    bad["series"].append({"id": "supply", "label": "重复", "expression": "p"})
+    _expect("relation:series", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(_extended_scene(SUPPLY_DEMAND_MODEL_RESPONSE))
+    bad["series"][0]["expression"] = "2 + q"
+    _expect("relation:series", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(_extended_scene(SUPPLY_DEMAND_MODEL_RESPONSE))
+    bad["series"][0]["derived"] = 1
+    _expect("relation:series", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(_extended_scene(SUPPLY_DEMAND_MODEL_RESPONSE))
+    bad["keypoints"][0]["curves"] = ["main", "ghost"]
+    _expect("relation:keypoints", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(_extended_scene(SUPPLY_DEMAND_MODEL_RESPONSE))
+    bad["keypoints"][0]["curves"] = ["main", "main"]
+    _expect("relation:keypoints", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(_extended_scene(SUPPLY_DEMAND_MODEL_RESPONSE))
+    bad["keypoints"][0]["value"] = 6
+    _expect("relation:keypoints", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(_extended_scene(SUPPLY_DEMAND_MODEL_RESPONSE))
+    bad["series"].extend(
+        [
+            {"id": f"s{i}", "label": "额外", "expression": "p"}
+            for i in range(3)
+        ]
+    )
+    _expect("relation:series", bad, GENERIC_KIND_RELATION)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "code"),
+    [
+        (lambda scene: scene.update({"extra": 1}), "vector:scene"),
+        (lambda scene: scene.update({"variables": scene["variables"][:1]}), "vector:variables"),
+        (lambda scene: scene["variables"].append({"id": "vz", "label": "z", "min": 0, "max": 1, "step": 0.5, "value": 0}), "vector:variables"),
+        (lambda scene: scene["vector"].update({"xVariable": "vy"}), "vector:vector"),
+        (lambda scene: scene["vector"].update({"yVariable": "ghost"}), "vector:vector"),
+        (lambda scene: scene["vector"].update({"angleUnit": "turn"}), "vector:vector"),
+        (lambda scene: scene["vector"].update({"magnitude": "x"}), "vector:vector"),
+        (lambda scene: scene.update({"domain": {"xMin": 1, "xMax": 6, "yMin": -6, "yMax": 6}}), "vector:domain"),
+        (lambda scene: scene.update({"domain": {"xMin": -6, "xMax": 6, "yMin": -6, "yMax": -1}}), "vector:domain"),
+    ],
+)
+def test_vector_scene_rejects_out_of_contract_shapes(mutate, code: str) -> None:
+    scene = copy.deepcopy(_extended_scene(VECTOR_MODEL_RESPONSE))
+    mutate(scene)
+    _expect(code, scene, GENERIC_KIND_VECTOR)
+
+
+def test_vector_accepts_radian_angle_unit() -> None:
+    scene = copy.deepcopy(_extended_scene(VECTOR_MODEL_RESPONSE))
+    scene["vector"]["angleUnit"] = "rad"
+    parsed = parse_generic_scene(GENERIC_KIND_VECTOR, scene)
+    assert parsed["vector"]["angleUnit"] == "rad"
+
+
+def test_process_modes_parse_and_keep_legacy_steps_compatibility() -> None:
+    scene = parse_generic_scene(
+        GENERIC_KIND_PROCESS, _extended_scene(PROCESS_MODES_MODEL_RESPONSE)
+    )
+    assert scene["kind"] == GENERIC_KIND_PROCESS
+    assert [mode["label"] for mode in scene["modes"]] == [
+        "INNER JOIN",
+        "LEFT JOIN",
+        "RIGHT JOIN",
+    ]
+    assert len(scene["modes"][0]["steps"]) == 2
+    assert scene["modes"][0]["states"][0]["after"] == 2
+    legacy = parse_generic_scene(GENERIC_KIND_PROCESS, _scene_of(DNS_MODEL_RESPONSE))
+    assert "modes" not in legacy
+    assert legacy["steps"]
+    bad = copy.deepcopy(_extended_scene(PROCESS_MODES_MODEL_RESPONSE))
+    bad["steps"] = bad["modes"][0]["steps"]
+    _expect("process:scene", bad, GENERIC_KIND_PROCESS)
+    bad = copy.deepcopy(_extended_scene(PROCESS_MODES_MODEL_RESPONSE))
+    bad["modes"] = bad["modes"][:1]
+    _expect("process:modes", bad, GENERIC_KIND_PROCESS)
+    bad = copy.deepcopy(_extended_scene(PROCESS_MODES_MODEL_RESPONSE))
+    bad["modes"][1]["label"] = bad["modes"][0]["label"]
+    _expect("process:modes", bad, GENERIC_KIND_PROCESS)
+    bad = copy.deepcopy(_extended_scene(PROCESS_MODES_MODEL_RESPONSE))
+    bad["modes"][0]["steps"] = bad["modes"][0]["steps"][:1]
+    _expect("process:steps", bad, GENERIC_KIND_PROCESS)
+    bad = copy.deepcopy(_extended_scene(PROCESS_MODES_MODEL_RESPONSE))
+    bad["modes"][1]["states"] = [{"after": 9, "values": {"left": "x"}}]
+    _expect("process:states", bad, GENERIC_KIND_PROCESS)
+    bad = copy.deepcopy(_extended_scene(PROCESS_MODES_MODEL_RESPONSE))
+    bad["modes"][0]["extra"] = 1
+    _expect("process:modes", bad, GENERIC_KIND_PROCESS)
+
+
+def test_trace_array_and_swap_parse_and_resolve_step_states() -> None:
+    scene = parse_generic_scene(
+        GENERIC_KIND_TRACE, _extended_scene(TRACE_ARRAY_MODEL_RESPONSE)
+    )
+    assert scene["steps"][0]["array"] == ["4", "2", "7", "1"]
+    assert scene["steps"][1]["swap"] == [0, 3]
+    assert trace_step_arrays(scene) == [
+        ["4", "2", "7", "1"],
+        ["1", "2", "7", "4"],
+        ["1", "2", "7", "4"],
+        ["1", "2", "4", "7"],
+    ]
+    legacy = parse_generic_scene(GENERIC_KIND_TRACE, _scene_of(BINARY_SEARCH_MODEL_RESPONSE))
+    assert trace_step_arrays(legacy) == [["1", "3", "5", "7", "9", "11", "13"]] * 3
+    bad = copy.deepcopy(_extended_scene(TRACE_ARRAY_MODEL_RESPONSE))
+    bad["steps"][1]["array"] = ["1", "2", "7", "4"]
+    _expect("trace:steps", bad, GENERIC_KIND_TRACE)
+    bad = copy.deepcopy(_extended_scene(TRACE_ARRAY_MODEL_RESPONSE))
+    bad["steps"][0].pop("array")
+    bad["steps"][1]["array"] = ["1", "2"]
+    _expect("trace:steps", bad, GENERIC_KIND_TRACE)
+    bad = copy.deepcopy(_extended_scene(TRACE_ARRAY_MODEL_RESPONSE))
+    bad["steps"][1]["swap"] = [0, 0]
+    _expect("trace:steps", bad, GENERIC_KIND_TRACE)
+    bad = copy.deepcopy(_extended_scene(TRACE_ARRAY_MODEL_RESPONSE))
+    bad["steps"][1]["swap"] = [0, 9]
+    _expect("trace:steps", bad, GENERIC_KIND_TRACE)
+    bad = copy.deepcopy(_extended_scene(TRACE_ARRAY_MODEL_RESPONSE))
+    bad["steps"][0]["array"] = ["4", "2", "7", "超长" * 7]
+    _expect("trace:steps", bad, GENERIC_KIND_TRACE)
+
+
+def test_generic_selection_prompt_covers_extended_capabilities_and_honesty() -> None:
+    for token in (
+        "vector",
+        "series",
+        "keypoints",
+        "modes",
+        "swap",
+        "array",
+        "atan2",
+        "没有时间动画",
+    ):
+        assert token in GENERIC_CONTRACT_PROMPT
+    assert "仅支持单条曲线" not in GENERIC_CONTRACT_PROMPT
+    assert "严禁声称存在未声明的滑块、动画播放、多条曲线" in GENERIC_CONTRACT_PROMPT
+
+
+def test_relation_series_keypoint_plot_ids_and_readout_finite_are_enforced() -> None:
+    scene = json.loads(SUPPLY_DEMAND_MODEL_RESPONSE)["scene"]
+    bad = copy.deepcopy(scene)
+    bad["plot"]["id"] = "Main"
+    _expect("relation:plot", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(scene)
+    bad["series"][0]["id"] = "too_long_id"
+    _expect("relation:series", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(scene)
+    bad["keypoints"][0]["id"] = "Eq"
+    _expect("relation:keypoints", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(scene)
+    bad["keypoints"][0]["id"] = "too_long_eq"
+    _expect("relation:keypoints", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(scene)
+    bad["readouts"][0]["expression"] = "a / (a - a)"
+    _expect("relation:readouts", bad, GENERIC_KIND_RELATION)
+    bad = copy.deepcopy(scene)
+    bad["plot"]["expression"] = "a + 1"
+    _expect("relation:plot", bad, GENERIC_KIND_RELATION)
+
+
+def test_relation_intersections_are_computed_not_declared() -> None:
+    domain = {"xMin": 0.0, "xMax": 14.0, "yMin": 0.0, "yMax": 14.0}
+    points = relation_intersections("a - p", "2 + p", "p", {"a": 10.0}, domain)
+    assert len(points) == 1
+    assert points[0][0] == pytest.approx(4.0)
+    assert points[0][1] == pytest.approx(6.0)
+    assert relation_intersections("2 + p", "5 + p", "p", {}, domain) == []
+    quadratic_domain = {"xMin": -3.0, "xMax": 3.0, "yMin": -2.0, "yMax": 10.0}
+    roots = relation_intersections("x^2", "1", "x", {}, quadratic_domain)
+    assert [round(x, 6) for x, _y in roots] == [-1.0, 1.0]
+    assert relation_intersections("sin(x)", "cos(x)", "x", {}, {
+        "xMin": -6.0, "xMax": 6.0, "yMin": -2.0, "yMax": 2.0,
+    })
+
+
+def test_vector_readings_use_atan2_and_angle_units() -> None:
+    magnitude, angle = vector_readings(3.0, 4.0, "deg")
+    assert magnitude == pytest.approx(5.0)
+    assert angle == pytest.approx(53.13010235415599)
+    magnitude, angle = vector_readings(0.0, -2.0, "rad")
+    assert magnitude == pytest.approx(2.0)
+    assert angle == pytest.approx(-1.5707963267948966)
+
+
+def test_vector_and_intersection_parity_with_the_js_twin() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to execute the frozen script's formula twin")
+    block = _formula_block()
+    vector_cases = [
+        {"x": 3, "y": 4, "unit": "deg"},
+        {"x": -3, "y": -4, "unit": "deg"},
+        {"x": 0, "y": -2, "unit": "rad"},
+    ]
+    intersection_cases = [
+        {
+            "a": "a - p",
+            "b": "2 + p",
+            "xVariable": "p",
+            "values": {"a": 10},
+            "domain": {"xMin": 0, "xMax": 14, "yMin": 0, "yMax": 14},
+        },
+        {
+            "a": "x^2",
+            "b": "1",
+            "xVariable": "x",
+            "values": {},
+            "domain": {"xMin": -3, "xMax": 3, "yMin": -2, "yMax": 10},
+        },
+        {
+            "a": "2 + p",
+            "b": "5 + p",
+            "xVariable": "p",
+            "values": {},
+            "domain": {"xMin": 0, "xMax": 14, "yMin": 0, "yMax": 14},
+        },
+    ]
+    program = (
+        block
+        + "\nvar vectorCases = "
+        + json.dumps(vector_cases)
+        + ";\nvar intersectionCases = "
+        + json.dumps(intersection_cases)
+        + ";\nconsole.log(JSON.stringify({"
+        + " vectors: vectorCases.map(function (item) {"
+        + " var readings = genericVectorReadings(item.x, item.y, item.unit);"
+        + " return [genericFormatNumber(readings[0]), genericFormatNumber(readings[1])]; }),"
+        + " intersections: intersectionCases.map(function (item) {"
+        + " return genericRelationIntersections(item.a, item.b, item.xVariable,"
+        + " item.values, item.domain).map(function (point) {"
+        + " return [genericFormatNumber(point[0]), genericFormatNumber(point[1])]; }); })"
+        + "}));\n"
+    )
+    result = subprocess.run(
+        [node, "-e", program], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    page = json.loads(result.stdout)
+    expected_vectors = []
+    for item in vector_cases:
+        magnitude, angle = vector_readings(item["x"], item["y"], item["unit"])
+        expected_vectors.append(
+            [format_formula_number(magnitude), format_formula_number(angle)]
+        )
+    assert page["vectors"] == expected_vectors
+    expected_intersections = []
+    for item in intersection_cases:
+        points = relation_intersections(
+            item["a"], item["b"], item["xVariable"], item["values"], item["domain"]
+        )
+        expected_intersections.append(
+            [
+                [format_formula_number(x), format_formula_number(y)]
+                for x, y in points
+            ]
+        )
+    assert page["intersections"] == expected_intersections

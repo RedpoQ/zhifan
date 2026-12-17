@@ -49,6 +49,7 @@ DEMO_SHAPE_PARAM = "param"
 DEMO_SHAPE_PROCESS = "process"
 DEMO_SHAPE_TRACE = "trace"
 DEMO_SHAPE_RELATION = "relation"
+DEMO_SHAPE_VECTOR = "vector"
 DEMO_SHAPES = (
     DEMO_SHAPE_STEPS,
     DEMO_SHAPE_MECHANISM,
@@ -56,6 +57,7 @@ DEMO_SHAPES = (
     DEMO_SHAPE_PROCESS,
     DEMO_SHAPE_TRACE,
     DEMO_SHAPE_RELATION,
+    DEMO_SHAPE_VECTOR,
 )
 DEMO_HTML_SHAPES = (
     DEMO_SHAPE_MECHANISM,
@@ -63,13 +65,14 @@ DEMO_HTML_SHAPES = (
     DEMO_SHAPE_PROCESS,
     DEMO_SHAPE_TRACE,
     DEMO_SHAPE_RELATION,
+    DEMO_SHAPE_VECTOR,
 )
 
 #: The shape capabilities a stored row records. A row written by a build that
 #: could only paging (1) or only paging + messages (2) carries no marker, so an
 #: explicit "转为可交互演示" regenerates it once instead of serving the older
 #: shape forever — which is exactly the complaint #456 started from.
-DEMO_CAPABILITY_VERSION = 4
+DEMO_CAPABILITY_VERSION = 5
 
 #: Mechanism bounds. Deliberately small: a diagram the user can follow, and a
 #: template whose geometry is a pure function of the data.
