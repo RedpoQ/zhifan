@@ -6,7 +6,9 @@ import {
   listThreadPracticeQuestions,
   requestThreadChallengeFeedback,
   startThreadChallenge,
+  StudyThreadApiError,
   submitThreadChallenge,
+  type RequestFeedbackResult,
   type StudyThread,
   type StudyThreadChallenge,
   type StudyThreadSavedSubmission,
@@ -472,5 +474,230 @@ describe('ThreadChallengeSection bound practice question', () => {
 
     fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true, isComposing: false })
     await waitFor(() => expect(submitChallengeMock).toHaveBeenCalledTimes(1))
+  })
+})
+
+const TRANSFER_ID = 'question-transfer-abc'
+const TRANSFER_PROMPT = '换成 /26，192.168.1.62 与 192.168.1.65 的网络地址各是什么？'
+const CORRECTION_BODY = [
+  '错因：把 /24 的块大小当成 256，漏了主机位边界。',
+  '纠正：先算块大小 2^(32-24)=256，再从 0 起分段。',
+  `迁移题（同知识点、新情境，作答后自动判定）：${TRANSFER_PROMPT}`,
+  `迁移题题目标识：${TRANSFER_ID}`,
+].join('\n')
+
+function wrongBoundSubmission(): SubmitChallengeResult {
+  const result = boundSubmission()
+  return {
+    ...result,
+    submission: {
+      ...result.submission,
+      formalJudgement: {
+        ...result.submission.formalJudgement,
+        result: 'wrong',
+        capabilityStatus: 'not_yet',
+      },
+    },
+  }
+}
+
+function correctionFeedback(): RequestFeedbackResult {
+  const base = boundSubmission().submission
+  return {
+    status: 'applied',
+    feedback: {
+      id: 'feedback-correction',
+      responseId: base.response.id,
+      sourceType: 'model_inference',
+      verdict: null,
+      body: CORRECTION_BODY,
+      modelRef: 'stub-model',
+      producedAt: '2026-11-18T05:02:00Z',
+      createdAt: '2026-11-18T05:02:00Z',
+      mastery: null,
+      capabilityConclusion: null,
+    },
+    transferQuestionId: TRANSFER_ID,
+  }
+}
+
+function wrongCorrectionSnapshot(): ChallengeSnapshot {
+  const base = wrongBoundSubmission().submission
+  return {
+    promptBody: BOUND_CHALLENGE.promptBody,
+    submission: base,
+    feedback: correctionFeedback().feedback,
+  }
+}
+
+const TRANSFER_CHALLENGE: StudyThreadChallenge = {
+  id: 'challenge-transfer',
+  threadId: THREAD.id,
+  reviewSessionId: BOUND_CHALLENGE.reviewSessionId,
+  promptId: 'prompt-transfer',
+  promptBody: TRANSFER_PROMPT,
+  interaction: 'choice',
+  origin: 'model',
+  mode: 'manual',
+  state: 'active',
+  targetSource: null,
+  practiceQuestionId: TRANSFER_ID,
+  practiceChoice: {
+    interactionMode: 'single_choice',
+    options: [
+      { key: 'A', text: '192.168.1.0 与 192.168.1.64' },
+      { key: 'B', text: '192.168.0.0 与 192.168.0.64' },
+    ],
+  },
+  createdAt: '2026-11-18T05:03:00Z',
+  updatedAt: '2026-11-18T05:03:00Z',
+}
+
+function transferSubmission(): SubmitChallengeResult {
+  const base = boundSubmission()
+  const response = {
+    ...base.submission.response,
+    id: 'response-transfer',
+    promptId: TRANSFER_CHALLENGE.promptId,
+    body: 'A',
+  }
+  return {
+    ...base,
+    submission: {
+      ...base.submission,
+      promptId: TRANSFER_CHALLENGE.promptId,
+      response,
+      formalJudgement: {
+        ...base.submission.formalJudgement,
+        result: 'correct',
+        source: 'app_judged',
+      },
+      practiceChoice: TRANSFER_CHALLENGE.practiceChoice,
+      selectedOptionKeys: ['A'],
+    },
+  }
+}
+
+describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
+  it('shows cause, correction and transfer after one wrong answer without rewriting the answer', async () => {
+    submitChallengeMock.mockResolvedValue(wrongBoundSubmission())
+    feedbackMock.mockResolvedValue(correctionFeedback())
+    render(<Harness />)
+
+    fireEvent.click(within(screen.getByRole('group', { name: '冻结选项' })).getByRole('checkbox', { name: /A\./ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
+
+    expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    expect(screen.getByTestId('challenge-facts-judgement')).toHaveAttribute('data-tone', 'wrong')
+    expect(screen.getAllByText(/192\.168\.1\.0/).length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByRole('button', { name: '生成错因与纠正' }))
+    const correction = await screen.findByTestId('challenge-correction')
+    expect(correction).toHaveTextContent('错因：把 /24 的块大小当成 256，漏了主机位边界。')
+    expect(correction).toHaveTextContent('纠正：先算块大小 2^(32-24)=256，再从 0 起分段。')
+    expect(screen.getByTestId('challenge-transfer-prompt')).toHaveTextContent(TRANSFER_PROMPT)
+    expect(screen.queryByText('模型点评（仅供参考，错因推测待确认）')).not.toBeInTheDocument()
+    // The saved answer and its formal verdict stay as submitted.
+    expect(screen.getByTestId('challenge-facts-judgement')).toHaveAttribute('data-tone', 'wrong')
+    expect(screen.getAllByText(/192\.168\.2\.0/).length).toBeGreaterThan(0)
+  })
+
+  it('answers the transfer question through the existing bound-question path and shows its verdict', async () => {
+    startChallengeMock.mockResolvedValue({
+      status: 'applied',
+      challenge: TRANSFER_CHALLENGE,
+      thread: THREAD,
+    })
+    submitChallengeMock.mockResolvedValue(transferSubmission())
+
+    function TransferHarness() {
+      const [snapshot, setSnapshot] = useState<ChallengeSnapshot | null>(wrongCorrectionSnapshot())
+      const [active, setActive] = useState<StudyThreadChallenge | null>(null)
+      return (
+        <ThreadChallengeSection
+          thread={THREAD}
+          activeChallenge={active}
+          schedule={null}
+          onFlushDraftSave={async () => null}
+          onRefreshBundle={async () => {
+            setActive(TRANSFER_CHALLENGE)
+          }}
+          snapshot={snapshot}
+          setSnapshot={setSnapshot}
+          onOpenExplainer={() => {}}
+        />
+      )
+    }
+
+    render(<TransferHarness />)
+    fireEvent.click(await screen.findByRole('button', { name: '做这道迁移题' }))
+
+    await waitFor(() => {
+      expect(startChallengeMock).toHaveBeenCalledWith(
+        THREAD.id,
+        expect.objectContaining({ mode: 'manual', practiceQuestionId: TRANSFER_ID }),
+      )
+    })
+    const startPayload = startChallengeMock.mock.calls[0][1]
+    expect(startPayload.promptBody).toBeUndefined()
+    expect(JSON.stringify(startPayload)).not.toContain('correct')
+
+    const options = await screen.findByRole('group', { name: '冻结选项' })
+    expect(within(options).getAllByRole('radio')).toHaveLength(2)
+    fireEvent.click(within(options).getByRole('radio', { name: /A\./ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
+
+    await waitFor(() => {
+      expect(submitChallengeMock).toHaveBeenCalledWith(
+        THREAD.id,
+        TRANSFER_CHALLENGE.promptId,
+        expect.objectContaining({ selectedOptionKeys: ['A'] }),
+      )
+    })
+    const submitPayload = submitChallengeMock.mock.calls[0][2]
+    expect(submitPayload.answerText).toBeUndefined()
+    expect(JSON.stringify(submitPayload)).not.toContain('correct')
+
+    expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    expect(screen.getByTestId('challenge-facts-judgement')).toHaveTextContent('这道题独立通过')
+    expect(screen.getByTestId('challenge-facts-judgement')).toHaveAttribute('data-tone', 'correct')
+  })
+
+  it('fails explicitly when no model is configured and invents no fake correction', async () => {
+    submitChallengeMock.mockResolvedValue(wrongBoundSubmission())
+    feedbackMock.mockRejectedValue(
+      new StudyThreadApiError('还没有可用的模型，请先在设置中配置。', 'MODEL_NOT_CONFIGURED', 503),
+    )
+    render(<Harness />)
+
+    fireEvent.click(within(screen.getByRole('group', { name: '冻结选项' })).getByRole('checkbox', { name: /A\./ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
+    expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '生成错因与纠正' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('还没有可用的模型，请先在设置中配置。')
+    expect(screen.queryByTestId('challenge-correction')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('challenge-transfer-start')).not.toBeInTheDocument()
+    expect(screen.getByTestId('challenge-facts-judgement')).toHaveAttribute('data-tone', 'wrong')
+    expect(screen.getAllByText(/192\.168\.2\.0/).length).toBeGreaterThan(0)
+  })
+
+  it('keeps the saved history when a feedback request is refused', async () => {
+    submitChallengeMock.mockResolvedValue(wrongBoundSubmission())
+    feedbackMock.mockRejectedValue(
+      new StudyThreadApiError('这条作答的点评正在生成，请稍候再读取。', 'IDEMPOTENCY_CONFLICT', 409),
+    )
+    render(<Harness />)
+
+    fireEvent.click(within(screen.getByRole('group', { name: '冻结选项' })).getByRole('checkbox', { name: /A\./ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
+    expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '生成错因与纠正' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('这条作答的点评正在生成，请稍候再读取。')
+    expect(screen.queryByTestId('challenge-correction')).not.toBeInTheDocument()
+    expect(screen.getByTestId('challenge-facts-judgement')).toHaveTextContent('答错')
+    expect(screen.getAllByText(/192\.168\.1\.0/).length).toBeGreaterThan(0)
   })
 })

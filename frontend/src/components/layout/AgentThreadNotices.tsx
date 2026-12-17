@@ -136,11 +136,21 @@ export function AgentThreadNotices() {
             </Button>
           </div>
           <p className="text-[var(--secondary)]">{challengeFactsView.hintStatus}</p>
-          <p className="text-[var(--ink)]">
-            {challengeFactsView.feedback
-              ? `模型点评（待确认）：${challengeFactsView.feedback}`
-              : '暂无模型点评，可在中央校验区生成或查看图解。'}
-          </p>
+          {challengeFactsView.correction ? (
+            <div data-testid="agent-thread-correction" className="space-y-1 text-[var(--ink)]">
+              <p>错因：{challengeFactsView.correction.cause}</p>
+              <p>纠正：{challengeFactsView.correction.correction}</p>
+              {challengeFactsView.correction.transfer && (
+                <p>迁移题：{challengeFactsView.correction.transfer.prompt}</p>
+              )}
+            </div>
+          ) : (
+            <p className="text-[var(--ink)]">
+              {challengeFactsView.feedback
+                ? `模型点评（待确认）：${challengeFactsView.feedback}`
+                : '暂无模型点评，可在中央校验区生成或查看图解。'}
+            </p>
+          )}
         </div>
       ) : bridge.challengePromptBody ? (
         <div

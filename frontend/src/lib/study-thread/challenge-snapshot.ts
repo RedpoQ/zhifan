@@ -1,5 +1,6 @@
 import { judgedVerdictAnswer } from '@/lib/verdict-labels'
 import type { ReviewFeedback } from '@/lib/clients/review'
+import { parseChallengeCorrection } from './challenge-correction'
 import type {
   ChallengeSubmission,
   StudyThreadChallenge,
@@ -101,6 +102,7 @@ export function challengeFacts({ promptBody, submission, feedback }: ChallengeSn
     idempotency_conflict: '本次提交与已有记录冲突，未重复判定。',
   }
   const reason = judgement?.reason ?? null
+  const feedbackBody = feedback && isModelFeedback(submission, feedback) ? feedback.body : null
   return {
     prompt: promptBody || '题面未随作答提供。',
     answer: submission.response.body,
@@ -123,6 +125,7 @@ export function challengeFacts({ promptBody, submission, feedback }: ChallengeSn
           ? reasonLabels[reason] ?? `未自动判定（${reason}）。`
           : null,
     missingPoints: judgement?.missingPoints ?? [],
-    feedback: feedback && isModelFeedback(submission, feedback) ? feedback.body : null,
+    feedback: feedbackBody,
+    correction: feedbackBody ? parseChallengeCorrection(feedbackBody) : null,
   }
 }

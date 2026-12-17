@@ -111,6 +111,8 @@ export function ThreadChallengeSection({
 
   const submission = snapshot?.submission
   const feedback = snapshot?.feedback
+  const wrongJudged = submission?.formalJudgement.result === 'wrong' &&
+    submission.formalJudgement.source === 'app_judged'
   const [feedbackRequest, setFeedbackRequest] = useState<ActionPhase>({ status: 'idle' })
   const feedbackLoading = feedbackRequest.status === 'pending'
   const feedbackError = feedbackRequest.status === 'error' ? feedbackRequest.message : null
@@ -739,7 +741,13 @@ export function ThreadChallengeSection({
               在中央查看校验图解
             </Button>
           </div>
-          <ChallengeFactsView snapshot={snapshot} />
+          <ChallengeFactsView
+            snapshot={snapshot}
+            onStartTransfer={openChallenge ? undefined : (questionId) => {
+              void handleStartBound(questionId)
+            }}
+            transferStarting={starting}
+          />
           <div className="flex flex-wrap items-center gap-2 pt-1">
             {!feedback && (
               <Button
@@ -750,7 +758,11 @@ export function ThreadChallengeSection({
                 onClick={() => void handleRequestFeedback()}
               >
                 <Icon icon={RefreshCw} className="size-4" iconClassName="size-4" />
-                {feedbackLoading ? '请求点评中…' : feedbackError ? '重试模型点评' : '生成 AI 点评'}
+                {feedbackLoading
+                  ? '请求反馈中…'
+                  : feedbackError
+                    ? wrongJudged ? '重试错因与纠正' : '重试模型点评'
+                    : wrongJudged ? '生成错因与纠正' : '生成 AI 点评'}
               </Button>
             )}
           </div>

@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { ChallengeSubmission } from '@/lib/clients/study-threads'
 import type { ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
@@ -100,5 +100,63 @@ describe('ChallengeFactsView 判定色调（#893）', () => {
     expect(pending).toHaveAttribute('data-tone', 'unjudged')
     expect(pending.className).not.toContain('warning')
     expect(screen.getByText(/本题没有冻结的判定标准/)).toBeInTheDocument()
+  })
+})
+
+describe('ChallengeFactsView 错因、纠正与迁移题（#709）', () => {
+  const CORRECTION_BODY = [
+    '错因：把 /24 的块大小当成 256，漏了主机位边界。',
+    '纠正：先算块大小 2^(32-24)=256，再从 0 起分段。',
+    '换一种讲法：对照',
+    '迁移题（同知识点、新情境，作答后自动判定）：换成 /26，192.168.1.62 的网络地址是什么？',
+    '迁移题题目标识：question-transfer-abc',
+  ].join('\n')
+
+  function correctionSnapshot(): ChallengeSnapshot {
+    const base = snapshot(judgement('wrong'))
+    return {
+      ...base,
+      feedback: {
+        id: 'feedback-1',
+        responseId: 'response-1',
+        sourceType: 'model_inference',
+        verdict: null,
+        body: CORRECTION_BODY,
+        modelRef: 'stub-model',
+        producedAt: '2026-11-18T05:02:00Z',
+        createdAt: '2026-11-18T05:02:00Z',
+        mastery: null,
+        capabilityConclusion: null,
+      },
+    }
+  }
+
+  it('renders cause, correction, approach and transfer instead of speculative commentary', () => {
+    const onStartTransfer = vi.fn()
+    render(
+      <ChallengeFactsView
+        snapshot={correctionSnapshot()}
+        onStartTransfer={onStartTransfer}
+      />,
+    )
+
+    const correction = screen.getByTestId('challenge-correction')
+    expect(correction).toHaveTextContent('错因：把 /24 的块大小当成 256，漏了主机位边界。')
+    expect(correction).toHaveTextContent('纠正：先算块大小 2^(32-24)=256，再从 0 起分段。')
+    expect(correction).toHaveTextContent('换一种讲法：对照')
+    expect(screen.getByTestId('challenge-transfer-prompt')).toHaveTextContent(
+      '换成 /26，192.168.1.62 的网络地址是什么？',
+    )
+    expect(screen.queryByText('模型点评（仅供参考，错因推测待确认）')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('challenge-transfer-start'))
+    expect(onStartTransfer).toHaveBeenCalledExactlyOnceWith('question-transfer-abc')
+  })
+
+  it('shows the transfer prompt without an answer action when no starter is provided', () => {
+    render(<ChallengeFactsView snapshot={correctionSnapshot()} />)
+
+    expect(screen.getByTestId('challenge-correction-transfer')).toBeInTheDocument()
+    expect(screen.queryByTestId('challenge-transfer-start')).not.toBeInTheDocument()
   })
 })
