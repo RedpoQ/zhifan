@@ -227,6 +227,63 @@ func TestHealthProbeIDsAreUnique(t *testing.T) {
 	}
 }
 
+// TestHealthProbesThroughTheManagerCarryDistinctIDs drives two probes through
+// manager.health() against a fake transport that holds both in flight, so it
+// fails deterministically when health() hands SendHealth a constant id: the
+// bridge refuses the second registration with `duplicate request id`, which the
+// fake repeats here. No goroutine overlap is needed to catch the regression.
+func TestHealthProbesThroughTheManagerCarryDistinctIDs(t *testing.T) {
+	m := &backendManager{}
+	var (
+		mu       sync.Mutex
+		pending  = map[string]bool{}
+		recorded = map[string]bool{}
+	)
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	m.healthProbe = func(_ context.Context, id string, _ time.Duration) (ipc.Result, error) {
+		mu.Lock()
+		duplicate := pending[id]
+		pending[id] = true
+		recorded[id] = true
+		mu.Unlock()
+		entered <- struct{}{}
+		<-release
+		if duplicate {
+			return ipc.Result{}, ipc.Errorf(ipc.CodeInternal, "duplicate request id")
+		}
+		return ipc.Result{Status: 200, Body: `{"status":"ok","service":"zhifan-backend"}`}, nil
+	}
+
+	healthy := make([]bool, 2)
+	var wg sync.WaitGroup
+	for i := range healthy {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			healthy[index] = m.health(context.Background())
+		}(i)
+	}
+	for range healthy {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("health() did not keep two probes in flight at once")
+		}
+	}
+	close(release)
+	wg.Wait()
+
+	for i, ok := range healthy {
+		if !ok {
+			t.Fatalf("probe %d was not healthy: health() refused a probe", i)
+		}
+	}
+	if len(recorded) != len(healthy) {
+		t.Fatalf("probes carried ids %v, want %d distinct correlation ids", recorded, len(healthy))
+	}
+}
+
 // TestConcurrentStatusQueriesAllHealthy pins the first screen of 设置 → 运行与诊断:
 // React StrictMode and concurrent callers ask for the backend status at the same
 // time, and every probe must answer healthy instead of one failing with
