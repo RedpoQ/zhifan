@@ -37,6 +37,7 @@ import {
 import { THREADS_PATH, studyThreadPath } from '@/lib/routes'
 import {
   snapshotFromSaved,
+  visibleChallengeSnapshot,
   type ChallengeSnapshot,
 } from '@/lib/study-thread/challenge-snapshot'
 import {
@@ -192,6 +193,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const topNavSlot = useTopNavSlot()
 
   const [challengeSnapshot, setChallengeSnapshot] = useState<ChallengeSnapshot | null>(null)
+  const shownChallengeSnapshot = visibleChallengeSnapshot(challengeSnapshot, bundle?.activeChallenge ?? null)
   const [practiceRequest, setPracticeRequest] = useState<CentralPracticeRequest | null>(null)
   const [acceptedChallengeFocus, setAcceptedChallengeFocus] = useState<{
     id: number
@@ -288,7 +290,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
    */
   const syncChallengeSnapshot = useCallback((nextBundle: StudyThreadBundle) => {
     if (!nextBundle.latestSubmission) return
-    const persisted = snapshotFromSaved(nextBundle.latestSubmission)
+    const persisted = visibleChallengeSnapshot(
+      snapshotFromSaved(nextBundle.latestSubmission),
+      nextBundle.activeChallenge,
+    )
     if (!persisted) return
     setChallengeSnapshot((current) =>
       current && current.submission.response.id === persisted.submission.response.id
@@ -508,13 +513,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         bundle.activeChallenge?.state === 'active' ? bundle.activeChallenge.promptId : null,
       challengePromptBody:
         bundle.activeChallenge?.state === 'active' ? bundle.activeChallenge.promptBody : null,
-      challengeHintUsed: Boolean(challengeSnapshot?.submission.hintUsed),
-      challengeSnapshot,
+      challengeHintUsed: Boolean(shownChallengeSnapshot?.submission.hintUsed),
+      challengeSnapshot: shownChallengeSnapshot,
       onCaptureCheckpoint: openCheckpointComposer,
       onJumpToSourceChunk: jumpToSourceChunk,
       onRefreshBundle: loadBundle,
     })
-  }, [bundle, challengeSnapshot, loadBundle, openCheckpointComposer, jumpToSourceChunk])
+  }, [bundle, shownChallengeSnapshot, loadBundle, openCheckpointComposer, jumpToSourceChunk])
 
   useEffect(() => {
     return () => {
@@ -1080,7 +1085,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   isPrimaryFocus={false}
                   onFlushDraftSave={flushDraftSave}
                   onRefreshBundle={() => loadBundle()}
-                  snapshot={challengeSnapshot}
+                  snapshot={shownChallengeSnapshot}
                   setSnapshot={setChallengeSnapshot}
                   onOpenExplainer={() => selectView('model')}
                   practiceRequest={practiceRequest}

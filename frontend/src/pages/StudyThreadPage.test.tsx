@@ -608,6 +608,101 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(within(reloadedPane).getByTestId('practice-pack-needs-source')).toBeInTheDocument()
   })
 
+  it('hides the previous question snapshot while a new transfer challenge is active', async () => {
+    const initial = fixtureBundle()
+    const reviewSessionId = 'review-session-previous'
+    const transferChallenge: StudyThreadChallenge = {
+      id: 'challenge-transfer',
+      threadId: initial.thread.id,
+      reviewSessionId,
+      promptId: 'prompt-transfer',
+      promptBody: '迁移题：换成 /26 判断同网。',
+      interaction: 'choice',
+      origin: 'model',
+      mode: 'manual',
+      state: 'active',
+      targetSource: null,
+      practiceQuestionId: 'question-transfer',
+      practiceChoice: {
+        interactionMode: 'single_choice',
+        options: [{ key: 'A', text: '192.168.1.0' }],
+      },
+      createdAt: '2026-11-18T04:00:00+00:00',
+      updatedAt: '2026-11-18T04:00:00+00:00',
+    }
+    const previousResponse = {
+      id: 'response-previous',
+      sessionId: reviewSessionId,
+      promptId: 'prompt-previous',
+      body: '上一题作答摘要',
+      selfAssessment: null,
+      selfAssessmentSource: null,
+      sourceType: 'user_report' as const,
+      hintUsed: false,
+      occurredAt: '2026-11-18T03:50:00+00:00',
+      observationId: null,
+      createdAt: '2026-11-18T03:50:00+00:00',
+      feedbacks: [],
+      verification: null,
+      capabilityConclusion: null,
+    }
+    const bundle: StudyThreadBundle = {
+      ...initial,
+      activeChallenge: transferChallenge,
+      latestSubmission: {
+        threadId: initial.thread.id,
+        challengeId: 'challenge-previous',
+        reviewSessionId,
+        promptId: previousResponse.promptId,
+        promptBody: '上一题题面',
+        interaction: 'text',
+        challengeState: 'submitted',
+        answerText: previousResponse.body,
+        responseId: previousResponse.id,
+        submittedAt: previousResponse.occurredAt,
+        response: previousResponse,
+        hintUsed: false,
+        hints: [],
+        formalJudgement: {
+          result: 'wrong',
+          source: 'app_judged',
+          reason: null,
+          capabilityStatus: 'not_yet',
+          attemptId: 'attempt-previous',
+          weaknessItemId: null,
+          missingPoints: [],
+          errorReason: '',
+        },
+        feedbacks: [
+          {
+            id: 'feedback-previous',
+            responseId: previousResponse.id,
+            sourceType: 'model_inference',
+            verdict: null,
+            body: '错因：把 /24 的块大小当成 256。\n纠正：先算块大小 2^(32-24)=256。',
+            modelRef: 'fixture',
+            producedAt: '2026-11-18T03:51:00+00:00',
+            createdAt: '2026-11-18T03:51:00+00:00',
+            mastery: null,
+            capabilityConclusion: null,
+          },
+        ],
+      },
+    }
+    getBundleMock.mockResolvedValue(bundle)
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('巩固测验')
+    const practicePane = await screen.findByRole('region', { name: '巩固测验' })
+    expect(await within(practicePane).findByText('迁移题：换成 /26 判断同网。')).toBeInTheDocument()
+    expect(within(practicePane).getByRole('group', { name: '冻结选项' })).toBeInTheDocument()
+    expect(within(practicePane).queryByText('作答已保存')).not.toBeInTheDocument()
+    expect(within(practicePane).queryByTestId('challenge-correction')).not.toBeInTheDocument()
+    expect(within(practicePane).queryByText('上一题作答摘要')).not.toBeInTheDocument()
+    expect(within(practicePane).queryByTestId('challenge-facts-judgement')).not.toBeInTheDocument()
+  })
+
   it('restores bundle purely via GET without model calls and saves unified note edits', async () => {
     const bundle = fixtureBundle()
     getBundleMock.mockResolvedValue(bundle)

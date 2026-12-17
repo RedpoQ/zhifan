@@ -19,6 +19,21 @@ export function matchesChallenge(submission: ChallengeSubmission, challenge: Stu
     submission.promptId === challenge.promptId
 }
 
+/**
+ * A snapshot is only shown for the question it belongs to. While a different
+ * challenge is active (e.g. the transfer question started from a correction),
+ * the previous question's snapshot stays history and is not rendered above the
+ * new answer area. With no active challenge the saved snapshot stays viewable.
+ */
+export function visibleChallengeSnapshot(
+  snapshot: ChallengeSnapshot | null,
+  activeChallenge: StudyThreadChallenge | null,
+): ChallengeSnapshot | null {
+  if (!snapshot) return null
+  if (activeChallenge?.state !== 'active') return snapshot
+  return matchesChallenge(snapshot.submission, activeChallenge) ? snapshot : null
+}
+
 export function isModelFeedback(submission: ChallengeSubmission, feedback: ReviewFeedback): boolean {
   return feedback.responseId === submission.response.id && feedback.sourceType === 'model_inference'
 }
