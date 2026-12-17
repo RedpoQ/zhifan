@@ -9,7 +9,11 @@ from urllib.parse import urlsplit, urlunsplit
 
 from app.services import model_access, model_budget
 from app.services import question_service as questions
-from app.services.agent.provider_failures import call_failure
+from app.services.agent.provider_failures import (
+    CALL_REQUEST_FAILED_CODE,
+    CALL_REQUEST_FAILED_MESSAGE,
+    call_failure,
+)
 from app.services.document_reading import read_learning_unit
 from app.services.llm_client import (
     LLMClientError,
@@ -164,7 +168,7 @@ def generate_ai_tasks(document_id, unit_id, *, db_path):
     except LLMResponseError as exc:
         raise RecallError('INVALID_MODEL_RESPONSE', 'AI 返回格式无效。', 502) from exc
     except LLMClientError as exc:
-        raise RecallError('PROVIDER_REQUEST_FAILED', 'AI Provider 请求失败。', 502) from exc
+        raise RecallError(CALL_REQUEST_FAILED_CODE, CALL_REQUEST_FAILED_MESSAGE, 502) from exc
     latency = round((time.perf_counter() - started) * 1000)
     try:
         candidates = _parse_candidates(raw)

@@ -3,6 +3,7 @@
 - **Status: ACCEPTED**
 - Scope: `feat/herdr-131` worktree。前后端同步的 Catalog v2（`diagram` / `codeTrace` / `plot`）、`bindSliderId` 联动、提示词 JSON 与前端白名单对齐、v1 旧数据兼容。
 - 边界：不引入新依赖、不改数据库 schema、不改 `frontend/src-tauri/`、不在后端生成或解析 SVG。
+- 修订（2026-12-17，#758 / PR #772）：Catalog 组件表与 `render_openui_catalog_v2_guidance()` 已移到 `backend/app/services/agent/openui_catalog.py`；v1 段从 `system` 删除，v2 完整规范不再进 `system`，改为每 run 发布为 `openui-card-catalog` 文档、由 `skill` 工具按需加载，`system` 只留一行目录与触发条件。下方决定 5、6 与 Consequences 末条的旧表述保留作历史，已被本条取代；其余决定仍有效。
 
 ## Decisions
 
@@ -18,8 +19,8 @@
    - `plot` 用它把标记夹到横轴 `[xMin,xMax]`；`codeTrace` 用它 `round` 后夹到 `[0, steps-1]` 选当前步骤；
    - 只改本地显示，不产生提交、不写库；滑杆自身输入边界仍是 `min<max`、`step>0`、`value∈[min,max]`，读取时再夹一次。
    - 范围明显无意义（滑杆区间与横轴无交集 / 与步骤数不对应）只告警、保留联动，由渲染层夹取。
-5. **提示词里的 JSON 与前端白名单同源校验。** `backend/app/services/agent/prompt.py` 新增 `OPENUI_CATALOG_V2_COMPONENTS`（组件 → capability + 精确属性名）与 `render_openui_catalog_v2_guidance()`。`backend/tests/test_openui_catalog_consistency.py` 直接解析 `catalog.ts` 的 `OPENUI_COMPONENT_NAMES`、每个组件块与 `props` 键，与 Python 表逐项比对：任何一侧改名/增删都会失败。
-6. **#130 的 v1 段保持原样，v2 段只追加。** `STRUCTURED_TEACHING_GUIDANCE`（v1）一个字符都不改——它里面 `comparison.leftTitle/rightTitle`、`slider.title/initialValue`、`hint.title/text` 与前端 v1 不一致，由 #130 对齐。引入点写在 `prompt.py` 的 `# --- #131 引入点` 注释块：v2 段 = `OPENUI_CATALOG_V2_COMPONENTS` + `render_openui_catalog_v2_guidance()`，只被 `build_system_prompt()` 追加在 v1 段之后。v2 段自身声明“属性名以本表为准”，因此联调期间模型不会拿到两套互相矛盾的权威表。
+5. **提示词里的 JSON 与前端白名单同源校验。**（#758 起所有者移到 `openui_catalog.py`）`backend/app/services/agent/prompt.py` 新增 `OPENUI_CATALOG_V2_COMPONENTS`（组件 → capability + 精确属性名）与 `render_openui_catalog_v2_guidance()`。`backend/tests/test_openui_catalog_consistency.py` 直接解析 `catalog.ts` 的 `OPENUI_COMPONENT_NAMES`、每个组件块与 `props` 键，与 Python 表逐项比对：任何一侧改名/增删都会失败。
+6. **#130 的 v1 段保持原样，v2 段只追加。**（已被 #758 取代：两段都不再进 `system`） `STRUCTURED_TEACHING_GUIDANCE`（v1）一个字符都不改——它里面 `comparison.leftTitle/rightTitle`、`slider.title/initialValue`、`hint.title/text` 与前端 v1 不一致，由 #130 对齐。引入点写在 `prompt.py` 的 `# --- #131 引入点` 注释块：v2 段 = `OPENUI_CATALOG_V2_COMPONENTS` + `render_openui_catalog_v2_guidance()`，只被 `build_system_prompt()` 追加在 v1 段之后。v2 段自身声明“属性名以本表为准”，因此联调期间模型不会拿到两套互相矛盾的权威表。
 7. **“定义辨析不硬画图”写进提示词规则。** 只有概念有结构（流程/层级/因果/依赖）、代码逐行执行、或数值随参数变化时才用 `diagram`/`codeTrace`/`plot`；纯定义辨析优先 `comparison`/`markdown`。理由：把两条定义塞进两个框里没有增加结构信息，只是模板味。
 
 ## Skill 可跟踪原则与运行时消费方式（原切片记录）
@@ -41,4 +42,4 @@ Catalog 和旧卡兼容决定仍有效。下述 DSH 无工具、仅 Native 消�
 - 图形布局是确定性的极简分层/等距排布，不引入布局库；节点上限 12、点上限 120，超出白名单的组件仍按既有规则降级为说明块。
 - `plot` 只支持单序列；多序列、坐标轴刻度自动生成、波形专用交互都没有实现。没有实现“表达式求值”——模型不能给公式，只能给点。
 - `diagram` 的边标签在密集图上可能重叠；当前只做截断，不做避让。
-- 提示词仍有两段 Catalog 说明（v1 段 + v2 段），在 #130 合并前这是有意的过渡状态；#130 对齐 v1 段后，v2 段保持不变即可。
+- ~~提示词仍有两段 Catalog 说明（v1 段 + v2 段），在 #130 合并前这是有意的过渡状态；#130 对齐 v1 段后，v2 段保持不变即可。~~ 已被 #758 取代：`system` 前缀只留 `openui-card-catalog` 目录行，完整 v2 规范按需加载；前缀字节稳定性由 `backend/tests/test_coach_prefix_stability.py` 覆盖。

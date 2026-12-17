@@ -253,6 +253,7 @@ class ProviderCallRecord:
     cost_currency: str | None
     price_version: str | None
     source: str = "agent_run"
+    cached_tokens: int | None = None
 
 
 # ---------------------------------------------------------------------------

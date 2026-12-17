@@ -314,6 +314,112 @@ def relation_axis_ticks(low: float, high: float) -> list[float]:
     return ticks
 
 
+def vector_readings(
+    x: float, y: float, angle_unit: str = "deg"
+) -> tuple[float, float]:
+    """Magnitude and atan2 angle for a 2D vector, owned once for both runtimes."""
+    magnitude = math.sqrt(x * x + y * y)
+    angle = math.atan2(y, x)
+    if angle_unit == "deg":
+        angle = angle * 180.0 / math.pi
+    return magnitude, angle
+
+
+_INTERSECTION_EPSILON = 1e-9
+_INTERSECTION_BISECT_STEPS = 48
+_INTERSECTION_DEDUPE = 1e-6
+RELATION_MAX_INTERSECTIONS = 4
+
+
+def relation_intersections(
+    expression_a: str,
+    expression_b: str,
+    x_variable: str,
+    values: Mapping[str, float],
+    domain: Mapping[str, float],
+) -> list[tuple[float, float]]:
+    """Deterministic intersections of two declared curves inside ``domain``.
+
+    The scan uses the same sample grid as :func:`relation_curve_path` and refines
+    each sign change by fixed-iteration bisection, so the Python initial paint
+    and the browser runtime produce the same points.
+    """
+    allowed = set(values) | {x_variable}
+    try:
+        formula_a = parse_formula(expression_a, allowed)
+        formula_b = parse_formula(expression_b, allowed)
+    except FormulaError:
+        return []
+    x_min = float(domain["xMin"])
+    x_max = float(domain["xMax"])
+    y_min = float(domain["yMin"])
+    y_max = float(domain["yMax"])
+
+    def diff_at(x: float) -> float | None:
+        scope = {**values, x_variable: x}
+        try:
+            return formula_a.evaluate(scope) - formula_b.evaluate(scope)
+        except FormulaError:
+            return None
+
+    def value_at(x: float) -> float | None:
+        scope = {**values, x_variable: x}
+        try:
+            return formula_a.evaluate(scope)
+        except FormulaError:
+            return None
+
+    found: list[tuple[float, float]] = []
+    prev_x: float | None = None
+    prev_diff: float | None = None
+
+    def add_point(x: float) -> None:
+        y = value_at(x)
+        if y is None or not math.isfinite(y) or not (y_min <= y <= y_max):
+            return
+        for seen_x, seen_y in found:
+            if (
+                abs(seen_x - x) < _INTERSECTION_DEDUPE
+                and abs(seen_y - y) < _INTERSECTION_DEDUPE
+            ):
+                return
+        if len(found) < RELATION_MAX_INTERSECTIONS:
+            found.append((x, y))
+
+    for index in range(RELATION_SAMPLES + 1):
+        x = x_min + (x_max - x_min) * index / RELATION_SAMPLES
+        current = diff_at(x)
+        if current is None:
+            prev_x = None
+            prev_diff = None
+            continue
+        if abs(current) <= _INTERSECTION_EPSILON:
+            add_point(x)
+        elif prev_diff is not None and (
+            (prev_diff < 0) != (current < 0)
+        ):
+            low = prev_x if prev_x is not None else x
+            high = x
+            low_diff = prev_diff
+            valid = True
+            for _ in range(_INTERSECTION_BISECT_STEPS):
+                middle = (low + high) / 2
+                middle_diff = diff_at(middle)
+                if middle_diff is None:
+                    valid = False
+                    break
+                if middle_diff == 0 or (middle_diff < 0) == (low_diff < 0):
+                    low = middle
+                    low_diff = middle_diff
+                else:
+                    high = middle
+            if valid:
+                add_point((low + high) / 2)
+        prev_x = x
+        prev_diff = current
+    return found
+
+
 def relation_curve_path(
     expression: str,
     x_variable: str,
