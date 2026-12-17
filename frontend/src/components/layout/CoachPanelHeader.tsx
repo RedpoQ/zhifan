@@ -144,13 +144,20 @@ export function CoachPanelHeader({
             <Button
               type="button"
               role="switch"
+              aria-label="长期追问偏好"
+              aria-describedby="agent-followup-hint"
               aria-checked={preferCoachFollowUp}
               variant="ghost"
-              className="min-h-8 w-full justify-between px-3 py-2 text-detail font-medium"
+              className="h-auto min-h-8 w-full items-start justify-between gap-2 whitespace-normal px-3 py-2 text-left text-detail font-medium"
               onClick={() => agentSession.setPreferCoachFollowUp(!preferCoachFollowUp)}
             >
-              长期追问偏好
-              <span aria-hidden="true" className="rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs text-[var(--secondary)]">
+              <span className="flex flex-col gap-0.5">
+                <span>长期追问偏好</span>
+                <span id="agent-followup-hint" className="text-xs font-normal text-[var(--secondary)]">
+                  开启后，教练会在回答后主动追问检验理解
+                </span>
+              </span>
+              <span aria-hidden="true" className="shrink-0 rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs text-[var(--secondary)]">
                 {preferCoachFollowUp ? '开' : '关'}
               </span>
             </Button>
@@ -204,33 +211,33 @@ export function CoachPanelHeader({
       </div>
       <div
         data-testid="agent-context-badge"
-        className="flex min-w-0 items-center gap-2 overflow-hidden border-b border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--secondary)]"
+        className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2 text-xs leading-5 text-[var(--secondary)]"
       >
         {globalScope ? (
           <>
             <span
-              className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 font-medium text-[var(--ink)]"
+              className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 font-medium text-[var(--ink)]"
               data-testid="agent-global-scope"
             >
               全局学习导航
             </span>
-            <span className="min-w-0 truncate">参考全部学习记录（不绑定当前线程）</span>
+            <span className="min-w-0 break-words">参考全部学习记录（不绑定当前线程）</span>
             {weakness ? (
               <>
                 <span aria-hidden="true" className="shrink-0">{' · '}</span>
-                <span className="min-w-0 truncate" title={weakness}>最近错因 {weakness}</span>
+                <span className="min-w-0 break-words" title={weakness}>最近错因 {weakness}</span>
               </>
             ) : null}
           </>
         ) : !inThread && !preview?.material ? (
-          <span className="min-w-0 truncate">当前未关联学习内容</span>
+          <span className="min-w-0 break-words">当前未关联学习内容</span>
         ) : (
           <>
-            <span className="min-w-0 truncate font-medium text-[var(--ink)]" title={unit}>{unit ?? '未关联学习单元'}</span>
+            <span className="min-w-0 break-words font-medium text-[var(--ink)]" title={unit}>{unit ?? '未关联学习单元'}</span>
             <span aria-hidden="true" className="shrink-0">{' · '}</span>
             <span className="shrink-0">{source}</span>
             <span aria-hidden="true" className="shrink-0">{' · '}</span>
-            <span className="min-w-0 truncate" title={weakness ?? undefined}>{weakness ? `最近错因 ${weakness}` : '暂无错因'}</span>
+            <span className="min-w-0 break-words" title={weakness ?? undefined}>{weakness ? `最近错因 ${weakness}` : '暂无错因'}</span>
           </>
         )}
       </div>

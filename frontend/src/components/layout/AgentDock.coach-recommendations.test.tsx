@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -569,6 +569,47 @@ describe('AgentDock coach recommendations (#351)', () => {
       'accepted',
     )
     expect(screen.getByText('已发起')).toBeInTheDocument()
+  })
+
+  it('labels recommendation kinds and quiets expired cards', async () => {
+    const baseRecommendation = recommendationMessage().recommendations![0]!
+    listMessages.mockResolvedValue({
+      conversationId: 'conv_1',
+      messages: [
+        {
+          ...recommendationMessage(),
+          recommendations: [
+            { ...baseRecommendation, recommendationId: 'rec_practice', kind: 'practice_question', title: '做一道边界收敛练习' },
+            { ...baseRecommendation, recommendationId: 'rec_explain', kind: 'explain_step', title: '继续解释这一步理由' },
+            {
+              ...baseRecommendation,
+              recommendationId: 'rec_expired',
+              kind: 'explain_step',
+              title: '已经过期的建议',
+              status: 'expired',
+            },
+          ],
+        },
+      ],
+      nextCursor: 2,
+      hasMore: false,
+    })
+
+    await agentSession.bindStudyThread({ studyThreadId: 'thread_1', conversationId: 'conv_1' })
+    renderDockAt('/threads/thread_1')
+
+    const practice = await screen.findByTestId('coach-recommendation-rec_practice')
+    expect(practice).toHaveTextContent('针对练习')
+    const explain = screen.getByTestId('coach-recommendation-rec_explain')
+    expect(explain).toHaveTextContent('分步解释')
+    expect(explain.className).toContain('bg-[var(--brand-blue-soft)]')
+    const expired = screen.getByTestId('coach-recommendation-rec_expired')
+    expect(expired.className).toContain('opacity-80')
+    expect(expired.className).toContain('bg-[var(--surface)]')
+    expect(expired.className).toContain('border-[var(--border)]')
+    expect(expired.className).not.toContain('bg-[var(--brand-blue-soft)]')
+    expect(within(expired).getByText('已过期')).toBeInTheDocument()
+    expect(screen.getByTestId('coach-recommendation-accept-rec_expired')).toBeDisabled()
   })
 
   it('刷新后重绑定线程可从持久化消息恢复 recommendation 及状态', async () => {

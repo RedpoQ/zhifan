@@ -176,6 +176,31 @@ describe('等你确认', () => {
     expect(within(item).getByTestId('agent-action-reject')).toHaveTextContent('拒绝')
   })
 
+  it('highlights the awaiting state and keeps decision buttons sized with icons', async () => {
+    renderDock()
+    await openPanelWithAwaitingRun()
+
+    const panel = screen.getByTestId('agent-tool-actions')
+    expect(panel.className).toContain('border-[var(--warning-border)]')
+    expect(panel.className).toContain('bg-[var(--warning-bg)]')
+    const heading = within(panel).getByText('教练想改动你的学习内容，需要你确认').closest('p')!
+    const warningIcon = heading.querySelector('svg')
+    expect(warningIcon).not.toBeNull()
+    expect(warningIcon!.closest('span')?.className).toContain('text-[var(--warning-text)]')
+
+    const stateBadge = within(panel).getByTestId('agent-action-state')
+    expect(stateBadge.className).toContain('rounded-control')
+    expect(stateBadge.className).toContain('border-[var(--border)]')
+
+    const confirm = within(panel).getByTestId('agent-action-confirm')
+    const reject = within(panel).getByTestId('agent-action-reject')
+    for (const button of [confirm, reject]) {
+      expect(button.className).toContain('h-8')
+      expect(button.className).not.toContain('h-7')
+      expect(button.querySelector('svg')).not.toBeNull()
+    }
+  })
+
   it('没有服务端 actionId 时不给按钮，也不发请求', async () => {
     getRunEvents.mockResolvedValue(
       eventPage([

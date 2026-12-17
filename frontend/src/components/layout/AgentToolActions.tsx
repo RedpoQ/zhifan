@@ -1,4 +1,7 @@
+import { Check, CheckCircle2, ShieldAlert, X } from 'lucide-react'
+
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import type { ToolActionFeedback } from '@/lib/agent/session-store'
 import {
   describeActionState,
@@ -115,10 +118,23 @@ export function ToolActionPanel({
       data-testid="agent-tool-actions"
       data-state={awaitingConfirmation ? 'awaiting_confirmation' : 'settled'}
       aria-label={awaitingConfirmation ? '等待确认的改动' : '这次对话里的内容改动'}
-      className="space-y-2 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-3 text-xs"
+      className={
+        awaitingConfirmation
+          ? 'space-y-2.5 rounded-card border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-xs'
+          : 'space-y-2.5 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-3 text-xs'
+      }
     >
-      <p className="font-semibold text-[var(--ink)]">
-        {awaitingConfirmation ? '教练想改动你的学习内容，需要你确认' : '这次对话里的内容改动'}
+      <p className="flex items-center gap-1.5 font-semibold text-[var(--ink)]">
+        <Icon
+          icon={awaitingConfirmation ? ShieldAlert : CheckCircle2}
+          className={
+            awaitingConfirmation
+              ? 'size-4 shrink-0 text-[var(--warning-text)]'
+              : 'size-4 shrink-0 text-[var(--primary)]'
+          }
+          iconClassName="size-4"
+        />
+        <span>{awaitingConfirmation ? '教练想改动你的学习内容，需要你确认' : '这次对话里的内容改动'}</span>
       </p>
       {nothingToShow ? (
         <p className="leading-5 text-[var(--secondary)]">
@@ -144,8 +160,8 @@ export function ToolActionPanel({
                 data-call-id={action.callId ?? undefined}
                 className="space-y-1 border-t border-[var(--border-soft)] pt-2 first:border-t-0 first:pt-0"
               >
-                <div className="flex flex-wrap items-baseline justify-between gap-1">
-                  <p className="text-[var(--ink)]" title={action.tool ?? undefined}>
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <p className="font-medium text-[var(--ink)]" title={action.tool ?? undefined}>
                     {describeTool(action.tool)}
                   </p>
                   <span
@@ -153,8 +169,8 @@ export function ToolActionPanel({
                     data-tone={state.tone}
                     className={
                       state.tone === 'failed'
-                        ? 'text-[var(--error-text)]'
-                        : 'text-[var(--secondary)]'
+                        ? 'rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-2 py-0.5 font-medium text-[var(--error-text)]'
+                        : 'rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 font-medium text-[var(--secondary)]'
                     }
                   >
                     {state.label}
@@ -191,25 +207,27 @@ export function ToolActionPanel({
                   </p>
                 ) : null}
                 {canDecide ? (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
                     <Button
                       type="button"
                       variant="primary"
-                      className="h-7 min-h-0 px-2 text-xs"
+                      className="h-8 min-h-0 px-3 text-xs"
                       data-testid="agent-action-confirm"
                       disabled={busy}
                       onClick={() => onConfirm(action.actionId)}
                     >
+                      <Icon icon={Check} className="size-3.5" iconClassName="size-3.5" />
                       {busy ? '处理中…' : '接受'}
                     </Button>
                     <Button
                       type="button"
                       variant="secondary"
-                      className="h-7 min-h-0 px-2 text-xs"
+                      className="h-8 min-h-0 px-3 text-xs"
                       data-testid="agent-action-reject"
                       disabled={busy}
                       onClick={() => onReject(action.actionId)}
                     >
+                      <Icon icon={X} className="size-3.5" iconClassName="size-3.5" />
                       拒绝
                     </Button>
                   </div>
