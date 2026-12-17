@@ -53,6 +53,22 @@ DISTRIBUTION_HEADER = [
     "含降级/限制原因",
     "其中 `steps` 降级",
 ]
+DECLARED_ONLY_HEADING = (
+    "### 3.2 仅声明 shape/受限模板子形态、未补固定 fixture 且未验证实际可表达（29 条）"
+)
+DECLARED_ONLY_CLAIM_LINES = (
+    "以下 29 条仅在 `explainer_b04_100_scenarios.py` 中声明了目标 shape（受限模板子形态），"
+    "没有固定 fixture，也没有 scene 合同校验，因此**未验证其实际可表达**；"
+    "测试只校验 shape 属于已登记形态，不校验场景合同。",
+)
+FLIPPED_CLAIMS = (
+    "已验证实际可表达",
+    "已验证可表达",
+    "已补固定 fixture",
+    "已补齐固定 fixture",
+    "已补 scene 合同",
+    "已补齐 scene 合同",
+)
 BOUNDARY_SENTENCES = (
     "真实模型盲评与 95% 对标目标为 `NOT RUN`，本轮不宣称达成 100 场景盲评或 95%",
     "真实模型盲评、真实桌面/WebView2 验收、3D、#04 单摆连续动画/拖拽均为 `NOT RUN`；"
@@ -94,6 +110,20 @@ def _parse_distribution_rows(text: str) -> dict[str, list[int]]:
         assert row[0] not in rows, row[0]
         rows[row[0]] = [int(value) for value in row[1:]]
     return rows
+
+
+def _section_lines(text: str, heading: str) -> list[str]:
+    lines = text.splitlines()
+    assert heading in lines, heading
+    start = lines.index(heading) + 1
+    body: list[str] = []
+    for line in lines[start:]:
+        if line.startswith("#"):
+            break
+        if line.strip():
+            body.append(line)
+    assert body, heading
+    return body
 
 
 def _expected_distribution() -> dict[str, list[int]]:
@@ -321,7 +351,28 @@ def test_report_distribution_table_and_not_run_boundary() -> None:
         assert claim not in text, claim
     assert "仅验证了受限模板合同可表达" not in text
     assert "仅受限模板合同可表达" not in text
-    assert "未验证实际可表达" in text
+
+
+def test_report_declared_only_section_body_states_unverified() -> None:
+    text = REPORT_PATH.read_text(encoding="utf-8")
+    assert DECLARED_ONLY_HEADING in text.splitlines()
+    body = _section_lines(text, DECLARED_ONLY_HEADING)
+    for claim_line in DECLARED_ONLY_CLAIM_LINES:
+        assert claim_line in body, claim_line
+    for line in body:
+        for flipped in FLIPPED_CLAIMS:
+            assert flipped not in line, (flipped, line)
+    bullet_lines = [line for line in body if line.startswith("- ")]
+    assert len(bullet_lines) == 10, len(bullet_lines)
+    declared_ids = [
+        scenario["id"]
+        for scenario in SCENARIOS
+        if scenario["fixture"] is None and scenario["degrade_reason"] is None
+    ]
+    assert len(declared_ids) == 29, len(declared_ids)
+    joined = "\n".join(bullet_lines)
+    for scenario_id in declared_ids:
+        assert f"`{scenario_id}`" in joined, scenario_id
 
 
 @pytest.mark.parametrize(
@@ -366,12 +417,48 @@ def test_new_fixture_generates_through_existing_service(
         assert token in document["html"], (fixture["id"], token)
 
 
+def test_every_fixture_declares_valid_runtime_contract() -> None:
+    assert B04_100_FIXTURES
+    for entry in B04_100_FIXTURES:
+        runtime = entry.get("runtime")
+        assert isinstance(runtime, dict), entry["id"]
+        capture = runtime.get("capture")
+        assert isinstance(capture, list) and capture, entry["id"]
+        assert all(isinstance(node_id, str) and node_id for node_id in capture), (
+            entry["id"]
+        )
+        interactions = runtime.get("interactions")
+        assert isinstance(interactions, list) and interactions, entry["id"]
+        for interaction in interactions:
+            assert isinstance(interaction, dict), entry["id"]
+            assert interaction.get("id") and interaction.get("event"), entry["id"]
+        for phase in ("before", "after"):
+            snapshot = runtime.get(phase)
+            assert isinstance(snapshot, dict) and snapshot, (entry["id"], phase)
+            for node_id, expected in snapshot.items():
+                assert isinstance(expected, dict) and expected, (
+                    entry["id"],
+                    phase,
+                    node_id,
+                )
+                assert set(expected) & {"text", "attributes"}, (
+                    entry["id"],
+                    phase,
+                    node_id,
+                )
+        for key in ("changed", "unchanged"):
+            if key in runtime:
+                assert isinstance(runtime[key], list), (entry["id"], key)
+                assert all(isinstance(item, str) and item for item in runtime[key]), (
+                    entry["id"],
+                    key,
+                )
+
+
 @pytest.mark.parametrize(
     "fixture",
-    [entry for entry in B04_100_FIXTURES if entry.get("runtime")],
-    ids=[
-        entry["id"] for entry in B04_100_FIXTURES if entry.get("runtime")
-    ],
+    B04_100_FIXTURES,
+    ids=[entry["id"] for entry in B04_100_FIXTURES],
 )
 def test_new_fixture_runtime_interactions_and_snapshot(fixture: dict) -> None:
     runtime = fixture["runtime"]
