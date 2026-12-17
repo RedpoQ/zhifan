@@ -393,6 +393,58 @@ def test_latest_attempt_question_ids_does_not_swallow_operational_errors() -> No
         )
 
 
+def test_a_pre_0577_snapshot_without_the_attempt_column_stays_readable(
+    harness: Harness, db_path: Path, tmp_path: Path
+) -> None:
+    artifact = harness.create_card(_practice_payload())
+    harness.submit(artifact, {"kind": "choice", "selectedOptionKeys": ["B"]})
+
+    snapshot = tmp_path / "pre-0577.sqlite3"
+    with sqlite3.connect(db_path) as source, sqlite3.connect(snapshot) as target:
+        source.backup(target)
+        target.execute("DROP INDEX IF EXISTS idx_fsrs_review_history_attempt;")
+        for trigger in (
+            "fsrs_review_history_no_replace",
+            "fsrs_review_history_no_update",
+            "fsrs_review_history_no_delete",
+        ):
+            target.execute(f"DROP TRIGGER IF EXISTS {trigger};")
+        target.execute("ALTER TABLE fsrs_review_history DROP COLUMN attempt_id;")
+        target.commit()
+        columns = {
+            row[1]
+            for row in target.execute("PRAGMA table_info(fsrs_review_history);")
+        }
+    assert "attempt_id" not in columns
+
+    bundle = study_thread_service.get_thread_bundle(
+        str(harness.thread["id"]),
+        db_path=snapshot,
+        now="2999-01-01T00:00:00+00:00",
+    )
+    assert bundle["dueReviewCount"] == 1
+    assert bundle["dueItems"][0]["practiceQuestionId"] is None
+
+
+def test_latest_attempt_question_ids_keeps_the_newest_rating() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(
+        "CREATE TABLE fsrs_review_history ("
+        "id INTEGER PRIMARY KEY, card_id TEXT, attempt_id TEXT, reviewed_at TEXT);"
+        "CREATE TABLE answer_attempts (id TEXT PRIMARY KEY, question_id TEXT);"
+        "INSERT INTO answer_attempts (id, question_id) VALUES"
+        " ('attempt-old', 'question-old'), ('attempt-new', 'question-new');"
+        "INSERT INTO fsrs_review_history (id, card_id, attempt_id, reviewed_at) VALUES"
+        " (1, 'card-518', 'attempt-old', '2026-01-01T00:00:00+00:00'),"
+        " (2, 'card-518', 'attempt-new', '2026-01-02T00:00:00+00:00');"
+    )
+
+    assert fsrs_repository.latest_attempt_question_ids(conn, ["card-518"]) == {
+        "card-518": "question-new"
+    }
+
+
 def test_a_coach_multiple_choice_card_is_judged_by_its_declared_key_set(
     harness: Harness, db_path: Path
 ) -> None:

@@ -39,9 +39,9 @@ def due_review_batch(
 ) -> dict[str, dict[str, Any]]:
     """Read-only batch of due FSRS cards, keyed by learning unit id.
 
-    Uses the caller's connection for two batched queries, with no per-unit
-    reads. Each requested unit has ``dueReviewCount``, ``dueItems`` and
-    ``nextDueAt`` even when no cards are due.
+    Uses the caller's connection for batched queries, with no per-unit reads.
+    Each requested unit has ``dueReviewCount``, ``dueItems`` and ``nextDueAt``
+    even when no cards are due.
     """
     requested = [str(unit_id) for unit_id in unit_ids if unit_id]
     base = {
