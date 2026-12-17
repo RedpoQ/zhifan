@@ -17,6 +17,7 @@ import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { CoachReviewAction } from '@/components/study-thread/CoachReviewAction'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import {
   generatePracticePack,
   getPracticePack,
@@ -324,23 +325,24 @@ export function ThreadPracticePackPane({
           {pack?.hint && (
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+              aria-expanded={hintShown}
               onClick={handleToggleHint}
             >
-              <Icon icon={Lightbulb} className="h-5 w-5" />
+              <Icon icon={Lightbulb} className="size-4" iconClassName="size-4" />
               {hintShown ? '收起提示' : '查看提示'}
             </Button>
           )}
           {pack && (
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
               disabled={generating}
               onClick={() => void handleGenerate()}
             >
-              <Icon icon={RefreshCw} className="h-5 w-5" />
+              <Icon icon={RefreshCw} className="size-4" iconClassName="size-4" />
               换一组练习
             </Button>
           )}
@@ -415,6 +417,84 @@ export function ThreadPracticePackPane({
         </div>
       ) : (
         <div className="space-y-4">
+          {(() => {
+            const totalItems = pack.items.length
+            const answeredCount = pack.items.filter((entry) => Boolean(results[entry.itemId])).length
+            const percent = totalItems > 0 ? Math.round((answeredCount / totalItems) * 100) : 0
+            return (
+              <div
+                data-testid="practice-progress-bar"
+                className="space-y-2 rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-[var(--ink)] tabular-nums">
+                    进度：{answeredCount} / {totalItems} 题已作答
+                  </span>
+                  <div
+                    role="progressbar"
+                    aria-label="本组练习完成进度"
+                    aria-valuemin={0}
+                    aria-valuemax={totalItems}
+                    aria-valuenow={answeredCount}
+                    className="h-1.5 w-28 overflow-hidden rounded-full bg-[var(--surface-soft)]"
+                  >
+                    <div
+                      className="h-full bg-[var(--primary)]"
+                      style={{ width: `${percent}%` }}
+                    />
+                  </div>
+                </div>
+                <nav aria-label="题号导航" className="flex flex-wrap gap-1.5">
+                  {pack.items.map((entry, navIndex) => {
+                    const entryVerdict = results[entry.itemId]
+                    const entryCorrect = entryVerdict?.result === 'correct'
+                    const entryPendingJudgement =
+                      Boolean(entryVerdict) &&
+                      (entryVerdict?.judged === false ||
+                        (entryVerdict?.result !== 'correct' && entryVerdict?.result !== 'wrong'))
+                    const statusText = !entryVerdict
+                      ? '未作答'
+                      : entryCorrect
+                        ? '回答正确'
+                        : entryPendingJudgement
+                          ? '待判断'
+                          : '需复盘'
+                    const chipClass = !entryVerdict
+                      ? 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] hover:bg-[var(--state-hover)]'
+                      : entryCorrect
+                        ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
+                        : entryPendingJudgement
+                          ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]'
+                          : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                    return (
+                      <button
+                        key={entry.itemId}
+                        type="button"
+                        aria-label={`跳到第 ${navIndex + 1} 题（${statusText}）`}
+                        onClick={() => handleFocusItem(entry.itemId)}
+                        className={`inline-flex min-h-7 items-center gap-1 rounded-control border px-2 text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${chipClass}`}
+                      >
+                        <span>{navIndex + 1}</span>
+                        {entryVerdict && (
+                          <Icon
+                            icon={
+                              entryCorrect
+                                ? CheckCircle2
+                                : entryPendingJudgement
+                                  ? NotebookPen
+                                  : XCircle
+                            }
+                            className="size-3.5"
+                            iconClassName="size-3.5"
+                          />
+                        )}
+                      </button>
+                    )
+                  })}
+                </nav>
+              </div>
+            )
+          })()}
           {generating && (
             <p
               role="status"
@@ -432,13 +512,13 @@ export function ThreadPracticePackPane({
             const isCorrect = verdict?.result === 'correct'
             // 简答题：服务端只存档、不比较（回执 `judged: false`），不能显示成判错。
             const isUnjudged = verdict?.judged === false
-            // 未判定是中性的存档回执：中性色 + 存档图标，不用判错的叉号与警告色。
-            const verdictTone = isCorrect ? 'correct' : isUnjudged ? 'unjudged' : 'wrong'
-            const verdictGlyph = isCorrect ? CheckCircle2 : isUnjudged ? NotebookPen : XCircle
             const isPendingJudgement =
               Boolean(verdict) &&
               (isUnjudged ||
                 (verdict?.result !== 'correct' && verdict?.result !== 'wrong'))
+            // 未判定是中性的存档回执：中性色 + 存档图标，不用判错的叉号与警告色。
+            const verdictTone = isCorrect ? 'correct' : isPendingJudgement ? 'unjudged' : 'wrong'
+            const verdictGlyph = isCorrect ? CheckCircle2 : isPendingJudgement ? NotebookPen : XCircle
             const showCoachReview =
               typeof effectiveRevision === 'number' &&
               Boolean(verdict && (verdict.wrongOrHint || verdict.result === 'wrong' || isPendingJudgement))
@@ -477,6 +557,22 @@ export function ThreadPracticePackPane({
                       data-testid={`practice-answer-text-${item.itemId}`}
                       value={verdict?.answerText ?? answerTexts[item.itemId] ?? ''}
                       readOnly={Boolean(verdict)}
+                      placeholder="用自己的话写出关键要点…"
+                      onKeyDown={(event) => {
+                        if (
+                          !verdict &&
+                          !isSubmitting &&
+                          event.key === 'Enter' &&
+                          (event.ctrlKey || event.metaKey) &&
+                          !event.nativeEvent.isComposing
+                        ) {
+                          const trimmed = (answerTexts[item.itemId] ?? '').trim()
+                          if (trimmed.length > 0) {
+                            event.preventDefault()
+                            void handleSubmitAnswer(item, { text: trimmed })
+                          }
+                        }
+                      }}
                       onChange={(event) =>
                         setAnswerTexts((current) => ({
                           ...current,
@@ -487,22 +583,25 @@ export function ThreadPracticePackPane({
                       className="w-full rounded-control border border-[var(--field-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                     />
                     {!verdict && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-                        disabled={
-                          isSubmitting ||
-                          (answerTexts[item.itemId] ?? '').trim().length === 0
-                        }
-                        onClick={() =>
-                          void handleSubmitAnswer(item, {
-                            text: (answerTexts[item.itemId] ?? '').trim(),
-                          })
-                        }
-                      >
-                        {isSubmitting ? '正在保存…' : '提交作答'}
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                          disabled={
+                            isSubmitting ||
+                            (answerTexts[item.itemId] ?? '').trim().length === 0
+                          }
+                          onClick={() =>
+                            void handleSubmitAnswer(item, {
+                              text: (answerTexts[item.itemId] ?? '').trim(),
+                            })
+                          }
+                        >
+                          {isSubmitting ? '正在保存…' : '提交作答'}
+                        </Button>
+                        <kbd className="text-xs text-[var(--muted)]">{formatPlatformShortcut('Enter')}</kbd>
+                      </div>
                     )}
                   </div>
                 ) : (
@@ -545,7 +644,7 @@ export function ThreadPracticePackPane({
                                     selectedKeys: [opt.key],
                                   })
                             }
-                            className={`flex items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${pillClass}`}
+                            className={`flex min-h-10 items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${pillClass}`}
                           >
                             <span>
                               {item.kind !== 'true_false' && (
@@ -553,6 +652,24 @@ export function ThreadPracticePackPane({
                               )}
                               {opt.label}
                             </span>
+                            {verdict && correctOpt && (
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium"
+                              >
+                                <Icon icon={CheckCircle2} className="size-3.5" iconClassName="size-3.5" />
+                                正确
+                              </span>
+                            )}
+                            {verdict && !correctOpt && chosen && (
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium"
+                              >
+                                <Icon icon={XCircle} className="size-3.5" iconClassName="size-3.5" />
+                                已选
+                              </span>
+                            )}
                           </button>
                         )
                       })}
@@ -584,7 +701,7 @@ export function ThreadPracticePackPane({
                     className={`space-y-2 border-l-2 p-3 text-xs ${
                       isCorrect
                         ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
-                        : isUnjudged
+                        : isPendingJudgement
                           ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]'
                           : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
                     }`}

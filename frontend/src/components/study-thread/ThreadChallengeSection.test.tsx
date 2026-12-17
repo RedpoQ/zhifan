@@ -444,4 +444,33 @@ describe('ThreadChallengeSection bound practice question', () => {
     expect(payload.promptBody).toBeUndefined()
     expect(JSON.stringify(payload)).not.toContain('correct')
   })
+
+  it('submits free-text answer on Ctrl+Enter and ignores IME composition', async () => {
+    submitChallengeMock.mockResolvedValue(boundSubmission())
+    const textChallenge: StudyThreadChallenge = {
+      ...BOUND_CHALLENGE,
+      practiceQuestionId: null,
+      practiceChoice: null,
+    }
+    render(
+      <ThreadChallengeSection
+        thread={THREAD}
+        activeChallenge={textChallenge}
+        schedule={null}
+        onFlushDraftSave={async () => null}
+        onRefreshBundle={async () => {}}
+        snapshot={null}
+        setSnapshot={() => {}}
+        onOpenExplainer={() => {}}
+      />,
+    )
+
+    const textarea = screen.getByLabelText('独立作答')
+    fireEvent.change(textarea, { target: { value: '我的独立回答' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true, isComposing: true })
+    expect(submitChallengeMock).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true, isComposing: false })
+    await waitFor(() => expect(submitChallengeMock).toHaveBeenCalledTimes(1))
+  })
 })

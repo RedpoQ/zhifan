@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, BookmarkPlus, Bot, Check, Copy, FilePlus2, Square } from 'lucide-react'
-import { useMatch, useNavigate } from 'react-router-dom'
+import { useLocation, useMatch, useNavigate } from 'react-router-dom'
 
+import { AgentConversationArtifacts } from '@/components/layout/AgentConversationArtifacts'
 import { AgentThreadNotices } from '@/components/layout/AgentThreadNotices'
 import { CoachRecommendations } from '@/components/layout/CoachRecommendations'
 import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
@@ -18,11 +19,15 @@ import {
   type AgentMessage,
   type AgentNoteDraft,
 } from '@/lib/agent/session-store'
+import { collectAgentArtifacts } from '@/lib/agent/conversation-artifacts'
 import { suggestedPrompts } from '@/lib/agent/suggested-prompts'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import { TERMINAL_RUN_STATES, type CoachReviewBasis, type RunState } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
-import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import {
+  threadWorkbenchBridge,
+  useThreadWorkbenchBridge,
+} from '@/lib/study-thread/thread-workbench-bridge'
 import { useSmoothStreamText } from '@/lib/use-smooth-stream-text'
 import { useStreamingAutoscroll } from '@/lib/use-streaming-autoscroll'
 import { openContent } from '@/lib/workspace/open-content'
@@ -321,10 +326,13 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
     error,
     blockedRunId,
     teachingMode,
+    artifactIds,
   } = useAgentSession()
   const routeThreadId = useMatch('/threads/:threadId')?.params.threadId ?? null
+  const location = useLocation()
+  const navigate = useNavigate()
   // 与线程提醒共用同一条「选中的线程 / 中央所在线程」对齐规则。
-  const { inThread, activeThreadMatches } = useAgentThreadScope()
+  const { inThread, activeThreadMatches, threadId } = useAgentThreadScope()
   const bridge = useThreadWorkbenchBridge()
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const replyEndRef = useRef<HTMLDivElement | null>(null)
@@ -334,6 +342,18 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
 
   const events = snapshot?.events ?? []
   const reply = runEventText(events)
+  const conversationArtifacts = collectAgentArtifacts(artifactIds, messages, events)
+  const threadScoped = inThread && activeThreadMatches
+
+  function openArtifactCard(artifactId: string) {
+    if (threadScoped && threadId) {
+      agentSession.markArtifactsViewed()
+      threadWorkbenchBridge.openArtifact(threadId, artifactId)
+      return
+    }
+    openContent({ kind: 'openui', id: artifactId })
+    if (location.pathname !== WORKSPACE_PATH) void navigate(WORKSPACE_PATH)
+  }
 
   // 终态判据与服务端常量同源（`TERMINAL_RUN_STATES`），不再另写一份枚举。
   const canStop = Boolean(snapshot && !TERMINAL_RUN_STATES.has(snapshot.state))
@@ -515,6 +535,13 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
           ) : null}
         </div>
       ) : null}
+      <AgentConversationArtifacts
+        artifacts={conversationArtifacts}
+        threadId={threadScoped ? threadId : null}
+        threadRevision={threadScoped ? bridge.threadRevision : null}
+        onRefreshThread={threadScoped ? bridge.onRefreshBundle : null}
+        onOpenArtifact={openArtifactCard}
+      />
       {note ? <NoteDraftEditor key={note.runId} note={note} /> : null}
       {error ? (
         <div role="alert" className="space-y-2 rounded-card border border-[var(--error-border)] bg-[var(--error-bg)] p-3 text-detail text-[var(--error-text)]">

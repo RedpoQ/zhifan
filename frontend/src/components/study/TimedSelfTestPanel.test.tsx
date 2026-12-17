@@ -256,4 +256,15 @@ describe('TimedSelfTestPanel', () => {
     expect(within(second).getByRole('button', { name: '跳过' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('self-test-counts')).toHaveTextContent('跳过 1 · 未答 0 · 标疑 1')
   })
+
+  it('题号导航点击后聚焦对应题目', async () => {
+    vi.mocked(getSelfTest).mockResolvedValue(makeSession())
+
+    render(<TimedSelfTestPanel selfTestId="st-1" />)
+
+    await screen.findByLabelText('第 1 题作答')
+    const nav = screen.getByRole('navigation', { name: '自测题号导航' })
+    fireEvent.click(within(nav).getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    expect(screen.getByTestId('self-test-item-q-2')).toHaveFocus()
+  })
 })

@@ -549,3 +549,23 @@ def test_the_direct_call_copy_is_one_owner(
     assert message and "Provider 请求异常" not in message
     if expected_code != "PROVIDER_REQUEST_FAILED":
         assert "重试" in message or "再试一次" in message, message
+
+
+@pytest.mark.parametrize("status", [400, 404, 409, 422, 429])
+def test_the_same_4xx_exception_gets_one_code_on_both_surfaces(status: int) -> None:
+    """The run path and the direct path read one 4xx classification owner."""
+
+    from app.services.agent.dsh_events import TurnEnd
+    from app.services.agent.provider_failures import call_failure
+
+    exc = LLMRequestError("Provider 请求异常。", http_status=status)
+
+    direct_code, _message, _http_status = call_failure(exc, timed_out=False)
+    run_code = TurnEnd(
+        kind="error",
+        provider_code=None,
+        message=str(exc),
+        http_status=exc.http_status,
+    ).failure().domain_code
+
+    assert direct_code == run_code == "PROVIDER_REQUEST_FAILED"

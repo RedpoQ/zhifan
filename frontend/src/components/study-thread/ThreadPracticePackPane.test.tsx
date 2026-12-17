@@ -757,3 +757,226 @@ describe('ThreadPracticePackPane 提示三态与整组作用域（#797）', () =
     expect(submitItemMock.mock.calls[0][2]).toMatchObject({ hintUsed: false })
   })
 })
+
+describe('ThreadPracticePackPane 题号导航、进度与简答提交（#893）', () => {
+  function shortAnswerPack(): PracticePack {
+    return {
+      packId: 'pack-sa',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-sa-1',
+          questionId: 'q-sa-1',
+          kind: 'short_answer',
+          prompt: '先说明甲为什么先发生。',
+          options: [],
+        },
+        {
+          itemId: 'item-sa-2',
+          questionId: 'q-sa-2',
+          kind: 'short_answer',
+          prompt: '再说明乙如何受影响。',
+          options: [],
+        },
+      ],
+    }
+  }
+
+  function shortAnswerReceipt(itemId: string, questionId: string, answerText: string) {
+    return {
+      status: 'applied',
+      itemId,
+      questionId,
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result: 'unknown',
+      selectedKey: '',
+      selectedLabel: '',
+      selectedKeys: [],
+      selectedLabels: [],
+      correctKey: '',
+      correctLabel: '参考要点。',
+      correctKeys: [],
+      correctLabels: [],
+      correctExplanation: '参考要点。',
+      answerText,
+      expectedAnswer: '参考要点。',
+      judged: false,
+      hintUsed: false,
+      wrongOrHint: false,
+      review: null,
+    }
+  }
+
+  it('题号导航点击后聚焦目标题，进度条 aria-valuenow/valuemax 跟随作答数', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(twoItemPack()),
+      submissions: { 'item-1': wrongItem1() },
+    })
+
+    renderPane()
+    await screen.findByText('哪种说法更稳妥？')
+
+    const progressbar = screen.getByRole('progressbar', { name: '本组练习完成进度' })
+    expect(progressbar).toHaveAttribute('aria-valuemin', '0')
+    expect(progressbar).toHaveAttribute('aria-valuemax', '2')
+    expect(progressbar).toHaveAttribute('aria-valuenow', '1')
+    expect(screen.getByText('进度：1 / 2 题已作答')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    expect(screen.getByText('哪种说法更稳妥？').closest('li')).toHaveFocus()
+  })
+
+  it('简答支持 Ctrl/Cmd+Enter 提交，IME 组合期不提交', async () => {
+    getPackMock.mockResolvedValue(readResponse(shortAnswerPack()))
+    submitItemMock.mockImplementation(async (_threadId, itemId) =>
+      shortAnswerReceipt(
+        itemId,
+        itemId === 'item-sa-1' ? 'q-sa-1' : 'q-sa-2',
+        itemId === 'item-sa-1' ? '甲先发生' : '乙是结果',
+      ),
+    )
+
+    renderPane()
+    const first = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(first, { target: { value: '甲先发生' } })
+    fireEvent.keyDown(first, { key: 'Enter', ctrlKey: true, isComposing: true })
+    expect(submitItemMock).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(first, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    expect(submitItemMock).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      'item-sa-1',
+      expect.objectContaining({ text: '甲先发生' }),
+    )
+
+    const second = await screen.findByTestId('practice-answer-text-item-sa-2')
+    fireEvent.change(second, { target: { value: '乙是结果' } })
+    fireEvent.keyDown(second, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
+    expect(submitItemMock).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      'item-sa-2',
+      expect.objectContaining({ text: '乙是结果' }),
+    )
+  })
+
+  it('题号导航与单题横幅同口径：待判断是中性色，只有判错才显示需复盘', async () => {
+    const legacyPending = {
+      ...shortAnswerReceipt('item-2', 'q-2', '甲先发生'),
+      result: 'unknown',
+      // 旧简答回执可能完全没有 judged 字段，不能因此当作已判定的 unknown。
+      judged: undefined,
+    }
+    getPackMock.mockResolvedValue({
+      ...readResponse(twoItemPack()),
+      submissions: {
+        'item-1': wrongItem1(),
+        'item-2': legacyPending,
+      },
+    })
+
+    renderPane()
+    await screen.findByText('哪种说法更稳妥？')
+
+    const wrongNav = screen.getByRole('button', { name: '跳到第 1 题（需复盘）' })
+    expect(wrongNav.className).toContain('warning')
+    expect(wrongNav.querySelector('svg.lucide-circle-x')).not.toBeNull()
+
+    const pendingNav = screen.getByRole('button', { name: '跳到第 2 题（待判断）' })
+    expect(pendingNav.className).not.toContain('warning')
+    expect(pendingNav.className).not.toContain('error')
+    expect(pendingNav.querySelector('svg.lucide-notebook-pen')).not.toBeNull()
+    expect(pendingNav.querySelector('svg.lucide-circle-x')).toBeNull()
+
+    const pendingBanner = screen
+      .getAllByTestId('practice-verdict-banner')
+      .find((node) => node.getAttribute('data-tone') === 'unjudged')
+    expect(pendingBanner).toBeTruthy()
+    expect(pendingBanner?.textContent).toContain('已记录作答')
+    expect(pendingBanner?.textContent).toContain('待判断')
+    expect(pendingBanner?.className).not.toContain('warning')
+    expect(screen.queryByText('需复盘', { exact: false, selector: '[data-testid="practice-verdict-banner"]' })).toBeNull()
+  })
+})
+
+describe('ThreadPracticePackPane 判定徽章不污染可访问名称（#905）', () => {
+  function trueFalsePack(): PracticePack {
+    return {
+      packId: 'pack-tf-905',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-tf',
+          questionId: 'q-tf',
+          kind: 'true_false',
+          prompt: '相关性可以直接推导因果性。',
+          options: [
+            { key: 'true', label: '正确' },
+            { key: 'false', label: '错误' },
+          ],
+        },
+      ],
+    }
+  }
+
+  function receipt(selectedKey: 'true' | 'false', correctKey: 'true' | 'false', result: 'correct' | 'wrong') {
+    const labelOf = (key: 'true' | 'false') => (key === 'true' ? '正确' : '错误')
+    return {
+      status: 'applied' as const,
+      itemId: 'item-tf',
+      questionId: 'q-tf',
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result,
+      selectedKey,
+      selectedLabel: labelOf(selectedKey),
+      selectedKeys: [selectedKey],
+      selectedLabels: [labelOf(selectedKey)],
+      correctKey,
+      correctLabel: labelOf(correctKey),
+      correctKeys: [correctKey],
+      correctLabels: [labelOf(correctKey)],
+      correctExplanation: '相关性不排除混杂因素。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: result === 'wrong',
+      review: null,
+    }
+  }
+
+  it('判错后正确项徽章「正确」与错选项徽章「已选」都不进入按钮可访问名', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(trueFalsePack()),
+      submissions: { 'item-tf': receipt('true', 'false', 'wrong') },
+    })
+
+    renderPane()
+    await screen.findByText('相关性可以直接推导因果性。')
+
+    expect(screen.getByText('已选')).toBeInTheDocument()
+    const chosen = screen.getByRole('button', { name: '正确' })
+    const correct = screen.getByRole('button', { name: '错误' })
+    expect(chosen).toBeDisabled()
+    expect(correct).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /已选/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /错误正确/ })).toBeNull()
+  })
+
+  it('判对后正确项徽章「正确」不进入按钮可访问名', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(trueFalsePack()),
+      submissions: { 'item-tf': receipt('false', 'false', 'correct') },
+    })
+
+    renderPane()
+    await screen.findByText('相关性可以直接推导因果性。')
+
+    expect(screen.getByRole('button', { name: '错误' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '正确' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /错误正确/ })).toBeNull()
+  })
+})
