@@ -32,6 +32,7 @@ from app.services.agent.direct_usage import (
 )
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import RunState, RuntimeConfigSnapshot
+from app.services.llm_client import cached_tokens_from_usage
 
 logger = logging.getLogger(__name__)
 
@@ -331,6 +332,7 @@ def _call_to_wire(record: ProviderCallRecord) -> dict[str, object]:
         "status": record.status,
         # ``None`` means "the provider did not report it"; 0 would be a claim.
         "promptTokens": record.prompt_tokens,
+        "cachedTokens": record.cached_tokens,
         "completionTokens": record.completion_tokens,
         "totalTokens": record.total_tokens,
         "usageSource": record.usage_source,
@@ -548,7 +550,7 @@ class UsageService:
         """
         if source not in CALL_SOURCES:
             raise ValueError(f"unknown provider call source: {source}")
-        prompt = completion = total = None
+        prompt = completion = total = cached = None
         usage_source = USAGE_SOURCE_UNKNOWN
         if isinstance(usage, Mapping):
             # Only the three documented keys are read; anything else is ignored
@@ -558,7 +560,8 @@ class UsageService:
                 usage.get("completion_tokens", usage.get("completionTokens"))
             )
             total = _token(usage.get("total_tokens", usage.get("totalTokens")))
-            if any(value is not None for value in (prompt, completion, total)):
+            cached = cached_tokens_from_usage(usage)
+            if any(value is not None for value in (prompt, completion, total, cached)):
                 usage_source = USAGE_SOURCE_PROVIDER
         cost, currency, price_version = self._estimate(
             config.provider_profile_id, config.model_id, prompt, completion
@@ -580,6 +583,7 @@ class UsageService:
             cost_currency=currency,
             price_version=price_version,
             source=source,
+            cached_tokens=cached,
         )
         return self._store.record_provider_call(record)
 
@@ -637,6 +641,7 @@ class UsageService:
             cost_estimate=cost,
             cost_currency=currency,
             price_version=price_version,
+            cached_tokens=None,
         )
         return self._store.record_provider_call(record)
 

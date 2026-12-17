@@ -229,6 +229,9 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0865_memory_recall_controls import MIGRATION as memory_recall_controls
     from .m0872_timed_self_tests import MIGRATION as timed_self_tests
     from .m0876_artifact_revision_append import MIGRATION as artifact_revision_append
+    from .m0877_provider_call_cached_tokens import (
+        MIGRATION as provider_call_cached_tokens,
+    )
 
     return (
         activity_observation,
@@ -275,6 +278,7 @@ def _load_registry() -> tuple[Migration, ...]:
         memory_recall_controls,
         timed_self_tests,
         artifact_revision_append,
+        provider_call_cached_tokens,
     )
 
 
