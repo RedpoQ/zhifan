@@ -25,7 +25,7 @@ import {
   type StudyThreadScheduleProjection,
   type ThreadPracticeQuestion,
 } from '@/lib/clients/study-threads'
-import { captureChallengeSnapshot, isModelFeedback, matchesChallenge, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
+import { captureChallengeSnapshot, isModelFeedback, matchesChallenge, visibleChallengeSnapshot, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
 import { REVIEW_SELF_ASSESSMENT_TEXT } from '@/lib/review/review-labels'
 import type { CentralPracticeRequest } from '@/lib/study-thread/thread-workbench-bridge'
 
@@ -109,8 +109,9 @@ export function ThreadChallengeSection({
   const submitting = submit.status === 'pending'
   const submitError = submit.status === 'error' ? submit.message : null
 
-  const submission = snapshot?.submission
-  const feedback = snapshot?.feedback
+  const visibleSnapshot = visibleChallengeSnapshot(snapshot, activeChallenge)
+  const submission = visibleSnapshot?.submission
+  const feedback = visibleSnapshot?.feedback
   const wrongJudged = submission?.formalJudgement.result === 'wrong' &&
     submission.formalJudgement.source === 'app_judged'
   const [feedbackRequest, setFeedbackRequest] = useState<ActionPhase>({ status: 'idle' })
@@ -273,7 +274,7 @@ export function ThreadChallengeSection({
         setStart((current) => current.status === 'pending' ? { status: 'idle' } : current)
       }
     })
-  }, [onFlushDraftSave, onRefreshBundle, operations, setSnapshot, starting, thread.id, thread.revision])
+  }, [onFlushDraftSave, onRefreshBundle, operations, setFeedbackRequest, setSnapshot, starting, thread.id, thread.revision])
 
   useEffect(() => {
     if (!practiceRequest || handledPracticeRequests.current.has(practiceRequest.id)) return
@@ -725,7 +726,7 @@ export function ThreadChallengeSection({
         </div>
       )}
 
-      {snapshot && (
+      {visibleSnapshot && (
         <div className="space-y-3 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-medium text-[var(--ink)]" role="status" aria-live="polite">
@@ -736,13 +737,13 @@ export function ThreadChallengeSection({
               type="button"
               variant="secondary"
               className="min-h-8 px-3 text-xs"
-              onClick={() => onOpenExplainer(snapshot.submission.response.id)}
+              onClick={() => onOpenExplainer(visibleSnapshot.submission.response.id)}
             >
               在中央查看校验图解
             </Button>
           </div>
           <ChallengeFactsView
-            snapshot={snapshot}
+            snapshot={visibleSnapshot}
             onStartTransfer={openChallenge ? undefined : (questionId) => {
               void handleStartBound(questionId)
             }}

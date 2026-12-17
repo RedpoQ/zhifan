@@ -13,6 +13,7 @@ import {
   isModelFeedback,
   matchesChallenge,
   snapshotFromSaved,
+  visibleChallengeSnapshot,
 } from './challenge-snapshot'
 
 const CHALLENGE: StudyThreadChallenge = {
@@ -262,6 +263,31 @@ describe('challengeFacts 提示三态', () => {
     const unknownFacts = challengeFacts(unknown)
     expect(unknownFacts.hintStatus).toBe('提示状态未知（旧记录未保存提示字段）')
     expect(unknownFacts.judgement).toBe('本次通过（提示状态未知）')
+  })
+})
+
+describe('visibleChallengeSnapshot', () => {
+  const snapshot = snapshotFromSaved(saved())!
+  const transferChallenge: StudyThreadChallenge = {
+    ...CHALLENGE,
+    id: 'challenge-transfer',
+    promptId: 'prompt-transfer',
+    promptBody: '迁移题：换成 /26 判断同网。',
+    state: 'active',
+  }
+
+  it('hides the previous question snapshot while another challenge is active', () => {
+    expect(visibleChallengeSnapshot(snapshot, transferChallenge)).toBeNull()
+  })
+
+  it('keeps the snapshot viewable when it belongs to the active challenge', () => {
+    const activeSame: StudyThreadChallenge = { ...CHALLENGE, state: 'active' }
+    expect(visibleChallengeSnapshot(snapshot, activeSame)).toBe(snapshot)
+  })
+
+  it('keeps historical snapshots viewable when no challenge is active', () => {
+    expect(visibleChallengeSnapshot(snapshot, null)).toBe(snapshot)
+    expect(visibleChallengeSnapshot(snapshot, { ...CHALLENGE, state: 'submitted' })).toBe(snapshot)
   })
 })
 

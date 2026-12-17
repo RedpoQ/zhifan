@@ -179,13 +179,16 @@ describe('Learning Map content truthfulness', () => {
         expect(secondary).not.toHaveClass('bg-[var(--primary)]')
       }
       expect(ai.className).not.toMatch(/(^|\s)(\S+:)?bg-\S+/)
+      const more = actions.querySelector('details')
+      expect(more).not.toBeNull()
       expect(Array.from(actions.children)).toEqual([
         startStudy.parentElement,
         reading,
-        startReview.parentElement,
-        recall,
-        ai,
+        more,
       ])
+      expect(more).toContainElement(startReview)
+      expect(more).toContainElement(recall)
+      expect(more).toContainElement(ai)
       expect(actions).toHaveClass('flex-wrap')
     }
     const rowActions = groups.find((nav) => nav.closest('article'))!

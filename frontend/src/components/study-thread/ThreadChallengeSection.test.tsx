@@ -657,6 +657,10 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
 
     const options = await screen.findByRole('group', { name: '冻结选项' })
     expect(within(options).getAllByRole('radio')).toHaveLength(2)
+    // The new active transfer question no longer shows the previous wrong-answer snapshot.
+    expect(screen.queryByTestId('challenge-correction')).not.toBeInTheDocument()
+    expect(screen.queryByText('作答已保存')).not.toBeInTheDocument()
+    expect(screen.queryByText(/192\.168\.2\.0/)).not.toBeInTheDocument()
     fireEvent.click(within(options).getByRole('radio', { name: /A\./ }))
     fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
 
@@ -763,17 +767,22 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
     expect(screen.getAllByText(/192\.168\.1\.0/).length).toBeGreaterThan(0)
   })
 
-  it('keeps an existing correction and the saved answer when a new submission is refused with a conflict', async () => {
+  it('keeps an existing correction and the saved answer untouched when a new submission is refused with a conflict', async () => {
     const existing = wrongCorrectionSnapshot()
     submitChallengeMock.mockRejectedValue(
       new StudyThreadApiError('这条作答与已有记录冲突，未重复判定。', 'IDEMPOTENCY_CONFLICT', 409),
     )
     const probe: SnapshotProbe = { current: null }
-    render(<Harness initialSnapshot={existing} activeChallenge={TRANSFER_CHALLENGE} onSnapshot={(next) => { probe.current = next }} />)
-
-    expect(await screen.findByTestId('challenge-correction')).toHaveTextContent(
-      '错因：把 /24 的块大小当成 256，漏了主机位边界。',
+    const { rerender } = render(
+      <Harness initialSnapshot={existing} activeChallenge={TRANSFER_CHALLENGE} onSnapshot={(next) => { probe.current = next }} />,
     )
+
+    // The active transfer question hides the previous question snapshot, while
+    // the saved history stays in state untouched.
+    expect(await screen.findByText(TRANSFER_PROMPT)).toBeInTheDocument()
+    expect(screen.queryByTestId('challenge-correction')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('challenge-facts-judgement')).not.toBeInTheDocument()
+    expect(screen.queryByText(/192\.168\.2\.0/)).not.toBeInTheDocument()
     expect(probe.current).toBe(existing)
 
     const options = screen.getByRole('group', { name: '冻结选项' })
@@ -785,7 +794,11 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
     expect(probe.current?.feedback).toBe(existing.feedback)
     expect(probe.current?.submission.response.feedbacks).toHaveLength(0)
     expect(probe.current?.submission.response.body).toBe(existing.submission.response.body)
-    expect(screen.getByTestId('challenge-correction')).toHaveTextContent(
+    expect(screen.queryByTestId('challenge-correction')).not.toBeInTheDocument()
+
+    // Once no challenge is active, the historical snapshot is still readable unchanged.
+    rerender(<Harness initialSnapshot={existing} activeChallenge={null} onSnapshot={(next) => { probe.current = next }} />)
+    expect(await screen.findByTestId('challenge-correction')).toHaveTextContent(
       '错因：把 /24 的块大小当成 256，漏了主机位边界。',
     )
     expect(screen.getByTestId('challenge-correction')).toHaveTextContent(

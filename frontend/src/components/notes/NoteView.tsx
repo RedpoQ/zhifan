@@ -405,7 +405,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
       {view.status === 'ready' ? (
         <SourceBar
           label="笔记来源"
-          notLinkableReason="笔记没有关联资料（领域模型里笔记没有资料外键），没有可回看的阅读位置"
+          notLinkableReason="这篇笔记独立保存，暂未关联资料阅读位置。"
           segments={[
             { key: 'source', text: '这篇笔记没有关联资料（当前不支持）' },
             {

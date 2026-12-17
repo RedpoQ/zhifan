@@ -494,9 +494,10 @@ describe('保存笔记', () => {
 
     store.openNoteDraft(reply)
     expect(store.getSnapshot().note?.goalId).toBe('goal_1')
+    expect(store.getSnapshot().note?.body).toContain('资料「算法资料」')
     expect(store.getSnapshot().note?.body).toContain('学习单元「二分查找」')
-    expect(store.getSnapshot().note?.body).toContain('资料ID doc_1')
-    expect(store.getSnapshot().note?.body).toContain('对话运行 run_1')
+    expect(store.getSnapshot().note?.body).not.toContain('资料ID doc_1')
+    expect(store.getSnapshot().note?.body).not.toContain('对话运行 run_1')
 
     await store.saveNote()
 

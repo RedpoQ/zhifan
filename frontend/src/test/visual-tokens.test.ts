@@ -21,6 +21,11 @@ import { describe, expect, it } from 'vitest'
  *    由 `--text-card-title` 与 `components/ui/typography.ts` 的 `CARD_TITLE` 定义。
  * 4. **控件圆角**（V1）与侧栏版本号断行（V6）：`rounded-2xl`（panel 16px）不得
  *    回到控件层；折叠侧栏的版本号不得 `break-all` 折成两行。
+ * 5. **4px 间距栅格与格式塔语义阶梯**：`tokens.css` 必须通过 Tailwind v4
+ *    `--spacing-{tight,inline,stack,region,group,section}` 暴露严格 4px 倍数、
+ *    内紧外松递进的 6 档语义间距；产品源码不得新增非 4px 半步类（`0.5`/`1.5`/
+ *    `2.5`/`3.5`、`px`）或非 4px 任意像素间距（如 `p-[6px]`），存量按逐文件
+ *    精确计数棘轮只缩不增。
  */
 
 const SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -121,6 +126,133 @@ for (const group of ALLOWED_GROUPS) {
 
 /** 登记的违规总数 = 逐文件计数之和（不另立上限常量）。 */
 const ALLOWED_TOTAL = [...ALLOWED.values()].reduce((total, entry) => total + entry.count, 0)
+
+/**
+ * 非 4px 倍数间距工具类：
+ * - Tailwind 半步间距（`0.5` = 2px、`1.5` = 6px、`2.5` = 10px、`3.5` = 14px 等）；
+ * - `px`（1px）间距（如 `mr-px`、`px-px`）；
+ * - 任意像素值间距（如 `p-[5px]`、`gap-[6px]`），在匹配后过滤掉 `px % 4 === 0` 的合法值。
+ */
+const NON_4PX_SPACING_UTILITY =
+  /(?<![\w-])(?:-)?(?:p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|space-x|space-y)-(?:(?:\d+\.5)|px|\[(\d+)px\])(?![\w-])/g
+
+const spacingViolations: Violation[] = []
+for (const file of scannedFiles) {
+  const lines = stripCustomPropertyCalls(stripComments(readFileSync(file, 'utf-8'))).split('\n')
+  lines.forEach((line, index) => {
+    for (const match of line.matchAll(NON_4PX_SPACING_UTILITY)) {
+      if (match[1] !== undefined && Number.parseInt(match[1], 10) % 4 === 0) continue
+      spacingViolations.push({ file: relative(file), line: index + 1, utility: match[0] })
+    }
+  })
+}
+
+const spacingViolationsByFile = new Map<string, Violation[]>()
+for (const violation of spacingViolations) {
+  spacingViolationsByFile.set(violation.file, [
+    ...(spacingViolationsByFile.get(violation.file) ?? []),
+    violation,
+  ])
+}
+
+/**
+ * 非 4px 间距存量棘轮（逐文件精确计数，只缩不增）。
+ * 新增组件与页面必须使用 4px 整数倍或格式塔语义间距（`tight` / `inline` /
+ * `stack` / `region` / `group` / `section`）；修复存量时同步下调此处计数。
+ */
+const SPACING_ALLOWED_GROUPS: Array<{ reason: string; files: Record<string, number> }> = [
+  {
+    reason: '数学公式与行内排版微距（像素级核对，暂不强行对齐 4px 栅格）',
+    files: {
+      'components/ui/math-formula-view.tsx': 8,
+    },
+  },
+  {
+    reason: 'UI 基础原语存量半步间距（后续随组件收敛下调）',
+    files: {
+      'components/ui/badge.tsx': 2,
+      'components/ui/card.tsx': 1,
+      'components/ui/kbd.tsx': 2,
+      'components/ui/markdown-text.tsx': 1,
+    },
+  },
+  {
+    reason: '布局、导航与设置组件存量半步间距（后续随改随清）',
+    files: {
+      'components/goals/ExternalLearningForm.tsx': 2,
+      'components/layout/AgentLearningContext.tsx': 1,
+      'components/layout/CoachPanelHeader.tsx': 2,
+      'components/layout/CoachRecommendations.tsx': 6,
+      'components/layout/CommandPalette.tsx': 1,
+      'components/layout/Sidebar.tsx': 1,
+      'components/settings/GeneralSettings.tsx': 1,
+      'components/settings/agent-provider/AgentProviderSettings.tsx': 8,
+      'components/settings/agent-provider/ProviderModelEditor.tsx': 1,
+      'components/settings/layout/SettingsNav.tsx': 1,
+    },
+  },
+  {
+    reason: '笔记、阅读、工作区与学习线程组件存量半步间距（后续随改随清）',
+    files: {
+      'components/notes/NoteDraftWorkPanel.tsx': 6,
+      'components/notes/NoteLinks.tsx': 2,
+      'components/notes/NoteOrganizer.tsx': 4,
+      'components/notes/NoteView.tsx': 2,
+      'components/reading/ReadingErrorAlert.tsx': 2,
+      'components/reading/ReadingNav.tsx': 6,
+      'components/reading/ReadingUnlocatableAlert.tsx': 2,
+      'components/study-thread/ChallengeFactsView.tsx': 11,
+      'components/study-thread/CoachReviewAction.tsx': 1,
+      'components/study-thread/ThreadChallengeSection.tsx': 3,
+      'components/study-thread/ThreadContinuitySection.tsx': 3,
+      'components/study-thread/ThreadExplainPane.tsx': 2,
+      'components/study-thread/ThreadObjectiveSection.tsx': 3,
+      'components/study-thread/ThreadPitfallNotesPane.tsx': 1,
+      'components/study-thread/ThreadPracticePackPane.tsx': 4,
+      'components/study-thread/WorkbenchViewBar.tsx': 3,
+      'components/study-thread/knowledge-map/KnowledgeMapCanvas.tsx': 8,
+      'components/study-thread/knowledge-map/KnowledgeMapDialog.tsx': 4,
+      'components/study/TimedSelfTestPanel.tsx': 10,
+      'components/workspace-host/ContextComposer.tsx': 1,
+      'components/workspace-host/ContextTargetPicker.tsx': 4,
+      'components/workspace-host/ExplainerDegradedNotice.tsx': 2,
+      'components/workspace-host/ExplainerView.tsx': 1,
+      'components/workspace-host/ExternalSourceTabContent.tsx': 3,
+      'components/workspace-host/OpenContentButton.tsx': 2,
+      'components/workspace-host/SourceBar.tsx': 2,
+      'components/workspace-host/TabStrip.tsx': 1,
+      'components/workspace-host/adapters/reading/ReadingQaPanel.tsx': 1,
+      'components/workspace-host/adapters/reading/ReadingSelectionPreview.tsx': 1,
+      'components/workspace-host/openui/OpenUIView.tsx': 5,
+      'components/workspace-host/openui/renderers.tsx': 3,
+    },
+  },
+  {
+    reason: '页面层存量半步间距（后续随改随清）',
+    files: {
+      'pages/AnalysisPage.tsx': 13,
+      'pages/DueReviewPage.tsx': 5,
+      'pages/GoalsPage.tsx': 3,
+      'pages/SectionReadingPage.tsx': 3,
+      'pages/StudyCollections.tsx': 1,
+      'pages/StudyWorkbenchPage.tsx': 4,
+      'pages/TodayDeskPage.tsx': 1,
+      'pages/WeaknessPage.tsx': 1,
+    },
+  },
+]
+
+const SPACING_ALLOWED = new Map<string, { reason: string; count: number }>()
+for (const group of SPACING_ALLOWED_GROUPS) {
+  for (const [file, count] of Object.entries(group.files)) {
+    SPACING_ALLOWED.set(file, { reason: group.reason, count })
+  }
+}
+
+const SPACING_ALLOWED_TOTAL = [...SPACING_ALLOWED.values()].reduce(
+  (total, entry) => total + entry.count,
+  0,
+)
 
 /**
  * 本批真正接管视觉的界面文件：这批文件里原始调色板必须为 0，不看允许清单。
@@ -232,6 +364,29 @@ describe('visual tokens', () => {
 
     const tokens = stripComments(read('styles/tokens.css'))
     expect(tokens).toMatch(/--spacing\s*:\s*0\.25rem/)
+    const gestaltSpacingOrder = [
+      ['tight', 4],
+      ['inline', 8],
+      ['stack', 12],
+      ['region', 16],
+      ['group', 24],
+      ['section', 32],
+    ] as const
+    let previousPx = 0
+    for (const [tier, expectedPx] of gestaltSpacingOrder) {
+      const match = tokens.match(new RegExp(`--spacing-${tier}\\s*:\\s*(\\d+)px`))
+      expect(match?.[1], `缺少 Tailwind v4 格式塔间距 token --spacing-${tier}`).toBeDefined()
+      const px = Number.parseInt(match![1], 10)
+      expect(px, `--spacing-${tier} 必须为 ${expectedPx}px`).toBe(expectedPx)
+      expect(px % 4, `--spacing-${tier} (${px}px) 必须为 4px 整数倍`).toBe(0)
+      expect(px, `--spacing-${tier} 必须严格大于上一档（格式塔内紧外松）`).toBeGreaterThan(
+        previousPx,
+      )
+      expect(tokens, `兼容别名 --space-${tier} 必须指向 --spacing-${tier}`).toMatch(
+        new RegExp(`--space-${tier}\\s*:\\s*var\\(--spacing-${tier}\\)`),
+      )
+      previousPx = px
+    }
     for (const match of tokens.matchAll(/--text-[a-z0-9-]+--line-height\s*:\s*(\d+)px/g)) {
       const px = Number.parseInt(match[1], 10)
       expect(px % 4, `line-height ${px}px 不是 4px 的整数倍`).toBe(0)
@@ -359,6 +514,56 @@ describe('visual tokens', () => {
     // 现在整行注释被换成空行，行数不变；这条断言把「行号可用」变成可回归的。
     expect(stripComments('a\n// b\n * c\nd').split('\n')).toHaveLength(4)
     for (const violation of violations) {
+      const rawLines = readFileSync(path.join(SRC_ROOT, violation.file), 'utf-8').split('\n')
+      const raw = rawLines[violation.line - 1]
+      expect(raw, `${violation.file}:${violation.line} 超出文件行数`).toBeDefined()
+      expect(
+        stripCustomPropertyCalls(raw),
+        `${violation.file}:${violation.line} 指向的行没有 ${violation.utility}`,
+      ).toContain(violation.utility)
+    }
+  })
+
+  it('guards the 4px spacing regex with positive and negative samples', () => {
+    const detect = (sample: string): string[] =>
+      [...sample.matchAll(NON_4PX_SPACING_UTILITY)]
+        .filter((m) => m[1] === undefined || Number.parseInt(m[1], 10) % 4 !== 0)
+        .map((m) => m[0])
+
+    expect(detect('py-0.5 gap-1.5 px-2.5 -my-1.5 mr-px p-[6px] gap-[10px]')).toEqual([
+      'py-0.5',
+      'gap-1.5',
+      'px-2.5',
+      '-my-1.5',
+      'mr-px',
+      'p-[6px]',
+      'gap-[10px]',
+    ])
+    expect(
+      detect('p-1 px-2 py-3 gap-4 space-y-6 m-8 p-[8px] gap-[12px] gap-tight p-region space-y-group'),
+    ).toEqual([])
+  })
+
+  it('registers an exact non-4px spacing violation count per allowed file (ratchet)', () => {
+    for (const [file, entry] of SPACING_ALLOWED) {
+      const actual = spacingViolationsByFile.get(file)?.length ?? 0
+      expect(
+        actual,
+        `${file} 登记 ${entry.count} 处非 4px 间距，实际 ${actual} 处。` +
+          `新增请改用 4px 倍数或格式塔语义间距（tight/inline/stack/region/group/section）；` +
+          `修复后请同步下调登记计数：${format(spacingViolationsByFile.get(file) ?? []).join(' | ') || '（已清零，请删除该条目）'}`,
+      ).toBe(entry.count)
+      expect(entry.count, `${file} 登记了 0 处，应直接删除`).toBeGreaterThan(0)
+      expect(() => read(file)).not.toThrow()
+      expect(entry.reason.length, `${file} 的豁免理由太短`).toBeGreaterThan(10)
+    }
+  })
+
+  it('forbids any new unlisted non-4px spacing utilities across src/', () => {
+    expect(spacingViolations.length).toBe(SPACING_ALLOWED_TOTAL)
+    const unlisted = spacingViolations.filter((item) => !SPACING_ALLOWED.has(item.file))
+    expect(format(unlisted)).toEqual([])
+    for (const violation of spacingViolations) {
       const rawLines = readFileSync(path.join(SRC_ROOT, violation.file), 'utf-8').split('\n')
       const raw = rawLines[violation.line - 1]
       expect(raw, `${violation.file}:${violation.line} 超出文件行数`).toBeDefined()

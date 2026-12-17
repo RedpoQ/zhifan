@@ -1,6 +1,6 @@
 import { verdictWordingOf } from '@/lib/verdict-labels'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckCircle2, CircleHelp, RefreshCw, Target, XCircle } from 'lucide-react'
+import { CheckCircle2, ChevronDown, CircleHelp, RefreshCw, Target, XCircle } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -411,7 +411,20 @@ export function ThreadObjectiveSection({
       )}
 
       {!version && !versionError && !resolvingVersion && (
-        <form onSubmit={handleSeal} className="space-y-3">
+        <details
+          open={Boolean(sealError)}
+          data-testid="objective-create-disclosure"
+          className="group rounded-control border border-[var(--border-soft)] bg-[var(--surface)]"
+        >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-xs font-medium text-[var(--ink)] select-none hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
+            <span>设定自定义能力目标（可选，需要自建判定标准时展开）</span>
+            <Icon
+              icon={ChevronDown}
+              className="size-4 shrink-0 text-[var(--secondary)] transition-transform duration-[var(--duration-micro)] group-open:rotate-180"
+              iconClassName="size-4"
+            />
+          </summary>
+          <form onSubmit={handleSeal} className="space-y-3 border-t border-[var(--border-soft)] p-3.5">
           <div className="space-y-1">
             <label htmlFor="objective-action" className="block text-xs font-medium text-[var(--secondary)]">
               你要做什么
@@ -513,7 +526,8 @@ export function ThreadObjectiveSection({
               {sealing ? '保存中…' : '保存能力目标'}
             </Button>
           </div>
-        </form>
+          </form>
+        </details>
       )}
 
       {version && (

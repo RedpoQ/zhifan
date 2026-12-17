@@ -133,28 +133,31 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                className={cn(
-                  'h-8 min-h-0 px-3 text-xs',
-                  canStop && 'border-[var(--error-border)] text-[var(--error-text)] hover:bg-[var(--error-bg)]',
-                )}
-                onClick={() => void agentSession.stop()}
-                disabled={!canStop}
-              >
-                <Icon icon={Square} className="size-3.5" iconClassName="size-3.5 fill-current" />
-                停止
-              </Button>
-              <Button
-                variant="primary"
-                type="submit"
-                className="h-8 min-h-0 px-3 text-xs"
-                disabled={!canSend}
-              >
-                {sending ? <Spinner size="sm" /> : <Icon icon={Send} className="size-3.5" iconClassName="size-3.5" />}
-                {sending ? '发送中…' : '发送'}
-              </Button>
+              {canStop ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  data-testid="agent-stop-button"
+                  className={cn(
+                    'h-8 min-h-0 px-3 text-xs',
+                    'border-[var(--error-border)] text-[var(--error-text)] hover:bg-[var(--error-bg)]',
+                  )}
+                  onClick={() => void agentSession.stop()}
+                >
+                  <Icon icon={Square} className="size-3.5" iconClassName="size-3.5 fill-current" />
+                  停止
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  type="submit"
+                  className="h-8 min-h-0 px-3 text-xs"
+                  disabled={!canSend}
+                >
+                  {sending ? <Spinner size="sm" /> : <Icon icon={Send} className="size-3.5" iconClassName="size-3.5" />}
+                  {sending ? '发送中…' : '发送'}
+                </Button>
+              )}
             </div>
           </div>
         </div>
