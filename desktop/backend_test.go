@@ -202,6 +202,136 @@ func TestStopWithoutAWorkerIsQuiet(t *testing.T) {
 	}
 }
 
+// TestHealthProbeIDsAreUnique pins the correlation id the identity probe sends:
+// a fixed id makes the bridge refuse the second concurrent probe, which the
+// settings page then reads as a health failure.
+func TestHealthProbeIDsAreUnique(t *testing.T) {
+	const probes = 64
+	ids := make(chan string, probes)
+	var wg sync.WaitGroup
+	for i := 0; i < probes; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ids <- nextHealthProbeID()
+		}()
+	}
+	wg.Wait()
+	close(ids)
+	seen := make(map[string]bool, probes)
+	for id := range ids {
+		if seen[id] {
+			t.Fatalf("health probe id %q was handed out twice", id)
+		}
+		seen[id] = true
+	}
+}
+
+// TestHealthProbesThroughTheManagerCarryDistinctIDs drives two probes through
+// manager.health() against a fake transport that holds both in flight, so it
+// fails deterministically when health() hands SendHealth a constant id: the
+// bridge refuses the second registration with `duplicate request id`, which the
+// fake repeats here. No goroutine overlap is needed to catch the regression.
+func TestHealthProbesThroughTheManagerCarryDistinctIDs(t *testing.T) {
+	m := &backendManager{}
+	var (
+		mu       sync.Mutex
+		pending  = map[string]bool{}
+		recorded = map[string]bool{}
+	)
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	m.healthProbe = func(_ context.Context, id string, _ time.Duration) (ipc.Result, error) {
+		mu.Lock()
+		duplicate := pending[id]
+		pending[id] = true
+		recorded[id] = true
+		mu.Unlock()
+		entered <- struct{}{}
+		<-release
+		if duplicate {
+			return ipc.Result{}, ipc.Errorf(ipc.CodeInternal, "duplicate request id")
+		}
+		return ipc.Result{Status: 200, Body: `{"status":"ok","service":"zhifan-backend"}`}, nil
+	}
+
+	healthy := make([]bool, 2)
+	var wg sync.WaitGroup
+	for i := range healthy {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			healthy[index] = m.health(context.Background())
+		}(i)
+	}
+	for range healthy {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("health() did not keep two probes in flight at once")
+		}
+	}
+	close(release)
+	wg.Wait()
+
+	for i, ok := range healthy {
+		if !ok {
+			t.Fatalf("probe %d was not healthy: health() refused a probe", i)
+		}
+	}
+	if len(recorded) != len(healthy) {
+		t.Fatalf("probes carried ids %v, want %d distinct correlation ids", recorded, len(healthy))
+	}
+}
+
+// TestConcurrentStatusQueriesAllHealthy pins the first screen of 设置 → 运行与诊断:
+// React StrictMode and concurrent callers ask for the backend status at the same
+// time, and every probe must answer healthy instead of one failing with
+// `duplicate request id`.
+func TestConcurrentStatusQueriesAllHealthy(t *testing.T) {
+	backend, python := testSpec(t)
+	isolate(t, backend, python)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	if _, err := manager.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	const callers = 8
+	statuses := make([]BackendStatus, callers)
+	statusErrs := make([]error, callers)
+	healths := make([]bool, callers)
+	healthErrs := make([]error, callers)
+	var wg sync.WaitGroup
+	service := DesktopService{}
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			statuses[index], statusErrs[index] = service.GetBackendStatus(ctx)
+			healths[index], healthErrs[index] = service.CheckBackendHealth(ctx, 0)
+		}(i)
+	}
+	wg.Wait()
+
+	for i := 0; i < callers; i++ {
+		if statusErrs[i] != nil {
+			t.Fatalf("caller %d: GetBackendStatus: %v", i, statusErrs[i])
+		}
+		status := statuses[i]
+		if !status.Running || !status.Healthy {
+			t.Fatalf("caller %d: status = %+v, want running and healthy", i, status)
+		}
+		if status.LastHealthError != nil {
+			t.Fatalf("caller %d: last_health_error = %v, want none", i, *status.LastHealthError)
+		}
+		if healthErrs[i] != nil || !healths[i] {
+			t.Fatalf("caller %d: CheckBackendHealth = (%v, %v), want healthy", i, healths[i], healthErrs[i])
+		}
+	}
+}
+
 // Alive reports whether a pid still exists on this platform.
 func Alive(pid int) bool {
 	if pid <= 0 {

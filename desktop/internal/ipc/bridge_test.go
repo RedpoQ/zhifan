@@ -315,6 +315,47 @@ func TestExitDuringHandshakeFailsTheStart(t *testing.T) {
 // correlation (N3) and one terminal state (N9/A4)
 // ---------------------------------------------------------------------------
 
+func TestConcurrentHealthProbesSucceedWithDistinctIDs(t *testing.T) {
+	const probes = 8
+	h := newHarness(t)
+	h.ready(t)
+
+	pending := make([]<-chan answer, 0, probes)
+	for i := 0; i < probes; i++ {
+		id := fmt.Sprintf("health-probe-%d", i)
+		done := make(chan answer, 1)
+		go func(id string) {
+			result, err := h.bridge.SendHealth(context.Background(), id, HealthTimeout)
+			done <- answer{result: result, err: err}
+		}(id)
+		pending = append(pending, done)
+	}
+
+	ids := make(map[string]bool, probes)
+	for i := 0; i < probes; i++ {
+		frame := h.expectCall(t)
+		if frame.Op != opCall || frame.Method != "GET" || frame.Path != HealthPath {
+			t.Fatalf("probe frame %d = %+v, want a GET %s", i, frame, HealthPath)
+		}
+		if ids[frame.ID] {
+			t.Fatalf("probe frame %d reused id %q", i, frame.ID)
+		}
+		ids[frame.ID] = true
+	}
+	for id := range ids {
+		h.result(t, id, 200, `{"status":"ok","service":"zhifan-backend"}`)
+	}
+	for i, done := range pending {
+		got := await(t, done)
+		if got.err != nil {
+			t.Fatalf("probe %d: %v", i, got.err)
+		}
+		if got.result.Status != 200 || got.result.Body != `{"status":"ok","service":"zhifan-backend"}` {
+			t.Fatalf("probe %d result = %+v", i, got.result)
+		}
+	}
+}
+
 func TestConcurrentCallsCorrelateOutOfOrder(t *testing.T) {
 	const calls = 8
 	h := newHarness(t)
