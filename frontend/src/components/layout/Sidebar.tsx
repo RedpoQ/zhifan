@@ -44,15 +44,35 @@ function RecentStudy({ onNavigate }: Pick<SidebarProps, 'onNavigate'>) {
   return (
     <section aria-label="最近在学" className="mt-5 min-h-0 overflow-y-auto px-3">
       <h2 className="px-3 pb-2 text-xs font-medium text-[var(--muted)]">最近在学</h2>
-      {threads.slice(0, 3).map((thread) => (
-        <Link key={thread.id} to={studyThreadPath(thread.id)} onClick={onNavigate} title={thread.title}
-          className={cn('flex min-h-9 items-center gap-2 rounded-control px-3 text-detail text-[var(--secondary)] hover:bg-[var(--state-hover)]',
-            pathname === studyThreadPath(thread.id) && 'bg-[var(--state-hover)] font-medium')}>
-          {thread.due ? <span aria-label="待复习" className="mx-0.5 size-1.5 shrink-0 rounded-full bg-[var(--review-dot,var(--warning-text))]" />
-            : <Icon icon={CircleDashed} label="学习中" className="size-2.5 text-[var(--muted)]" iconClassName="size-2.5" />}
-          <span className="truncate">{thread.title}</span>
-        </Link>
-      ))}
+      {threads.slice(0, 3).map((thread) => {
+        const threadPath = studyThreadPath(thread.id)
+        const isCurrent = pathname === threadPath
+        return (
+          <Link
+            key={thread.id}
+            to={threadPath}
+            aria-current={isCurrent ? 'page' : undefined}
+            onClick={(event) => {
+              if (event.detail > 0) event.currentTarget.blur()
+              onNavigate?.(event)
+            }}
+            title={thread.title}
+            className={cn(
+              'flex min-h-9 items-center gap-2 rounded-control px-3 text-detail transition-colors focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--ring)]',
+              isCurrent
+                ? 'bg-[var(--panel-bg)] font-medium text-[var(--ink)] shadow-sm ring-1 ring-[var(--border-soft)]'
+                : 'bg-transparent text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]',
+            )}
+          >
+            {thread.due ? (
+              <span aria-label="待复习" className="mx-1 size-1.5 shrink-0 rounded-full bg-[var(--review-dot,var(--warning-text))]" />
+            ) : (
+              <Icon icon={CircleDashed} label="学习中" className="size-2.5 text-[var(--muted)]" iconClassName="size-2.5" />
+            )}
+            <span className="truncate">{thread.title}</span>
+          </Link>
+        )
+      })}
     </section>
   )
 }
@@ -60,10 +80,12 @@ function RecentStudy({ onNavigate }: Pick<SidebarProps, 'onNavigate'>) {
 export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = false, pending = false }: SidebarProps) {
   const { pathname } = useLocation()
   const activeId = useActiveNavId(pathname)
+  const isThreadRoute = pathname === '/threads' || pathname.startsWith('/threads/')
+  const primaryActiveId = isThreadRoute ? null : activeId
   const count = useReviewCount()
   const rail = collapsed && !mobile
   const itemClass = cn(
-    'shell-nav-link flex min-h-9 items-center rounded-control text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)]',
+    'shell-nav-link flex min-h-9 items-center rounded-control text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--ring)]',
     rail ? 'mx-auto h-9 w-9 justify-center px-0' : 'gap-3 px-3',
   )
   return (
@@ -91,11 +113,20 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
       <nav id={mobile ? 'mobile-navigation' : 'desktop-navigation'} aria-label={mobile ? '窄屏主导航' : '主导航'}
         className={cn('flex shrink-0 flex-col gap-1', !rail && 'px-3')}>
         {PRIMARY_NAV.map((item) => {
-          const active = activeId === item.id
+          const active = primaryActiveId === item.id
           return (
-            <Link key={item.id} to={item.to} replace={item.to === pathname} onClick={onNavigate}
+            <Link key={item.id} to={item.to} replace={item.to === pathname}
+              onClick={(event) => {
+                if (event.detail > 0) event.currentTarget.blur()
+                onNavigate?.(event)
+              }}
               aria-current={active ? 'page' : false} aria-label={item.label} title={item.label} data-nav-id={item.id}
-              className={cn(itemClass, active && 'bg-[var(--panel-bg)] hover:bg-[var(--panel-bg)] font-semibold text-[var(--ink)] shadow-sm ring-1 ring-[var(--border-soft)]')}>
+              className={cn(
+                itemClass,
+                active
+                  ? 'bg-[var(--panel-bg)] hover:bg-[var(--panel-bg)] font-semibold text-[var(--ink)] shadow-sm ring-1 ring-[var(--border-soft)]'
+                  : 'bg-transparent',
+              )}>
               <Icon icon={item.icon} className={cn('size-5', active && 'text-[var(--primary)]')} />
               {!rail && <span className="truncate">{item.label}</span>}
               {item.id === 'threads' && !rail && !pending && count !== null && count > 0 && (
@@ -112,9 +143,23 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
       )}
       {!rail && !pending && <RecentStudy onNavigate={onNavigate} />}
       <footer className={cn('mt-auto shrink-0 py-4', !rail && 'px-3')}>
-        <Link to={SETTINGS_NAV.to} onClick={onNavigate} aria-label={SETTINGS_NAV.label}
-          title={SETTINGS_NAV.label} aria-current={pathname.startsWith('/settings') ? 'page' : undefined}
-          className={cn(itemClass, pathname.startsWith('/settings') && 'bg-[var(--panel-bg)] font-semibold text-[var(--ink)]')} data-nav-id={SETTINGS_NAV.id}>
+        <Link
+          to={SETTINGS_NAV.to}
+          onClick={(event) => {
+            if (event.detail > 0) event.currentTarget.blur()
+            onNavigate?.(event)
+          }}
+          aria-label={SETTINGS_NAV.label}
+          title={SETTINGS_NAV.label}
+          aria-current={pathname.startsWith('/settings') ? 'page' : undefined}
+          className={cn(
+            itemClass,
+            pathname.startsWith('/settings')
+              ? 'bg-[var(--panel-bg)] font-semibold text-[var(--ink)]'
+              : 'bg-transparent',
+          )}
+          data-nav-id={SETTINGS_NAV.id}
+        >
           <Icon icon={SETTINGS_NAV.icon} className="size-5" />
           {!rail && <>
             <span className="min-w-0 flex-1 truncate text-detail">{SETTINGS_NAV.label}</span>

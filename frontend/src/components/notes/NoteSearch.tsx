@@ -161,10 +161,9 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
                   className="w-full px-4 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                 >
                   <span className="block text-sm font-semibold text-[var(--ink)]">{hit.title}</span>
-                  <span className="mt-1 block text-xs text-[var(--secondary)]">
-                    revision {hit.revision}
-                    {hit.folderId ? '' : ' · 未整理'}
-                  </span>
+                  {hit.folderId ? null : (
+                    <span className="mt-1 block text-xs text-[var(--secondary)]">未整理</span>
+                  )}
                   {hit.excerpt ? (
                     <span className="mt-1 block text-xs leading-5 text-[var(--secondary)]">
                       {hit.excerpt}

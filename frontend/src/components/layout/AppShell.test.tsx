@@ -158,7 +158,6 @@ describe('AppShell four-item navigation', () => {
 
   it.each([
     ['/', '今天', 'primary'],
-    ['/threads/t-1', '今天', 'primary'],
     ['/settings', '设置', 'settings'],
     ['/learning', '今天', 'primary'],
     ['/upload', '资料', 'primary'],
@@ -494,6 +493,45 @@ describe('Batch 2 Desktop Shell shortcuts, half-screen, blur & unified Icon', ()
       window.dispatchEvent(new Event('resize'))
     })
     expect(shell).not.toHaveAttribute('data-half-screen')
+    expect(shell).toHaveAttribute('data-sidebar', 'expanded')
+    expect(shell).toHaveStyle('--shell-sidebar-width: 212px')
+  })
+
+  it('does not highlight 今天 on /threads or /threads/:id and switches cleanly from /practice to /notes', () => {
+    const first = renderShell('/threads')
+    expect(primaryNav().querySelectorAll('a[aria-current="page"]')).toHaveLength(0)
+    first.unmount()
+
+    const second = renderShell('/threads/t-1')
+    expect(primaryNav().querySelectorAll('a[aria-current="page"]')).toHaveLength(0)
+    second.unmount()
+
+    renderShell('/practice')
+    const nav = primaryNav()
+    expect(nav.querySelectorAll('a[aria-current="page"]')).toHaveLength(1)
+    expect(nav.querySelector('a[aria-current="page"]')).toHaveAttribute('href', '/practice')
+
+    fireEvent.click(within(nav).getByRole('link', { name: '笔记' }))
+    expect(nav.querySelectorAll('a[aria-current="page"]')).toHaveLength(1)
+    expect(nav.querySelector('a[aria-current="page"]')).toHaveAttribute('href', '/notes')
+  })
+
+  it('auto-collapses sidebar at 1280px when Agent opens and restores it when Agent closes', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280, writable: true })
+    const { container } = renderShell('/threads/thread-1')
+    const shell = container.querySelector('.app-shell') as HTMLElement
+
+    expect(shell).toHaveAttribute('data-sidebar', 'expanded')
+    expect(shell).toHaveAttribute('data-agent', 'closed')
+
+    fireEvent.click(agentTrigger())
+    expect(shell).toHaveAttribute('data-agent', 'open')
+    expect(shell).toHaveAttribute('data-sidebar', 'collapsed')
+    expect(shell).toHaveStyle('--shell-sidebar-width: 48px')
+
+    // Closing Agent via keyboard shortcut restores expanded sidebar without mutating preference
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    expect(shell).toHaveAttribute('data-agent', 'closed')
     expect(shell).toHaveAttribute('data-sidebar', 'expanded')
     expect(shell).toHaveStyle('--shell-sidebar-width: 212px')
   })

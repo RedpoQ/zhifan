@@ -259,4 +259,16 @@ describe('project knowledge map', () => {
     expect(transform()).not.toBe(panned)
     expect(transform()).toBe('translate(216 130) scale(1)')
   })
+
+  it('closes when clicking the viewport backdrop outside the centered modal card', () => {
+    const { onClose } = renderDialog(null)
+    const dialog = screen.getByRole('dialog', { name: '项目知识导图' })
+    expect(dialog).toHaveClass('knowledge-map-dialog')
+
+    fireEvent.click(screen.getByTestId('knowledge-map-no-document'))
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(dialog)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })

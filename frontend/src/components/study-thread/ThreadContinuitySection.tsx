@@ -39,6 +39,13 @@ export function ThreadContinuitySection({
   const nextAction = nextActionDraft ?? thread.nextAction ?? ''
 
   const activeQuestion = continuity?.activeQuestion ?? null
+  const [expanded, setExpanded] = useState(() => Boolean(activeQuestion))
+  const [prevHasActiveQuestion, setPrevHasActiveQuestion] = useState(() => Boolean(activeQuestion))
+  const hasActiveQuestion = Boolean(activeQuestion)
+  if (prevHasActiveQuestion !== hasActiveQuestion) {
+    setPrevHasActiveQuestion(hasActiveQuestion)
+    if (hasActiveQuestion) setExpanded(true)
+  }
   const mainlineSummary = continuity?.mainline.checkpointSummary ?? thread.checkpointSummary
   const mainlineNextAction = continuity?.mainline.nextAction ?? thread.nextAction
   const mainlinePosition = mainlineNextAction ?? mainlineSummary ?? thread.problemStatement
@@ -138,10 +145,11 @@ export function ThreadContinuitySection({
       className="mx-auto w-full max-w-[68ch] border-t border-[var(--border-soft)] pt-4 text-sm"
     >
       <details
-        open={Boolean(activeQuestion || notice || error)}
+        open={expanded || Boolean(notice || error)}
+        onToggle={(event) => setExpanded(event.currentTarget.open)}
         className="group rounded-card border border-[var(--border-soft)] bg-[var(--surface)]"
       >
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-2.5 text-xs select-none hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 text-xs select-none hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
           <div className="flex min-w-0 items-center gap-2">
             <Icon
               icon={ChevronDown}
@@ -152,7 +160,7 @@ export function ThreadContinuitySection({
               疑问与收尾
             </h2>
             {activeQuestion ? (
-              <span className="shrink-0 rounded-control bg-[var(--brand-blue-soft)] px-2 py-0.5 font-medium text-[var(--primary)]">
+              <span className="shrink-0 rounded-control bg-[var(--brand-blue-soft)] px-2 py-1 font-medium text-[var(--primary)]">
                 1 条搁置疑问
               </span>
             ) : null}
@@ -166,7 +174,7 @@ export function ThreadContinuitySection({
           </p>
         </summary>
 
-        <div className="space-y-3 border-t border-[var(--border-soft)] px-4 py-3.5">
+        <div className="space-y-3 border-t border-[var(--border-soft)] px-4 py-3">
 
       {activeQuestion && (
         <div

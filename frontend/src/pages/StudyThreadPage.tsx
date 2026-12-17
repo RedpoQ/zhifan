@@ -792,7 +792,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         </Button>
       </div>
 
-      <div className="flex min-w-0 shrink items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         <WorkbenchViewBar active={view} onSelect={selectView} onOpenMap={() => setMapOpen(true)} statuses={viewStatuses} />
         {!topNavSlot && (
           <Button
@@ -891,7 +891,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         data-view={view}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--panel-bg)] p-3 sm:p-4"
       >
-        <section aria-label={viewSpec.label} className="flex min-h-full w-full flex-col gap-4">
+        <section aria-label={viewSpec.label} className="flex min-h-full w-full flex-1 flex-col gap-4">
           {view === 'model' && (
             <>
               {/* 视图 1：建模理解（AI 精讲 + 可交互模型 + 就地看原文） */}
@@ -956,14 +956,6 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   <h2 className="text-xs font-semibold tracking-wide text-[var(--secondary)]">
                     {sourceState.status !== 'none' ? '本节摘要' : '当前课题目标'}
                   </h2>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-8 min-h-0 px-2 text-xs"
-                    onClick={() => setEditingMeta(true)}
-                  >
-                    修改目标
-                  </Button>
                 </div>
                 <p
                   className={

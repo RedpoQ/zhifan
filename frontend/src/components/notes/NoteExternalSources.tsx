@@ -24,7 +24,7 @@ type NoteExternalSourcesProps = {
 function formatSourceError(error: unknown): string {
   if (error instanceof NotesApiError) {
     if (error.code === 'RESOURCE_NOT_FOUND' || error.status === 404) {
-      return '未找到该外部学习记录或笔记，请核对 Record ID。'
+      return '未找到该外部学习记录，请核对来源编号。'
     }
     return error.message
   }
@@ -113,9 +113,9 @@ export function NoteExternalSources({
           }}
         >
           <Input
-            aria-label="关联外部记录 ID"
+            aria-label="关联外部学习来源编号"
             data-testid="attach-external-source-input"
-            placeholder="输入外部 Record ID"
+            placeholder="输入外部学习来源编号"
             value={recordIdInput}
             onChange={(event) => setRecordIdInput(event.target.value)}
             className="h-8 w-44 text-xs"
@@ -164,7 +164,7 @@ export function NoteExternalSources({
                       : 'border-[var(--border)] text-[var(--success-text)]'
                   }
                 >
-                  {source.status === 'missing' ? 'missing · 原文缺失' : 'available · 可用'}
+                  {source.status === 'missing' ? '原文缺失' : '可用'}
                 </Badge>
                 <span className="truncate font-mono text-[var(--ink)]">{source.recordId}</span>
               </div>

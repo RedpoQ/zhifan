@@ -180,7 +180,9 @@ describe('读取', () => {
     const editor = await liveEditor()
     expect(screen.getByTestId('note-title')).toHaveTextContent(NOTE.title)
     expect(editor.value).toBe(NOTE.bodyMarkdown)
-    expect(screen.getByTestId('note-meta')).toHaveTextContent('revision 1')
+    expect(screen.getByTestId('note-view')).toHaveAttribute('data-note-revision', '1')
+    expect(screen.getByTestId('note-meta')).not.toHaveTextContent('revision')
+    expect(screen.getByTestId('note-meta')).not.toHaveTextContent('T08:')
     expect(screen.getByTestId('note-save')).toBeDisabled()
     expect(screen.getByTestId('note-view')).toHaveAttribute('data-adapter', 'note')
   })
@@ -265,7 +267,9 @@ describe('编辑与保存', () => {
     expect(put?.body).toMatchObject({ expectedRevision: 1, bodyMarkdown: DRAFT.edited })
     expect(typeof (put?.body as { idempotencyKey: string }).idempotencyKey).toBe('string')
     expect((put?.body as { idempotencyKey: string }).idempotencyKey.length).toBeGreaterThan(0)
-    expect(screen.getByTestId('note-meta')).toHaveTextContent('revision 2')
+    expect(screen.getByTestId('note-view')).toHaveAttribute('data-note-revision', '2')
+    expect(screen.getByTestId('note-status')).toHaveTextContent('已保存')
+    expect(screen.getByTestId('note-status')).not.toHaveTextContent('revision')
     expect(noteDraftStore.isDirty(REF)).toBe(false)
     expect(adapter.isDirty()).toBe(false)
     // 保存后上下文里的 revision 必须跟着走，否则下一次写入会拿旧版本去撞冲突。
@@ -342,7 +346,9 @@ describe('编辑与保存', () => {
     expect(screen.getByTestId('note-save')).toBeDisabled()
 
     fireEvent.click(screen.getByTestId('note-reload'))
-    await waitFor(() => expect(screen.getByTestId('note-meta')).toHaveTextContent('revision 5'))
+    await waitFor(() =>
+      expect(screen.getByTestId('note-view')).toHaveAttribute('data-note-revision', '5'),
+    )
     // 重新读取后草稿仍在，没有被服务端文本静默覆盖。
     expect((screen.getByTestId('note-editor') as HTMLTextAreaElement).value).toBe(DRAFT.mine)
     expect(adapter.readContext()?.expectedRevision).toBe(5)

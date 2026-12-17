@@ -1,17 +1,15 @@
 .knowledge-map-dialog {
   position: fixed;
   inset: 0;
-  margin: auto;
-  padding: 0;
-  width: min(calc(100vw - 32px), 1040px);
-  max-width: none;
-  height: min(calc(100dvh - 32px), 780px);
-  max-height: none;
+  margin: 0;
+  padding: 24px;
+  width: 100vw;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
   overflow: hidden;
-  border: 1px solid var(--border-strong, var(--border));
-  border-radius: 16px;
-  background: var(--panel-bg, #ffffff);
-  box-shadow: var(--shadow-panel);
+  border: 0;
+  background: transparent;
   color: var(--ink);
 }
 
@@ -20,7 +18,9 @@
 }
 
 .knowledge-map-dialog[open] {
-  animation: motion-dialog-in var(--duration-panel) var(--ease-desktop) both;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .knowledge-map-dialog[open]::backdrop {
@@ -28,7 +28,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .knowledge-map-dialog[open],
   .knowledge-map-dialog[open]::backdrop {
     animation: none;
   }
