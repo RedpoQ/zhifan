@@ -221,7 +221,7 @@ export function PracticePage() {
                   {creatingId === doc.id ? '正在创建…' : '定时自测'}
                 </button>
                 <Link
-                  className="inline-flex min-h-8 items-center rounded-control bg-[var(--primary)] px-3 text-xs font-medium text-[var(--primary-fg)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  className="inline-flex min-h-8 items-center rounded-control bg-[var(--primary)] px-3 text-xs font-medium text-[var(--on-primary)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                   to={'/study/' + encodeURIComponent(doc.id)}
                 >
                   开始练习

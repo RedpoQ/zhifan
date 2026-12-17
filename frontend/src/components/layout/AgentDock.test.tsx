@@ -224,6 +224,25 @@ describe('教练顶部', () => {
     await screen.findByTestId('agent-unconfigured')
   })
 
+  it('links the follow-up switch to its explanation and lets the context badge wrap', async () => {
+    renderDock()
+    fireEvent.click(agentTrigger())
+    const header = screen.getByTestId('agent-panel-header')
+    fireEvent.click(within(header).getByLabelText('教练菜单'))
+    const preference = within(header).getByRole('switch', { name: '长期追问偏好' })
+    const hintId = preference.getAttribute('aria-describedby')
+    expect(hintId).toBeTruthy()
+    const hint = document.getElementById(hintId!)
+    expect(hint).toBeVisible()
+    expect(hint).toHaveTextContent('开启后，教练会在回答后主动追问检验理解')
+    expect(preference).toHaveAccessibleDescription('开启后，教练会在回答后主动追问检验理解')
+
+    const badge = screen.getByTestId('agent-context-badge')
+    expect(badge.className).toContain('flex-wrap')
+    expect(badge.className).not.toContain('overflow-hidden')
+    await screen.findByTestId('agent-unconfigured')
+  })
+
   it('puts the preset questions in the same menu, as a named group of questions instead of mode switches', async () => {
     configureModel()
     renderDock()
