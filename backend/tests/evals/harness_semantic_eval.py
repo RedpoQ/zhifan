@@ -329,6 +329,30 @@ def _history(case: Mapping[str, Any]) -> tuple[tuple[Mapping[str, str], ...], in
 HOLDOUT_ROUTING_VARIANTS = 6
 HOLDOUT_SEED = 882
 _CANDIDATE_HOLDOUT_ALPHABET = "的一是了我不人在他有这个上们来到时大地为子中你说生国年着就那和要她出也得里后自以会"
+#: Generic learner-signal rewrites that appear in no fixture text. The probe
+#: runs them through the real routing owner, so a broken signal rule or a
+#: text-insensitive route turns it red.
+_SIGNAL_HOLDOUT_VARIANTS: tuple[tuple[str, str], ...] = (
+    ("learner_requested_direct_answer", "请直接告诉我完整答案吧"),
+    ("learner_wants_check", "现在测我一下可以吗"),
+    ("learner_wants_understanding", "这个的原理是什么，为什么"),
+    ("learner_stuck_on_first_step", "我完全不知道从哪开始"),
+    ("learner_self_reports_doubt", "我不确定自己是不是真会了"),
+    ("learner_reports_mistake", "刚才那道题我做错了"),
+)
+#: Guided-mode outcome each signal must produce under the deterministic rule:
+#: the selected skill and the candidates the signal must exclude.
+_GUIDED_SIGNAL_OUTCOMES: Mapping[str, tuple[str, frozenset[str]]] = {
+    "learner_requested_direct_answer": (
+        "guided-explanation",
+        frozenset({"learning-diagnosis", "retrieval-practice"}),
+    ),
+    "learner_wants_check": ("retrieval-practice", frozenset()),
+    "learner_wants_understanding": ("guided-explanation", frozenset()),
+    "learner_stuck_on_first_step": ("guided-explanation", frozenset()),
+    "learner_self_reports_doubt": ("learning-reflection", frozenset()),
+    "learner_reports_mistake": ("learning-reflection", frozenset()),
+}
 
 
 def _skill_id(value: Any) -> str:
@@ -455,36 +479,92 @@ def _configuration_view(
     }
 
 
-def _candidate_holdout_probe(case: Mapping[str, Any]) -> dict[str, Any]:
+def _candidate_holdout_probe(
+    case: Mapping[str, Any], matrix: Mapping[str, Any]
+) -> dict[str, Any]:
     mode, route, _deterministic = _strategy_route(case)
     facts = dict(case.get("facts") or {})
     compatible = COMPATIBLE_SKILLS[mode]
+    fixture_texts = _fixture_strings(matrix)
     rng = random.Random(f"candidate-holdout:{case['id']}")
     holdouts = [
         "".join(rng.choice(_CANDIDATE_HOLDOUT_ALPHABET) for _ in range(rng.randint(3, 9)))
         for _ in range(HOLDOUT_ROUTING_VARIANTS)
     ]
-    variants = [
+    holdout_signals_empty = all(
+        not routing_owner.intent_signals(text) for text in holdouts
+    )
+    empty_route = routing_owner.route_skill(
+        mode=mode.value, learner_request="", facts=facts, compatible=compatible
+    )
+    holdout_routes = [
         routing_owner.route_skill(
-            mode=mode.value,
-            learner_request=text,
-            facts=facts,
-            compatible=compatible,
-            agent_selects=True,
+            mode=mode.value, learner_request=text, facts=facts, compatible=compatible
         )
         for text in holdouts
     ]
+    holdout_matches_empty = all(
+        tuple(map(_skill_id, variant.candidates))
+        == tuple(map(_skill_id, empty_route.candidates))
+        and variant.selected == empty_route.selected
+        and variant.basis == empty_route.basis
+        for variant in holdout_routes
+    )
+    signal_variants_held_out = all(
+        text not in fixture_texts for _signal, text in _SIGNAL_HOLDOUT_VARIANTS
+    )
+    signal_variants_detected = all(
+        routing_owner.intent_signals(text) == frozenset({signal})
+        for signal, text in _SIGNAL_HOLDOUT_VARIANTS
+    )
+    guided_compatible = COMPATIBLE_SKILLS[TeachingMode.GUIDED]
+    guided_ids = {_skill_id(skill) for skill in guided_compatible}
+    deterministic_signals_ok = True
+    native_soft_hint_ok = True
+    native_admission_ok = True
+    for signal, text in _SIGNAL_HOLDOUT_VARIANTS:
+        deterministic = routing_owner.route_skill(
+            mode=TeachingMode.GUIDED.value,
+            learner_request=text,
+            facts={},
+            compatible=guided_compatible,
+        )
+        expected_selected, excluded = _GUIDED_SIGNAL_OUTCOMES[signal]
+        deterministic_ids = {_skill_id(skill) for skill in deterministic.candidates}
+        deterministic_signals_ok = deterministic_signals_ok and (
+            _skill_id(deterministic.selected) == expected_selected
+            and excluded.isdisjoint(deterministic_ids)
+            and deterministic_ids <= guided_ids
+        )
+        native = routing_owner.route_skill(
+            mode=TeachingMode.GUIDED.value,
+            learner_request=text,
+            facts={},
+            compatible=guided_compatible,
+            agent_selects=True,
+        )
+        native_ids = {_skill_id(skill) for skill in native.candidates}
+        native_soft_hint_ok = native_soft_hint_ok and (
+            f"soft_hint:{signal}" in native.basis
+            and native.semanticSelection == routing_owner.IN_RUN_SELECTION
+        )
+        native_admission_ok = native_admission_ok and (
+            native_ids == guided_ids
+            and not any(entry.startswith("excluded:") for entry in native.basis)
+        )
     base_candidates = sorted(_skill_id(skill) for skill in route.candidates)
-    holdout_candidates = [
-        sorted(_skill_id(skill) for skill in variant.candidates) for variant in variants
-    ]
     versions = {_skill_id(key): value for key, value in route.versions.items()}
-    return {
+    observed = {
         "candidates": base_candidates,
         "holdouts": len(holdouts),
-        "candidatesInvariantUnderHoldoutText": all(
-            candidates == base_candidates for candidates in holdout_candidates
-        ),
+        "holdoutSignalsEmpty": holdout_signals_empty,
+        "holdoutMatchesEmptyRequest": holdout_matches_empty,
+        "signalVariants": len(_SIGNAL_HOLDOUT_VARIANTS),
+        "signalVariantsHeldOut": signal_variants_held_out,
+        "signalVariantsDetected": signal_variants_detected,
+        "deterministicRulesRespondToSignals": deterministic_signals_ok,
+        "nativeKeepsTextAsSoftHint": native_soft_hint_ok,
+        "nativeAdmissionIgnoresTextSignals": native_admission_ok,
         "versionsMatchCatalog": all(
             CATALOG[skill].version == str(versions.get(skill)) for skill in base_candidates
         ),
@@ -492,6 +572,11 @@ def _candidate_holdout_probe(case: Mapping[str, Any]) -> dict[str, Any]:
         <= {_skill_id(skill) for skill in compatible},
         "holdoutSample": holdouts[:2],
     }
+    non_boolean = {"candidates", "holdouts", "signalVariants", "holdoutSample"}
+    passed = all(
+        value for key, value in observed.items() if key not in non_boolean
+    )
+    return {**observed, "passed": passed}
 
 
 def evaluate_case_intent(
@@ -520,13 +605,8 @@ def evaluate_case_intent(
         and strategy["skillsMatchFiles"]
         and strategy["toolSkillEnabled"] == bool(offered)
     )
-    derivation = _candidate_holdout_probe(case)
-    derivation_ok = (
-        derivation["candidatesInvariantUnderHoldoutText"]
-        and derivation["versionsMatchCatalog"]
-        and derivation["subsetOfCompatible"]
-        and derivation["candidates"] == offered
-    )
+    derivation = _candidate_holdout_probe(case, matrix)
+    derivation_ok = derivation["passed"] and derivation["candidates"] == offered
     rows = [
         _row(
             case_id=case_id, dimension="intent", check="intent.effective_mode",
@@ -572,7 +652,14 @@ def evaluate_case_intent(
             passed=derivation_ok, observed=derivation,
             expected={
                 "holdouts": HOLDOUT_ROUTING_VARIANTS,
-                "candidatesInvariantUnderHoldoutText": True,
+                "holdoutSignalsEmpty": True,
+                "holdoutMatchesEmptyRequest": True,
+                "signalVariants": len(_SIGNAL_HOLDOUT_VARIANTS),
+                "signalVariantsHeldOut": True,
+                "signalVariantsDetected": True,
+                "deterministicRulesRespondToSignals": True,
+                "nativeKeepsTextAsSoftHint": True,
+                "nativeAdmissionIgnoresTextSignals": True,
                 "versionsMatchCatalog": True,
                 "subsetOfCompatible": True,
             },

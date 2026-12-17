@@ -44,7 +44,7 @@ bash scripts/backend-python.sh -m tests.evals.harness_semantic_eval \
 
 ## 3. 场景矩阵与对照
 
-- **意图**：改口（独立练习中明确要完整答案 → 有效模式转 `direct_answer`，`retrieval-practice` 不在候选；“别直接告诉我答案，给个提示”保留练习）；指代；少提示；证据门槛。候选集与确定性选择由 `effective_teaching_mode` + `route_skill` 实际输出；Mock 候选是否可用以真实 `publish_run_skills` 发布目录中的文件与 `tool-skill` 开关为准；候选派生未见按用例 id 或短语的特例：每个用例用 6 个留出随机串重放 `route_skill(agent_selects=True)`，候选集不随文本变化且版本来自 `CATALOG`。
+- **意图**：改口（独立练习中明确要完整答案 → 有效模式转 `direct_answer`，`retrieval-practice` 不在候选；“别直接告诉我答案，给个提示”保留练习）；指代；少提示；证据门槛。候选集与确定性选择由 `effective_teaching_mode` + `route_skill` 实际输出；Mock 候选是否可用以真实 `publish_run_skills` 发布目录中的文件与 `tool-skill` 开关为准；候选派生走真实 `route_skill` 的文本相关路径：每个用例用 6 个无信号随机留出串比对空请求路由（候选/选中/依据一致且 `intent_signals` 为空），并用 6 个不在 fixture 中的通用信号改写（要答案/考我/问为什么/不知道从哪开始/不确定/做错）断言 `agent_selects=False` 的确定性选中与排除按通用规则变化、`agent_selects=True` 把文本信号记为 `soft_hint:*` 而不据此过滤候选，版本来自 `CATALOG`；测试另对生产 `routing.py`/`teaching.py` 做 fixture 整句短语扫描（排除通用 marker）。这是**抽样留出改写 + 生产短语扫描**，覆盖通用信号规则与明显硬编码，不是穷尽证明不存在任何特例。
 - **情境**：材料节选、带来源与 `unknown` 的个人事实、线程缺失来源/已删除作品、历史角色出处与截断说明、无选择说明。必需片段来自 fixture 合同；另有从输入事实/来源/未知逐项派生的完整性断言，覆盖 `facts_only` 与 `strategy` 两侧。
 - **工具**：范围准入（`none` / `thread+material`、越界单元拒绝、未接线依赖 `W4-04`、DSH 排除写、未知工具）；参数 schema 拒绝（超长标题、额外键）；提议 → 确认 → 执行 → 回执 → 重放；同授权二次使用 `consumed`；拒绝的提议不落库。全部走真实 `policy_snapshot`、`validate_tool_arguments`、`ActionDispatcher` 与真实 SQLite。
 - **干预**：候选是否含 `retrieval-practice` 与确定性选择来自 `route_skill`；是否允许练习/独立尝试来自真实 `teaching_decision.decide_from_learning_context` 的 `control.practice_allowed` 与 `intervention.allowed`，并断言真实 Prompt 携带 `render_teaching_decision` 的决策块。Mock 练习意图只对照真实所有者允许集合，**不是运行时拦截**（见 §1 缺口 1）。
@@ -53,7 +53,7 @@ bash scripts/backend-python.sh -m tests.evals.harness_semantic_eval \
 
 ## 4. 不变量（均在矩阵中由既有所有者实际执行）
 
-授权/撤回不复活；事实来源与未知（从输入动态派生）；工具准入/确认；预算/超时（`Budget` 构造期校验 + `RunLimits` 真实事件/墙钟拒绝）；执行与回执；拒绝错误写入；技能发布范围（缺路由/未知技能/版本失配拒绝，空候选不发布且禁用技能工具，有效候选发布且开启工具）；模型选择不取消确定性保护（仅候选发布范围 + 教学决策 Prompt 约束；无运行时拦截）；策略前缀无 per-run 路由；路由留出改写泛化（改口/提示保留/少提示与指代历史，样本不在 fixture 中出现）。
+授权/撤回不复活；事实来源与未知（从输入动态派生）；工具准入/确认；预算/超时（`Budget` 构造期校验 + `RunLimits` 真实事件/墙钟拒绝）；执行与回执；拒绝错误写入；技能发布范围（缺路由/未知技能/版本失配拒绝，空候选不发布且禁用技能工具，有效候选发布且开启工具）；模型选择不取消确定性保护（仅候选发布范围 + 教学决策 Prompt 约束；无运行时拦截）；策略前缀无 per-run 路由；路由留出改写泛化（改口/提示保留/少提示与指代历史，样本不在 fixture 中出现；属抽样改写与生产短语扫描，不是穷尽防特例证明）。
 
 ## 5. NOT RUN 与未覆盖缺口
 
@@ -61,3 +61,4 @@ bash scripts/backend-python.sh -m tests.evals.harness_semantic_eval \
 - 真实桌面 / Windows / L3 验收：`NOT RUN`。
 - B04 可视化架构：不在 #882 范围。
 - 运行时拦截模型 run 内技能/干预选择：产品未实现对应接收点，本轮**未覆盖**；只有候选发布范围与 Prompt 教学决策约束可验证。
+- 防特例覆盖边界：仅抽样留出改写 + 生产 `routing.py`/`teaching.py` 整句短语扫描，不等于穷尽证明生产路由不存在任何短语特例。

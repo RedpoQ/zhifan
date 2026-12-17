@@ -332,6 +332,56 @@ def test_no_matrix_case_id_is_hardcoded_in_production_routing():
             assert case_id not in source, f"{relative} hardcodes {case_id}"
 
 
+def test_no_fixture_phrase_is_hardcoded_in_routing_or_teaching():
+    root = Path(__file__).resolve().parents[2]
+    matrix = _matrix()
+    generic_markers = {
+        marker.strip().lower()
+        for markers in routing_owner.SIGNAL_MARKERS.values()
+        for marker in markers
+    }
+    phrases: set[str] = set()
+    for case in matrix["cases"]:
+        texts = [str(case.get("userInput") or "")]
+        texts.extend(
+            str(message.get("content") or "") for message in case.get("history") or ()
+        )
+        for text in texts:
+            normalized = text.strip()
+            if len(normalized) < 3 or normalized.lower() in generic_markers:
+                continue
+            phrases.add(normalized)
+    assert len(phrases) >= 12, phrases
+    for relative in (
+        "backend/app/services/agent/skills/routing.py",
+        "backend/app/services/agent/teaching.py",
+    ):
+        source = (root / relative).read_text(encoding="utf-8").lower()
+        for phrase in sorted(phrases):
+            assert phrase.lower() not in source, f"{relative} hardcodes {phrase}"
+
+
+def test_report_turns_red_when_routing_ignores_text_signals(tmp_path: Path, monkeypatch):
+    original = routing_owner.route_skill
+
+    def text_blind(**kwargs):
+        return original(**{**kwargs, "learner_request": ""})
+
+    monkeypatch.setattr(routing_owner, "route_skill", text_blind)
+    report = _run(tmp_path)
+    rows = [
+        row for row in report["failures"]
+        if row["check"] == "intent.generic_candidate_derivation"
+    ]
+    assert rows
+    assert all(
+        row["observed"]["deterministicRulesRespondToSignals"] is False
+        for row in rows
+    )
+    assert all(row["observed"]["nativeKeepsTextAsSoftHint"] is False for row in rows)
+    assert report["summary"]["allPassed"] is False
+
+
 def test_report_turns_red_when_skill_publication_breaks(tmp_path: Path, monkeypatch):
     def broken_publish(request, directory, *, include_artifacts=True):
         return ()
