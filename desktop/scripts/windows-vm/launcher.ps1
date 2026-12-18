@@ -254,46 +254,54 @@ New-Item -ItemType Directory -Force -Path $InstallRoot | Out-Null
 Set-Location $InstallRoot
 Write-Heartbeat
 while ($true) {
-  $requests = @()
   try {
-    $requests = @(Get-ChildItem -Path $requestsDir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime)
-  } catch { $null = $_ }
-  foreach ($file in $requests) {
-    $runId = [IO.Path]::GetFileNameWithoutExtension($file.Name)
-    if ($runId -notmatch '^[A-Za-z0-9_-]{1,64}$') { continue }
-    $request = $null
-    try { $request = Get-Content -Path $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $request = $null }
-    if (-not $request) {
-      $stamp = (Get-Item -Path $file.FullName -ErrorAction SilentlyContinue).LastWriteTimeUtc.Ticks
-      $doneMarker = Join-Path $handledRoot $runId
-      if ((Test-Path $doneMarker) -and ([string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() -eq ('invalid:' + $stamp))) {
-        $existingInvalid = Join-Path $resultsDir (Join-Path $runId 'result.json')
-        if (Test-Path $existingInvalid) { continue }
-      }
-      [IO.File]::WriteAllText($doneMarker, ('invalid:' + $stamp), [Text.UTF8Encoding]::new($false))
-      Blocked-Result ([pscustomobject]@{ runId = $runId; sha = ''; journey = ''; nonce = '' }) 'request is not valid JSON'
-      continue
-    }
-    $signature = [string]$request.nonce + ':' + [string]$request.payloadSha256
-    $doneMarker = Join-Path $handledRoot $runId
-    if (Test-Path $doneMarker) {
-      $prior = ''
-      try { $prior = [string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() } catch { $prior = '' }
-      if ($prior -eq $signature) { continue }
-      Remove-Item -Path $doneMarker -Force -ErrorAction SilentlyContinue
-    }
-    $already = Join-Path $resultsDir (Join-Path $runId 'result.json')
-    if (Test-Path $already) {
-      $existing = $null
-      try { $existing = Get-Content -Path $already -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $existing = $null }
-      if ($existing -and [string]$existing.nonce -eq [string]$request.nonce) {
-        [IO.File]::WriteAllText($doneMarker, $signature, [Text.UTF8Encoding]::new($false))
+    $requests = @()
+    try {
+      $requests = @(Get-ChildItem -Path $requestsDir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime)
+    } catch { $null = $_ }
+    foreach ($file in $requests) {
+      $runId = [IO.Path]::GetFileNameWithoutExtension($file.Name)
+      if ($runId -notmatch '^[A-Za-z0-9_-]{1,64}$') { continue }
+      if (-not (Test-Path -LiteralPath $file.FullName)) { continue }
+      $request = $null
+      try { $request = Get-Content -Path $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $request = $null }
+      if (-not $request) {
+        if (-not (Test-Path -LiteralPath $file.FullName)) { continue }
+        $item = Get-Item -LiteralPath $file.FullName -ErrorAction SilentlyContinue
+        if (-not $item) { continue }
+        $stamp = [string]$item.LastWriteTimeUtc.Ticks
+        $doneMarker = Join-Path $handledRoot $runId
+        if ((Test-Path $doneMarker) -and ([string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() -eq ('invalid:' + $stamp))) {
+          $existingInvalid = Join-Path $resultsDir (Join-Path $runId 'result.json')
+          if (Test-Path $existingInvalid) { continue }
+        }
+        [IO.File]::WriteAllText($doneMarker, ('invalid:' + $stamp), [Text.UTF8Encoding]::new($false))
+        Blocked-Result ([pscustomobject]@{ runId = $runId; sha = ''; journey = ''; nonce = '' }) 'request is not valid JSON'
         continue
       }
-      Remove-Item -Path (Join-Path $resultsDir $runId) -Recurse -Force -ErrorAction SilentlyContinue
+      $signature = [string]$request.nonce + ':' + [string]$request.payloadSha256
+      $doneMarker = Join-Path $handledRoot $runId
+      if (Test-Path $doneMarker) {
+        $prior = ''
+        try { $prior = [string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() } catch { $prior = '' }
+        if ($prior -eq $signature) { continue }
+        Remove-Item -Path $doneMarker -Force -ErrorAction SilentlyContinue
+      }
+      $already = Join-Path $resultsDir (Join-Path $runId 'result.json')
+      if (Test-Path $already) {
+        $existing = $null
+        try { $existing = Get-Content -Path $already -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $existing = $null }
+        if ($existing -and [string]$existing.nonce -eq [string]$request.nonce) {
+          [IO.File]::WriteAllText($doneMarker, $signature, [Text.UTF8Encoding]::new($false))
+          continue
+        }
+        Remove-Item -Path (Join-Path $resultsDir $runId) -Recurse -Force -ErrorAction SilentlyContinue
+      }
+      [IO.File]::WriteAllText($doneMarker, $signature, [Text.UTF8Encoding]::new($false))
+      Invoke-Request $file.FullName $request
     }
-    [IO.File]::WriteAllText($doneMarker, $signature, [Text.UTF8Encoding]::new($false))
-    Invoke-Request $file.FullName $request
+  } catch {
+    try { Add-Content -Path (Join-Path $resultsDir 'launcher.log') -Value ("loop-error " + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss') + " " + $_.Exception.Message) -Encoding UTF8 -ErrorAction SilentlyContinue } catch { $null = $_ }
   }
   Write-Heartbeat
   Start-Sleep -Milliseconds 1500
