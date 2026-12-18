@@ -3200,6 +3200,110 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
     expect((await openNoteEditor()).value).toBe('设置返回前的理解草稿')
   })
 
+  it('设置返回恢复换组入口后，有未提交草稿仍先确认，取消不发请求也不丢稿（#943 + #946）', async () => {
+    const bundle = materialBundle()
+    bundle.thread.objectiveVersionId = null
+    getBundleMock.mockResolvedValue(bundle)
+    getExplanationMock.mockResolvedValue(cachedExplanation())
+    getPracticePackMock.mockResolvedValue({
+      threadId: bundle.thread.id,
+      unitId: 'lu-1',
+      status: 'ready',
+      pack: {
+        packId: 'pack-combo',
+        hint: null,
+        items: [
+          {
+            itemId: 'item-combo',
+            questionId: 'q-combo',
+            kind: 'multiple_choice' as const,
+            prompt: '换组确认在设置返回后仍然生效吗？',
+            options: [
+              { key: 'A', label: '会' },
+              { key: 'B', label: '不会' },
+            ],
+          },
+        ],
+      },
+      submissions: {},
+    })
+    getCapabilityMock
+      .mockResolvedValueOnce({
+        runtime_ready: true,
+        profile_ready: false,
+        credential_configured: false,
+        reason: 'no_profile',
+      })
+      .mockResolvedValue({
+        runtime_ready: true,
+        profile_ready: true,
+        credential_configured: true,
+        reason: null,
+        selectionReady: true,
+      })
+
+    renderThread()
+
+    expect(await screen.findByText('已有的本节讲解')).toBeInTheDocument()
+    await openView('巩固测验')
+    const quizPane = await screen.findByRole('region', { name: '巩固测验' })
+    expect(
+      await within(quizPane).findByText('换组确认在设置返回后仍然生效吗？'),
+    ).toBeInTheDocument()
+    fireEvent.click(within(quizPane).getByRole('button', { name: /不会/ }))
+    expect(within(quizPane).queryByRole('button', { name: '换一组练习' })).not.toBeInTheDocument()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    await waitFor(() => expect(getCapabilityMock.mock.calls.length).toBeGreaterThanOrEqual(2))
+    const regenerate = await within(quizPane).findByRole('button', { name: '换一组练习' })
+    expect(regenerate).toBeEnabled()
+    expect(within(quizPane).queryByTestId('practice-model-blocked')).not.toBeInTheDocument()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+
+    fireEvent.click(regenerate)
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    expect(dialog).toHaveTextContent(/未提交的草稿/)
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(screen.queryByTestId('practice-regenerate-confirm')).not.toBeInTheDocument()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+    expect(within(quizPane).getByRole('button', { name: /不会/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    generatePracticePackMock.mockResolvedValue({
+      threadId: bundle.thread.id,
+      unitId: 'lu-1',
+      status: 'ready',
+      pack: {
+        packId: 'pack-combo-new',
+        hint: null,
+        items: [
+          {
+            itemId: 'item-combo-new',
+            questionId: 'q-combo-new',
+            kind: 'multiple_choice' as const,
+            prompt: '新题组题目',
+            options: [
+              { key: 'A', label: '会' },
+              { key: 'B', label: '不会' },
+            ],
+          },
+        ],
+      },
+    })
+    fireEvent.click(within(quizPane).getByRole('button', { name: '换一组练习' }))
+    const confirm = await screen.findByTestId('practice-regenerate-confirm')
+    fireEvent.click(within(confirm).getByRole('button', { name: '继续换组' }))
+    await waitFor(() => expect(generatePracticePackMock).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+  })
+
   it('从设置返回能力就绪后清掉上一轮模型不可用失败并恢复生成入口，不自动生成', async () => {
     getBundleMock.mockResolvedValue(materialBundle())
     getExplanationMock.mockRejectedValue(new ModelNotConfiguredError('no_profile'))
