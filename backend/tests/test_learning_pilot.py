@@ -1,0 +1,460 @@
+"""Offline learning-pilot tool: frozen forms, CSV validation and scoring.
+
+The real effectiveness study is NOT RUN. These tests exercise only synthetic
+identities and scores plus malformed/boundary rows that must be rejected or
+treated as missing.
+"""
+
+from __future__ import annotations
+
+import csv
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "learning_pilot.py"
+FROZEN = ROOT / "experiments" / "learning-pilot"
+
+DEFAULT_UTC = {
+    "pre": "2026-01-01T09:00:00+00:00",
+    "post": "2026-01-01T10:00:00+00:00",
+    "d7": "2026-01-08T10:00:00+00:00",
+    "fork": "2026-01-08T11:00:00+00:00",
+}
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("learning_pilot", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def pilot():
+    return _load()
+
+
+def _rows(
+    pilot,
+    *,
+    participant="p1",
+    arm="A",
+    phases=("pre", "post", "d7", "fork"),
+    utc=None,
+    minutes=None,
+    answer="1",
+    reason="1",
+    first="1",
+    unaided="1",
+    unseen="1",
+):
+    stamps = {**DEFAULT_UTC, **(utc or {})}
+    durations = {"pre": "0", "post": "30", "d7": "0", "fork": "0", **(minutes or {})}
+    rows = []
+    for phase in phases:
+        for item in range(1, len(pilot.FORMS[phase]) + 1):
+            rows.append(
+                {
+                    "participant": participant,
+                    "arm": arm,
+                    "phase": phase,
+                    "utc": stamps[phase],
+                    "minutes": durations[phase],
+                    "item": str(item),
+                    "first": first,
+                    "unaided": unaided,
+                    "unseen": unseen,
+                    "answer": answer,
+                    "reason": reason,
+                }
+            )
+    return rows
+
+
+def _replace(rows, phase, item, **changes):
+    for row in rows:
+        if row["phase"] == phase and int(row["item"]) == item:
+            row.update(changes)
+            return
+    raise AssertionError(f"row not found: {phase} {item}")
+
+
+def test_check_command_verifies_fixed_outputs_and_declares_not_run():
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "check"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "15 fixed outputs checked" in result.stdout
+    assert "synthetic eligibility checks passed" in result.stdout
+    assert "real_learning_effect=NOT RUN" in result.stdout
+
+
+def test_four_forms_have_expected_item_counts_and_sizes(pilot):
+    assert list(pilot.PHASES) == ["pre", "post", "d7", "fork"]
+    assert [len(pilot.FORMS[phase]) for phase in pilot.PHASES] == [5, 5, 5, 3]
+    assert pilot.DELAY_HOURS == 168
+    assert pilot.MIN_REPORTABLE_N == 5
+
+
+def test_freeze_writes_forms_rubric_template_protocol_and_hashes(pilot, tmp_path):
+    out = tmp_path / "frozen"
+    manifest = pilot.freeze(out)
+
+    assert manifest["freeze_version"] == pilot.freeze_version()
+    assert manifest["schema_version"] == pilot.SCHEMA_VERSION
+    assert manifest["scoring_version"] == pilot.SCORING_VERSION
+    assert manifest["delay_hours"] == 168
+    assert manifest["real_learning_effect"] == "NOT RUN"
+    assert manifest["independent_review_required"] is True
+
+    assert (out / "empty.csv").read_text(encoding="utf-8") == (
+        ",".join(pilot.FIELDS) + "\n"
+    )
+    for phase in pilot.PHASES:
+        text = (out / f"{phase}.txt").read_text(encoding="utf-8")
+        assert f"1. {pilot.FORMS[phase][0][0]}" in text
+        assert f"{len(pilot.FORMS[phase])}. " in text
+    pre_text = (out / "pre.txt").read_text(encoding="utf-8")
+    assert "[1, 2]" not in pre_text
+    assert "逐题写出执行后 a 的值并解释原因。" in pre_text
+
+    rubric = json.loads((out / "rubric.json").read_text(encoding="utf-8"))
+    assert rubric["forms"]["fork"]["items"][0]["criterion"]
+    assert rubric["scoring"]["answer"] == "0/1 或留空；留空为无效记录，不按 0 分处理"
+    assert rubric["independent_review_required"] is True
+    assert rubric["real_learning_effect"] == "NOT RUN"
+
+    protocol = (out / "protocol.md").read_text(encoding="utf-8")
+    for phrase in (
+        "同资料",
+        "同模型",
+        "时间预算",
+        "分层随机",
+        "盲评",
+        "独立审题",
+        "168",
+        "NOT RUN",
+    ):
+        assert phrase in protocol
+
+    hashes = (out / "freeze.sha256").read_text(encoding="utf-8").splitlines()
+    assert any(line.endswith("  pre.txt") for line in hashes)
+    assert any(line.endswith("  rubric.json") for line in hashes)
+    assert any(line.endswith("  protocol.md") for line in hashes)
+
+    with pytest.raises(pilot.PilotInputError):
+        pilot.freeze(out)
+    assert pilot.freeze(out, force=True)["freeze_version"] == manifest["freeze_version"]
+
+
+def test_committed_frozen_artifacts_match_tool(pilot, tmp_path):
+    generated = tmp_path / "generated"
+    manifest = pilot.freeze(generated)
+    committed = json.loads((FROZEN / "manifest.json").read_text(encoding="utf-8"))
+    assert committed == manifest
+    for name in manifest["files"]:
+        assert (FROZEN / name).read_bytes() == (generated / name).read_bytes()
+    assert (FROZEN / "freeze.sha256").read_bytes() == (
+        generated / "freeze.sha256"
+    ).read_bytes()
+
+
+def test_complete_synthetic_person_scores_changes_and_hourly_gain(pilot):
+    result = pilot.analyze(_rows(pilot))
+
+    assert result["ineligible_rows"] == 0
+    assert result["real_learning_effect"] == "NOT RUN"
+    person = result["people"][0]
+    assert person["participant"] == "p1"
+    assert person["arm"] == "A"
+    assert person["pre"] == 100.0
+    assert person["post"] == 100.0
+    assert person["d7"] == 100.0
+    assert person["fork"] == 100.0
+    assert person["minutes"] == 30.0
+    assert person["gain"] == 0.0
+    assert person["retained_gain"] == 0.0
+    assert person["change_since_post"] == 0.0
+    assert person["gain_hour"] == 0.0
+    assert result["incomplete_participants"] == []
+
+    summary = result["summary"]["A"]
+    assert summary["participants"] == 1
+    assert summary["gain"] == {
+        "n": 1,
+        "missing": 0,
+        "median": None,
+        "iqr": None,
+        "note": summary["gain"]["note"],
+    }
+    assert "样本不足" in summary["gain"]["note"]
+    assert "不作因果结论" in summary["gain"]["note"]
+
+
+def test_missing_phase_is_missing_not_zero_and_counted(pilot):
+    result = pilot.analyze(
+        _rows(pilot, phases=("pre", "post"))
+    )
+    person = result["people"][0]
+    assert person["pre"] == 100.0
+    assert person["post"] == 100.0
+    assert person["d7"] is None
+    assert person["fork"] is None
+    assert person["retained_gain"] is None
+    assert person["change_since_post"] is None
+    assert result["incomplete_participants"] == ["p1"]
+
+    summary = result["summary"]["A"]
+    assert summary["retained_gain"]["n"] == 0
+    assert summary["retained_gain"]["missing"] == 1
+    assert summary["retained_gain"]["median"] is None
+    assert summary["fork"]["n"] == 0
+    assert summary["fork"]["missing"] == 1
+
+
+def test_delay_window_requires_at_least_168_hours_from_post(pilot):
+    exact = pilot.analyze(
+        _rows(pilot, utc={"d7": "2026-01-08T18:00:00+08:00"})
+    )
+    assert exact["people"][0]["d7"] == 100.0
+
+    too_early = pilot.analyze(
+        _rows(pilot, utc={"d7": "2026-01-08T09:59:59+00:00"})
+    )
+    person = too_early["people"][0]
+    assert person["d7"] is None
+    assert person["retained_gain"] is None
+    assert person["change_since_post"] is None
+    assert "168" in person["excluded"]["d7"]
+    assert too_early["summary"]["A"]["d7"]["missing"] == 1
+
+    fork_early = pilot.analyze(
+        _rows(pilot, utc={"fork": "2026-01-08T09:59:59+00:00"})
+    )
+    assert fork_early["people"][0]["fork"] is None
+    assert "168" in fork_early["people"][0]["excluded"]["fork"]
+
+
+def test_zero_minutes_skips_ratio_but_keeps_gain(pilot):
+    result = pilot.analyze(_rows(pilot, minutes={"post": "0"}))
+    person = result["people"][0]
+    assert person["gain"] == 0.0
+    assert person["gain_hour"] is None
+    assert result["summary"]["A"]["gain_hour"]["missing"] == 1
+
+
+def test_low_score_and_partial_migration_are_scored_separately(pilot):
+    rows = _rows(pilot, answer="0", reason="0")
+    for row in rows:
+        if row["phase"] == "pre":
+            row["answer"] = "1"
+            row["reason"] = "1"
+        if row["phase"] == "fork":
+            row["answer"] = "1"
+            row["reason"] = "0"
+    result = pilot.analyze(rows)
+    person = result["people"][0]
+    assert person["pre"] == 100.0
+    assert person["post"] == 0.0
+    assert person["gain"] == -100.0
+    assert person["fork"] == 50.0
+    assert person["fork_solution"] == 100.0
+    assert person["fork_reason"] == 0.0
+
+
+def test_ineligible_rows_are_counted_not_scored_as_zero(pilot, tmp_path):
+    marker = tmp_path / "participant-code-ran"
+    rows = _rows(pilot)
+    _replace(rows, "pre", 1, first="0")
+    _replace(rows, "post", 1, unaided="0")
+    _replace(rows, "d7", 1, unseen="0")
+    _replace(
+        rows,
+        "fork",
+        1,
+        answer=f"__import__('pathlib').Path('{marker}').write_text('x')",
+    )
+
+    result = pilot.analyze(rows)
+    assert not marker.exists()
+    assert result["ineligible_rows"] == 4
+    assert result["counts"]["ineligible_reasons"] == {
+        "not_first": 1,
+        "assisted": 1,
+        "exposed": 1,
+        "invalid_score": 1,
+    }
+    person = result["people"][0]
+    assert person["pre"] is None
+    assert person["post"] is None
+    assert person["d7"] is None
+    assert person["fork"] is None
+
+
+def test_blank_score_is_missing_not_zero(pilot):
+    rows = _rows(pilot)
+    _replace(rows, "pre", 1, answer="")
+    result = pilot.analyze(rows)
+    assert result["ineligible_rows"] == 1
+    assert result["people"][0]["pre"] is None
+    assert result["summary"]["A"]["gain"]["missing"] == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"first": "0"}, "not_first"),
+        ({"unaided": "0"}, "assisted"),
+        ({"unseen": "0"}, "exposed"),
+        ({"answer": "2"}, "invalid_score"),
+        ({"reason": ""}, "invalid_score"),
+    ],
+)
+def test_eligibility_field_violations_are_classified(pilot, change, message):
+    rows = _rows(pilot)
+    _replace(rows, "pre", 1, **change)
+    result = pilot.analyze(rows)
+    assert result["counts"]["ineligible_reasons"] == {message: 1}
+
+
+def test_structural_input_errors_are_rejected(pilot):
+    duplicate = _rows(pilot)
+    duplicate.append(dict(duplicate[0]))
+    with pytest.raises(pilot.PilotInputError, match="duplicate"):
+        pilot.analyze(duplicate)
+
+    naive = _rows(pilot, utc={"pre": "2026-01-01T09:00:00"})
+    with pytest.raises(pilot.PilotInputError, match="timezone"):
+        pilot.analyze(naive)
+
+    bad_stamp = _rows(pilot, utc={"pre": "not-a-time"})
+    with pytest.raises(pilot.PilotInputError, match="timestamp"):
+        pilot.analyze(bad_stamp)
+
+    out_of_order = _rows(
+        pilot, utc={"pre": "2026-01-01T11:00:00+00:00"}
+    )
+    with pytest.raises(pilot.PilotInputError, match="order"):
+        pilot.analyze(out_of_order)
+
+    mixed_stamp = _rows(pilot)
+    _replace(mixed_stamp, "pre", 1, utc="2026-01-01T09:00:01+00:00")
+    with pytest.raises(pilot.PilotInputError, match="one timestamp"):
+        pilot.analyze(mixed_stamp)
+
+    mixed_minutes = _rows(pilot)
+    _replace(mixed_minutes, "post", 1, minutes="31")
+    with pytest.raises(pilot.PilotInputError, match="duration"):
+        pilot.analyze(mixed_minutes)
+
+    bad_arm = _rows(pilot, arm="C")
+    with pytest.raises(pilot.PilotInputError, match="arm"):
+        pilot.analyze(bad_arm)
+
+    changed_arm = _rows(pilot)
+    for row in changed_arm:
+        if row["phase"] == "post":
+            row["arm"] = "B"
+    with pytest.raises(pilot.PilotInputError, match="arm"):
+        pilot.analyze(changed_arm)
+
+    bad_phase = _rows(pilot)
+    bad_phase[0]["phase"] = "week1"
+    with pytest.raises(pilot.PilotInputError, match="phase"):
+        pilot.analyze(bad_phase)
+
+    bad_item = _rows(pilot)
+    bad_item[0]["item"] = "6"
+    with pytest.raises(pilot.PilotInputError, match="item"):
+        pilot.analyze(bad_item)
+
+    bad_minutes = _rows(pilot, minutes={"post": "-1"})
+    with pytest.raises(pilot.PilotInputError, match="minutes"):
+        pilot.analyze(bad_minutes)
+
+    huge_minutes = _rows(pilot, minutes={"post": "1440"})
+    with pytest.raises(pilot.PilotInputError, match="minutes"):
+        pilot.analyze(huge_minutes)
+
+    non_numeric = _rows(pilot, minutes={"post": "abc"})
+    with pytest.raises(pilot.PilotInputError, match="minutes"):
+        pilot.analyze(non_numeric)
+
+
+def test_median_and_iqr_only_when_five_eligible_people(pilot):
+    four = []
+    for index in range(4):
+        four.extend(_rows(pilot, participant=f"p{index}"))
+    small = pilot.analyze(four)
+    assert small["summary"]["A"]["participants"] == 4
+    assert small["summary"]["A"]["gain"]["n"] == 4
+    assert small["summary"]["A"]["gain"]["median"] is None
+
+    five = list(four)
+    five.extend(_rows(pilot, participant="p4"))
+    ok = pilot.analyze(five)
+    assert ok["summary"]["A"]["gain"]["n"] == 5
+    assert ok["summary"]["A"]["gain"]["median"] == 0.0
+    assert ok["summary"]["A"]["gain"]["iqr"] == 0.0
+    assert "不作因果结论" in ok["summary"]["A"]["gain"]["note"]
+
+
+def test_csv_reader_requires_exact_template_header(pilot, tmp_path):
+    good = tmp_path / "records.csv"
+    with good.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=pilot.FIELDS)
+        writer.writeheader()
+        writer.writerows(_rows(pilot))
+    result = pilot.analyze_csv(good)
+    assert len(result["people"]) == 1
+
+    extra = tmp_path / "extra.csv"
+    extra.write_text(
+        ",".join([*pilot.FIELDS, "raw_answer"]) + "\n", encoding="utf-8"
+    )
+    with pytest.raises(pilot.PilotInputError, match="header"):
+        pilot.analyze_csv(extra)
+
+    missing = tmp_path / "missing.csv"
+    missing.write_text(",".join(pilot.FIELDS[:-1]) + "\n", encoding="utf-8")
+    with pytest.raises(pilot.PilotInputError, match="header"):
+        pilot.analyze_csv(missing)
+
+
+def test_cli_analyze_prints_json_and_rejects_bad_csv(pilot, tmp_path):
+    good = tmp_path / "records.csv"
+    with good.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=pilot.FIELDS)
+        writer.writeheader()
+        writer.writerows(_rows(pilot))
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "analyze", str(good)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["people"][0]["participant"] == "p1"
+
+    bad = tmp_path / "bad.csv"
+    bad.write_text("participant,arm\np1,A\n", encoding="utf-8")
+    rejected = subprocess.run(
+        [sys.executable, str(SCRIPT), "analyze", str(bad)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rejected.returncode != 0
+    assert "header" in rejected.stderr
