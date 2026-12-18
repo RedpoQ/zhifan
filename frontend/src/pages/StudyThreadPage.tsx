@@ -5,6 +5,7 @@ import { ArrowRight, Calendar, Cpu, SlidersHorizontal } from 'lucide-react'
 
 import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
 
+import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { ReleaseBadge } from '@/components/study-thread/ReleaseBadge'
 import { SelectionToolbar } from '@/components/study-thread/SelectionToolbar'
 import { ThreadPitfallNotesPane } from '@/components/study-thread/ThreadPitfallNotesPane'
@@ -21,9 +22,12 @@ import { Icon } from '@/components/ui/icon'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { WORKBENCH_HEADER_TITLE } from '@/components/ui/typography'
 import { agentSession } from '@/lib/agent/session-store'
-import { agentReadiness, isAgentSendable } from '@/lib/agent-status'
+import { agentBlockedReason, agentReadiness, isAgentSendable } from '@/lib/agent-status'
+import type { AgentCapability } from '@/lib/api-types'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import { getAgentCapability } from '@/lib/clients/agent'
+import { getConfigStatus } from '@/lib/desktop-config-api'
+import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { createNote } from '@/lib/clients/notes'
 import {
   getStudyThreadBundle,
@@ -122,6 +126,13 @@ async function isModelReadyForCoachSend(): Promise<boolean> {
   }
 }
 
+const RUNTIME_LOADING_RETRY_MS = 400
+
+type ThreadModelCapabilityState =
+  | { status: 'loading' }
+  | { status: 'ready'; capability: AgentCapability; credentialFallback?: boolean }
+  | { status: 'error' }
+
 export function StudyThreadPage() {
   const { threadId = '' } = useParams<{ threadId: string }>()
   return <StudyThreadWorkspace key={threadId} threadId={threadId} />
@@ -215,6 +226,63 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   const mountedRef = useRef(true)
   const loadSeqRef = useRef(0)
+  const [capabilityState, setCapabilityState] = useState<ThreadModelCapabilityState>({
+    status: 'loading',
+  })
+  const capabilityRequestRef = useRef(0)
+  const reloadCapability = useCallback(() => {
+    const seq = ++capabilityRequestRef.current
+    Promise.all([getAgentCapability(), getConfigStatus().catch(() => null)])
+      .then(([capability, config]) => {
+        if (!mountedRef.current || seq !== capabilityRequestRef.current) return
+        setCapabilityState({
+          status: 'ready',
+          capability,
+          credentialFallback: config?.configured,
+        })
+      })
+      .catch(() => {
+        if (!mountedRef.current || seq !== capabilityRequestRef.current) return
+        setCapabilityState({ status: 'error' })
+      })
+  }, [])
+
+  useEffect(() => {
+    reloadCapability()
+  }, [reloadCapability])
+
+  useEffect(() => {
+    const onFocus = () => reloadCapability()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') reloadCapability()
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [reloadCapability])
+
+  useEffect(() => {
+    if (
+      capabilityState.status !== 'ready' ||
+      capabilityState.capability.runtime_state !== 'assembling'
+    ) {
+      return
+    }
+    const timer = window.setTimeout(reloadCapability, RUNTIME_LOADING_RETRY_MS)
+    return () => window.clearTimeout(timer)
+  }, [capabilityState, reloadCapability])
+
+  const modelBlockedReason: ModelUnavailableReason | null =
+    capabilityState.status === 'ready'
+      ? agentBlockedReason(
+          agentReadiness(capabilityState.capability, {
+            credentialFallback: capabilityState.credentialFallback,
+          }),
+        )
+      : null
 
   const activeNoteId =
     bundle?.artifactNoteState.status === 'ready' ? bundle.artifactNoteState.note.id : null
@@ -936,6 +1004,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   thread={thread}
                   sourceState={sourceState}
                   showModelBlocker
+                  modelBlockedReason={modelBlockedReason}
+                  onOpenNote={() => selectView('pitfall')}
                   onBindSource={handleBindSource}
                   onAppendToNote={appendToNote}
                   onExplainExcerpt={(payload) => {
@@ -1034,6 +1104,12 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   threadId={thread.id}
                   threadRevision={thread.revision}
                   checkpoints={bundle.checkpoints}
+                  modelBlockedReason={modelBlockedReason}
+                  hasMaterial={sourceState.status !== 'none'}
+                  onOpenSource={() => {
+                    selectView('model')
+                    setSourceCompareOpen(true)
+                  }}
                   onAppendToNote={appendToNote}
                   noteSync={practiceNoteSyncFromDraft({
                     available:
@@ -1065,12 +1141,24 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 // objective has one practice entry, the custom criterion below.
                 // Showing the pack offered a second entry that always explained
                 // itself away with `thread_has_no_source_unit`.
-                <p
-                  data-testid="practice-pack-needs-source"
-                  className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
-                >
-                  当前学习尚未绑定资料或生成讲解：可先在「1. 讲解」生成本节讲解，或在下方展开「自定义自测标准（可选）」自建练习。
-                </p>
+                <>
+                  <p
+                    data-testid="practice-pack-needs-source"
+                    className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+                  >
+                    {modelBlockedReason
+                      ? '当前学习尚未绑定资料或生成讲解：模型暂不可用，下方的手动题面与能力目标可直接进行本地练习。'
+                      : '当前学习尚未绑定资料或生成讲解：可先在「1. 讲解」生成本节讲解，或在下方展开「自定义自测标准（可选）」自建练习。'}
+                  </p>
+                  {modelBlockedReason && (
+                    <div
+                      data-testid="practice-model-blocked"
+                      className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--secondary)]"
+                    >
+                      <ModelGuidance reason={modelBlockedReason} />
+                    </div>
+                  )}
+                </>
               )}
               {pitfallNotice && (
                 <p

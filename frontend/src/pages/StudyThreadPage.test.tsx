@@ -327,10 +327,11 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     // 工作区是模块级单例：本文件会往里开标签，用例之间必须清掉。
     workspaceStore.reset()
     getCapabilityMock.mockResolvedValue({
-      runtime_ready: false,
-      profile_ready: false,
-      credential_configured: false,
-      reason: 'no_active_provider',
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: null,
+      selectionReady: true,
     })
     getConfigStatusMock.mockResolvedValue({
       configured: false,
@@ -2948,4 +2949,334 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(getPracticePackMock).toHaveBeenCalledWith(bundle.thread.id, expect.any(AbortSignal))
   })
 
+
+describe('无模型降级：阅读优先、说明限制、恢复不自动生成（#946）', () => {
+  const materialSource = {
+    documentId: 'doc-1',
+    learningUnitId: 'lu-1',
+    chunkId: null,
+    contentRevisionId: 'rev-1',
+  }
+
+  function materialBundle(): StudyThreadBundle {
+    const bundle = fixtureBundle()
+    bundle.thread.sourceRef = materialSource
+    bundle.sourceState = { status: 'ready', source: materialSource, detail: null }
+    return bundle
+  }
+
+  function cachedExplanation(summary = '已有的本节讲解') {
+    return {
+      status: 'cached',
+      complexity: 'static_card' as const,
+      provenance: 'model',
+      artifact: {
+        artifactId: 'art-946',
+        kind: 'interactive_html' as const,
+        title: '本节精讲',
+        rendererKind: 'interactive_html',
+        schemaVersion: 1,
+        revision: 1,
+        runId: null,
+        sources: [],
+        raw: '',
+        catalogVersion: 1,
+        ephemeral: false,
+        createdAt: '2026-11-19T00:00:00Z',
+        updatedAt: '2026-11-19T00:00:00Z',
+        document: {
+          kind: 'interactive_html' as const,
+          complexity: 'static_card' as const,
+          title: '本节精讲',
+          summaryMarkdown: summary,
+          html: '',
+          fallbackBlocks: [],
+          provenance: 'model',
+        },
+      },
+    }
+  }
+
+  it('有资料且明确无模型时：原文是首要动作，配置是次要动作，测验前后都不留重复生成按钮', async () => {
+    getBundleMock.mockResolvedValue(materialBundle())
+    getExplanationMock.mockRejectedValue(new ModelNotConfiguredError('no_profile'))
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: false,
+      credential_configured: false,
+      reason: 'no_profile',
+    })
+
+    renderThread()
+
+    const failure = await screen.findByTestId('explainer-failure')
+    expect(failure).toHaveTextContent('讲解需要模型。')
+    expect(failure).toHaveTextContent('还没有可用的模型')
+    const settings = within(failure).getByRole('link', { name: '去设置配置模型' })
+    expect(settings).toHaveAttribute('href', '/settings?tab=settings-learning')
+    expect(settings.className).not.toContain('bg-[var(--primary)]')
+    expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
+
+    const readSource = screen.getByRole('button', { name: '查看原文对照' })
+    expect(readSource.className).toContain('bg-[var(--primary)]')
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+
+    await openView('巩固测验')
+    const quizPane = await screen.findByRole('region', { name: '巩固测验' })
+    expect(
+      within(await within(quizPane).findByTestId('practice-model-blocked')).getByTestId(
+        'model-guidance',
+      ),
+    ).toHaveAttribute('data-model-reason', 'no_profile')
+    expect(within(quizPane).getByRole('link', { name: '去设置配置模型' })).toHaveAttribute(
+      'href',
+      '/settings?tab=settings-learning',
+    )
+    expect(within(quizPane).queryByRole('button', { name: '生成本节练习' })).not.toBeInTheDocument()
+    expect(within(quizPane).queryByRole('button', { name: '重试出题' })).not.toBeInTheDocument()
+    expect(within(quizPane).queryByTestId('practice-failure')).not.toBeInTheDocument()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+
+    const quizReadSource = within(quizPane).getByRole('button', { name: '查看原文对照' })
+    expect(quizReadSource.className).toContain('bg-[var(--primary)]')
+    quizReadSource.focus()
+    expect(document.activeElement).toBe(quizReadSource)
+    fireEvent.click(quizReadSource)
+    expect(viewTab(/讲解/)).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('region', { name: '原文对照' })).toBeInTheDocument()
+  })
+
+  it('仅凭能力事实就在调用任何生成前说明限制，不靠试调用模型探测', async () => {
+    getBundleMock.mockResolvedValue(materialBundle())
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: false,
+      credential_configured: false,
+      reason: 'no_profile',
+    })
+    getExplanationMock.mockRejectedValue(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
+
+    renderThread()
+
+    const blocked = await screen.findByTestId('explainer-model-blocked')
+    expect(within(blocked).getByTestId('model-guidance')).toHaveAttribute(
+      'data-model-reason',
+      'no_profile',
+    )
+    expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看原文对照' }).className).toContain(
+      'bg-[var(--primary)]',
+    )
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+
+    await openView('巩固测验')
+    const quizPane = await screen.findByRole('region', { name: '巩固测验' })
+    expect(
+      within(await within(quizPane).findByTestId('practice-model-blocked')).getByTestId(
+        'model-guidance',
+      ),
+    ).toHaveAttribute('data-model-reason', 'no_profile')
+    expect(within(quizPane).queryByRole('button', { name: '生成本节练习' })).not.toBeInTheDocument()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+  })
+
+  it('自由线程无资料时不展示原文或章节指引，可记下理解并进入模型设置，只保留本地练习', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    getExplanationMock.mockRejectedValue(new ModelNotConfiguredError('no_active_provider'))
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: 'no_active_provider',
+      selectionReady: false,
+    })
+
+    renderThread()
+
+    const failure = await screen.findByTestId('explainer-failure')
+    expect(failure).toHaveTextContent('还没有选择 Agent 使用的提供商')
+    expect(within(failure).getByRole('link', { name: '去设置选择' })).toHaveAttribute(
+      'href',
+      '/settings?tab=settings-learning',
+    )
+    expect(screen.queryByRole('button', { name: '原文对照' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看原文对照' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '去绑定资料' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '记下我的理解' }))
+    expect(viewTab(/坑点笔记/)).toHaveAttribute('aria-selected', 'true')
+    const editor = await openNoteEditor()
+    fireEvent.change(editor, { target: { value: '自由线程里的理解草稿' } })
+    expect(editor.value).toBe('自由线程里的理解草稿')
+
+    await openView('巩固测验')
+    const quizPane = await screen.findByRole('region', { name: '巩固测验' })
+    expect(within(quizPane).queryByRole('button', { name: '生成本节练习' })).not.toBeInTheDocument()
+    expect(within(quizPane).getByTestId('practice-pack-needs-source')).not.toHaveTextContent(
+      '生成本节讲解',
+    )
+    expect(within(quizPane).getByRole('link', { name: '去设置选择' })).toHaveAttribute(
+      'href',
+      '/settings?tab=settings-learning',
+    )
+    expect(within(quizPane).getByRole('button', { name: '手动出题继续' })).toBeEnabled()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+  })
+
+  it('已有讲解、已生成题包与笔记在无模型时继续可用，从设置返回只恢复入口不自动生成也不丢稿', async () => {
+    const bundle = materialBundle()
+    bundle.thread.objectiveVersionId = null
+    getBundleMock.mockResolvedValue(bundle)
+    getExplanationMock.mockResolvedValue(cachedExplanation())
+    getPracticePackMock.mockResolvedValue({
+      threadId: bundle.thread.id,
+      unitId: 'lu-1',
+      status: 'ready',
+      pack: {
+        packId: 'pack-946',
+        hint: null,
+        items: [
+          {
+            itemId: 'item-946',
+            questionId: 'q-946',
+            kind: 'true_false' as const,
+            prompt: '已有题包里的题目仍可打开吗？',
+            options: [
+              { key: 'A', label: '可以' },
+              { key: 'B', label: '不可以' },
+            ],
+          },
+        ],
+      },
+      submissions: {},
+    })
+    getCapabilityMock
+      .mockResolvedValueOnce({
+        runtime_ready: true,
+        profile_ready: false,
+        credential_configured: false,
+        reason: 'no_profile',
+      })
+      .mockResolvedValue({
+        runtime_ready: true,
+        profile_ready: true,
+        credential_configured: true,
+        reason: null,
+        selectionReady: true,
+      })
+
+    renderThread()
+
+    expect(await screen.findByText('已有的本节讲解')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '记入笔记' })).toBeEnabled()
+
+    await openView('巩固测验')
+    const quizPane = await screen.findByRole('region', { name: '巩固测验' })
+    expect(await within(quizPane).findByText('已有题包里的题目仍可打开吗？')).toBeInTheDocument()
+    expect(await within(quizPane).findByTestId('practice-model-blocked')).toBeInTheDocument()
+    expect(within(quizPane).queryByRole('button', { name: '换一组练习' })).not.toBeInTheDocument()
+
+    await openView('坑点笔记')
+    const editor = await openNoteEditor()
+    fireEvent.change(editor, { target: { value: '设置返回前的理解草稿' } })
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    await waitFor(() => expect(getCapabilityMock.mock.calls.length).toBeGreaterThanOrEqual(2))
+    await openView('巩固测验')
+    const restoredPane = await screen.findByRole('region', { name: '巩固测验' })
+    expect(await within(restoredPane).findByRole('button', { name: '换一组练习' })).toBeEnabled()
+    expect(within(restoredPane).queryByTestId('practice-model-blocked')).not.toBeInTheDocument()
+    expect(within(restoredPane).getByText('已有题包里的题目仍可打开吗？')).toBeInTheDocument()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+
+    await openView('坑点笔记')
+    expect((await openNoteEditor()).value).toBe('设置返回前的理解草稿')
+  })
+
+  it('能力读取失败视为未知，不禁用生成入口，也不冒充未配置模型', async () => {
+    getBundleMock.mockResolvedValue(materialBundle())
+    getCapabilityMock.mockRejectedValue(new Error('capability unavailable'))
+    getExplanationMock.mockRejectedValue(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
+
+    renderThread()
+
+    const generate = await screen.findByRole('button', { name: '生成本节讲解' })
+    expect(generate).toBeEnabled()
+    expect(screen.queryByTestId('model-guidance')).not.toBeInTheDocument()
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+  })
+
+  it('提供商临时连不上不是未配置：能力事实已就绪但连接探测失败时仍保留生成入口', async () => {
+    getBundleMock.mockResolvedValue(materialBundle())
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: null,
+      selectionReady: true,
+      providerConnectivity: {
+        status: 'unreachable',
+        providerId: 'provider-1',
+        providerName: '示例服务商',
+        httpStatus: 503,
+        message: '无法连接服务商',
+      },
+    })
+    getExplanationMock.mockRejectedValue(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
+
+    renderThread()
+
+    expect(await screen.findByRole('button', { name: '生成本节讲解' })).toBeEnabled()
+    expect(screen.queryByTestId('model-guidance')).not.toBeInTheDocument()
+  })
+
+  it('未配置原因不被合并：缺少 API Key 与未选择提供商分别沿用 ModelGuidance 的文案与动作', async () => {
+    getBundleMock.mockResolvedValue(materialBundle())
+    getExplanationMock.mockRejectedValue(new ModelNotConfiguredError('no_credential'))
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: false,
+      reason: 'no_credential',
+    })
+
+    const first = renderThread()
+    const failure = await screen.findByTestId('explainer-failure')
+    expect(failure).toHaveTextContent('缺少可用的 API Key')
+    expect(within(failure).getByTestId('model-guidance')).toHaveAttribute(
+      'data-model-reason',
+      'no_credential',
+    )
+    expect(within(failure).getByRole('link', { name: '去设置填 API Key' })).toBeInTheDocument()
+    first.unmount()
+
+    paneContentStore.resetForTests()
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: 'no_active_provider',
+      selectionReady: false,
+    })
+    getExplanationMock.mockRejectedValue(new ModelNotConfiguredError('no_active_provider'))
+    renderThread()
+    const second = await screen.findByTestId('explainer-failure')
+    expect(within(second).getByTestId('model-guidance')).toHaveAttribute(
+      'data-model-reason',
+      'no_active_provider',
+    )
+    expect(within(second).getByRole('link', { name: '去设置选择' })).toBeInTheDocument()
+  })
+})
 })

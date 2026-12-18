@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
+import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { CoachReviewAction } from '@/components/study-thread/CoachReviewAction'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -55,6 +56,9 @@ interface ThreadPracticePackPaneProps {
   }) => void
   onOpenExplainer?: () => void
   onRefreshThread?: () => Promise<void> | void
+  modelBlockedReason?: ModelUnavailableReason | null
+  hasMaterial?: boolean
+  onOpenSource?: () => void
 }
 
 /**
@@ -240,6 +244,9 @@ export function ThreadPracticePackPane({
   onSubmitted,
   onOpenExplainer,
   onRefreshThread,
+  modelBlockedReason = null,
+  hasMaterial = false,
+  onOpenSource,
 }: ThreadPracticePackPaneProps) {
   const operations = useOperationGate()
   const bridge = useThreadWorkbenchBridge()
@@ -260,6 +267,10 @@ export function ThreadPracticePackPane({
   const generating = pane.phase === 'generating'
   const failure = pane.failure
   const submitFailure = pane.submitFailure
+  const generateModelFailure = failure?.kind === 'model' ? failure : null
+  const modelBlockReason: ModelUnavailableReason | null =
+    generateModelFailure?.reason ?? modelBlockedReason ?? null
+  const modelBlocked = modelBlockReason !== null
   // 展开与否是本地 UI 状态；「看过提示」记在 paneContentStore，收起与重挂载都不清。
   const [hintView, setHintView] = useState<{ packKey: string | null; shown: boolean }>({
     packKey: null,
@@ -409,7 +420,7 @@ export function ThreadPracticePackPane({
               {hintShown ? '收起提示' : '查看提示'}
             </Button>
           )}
-          {pack && (
+          {pack && !modelBlocked && (
             <Button
               type="button"
               variant="secondary"
@@ -437,7 +448,7 @@ export function ThreadPracticePackPane({
             <p>{failure.message}</p>
           )}
           {/* 没有可保留的旧题包时，下面的空状态主按钮就是重试入口，不重复给第二个。 */}
-          {failure.retry && pack && (
+          {failure.kind !== 'model' && failure.retry && pack && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -451,6 +462,15 @@ export function ThreadPracticePackPane({
               </Button>
             </div>
           )}
+        </div>
+      )}
+
+      {!generateModelFailure && modelBlockReason && (
+        <div
+          data-testid="practice-model-blocked"
+          className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          <ModelGuidance reason={modelBlockReason} />
         </div>
       )}
 
@@ -479,16 +499,29 @@ export function ThreadPracticePackPane({
       ) : !pack || pack.items.length === 0 ? (
         <div className="space-y-3 py-2">
           <p className="text-sm text-[var(--secondary)]">尚未生成本节练习题。</p>
-          <Button
-            type="button"
-            variant="primary"
-            className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-            disabled={generating}
-            onClick={() => void handleGenerate()}
-          >
-            <Icon icon={Cpu} className="h-5 w-5" />
-            {generating ? '正在出题…' : '生成本节练习'}
-          </Button>
+          {!modelBlocked && (
+            <Button
+              type="button"
+              variant="primary"
+              className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+              disabled={generating}
+              onClick={() => void handleGenerate()}
+            >
+              <Icon icon={Cpu} className="h-5 w-5" />
+              {generating ? '正在出题…' : '生成本节练习'}
+            </Button>
+          )}
+          {modelBlocked && hasMaterial && onOpenSource && (
+            <Button
+              type="button"
+              variant="primary"
+              className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+              onClick={onOpenSource}
+            >
+              <Icon icon={ArrowLeft} className="h-5 w-5" />
+              查看原文对照
+            </Button>
+          )}
           {generating && (
             <p
               role="status"
@@ -1014,6 +1047,8 @@ export function ThreadPracticePackPane({
                                 下一题
                                 <Icon icon={ArrowRight} className="size-4" iconClassName="size-4" />
                               </Button>
+                            ) : modelBlocked ? (
+                              <p className="text-[var(--secondary)]">配置模型后可换一组练习继续。</p>
                             ) : (
                               <button
                                 type="button"

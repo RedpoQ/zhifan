@@ -3,6 +3,7 @@ import { BookOpen, Cpu, ExternalLink, RefreshCw, StickyNote } from 'lucide-react
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
+import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { ReadingMicroBlank } from '@/components/study-thread/ReadingMicroBlank'
 import { ThreadOpenUICard } from '@/components/study-thread/ThreadOpenUICard'
 import { ThreadSourcePane, type SourceJump } from '@/components/study-thread/ThreadSourcePane'
@@ -37,7 +38,6 @@ import {
   type ExplainerModelRef,
 } from '@/lib/study-thread/explainer-models'
 import {
-  explainerReadFailureReason,
   paneContentStore,
   usePaneContent,
   type PaneRetryAction,
@@ -71,6 +71,8 @@ interface ThreadExplainPaneProps {
   sourceJump?: SourceJump
   onSourceOpenChange: (next: boolean) => void
   onRefreshThread?: () => Promise<void> | void
+  modelBlockedReason?: ModelUnavailableReason | null
+  onOpenNote?: () => void
 }
 
 type GenerateOptions = {
@@ -242,6 +244,8 @@ export function ThreadExplainPane({
   sourceJump,
   onSourceOpenChange,
   onRefreshThread,
+  modelBlockedReason = null,
+  onOpenNote,
 }: ThreadExplainPaneProps) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -256,9 +260,12 @@ export function ThreadExplainPane({
   const explainer = pane.explainer
   const generating = pane.phase === 'generating'
   const loading = pane.phase === 'loading'
-  const readFailedForModel = explainerReadFailureReason(pane) !== null
-  const modelBlocked = showModelBlocker && readFailedForModel
-  const failure = !showModelBlocker && readFailedForModel ? null : pane.failure
+  const paneFailure = pane.failure
+  const modelFailure = paneFailure?.kind === 'model' ? paneFailure : null
+  const messageFailure = paneFailure?.kind === 'message' ? paneFailure : null
+  const modelBlockReason: ModelUnavailableReason | null =
+    modelFailure?.reason ?? modelBlockedReason ?? null
+  const modelBlocked = modelBlockReason !== null
 
   /**
    * 会话里出现过的讲解 artifact（只读引用）；只有一份时不显示胶囊条。
@@ -523,7 +530,7 @@ export function ThreadExplainPane({
               </Button>
             )}
             {/* 原文对照展开时讲解仍在下面：对照，而不是切换掉讲解。 */}
-            {!sourceOpen && doc && !isInteractive && (
+            {!sourceOpen && doc && !isInteractive && !modelBlocked && (
               <Button
                 type="button"
                 variant="ghost"
@@ -535,7 +542,7 @@ export function ThreadExplainPane({
                 转为可交互演示
               </Button>
             )}
-            {!sourceOpen && doc && (
+            {!sourceOpen && doc && !modelBlocked && (
               <Button
                 type="button"
                 variant="ghost"
@@ -606,31 +613,43 @@ export function ThreadExplainPane({
         </div>
       )}
 
-      {failure && (
+      {modelFailure && (
         <div
           role="alert"
           data-testid="explainer-failure"
-          data-failure-kind={failure.kind}
-          className={
-            failure.kind === 'model'
-              ? 'space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs text-[var(--secondary)]'
-              : 'space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]'
-          }
+          data-failure-kind="model"
+          className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs text-[var(--secondary)]"
         >
-          {failure.kind === 'model' ? (
-            <ModelGuidance reason={failure.reason} forExplanation={modelBlocked} />
-          ) : (
-            <p>{failure.message}</p>
-          )}
+          <ModelGuidance reason={modelFailure.reason} forExplanation={showModelBlocker} />
+        </div>
+      )}
+
+      {!modelFailure && modelBlockReason && (
+        <div
+          data-testid="explainer-model-blocked"
+          className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs text-[var(--secondary)]"
+        >
+          <ModelGuidance reason={modelBlockReason} forExplanation={showModelBlocker} />
+        </div>
+      )}
+
+      {messageFailure && (
+        <div
+          role="alert"
+          data-testid="explainer-failure"
+          data-failure-kind="message"
+          className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+        >
+          <p>{messageFailure.message}</p>
           {/* 没有可保留的旧内容时，下面的空状态主按钮就是重试入口，不重复给第二个。 */}
-          {failure.retry && doc && (
+          {messageFailure.retry && doc && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 variant="secondary"
                 className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
                 disabled={generating}
-                onClick={() => void handleGenerate(optionsOfRetry(failure.retry))}
+                onClick={() => void handleGenerate(optionsOfRetry(messageFailure.retry))}
               >
                 <Icon icon={RefreshCw} className="h-5 w-5" />
                 重试生成
@@ -762,17 +781,17 @@ export function ThreadExplainPane({
         <p className="py-6 text-sm text-[var(--secondary)]">正在读取本节讲解…</p>
       ) : !doc ? (
         <div className="mx-auto w-full max-w-[68ch] space-y-4 py-2">
-          {!modelBlocked && (
+          {noMaterial ? (
             <p className="text-sm leading-relaxed text-[var(--secondary)]">
-              {noMaterial ? (
-                <span data-testid="explainer-no-material">
-                  未绑定资料，讲解基于一般知识，不是来自你的资料。
-                </span>
-              ) : (
-                '尚未生成 AI 讲解；你可以先展开「原文对照」直接阅读，或在配置模型后生成讲解。'
-              )}
+              <span data-testid="explainer-no-material">
+                未绑定资料，讲解基于一般知识，不是来自你的资料。
+              </span>
             </p>
-          )}
+          ) : !modelBlocked ? (
+            <p className="text-sm leading-relaxed text-[var(--secondary)]">
+              尚未生成 AI 讲解；你可以先展开「原文对照」直接阅读，或在配置模型后生成讲解。
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             {!modelBlocked && (
               <Button
@@ -786,7 +805,33 @@ export function ThreadExplainPane({
                 {generating ? '正在生成讲解…' : '生成本节讲解'}
               </Button>
             )}
-            {noMaterial ? (
+            {modelBlocked ? (
+              noMaterial ? (
+                onOpenNote ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                    onClick={onOpenNote}
+                  >
+                    <Icon icon={StickyNote} className="size-4" iconClassName="size-4" />
+                    记下我的理解
+                  </Button>
+                ) : null
+              ) : (
+                !sourceOpen && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                    onClick={() => onSourceOpenChange(true)}
+                  >
+                    <Icon icon={BookOpen} className="size-4" iconClassName="size-4" />
+                    查看原文对照
+                  </Button>
+                )
+              )
+            ) : noMaterial ? (
               <Button
                 type="button"
                 variant="secondary"
@@ -802,7 +847,7 @@ export function ThreadExplainPane({
               !sourceOpen && (
                 <Button
                   type="button"
-                  variant={modelBlocked ? 'primary' : 'secondary'}
+                  variant="secondary"
                   className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
                   onClick={() => onSourceOpenChange(true)}
                 >
