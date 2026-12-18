@@ -8,7 +8,12 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { DocumentDetailResponse, LearningUnitResponse } from '@/lib/api-types'
+import type {
+  DocumentDetailResponse,
+  LearningUnitResponse,
+  TeachingOutlineResponse,
+} from '@/lib/api-types'
+import { documentSectionReadingPath } from '@/lib/routes'
 import { resetUnitsPolicyCache } from '@/lib/units-policy'
 import { AnalysisPage } from '@/pages/AnalysisPage'
 
@@ -16,6 +21,7 @@ vi.mock('@/lib/api', () => ({
   generateLearningUnits: vi.fn(),
   getDocumentById: vi.fn(),
   getLearningUnits: vi.fn(),
+  getTeachingOutline: vi.fn(),
   getUnitsPolicy: vi.fn(async () => ({ onDemand: true })),
   getWeaknessItems: vi.fn(),
   reprocessDocument: vi.fn(),
@@ -45,6 +51,36 @@ const UNIT: LearningUnitResponse = {
   sectionKey: '计算机网络基础 / 一、分层模型',
 }
 
+const OUTLINE: TeachingOutlineResponse = {
+  documentId: 'doc-1',
+  organizedRanges: [],
+  unorganizedRanges: [],
+  organizedChunkCount: 0,
+  totalChunkCount: 6,
+  sections: [
+    {
+      key: '计算机网络基础 / 一、分层模型',
+      title: '一、分层模型',
+      section: '计算机网络基础 / 一、分层模型',
+      chunkIds: ['chunk-1', 'chunk-2'],
+      charCount: 40,
+      pageStart: 1,
+      pageEnd: 1,
+      unitIds: [],
+    },
+    {
+      key: '计算机网络基础 / 二、传输层',
+      title: '二、传输层',
+      section: '计算机网络基础 / 二、传输层',
+      chunkIds: ['chunk-3', 'chunk-4'],
+      charCount: 40,
+      pageStart: 1,
+      pageEnd: 1,
+      unitIds: [],
+    },
+  ],
+}
+
 function renderMap() {
   return render(
     <MemoryRouter initialEntries={['/analysis/doc-1']}>
@@ -65,6 +101,7 @@ beforeEach(() => {
     units: [],
     total: 0,
   })
+  vi.mocked(api.getTeachingOutline).mockResolvedValue(OUTLINE)
   vi.mocked(api.getWeaknessItems).mockResolvedValue({
     documentId: 'doc-1',
     items: [],
@@ -124,6 +161,43 @@ describe('a readable document with no teaching group', () => {
 
     await waitFor(() => expect(api.generateLearningUnits).toHaveBeenCalledWith('doc-1'))
     await waitFor(() => expect(screen.getAllByText('一、分层模型').length).toBeGreaterThan(0))
+  })
+})
+
+describe('the imported reading entry before teaching is organized', () => {
+  it('offers direct reading and a chapter directory on the first screen without writing units', async () => {
+    renderMap()
+
+    expect(await screen.findByText('已导入，可以阅读')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '直接阅读原文' })).toHaveAttribute(
+      'href',
+      documentSectionReadingPath('doc-1', OUTLINE.sections[0].key),
+    )
+    const directory = screen.getByRole('navigation', { name: '资料目录' })
+    expect(directory).toHaveTextContent('一、分层模型')
+    expect(directory).toHaveTextContent('二、传输层')
+    expect(api.generateLearningUnits).not.toHaveBeenCalled()
+  })
+
+  it('keeps the reading entry and retries the explicit organize action after a failure', async () => {
+    vi.mocked(api.generateLearningUnits)
+      .mockRejectedValueOnce(new Error('组织服务暂不可用'))
+      .mockResolvedValueOnce({ documentId: 'doc-1', generated: 1, units: [UNIT] })
+    renderMap()
+
+    fireEvent.click(await screen.findByRole('button', { name: '组织教学' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('组织服务暂不可用')
+    expect(screen.getByRole('link', { name: '直接阅读原文' })).toBeInTheDocument()
+    expect(document.querySelector('[data-unit-counts-status]')).toHaveAttribute(
+      'data-unit-counts-status',
+      'not-generated',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+
+    await waitFor(() => expect(screen.getAllByText('一、分层模型').length).toBeGreaterThan(0))
+    expect(api.generateLearningUnits).toHaveBeenCalledTimes(2)
   })
 })
 
