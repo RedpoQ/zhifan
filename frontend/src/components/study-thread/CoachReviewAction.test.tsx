@@ -320,6 +320,94 @@ describe('CoachReviewAction & entry points (#351)', () => {
     expect(started).not.toHaveTextContent('待判断')
   })
 
+  it('disabled 时触发与重试按钮禁用，点击不发起教练点评请求', async () => {
+    const startSpy = vi.spyOn(agentSession, 'startCoachReview').mockResolvedValue({
+      ok: false,
+      kind: 'busy',
+      message: '教练正在回复上一条。',
+      reason: 'conversation_busy',
+      blockedRunId: 'run_busy',
+    })
+
+    const view = render(
+      <MemoryRouter>
+        <CoachReviewAction
+          threadId="thread_1"
+          threadRevision={2}
+          submissionRef={{ kind: 'practice_pack_item', itemId: 'item_1' }}
+        />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByTestId('coach-review-trigger'))
+    await screen.findByTestId('coach-review-error')
+    expect(startSpy).toHaveBeenCalledTimes(1)
+
+    view.rerender(
+      <MemoryRouter>
+        <CoachReviewAction
+          threadId="thread_1"
+          threadRevision={2}
+          submissionRef={{ kind: 'practice_pack_item', itemId: 'item_1' }}
+          disabled
+        />
+      </MemoryRouter>,
+    )
+    const trigger = screen.getByTestId('coach-review-trigger')
+    const retry = screen.getByTestId('coach-review-retry')
+    expect(trigger).toBeDisabled()
+    expect(retry).toBeDisabled()
+    fireEvent.click(trigger)
+    fireEvent.click(retry)
+    expect(startSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('disabled 时刷新线程按钮禁用，点击不触发刷新回调', async () => {
+    const startSpy = vi.spyOn(agentSession, 'startCoachReview').mockResolvedValue({
+      ok: false,
+      kind: 'thread_revision_stale',
+      message: '线程版本已过期。',
+      reason: 'thread_revision_stale',
+    })
+    const refreshMock = vi.fn().mockResolvedValue(undefined)
+
+    const view = render(
+      <MemoryRouter>
+        <CoachReviewAction
+          threadId="thread_1"
+          threadRevision={2}
+          submissionRef={{ kind: 'practice_pack_item', itemId: 'item_1' }}
+          onRefreshThread={refreshMock}
+        />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByTestId('coach-review-trigger'))
+    await screen.findByTestId('coach-review-error')
+    expect(screen.getByTestId('coach-review-refresh')).toBeEnabled()
+
+    view.rerender(
+      <MemoryRouter>
+        <CoachReviewAction
+          threadId="thread_1"
+          threadRevision={2}
+          submissionRef={{ kind: 'practice_pack_item', itemId: 'item_1' }}
+          disabled
+          onRefreshThread={refreshMock}
+        />
+      </MemoryRouter>,
+    )
+    const refresh = screen.getByTestId('coach-review-refresh')
+    const trigger = screen.getByTestId('coach-review-trigger')
+    const retry = screen.getByTestId('coach-review-retry')
+    expect(refresh).toBeDisabled()
+    expect(trigger).toBeDisabled()
+    expect(retry).toBeDisabled()
+    fireEvent.click(refresh)
+    fireEvent.click(trigger)
+    fireEvent.click(retry)
+    expect(refreshMock).not.toHaveBeenCalled()
+    expect(startSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('反例：教练忙 / 未配置模型 / 线程版本过期 / 错题不属于线程 时在原处报错并支持刷新与重试', async () => {
     const refreshMock = vi.fn().mockResolvedValue(undefined)
     const startSpy = vi

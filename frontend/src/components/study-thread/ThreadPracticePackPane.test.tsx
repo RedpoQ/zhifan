@@ -14,6 +14,7 @@ import {
   type PracticePackReadResponse,
   type PracticePackResponse,
 } from '@/lib/clients/study-threads'
+import { agentSession } from '@/lib/agent/session-store'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 
@@ -178,6 +179,7 @@ beforeEach(() => {
   window.localStorage.clear()
   workspaceStore.reset()
   paneContentStore.resetForTests()
+  vi.restoreAllMocks()
   getPackMock.mockReset()
   generatePackMock.mockReset()
   submitItemMock.mockReset()
@@ -1731,21 +1733,6 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     })
     getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-old')))
     submitItemMock.mockReturnValueOnce(oldSubmit)
-    generatePackMock.mockResolvedValueOnce(
-      generateResponse({
-        packId: 'pack-new',
-        hint: null,
-        items: [
-          {
-            itemId: 'item-new',
-            questionId: 'q-new',
-            kind: 'short_answer',
-            prompt: '新题组题目',
-            options: [],
-          },
-        ],
-      }),
-    )
 
     renderPane()
     await screen.findByText('图 3 里哪些关系有原文依据？')
@@ -1753,9 +1740,17 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
     await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
 
-    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
-    const dialog = await screen.findByTestId('practice-regenerate-confirm')
-    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    // 提交在飞时 UI 已禁止换组（W2）；这里直接经 store 切到新题包，保留
+    // expectedPackKey 对迟到回执的 store 层防护。
+    await act(async () => {
+      const token = paneContentStore.beginPracticeGeneration(THREAD_ID)
+      paneContentStore.resolvePracticeGeneration(
+        THREAD_ID,
+        newShortAnswerPack('pack-new'),
+        token,
+      )
+      await Promise.resolve()
+    })
     expect(await screen.findByText('新题组题目')).toBeInTheDocument()
 
     await act(async () => {
@@ -1775,21 +1770,6 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     })
     getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-old')))
     submitItemMock.mockReturnValueOnce(oldSubmit)
-    generatePackMock.mockResolvedValueOnce(
-      generateResponse({
-        packId: 'pack-new',
-        hint: null,
-        items: [
-          {
-            itemId: 'item-new',
-            questionId: 'q-new',
-            kind: 'short_answer',
-            prompt: '新题组题目',
-            options: [],
-          },
-        ],
-      }),
-    )
 
     renderPane()
     await screen.findByText('图 3 里哪些关系有原文依据？')
@@ -1797,9 +1777,17 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
     await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
 
-    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
-    const dialog = await screen.findByTestId('practice-regenerate-confirm')
-    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    // 提交在飞时 UI 已禁止换组（W2）；这里直接经 store 切到新题包，保留
+    // expectedPackKey 对迟到失败的 store 层防护。
+    await act(async () => {
+      const token = paneContentStore.beginPracticeGeneration(THREAD_ID)
+      paneContentStore.resolvePracticeGeneration(
+        THREAD_ID,
+        newShortAnswerPack('pack-new'),
+        token,
+      )
+      await Promise.resolve()
+    })
     expect(await screen.findByText('新题组题目')).toBeInTheDocument()
 
     await act(async () => {
@@ -2332,5 +2320,142 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     expect(await screen.findByTestId('practice-answer-text-item-sa')).toHaveValue(
       '无模型时的未提交草稿',
     )
+  })
+
+  it('提交在飞时禁止换组：不弹确认也不发请求，提交完成后恢复且已答进度仍先确认', async () => {
+    let resolveSubmit!: (value: ReturnType<typeof wrongItem1>) => void
+    const pendingSubmit = new Promise<ReturnType<typeof wrongItem1>>((resolve) => {
+      resolveSubmit = resolve
+    })
+    getPackMock.mockResolvedValue(
+      readResponse(pack('相关性能否直接推出因果？', 'pack-pending-submit')),
+    )
+    submitItemMock.mockReturnValueOnce(pendingSubmit)
+    generatePackMock.mockResolvedValueOnce(generateResponse(pack('新题目', 'pack-2')))
+
+    renderPane()
+    await screen.findByText('相关性能否直接推出因果？')
+    fireEvent.click(screen.getByRole('button', { name: '能' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+
+    const regenerate = screen.getByRole('button', { name: '换一组练习' })
+    expect(regenerate).toBeDisabled()
+    fireEvent.click(regenerate)
+    expect(screen.queryByTestId('practice-regenerate-confirm')).not.toBeInTheDocument()
+    expect(generatePackMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveSubmit(wrongItem1())
+      await Promise.resolve()
+    })
+    await screen.findByTestId('practice-verdict-banner')
+    expect(regenerate).toBeEnabled()
+
+    fireEvent.click(regenerate)
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    expect(dialog).toHaveTextContent(/已作答 1 \/ 1/)
+    expect(generatePackMock).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    expect(await screen.findByText('新题目')).toBeInTheDocument()
+    expect(generatePackMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('提交在飞时即使已有草稿也不弹确认，提交失败后换组入口恢复', async () => {
+    let rejectSubmit!: (reason?: unknown) => void
+    const pendingSubmit = new Promise<never>((_resolve, reject) => {
+      rejectSubmit = reject
+    })
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-pending-submit-draft')))
+    submitItemMock.mockReturnValueOnce(pendingSubmit)
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    fireEvent.change(await screen.findByTestId('practice-answer-text-item-sa'), {
+      target: { value: '仍在的简答草稿' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 1 题（未作答）' }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+
+    const regenerate = screen.getByRole('button', { name: '换一组练习' })
+    expect(regenerate).toBeDisabled()
+    fireEvent.click(regenerate)
+    expect(screen.queryByTestId('practice-regenerate-confirm')).not.toBeInTheDocument()
+    expect(generatePackMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      rejectSubmit(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    expect(regenerate).toBeEnabled()
+    fireEvent.click(regenerate)
+    expect(await screen.findByTestId('practice-regenerate-confirm')).toHaveTextContent(
+      /未提交的草稿/,
+    )
+    expect(generatePackMock).not.toHaveBeenCalled()
+  })
+
+  it('生成期间冻结教练点评入口：触发、重试与刷新按钮都 disabled 且点击不发请求', async () => {
+    const startCoachReview = vi.spyOn(agentSession, 'startCoachReview').mockResolvedValueOnce({
+      ok: false,
+      kind: 'thread_revision_stale',
+      message: '线程版本已过期。',
+      reason: 'thread_revision_stale',
+    })
+    const onRefreshThread = vi.fn()
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-coach')))
+    submitItemMock.mockResolvedValue(mcReceipt())
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          threadRevision={4}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          onRefreshThread={onRefreshThread}
+        />
+      </MemoryRouter>,
+    )
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await screen.findByTestId('practice-verdict-banner')
+
+    fireEvent.click(screen.getByTestId('coach-review-trigger'))
+    await screen.findByTestId('coach-review-error')
+    expect(screen.getByTestId('coach-review-retry')).toBeEnabled()
+    expect(screen.getByTestId('coach-review-refresh')).toBeEnabled()
+    expect(startCoachReview).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+
+    const trigger = screen.getByTestId('coach-review-trigger')
+    const retry = screen.getByTestId('coach-review-retry')
+    const refresh = screen.getByTestId('coach-review-refresh')
+    expect(trigger).toBeDisabled()
+    expect(retry).toBeDisabled()
+    expect(refresh).toBeDisabled()
+    fireEvent.click(trigger)
+    fireEvent.click(retry)
+    fireEvent.click(refresh)
+    expect(startCoachReview).toHaveBeenCalledTimes(1)
+    expect(onRefreshThread).not.toHaveBeenCalled()
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-coach-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
   })
 })

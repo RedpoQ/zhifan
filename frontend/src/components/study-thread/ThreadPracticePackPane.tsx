@@ -308,6 +308,8 @@ export function ThreadPracticePackPane({
     packKey: string | null
     itemId: string
   } | null>(null)
+  const [submitInFlight, setSubmitInFlight] = useState(false)
+  const pendingSubmitCountRef = useRef(0)
   const [regenerateConfirm, setRegenerateConfirm] = useState<RegenerateConfirmState | null>(null)
   const pickedKeys = pane.draftPicks
   const answerTexts = pane.draftTexts
@@ -376,6 +378,7 @@ export function ThreadPracticePackPane({
   }, [threadId, resolveCached])
 
   async function performGenerate() {
+    if (pendingSubmitCountRef.current > 0) return
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
     const current = paneContentStore.read(threadId).practice.pack
     const intent = JSON.stringify([threadId, practicePackKey(current)])
@@ -405,6 +408,7 @@ export function ThreadPracticePackPane({
   }
 
   function handleGenerateRequest() {
+    if (pendingSubmitCountRef.current > 0) return
     const current = paneContentStore.read(threadId).practice
     const currentPack = current.pack
     if (!currentPack) {
@@ -434,6 +438,10 @@ export function ThreadPracticePackPane({
   }
 
   function confirmRegenerate() {
+    if (pendingSubmitCountRef.current > 0) {
+      setRegenerateConfirm(null)
+      return
+    }
     setRegenerateConfirm(null)
     void performGenerate()
   }
@@ -448,6 +456,8 @@ export function ThreadPracticePackPane({
     const intent = JSON.stringify([threadId, submittedPackKey, item.itemId, answer, hintUsed])
     return operations.run('practice-answer', intent, async (idempotencyKey) => {
       if (paneContentStore.read(threadId).practice.phase === 'generating') return
+      pendingSubmitCountRef.current += 1
+      setSubmitInFlight(true)
       setActiveView({ packKey: submittedPackKey, itemId: item.itemId })
       setSubmitting({ packKey: submittedPackKey, itemId: item.itemId })
       paneContentStore.clearPracticeSubmissionFailure(threadId)
@@ -470,6 +480,8 @@ export function ThreadPracticePackPane({
       } catch (reason: unknown) {
         paneContentStore.failPracticeSubmission(threadId, reason, submittedPackKey)
       } finally {
+        pendingSubmitCountRef.current = Math.max(0, pendingSubmitCountRef.current - 1)
+        setSubmitInFlight(pendingSubmitCountRef.current > 0)
         setSubmitting((current) =>
           current &&
           current.packKey === submittedPackKey &&
@@ -501,7 +513,7 @@ export function ThreadPracticePackPane({
             <Button type="button" variant="ghost" onClick={closeRegenerateConfirm}>
               取消
             </Button>
-            <Button type="button" variant="primary" onClick={confirmRegenerate}>
+            <Button type="button" variant="primary" onClick={confirmRegenerate} disabled={submitInFlight}>
               继续换组
             </Button>
           </>
@@ -551,7 +563,7 @@ export function ThreadPracticePackPane({
               type="button"
               variant="secondary"
               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-              disabled={generating}
+              disabled={generating || submitInFlight}
               onClick={() => handleGenerateRequest()}
             >
               <Icon icon={RefreshCw} className="size-4" iconClassName="size-4" />
@@ -580,7 +592,7 @@ export function ThreadPracticePackPane({
                 type="button"
                 variant="secondary"
                 className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-                disabled={generating}
+                disabled={generating || submitInFlight}
                 onClick={() => handleGenerateRequest()}
               >
                 <Icon icon={RefreshCw} className="h-5 w-5" />
@@ -630,7 +642,7 @@ export function ThreadPracticePackPane({
               type="button"
               variant="primary"
               className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-              disabled={generating}
+              disabled={generating || submitInFlight}
               onClick={() => handleGenerateRequest()}
             >
               <Icon icon={Cpu} className="h-5 w-5" />
@@ -1202,7 +1214,7 @@ export function ThreadPracticePackPane({
                             ) : (
                               <button
                                 type="button"
-                                disabled={generating}
+                                disabled={generating || submitInFlight}
                                 onClick={() => handleGenerateRequest()}
                                 className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                               >

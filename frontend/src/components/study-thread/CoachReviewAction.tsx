@@ -123,7 +123,7 @@ export function CoachReviewAction({
   }
 
   async function handleRefreshThread() {
-    if (!onRefreshThread || refreshing) return
+    if (disabled || !onRefreshThread || refreshing) return
     setRefreshing(true)
     try {
       await onRefreshThread()
@@ -182,7 +182,7 @@ export function CoachReviewAction({
                 type="button"
                 variant="secondary"
                 data-testid="coach-review-refresh"
-                disabled={refreshing}
+                disabled={disabled || refreshing}
                 onClick={() => void handleRefreshThread()}
                 className="h-8 min-h-0 px-3 text-xs"
               >

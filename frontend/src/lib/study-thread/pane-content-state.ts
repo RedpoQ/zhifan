@@ -493,6 +493,7 @@ export const paneContentStore = {
       draftWorkspaceId: packKey ? workspaceId : null,
       notedItems: samePack ? current.notedItems : {},
       failure: null,
+      submitFailure: samePack ? current.submitFailure : null,
     })
     if (packKey && (persistedState || hasPracticeDraftData(drafts) || hintExposed)) {
       const filtered = filterPracticeDraftForPack(pack, drafts, effectiveSubmissions)
@@ -519,6 +520,8 @@ export const paneContentStore = {
     ) {
       return false
     }
+    // 生成完成瞬间，使生成期间发起的缓存读 token 失效，避免迟到旧题包覆盖新题。
+    nextPracticeSeq(practiceReadSeq, threadId)
     const current = read(threadId).practice
     const packKey = practicePackKey(pack)
     const samePack = packKey !== null && packKey === practicePackKey(current.pack)
@@ -637,6 +640,8 @@ export const paneContentStore = {
     ) {
       return
     }
+    // 生成失败后同样使生成期间发起的缓存读失效，避免旧读覆盖恢复的旧题/失败状态。
+    nextPracticeSeq(practiceReadSeq, threadId)
     patchPractice(threadId, {
       phase: 'failed',
       failure: describePaneContentFailure(error, {
