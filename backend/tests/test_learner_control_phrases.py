@@ -88,6 +88,8 @@ def test_direct_answer_negatives_keep_answer_first(message: str) -> None:
     assert decision.control.hints_allowed is False
     assert decision.control.practice_allowed is False
     assert "本轮先直接给出答案或建议" in render_teaching_decision(decision)
+    prompt = render_prompt(user_input=message, learning_context=_context())
+    assert "本轮先直接给出答案或建议" in prompt
 
 
 @pytest.mark.parametrize(
@@ -96,6 +98,8 @@ def test_direct_answer_negatives_keep_answer_first(message: str) -> None:
         "我想自己做笔记。",
         "我想自己做做饭。",
         "别让我自己做。",
+        "不是让我自己做。",
+        "没有让我自己做。",
     ],
 )
 def test_non_attempt_self_do_phrases_stay_off(message: str) -> None:
@@ -105,11 +109,14 @@ def test_non_attempt_self_do_phrases_stay_off(message: str) -> None:
     assert ImmediateIntent.SELF_ATTEMPT_FIRST not in decision.control.matched
     assert decision.intervention.intervention is Intervention.EXPLANATION
     assert decision.intervention.withhold_answer is False
+    prompt = render_prompt(user_input=message, learning_context=_context())
+    assert "本轮干预：独立尝试" not in prompt
 
 
 def test_pause_overrides_self_attempt_request() -> None:
+    message = "先暂停一下，让我自己做。"
     decision = decide_from_learning_context(
-        _context(), learner_message="先暂停一下，让我自己做。"
+        _context(), learner_message=message
     )
 
     assert decision.control.intent is ImmediateIntent.PAUSE_OR_STOP
@@ -117,6 +124,9 @@ def test_pause_overrides_self_attempt_request() -> None:
     assert decision.control.read_only is True
     assert decision.intervention.withhold_answer is False
     assert "本轮只读" in render_teaching_decision(decision)
+    prompt = render_prompt(user_input=message, learning_context=_context())
+    assert "本轮只读" in prompt
+    assert "本轮干预：独立尝试" not in prompt
 
 
 @pytest.mark.parametrize(
