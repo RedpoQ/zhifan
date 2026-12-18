@@ -19,6 +19,7 @@ vi.mock('@/lib/api', () => ({
   generateLearningUnits: vi.fn(),
   getDocumentById: vi.fn(),
   getLearningUnits: vi.fn(),
+  getTeachingOutline: vi.fn(async () => ({ documentId: 'doc-1', organizedRanges: [], unorganizedRanges: [], organizedChunkCount: 0, totalChunkCount: 0, sections: [] })),
   getUnitsPolicy: vi.fn(async () => ({ onDemand: false })),
   getWeaknessItems: vi.fn(),
   reprocessDocument: vi.fn(),

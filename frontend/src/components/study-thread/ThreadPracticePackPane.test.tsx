@@ -13,6 +13,7 @@ import {
   type PracticePackItemKind,
   type PracticePackReadResponse,
   type PracticePackResponse,
+  type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
 import { agentSession } from '@/lib/agent/session-store'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
@@ -158,6 +159,8 @@ function renderPane(
     hasMaterial?: boolean
     onOpenSource?: () => void
     onAppendToNote?: (text: string) => boolean | void
+    onOpenNote?: () => void
+    onContinueLearning?: () => void
   } = {},
 ) {
   return render(
@@ -167,6 +170,8 @@ function renderPane(
         checkpoints={[]}
         onAppendToNote={options.onAppendToNote ?? vi.fn()}
         onOpenExplainer={onOpenExplainer}
+        onOpenNote={options.onOpenNote}
+        onContinueLearning={options.onContinueLearning}
         modelBlockedReason={options.modelBlockedReason}
         hasMaterial={options.hasMaterial}
         onOpenSource={options.onOpenSource}
@@ -382,7 +387,7 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     expect(screen.getByRole('button', { name: '下一题' })).toBeInTheDocument()
   })
 
-  it('没有可独立重做的题时，复用换一组练习，失败保留旧题包', async () => {
+  it('看过提示后仍先给下一题，换组仍作次要操作且失败保留旧题包', async () => {
     getPackMock.mockResolvedValue(readResponse(twoItemPack('先想清楚因果方向')))
     submitItemMock.mockResolvedValue(wrongItem1(true))
     generatePackMock.mockRejectedValueOnce(new Error('fetch failed'))
@@ -394,9 +399,10 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
 
     const nextStep = screen.getByTestId('practice-next-step')
     expect(nextStep).toHaveTextContent('这次作答用过提示')
-    expect(screen.queryByRole('button', { name: '下一题' })).not.toBeInTheDocument()
+    expect(within(nextStep).getByRole('button', { name: '下一题' })).toBeEnabled()
+    expect(within(nextStep).queryByRole('button', { name: '换一组练习继续' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '换一组练习继续' }))
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
 
     const confirm = await screen.findByTestId('practice-regenerate-confirm')
     expect(confirm).toHaveTextContent(/已作答 1 \/ 2 题/)
@@ -422,9 +428,10 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     await screen.findByText('哪种说法更稳妥？')
     fireEvent.click(screen.getByRole('button', { name: '跳到第 1 题（需复盘）' }))
     expect(await screen.findByTestId('practice-next-step')).toHaveTextContent('这次作答用过提示')
-    expect(screen.queryByRole('button', { name: '下一题' })).toBeNull()
+    expect(screen.getByRole('button', { name: '下一题' })).toBeEnabled()
 
-    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }))
+    expect(screen.getByText('哪种说法更稳妥？').closest('li')).toHaveFocus()
     fireEvent.click(screen.getByRole('button', { name: /观察到的相关不等于因果/ }))
     expect(submitItemMock).toHaveBeenCalledWith(THREAD_ID, 'item-2', expect.objectContaining({ hintUsed: true }))
   })
@@ -1724,9 +1731,13 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
       'item-mc',
       expect.objectContaining({ selectedKeys: ['A'], hintUsed: true }),
     )
-    expect(await screen.findByText(/本组已展示提示，可以换一组再试。/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '下一题' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '换一组练习继续' })).toBeInTheDocument()
+    expect(
+      await screen.findByText(/本组已展示提示，也可以直接接着做下一题。/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '下一题' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }))
+    expect(await screen.findByTestId('practice-answer-text-item-sa')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /换一组练习/ })).toBeInTheDocument()
   })
 
   it('草稿本机写入失败时显示暂存失败提示', async () => {
@@ -3057,5 +3068,452 @@ describe('ThreadPracticePackPane 提交在飞冻结草稿（#964）', () => {
     expect(screen.getByRole('button', { name: '不能' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: '不能' }))
     await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
+  })
+})
+
+
+describe('ThreadPracticePackPane 完成后的小结与下一步（#948）', () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  function summaryPack(packId = 'pack-summary-4'): PracticePack {
+    return {
+      packId,
+      hint: '先想清楚因果方向',
+      items: [
+        {
+          itemId: 'item-1',
+          questionId: 'q-1',
+          kind: 'true_false',
+          prompt: '第 1 题：相关能否直接推出因果？',
+          options: [
+            { key: 'A', label: '能' },
+            { key: 'B', label: '不能' },
+          ],
+        },
+        {
+          itemId: 'item-2',
+          questionId: 'q-2',
+          kind: 'single_choice',
+          prompt: '第 2 题：哪种说法更稳妥？',
+          options: [
+            { key: 'A', label: '说法甲' },
+            { key: 'B', label: '说法乙' },
+          ],
+        },
+        {
+          itemId: 'item-3',
+          questionId: 'q-3',
+          kind: 'multiple_choice',
+          prompt: '第 3 题：哪些有原文依据？',
+          options: [
+            { key: 'A', label: '依据一' },
+            { key: 'B', label: '依据二' },
+            { key: 'C', label: '依据三' },
+          ],
+        },
+        {
+          itemId: 'item-4',
+          questionId: 'q-4',
+          kind: 'short_answer',
+          prompt: '第 4 题：用自己的话说明理由。',
+          options: [],
+        },
+      ],
+    }
+  }
+
+  function twoObjectivePack(packId = 'pack-summary-two'): PracticePack {
+    return {
+      packId,
+      hint: null,
+      items: [
+        {
+          itemId: 'item-1',
+          questionId: 'q-1',
+          kind: 'true_false',
+          prompt: '第 1 题：相关能否直接推出因果？',
+          options: [
+            { key: 'A', label: '能' },
+            { key: 'B', label: '不能' },
+          ],
+        },
+        {
+          itemId: 'item-2',
+          questionId: 'q-2',
+          kind: 'single_choice',
+          prompt: '第 2 题：哪种说法更稳妥？',
+          options: [
+            { key: 'A', label: '说法甲' },
+            { key: 'B', label: '说法乙' },
+          ],
+        },
+      ],
+    }
+  }
+
+  function summaryReceipt(
+    itemId: string,
+    questionId: string,
+    options: {
+      result?: 'correct' | 'wrong' | 'unknown'
+      judged?: boolean
+      hintUsed?: boolean | null
+      hintState?: {
+        state: 'shown' | 'not_recorded' | 'unknown'
+        source: string
+        scope: { kind: string; groupScoped?: boolean }
+      }
+      review?: { cardId: string | null; scheduled: boolean; dueAt?: string | null } | null
+      answerText?: string
+    } = {},
+  ): SubmitPracticePackItemResult {
+    const result = options.result ?? 'correct'
+    const judged = options.judged ?? result !== 'unknown'
+    const hintUsed = options.hintUsed === undefined ? false : options.hintUsed
+    const isShort = judged === false
+    const hintState =
+      options.hintState ??
+      (hintUsed === true
+        ? {
+            state: 'shown' as const,
+            source: 'practice_pack',
+            scope: { kind: 'practice_pack_group', groupScoped: true },
+          }
+        : hintUsed === false
+          ? {
+              state: 'not_recorded' as const,
+              source: 'practice_pack',
+              scope: { kind: 'practice_pack_group', groupScoped: true },
+            }
+          : undefined)
+    return {
+      status: 'applied',
+      itemId,
+      questionId,
+      unitId: 'unit-1',
+      cardId: options.review?.cardId ?? null,
+      result,
+      selectedKey: result === 'wrong' ? 'A' : 'B',
+      selectedLabel: result === 'wrong' ? '能' : '不能',
+      selectedKeys: result === 'wrong' ? ['A'] : ['B'],
+      selectedLabels: result === 'wrong' ? ['能'] : ['不能'],
+      correctKey: isShort ? '参考要点。' : 'B',
+      correctLabel: isShort ? '参考要点。' : '不能',
+      correctKeys: isShort ? [] : ['B'],
+      correctLabels: isShort ? [] : ['不能'],
+      correctExplanation: isShort ? '参考要点。' : '相关性不排除混杂因素。',
+      answerText: isShort ? options.answerText ?? '我的简答' : '',
+      expectedAnswer: isShort ? '参考要点。' : '',
+      judged,
+      hintUsed,
+      ...(hintState ? { hintState } : {}),
+      wrongOrHint: result === 'wrong' || hintUsed === true,
+      review: options.review ?? null,
+    }
+  }
+
+  function completedResponse(packId = 'pack-summary-4') {
+    return {
+      ...readResponse(summaryPack(packId)),
+      submissions: {
+        'item-1': summaryReceipt('item-1', 'q-1'),
+        'item-2': summaryReceipt('item-2', 'q-2'),
+        'item-3': summaryReceipt('item-3', 'q-3'),
+        'item-4': summaryReceipt('item-4', 'q-4', {
+          result: 'unknown',
+          judged: false,
+          answerText: '这是简答',
+        }),
+      },
+    }
+  }
+
+  it('看过提示后答错仍有下一题，并按未答题定位而不是已答数加一', async () => {
+    const nextPack = summaryPack('pack-next-with-hint')
+    getPackMock.mockResolvedValue({
+      ...readResponse(nextPack),
+      submissions: {
+        'item-3': summaryReceipt('item-3', 'q-3'),
+      },
+    })
+    submitItemMock.mockResolvedValue(
+      summaryReceipt('item-1', 'q-1', {
+        result: 'wrong',
+        hintUsed: true,
+        hintState: {
+          state: 'shown',
+          source: 'practice_pack',
+          scope: { kind: 'practice_pack_group', groupScoped: true },
+        },
+        review: { cardId: 'card-1', scheduled: true },
+      }),
+    )
+
+    renderPane()
+    await screen.findByText('第 1 题：相关能否直接推出因果？')
+    fireEvent.click(screen.getByRole('button', { name: '查看提示' }))
+    fireEvent.click(screen.getByRole('button', { name: '能' }))
+    expect(await screen.findByText('参考答案：不能')).toBeInTheDocument()
+
+    const nextStep = screen.getByTestId('practice-next-step')
+    expect(nextStep).toHaveTextContent('本组已展示提示')
+    const next = within(nextStep).getByRole('button', { name: '下一题' })
+    expect(within(nextStep).queryByRole('button', { name: '换一组练习继续' })).toBeNull()
+    fireEvent.click(next)
+    expect(screen.getByText('第 2 题：哪种说法更稳妥？').closest('li')).toHaveFocus()
+  })
+
+  it('三道客观题答对加一道未判简答显示小结，不报 100% 掌握，题量来自当前题包', async () => {
+    getPackMock.mockResolvedValue(completedResponse())
+    renderPane()
+
+    const summary = await screen.findByTestId('practice-summary')
+    expect(summary).toHaveTextContent('客观题答对 3 道，简答待自查 1 道')
+    expect(summary).toHaveTextContent('共 4 道')
+    expect(summary).not.toHaveTextContent(/100%/)
+    expect(summary).not.toHaveTextContent(/掌握/)
+  })
+
+  it('不同题量不写死四道：三题题包按实际数量汇总', async () => {
+    const pack3 = summaryPack('pack-summary-3')
+    pack3.items = pack3.items.filter((item) => item.itemId !== 'item-3')
+    getPackMock.mockResolvedValue({
+      ...readResponse(pack3),
+      submissions: {
+        'item-1': summaryReceipt('item-1', 'q-1'),
+        'item-2': summaryReceipt('item-2', 'q-2'),
+        'item-4': summaryReceipt('item-4', 'q-4', { result: 'unknown', judged: false }),
+      },
+    })
+    renderPane()
+
+    const summary = await screen.findByTestId('practice-summary')
+    expect(summary).toHaveTextContent('客观题答对 2 道，简答待自查 1 道')
+    expect(summary).toHaveTextContent('共 3 道')
+    expect(summary).not.toHaveTextContent('共 4 道')
+  })
+
+  it('未提交草稿不算完成，不展示小结', async () => {
+    const pack3 = summaryPack('pack-summary-draft')
+    pack3.items = pack3.items.filter((item) => item.itemId !== 'item-3')
+    getPackMock.mockResolvedValue({
+      ...readResponse(pack3),
+      submissions: {
+        'item-1': summaryReceipt('item-1', 'q-1'),
+        'item-2': summaryReceipt('item-2', 'q-2'),
+      },
+    })
+    renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-4')
+    fireEvent.change(textarea, { target: { value: '还没提交的草稿' } })
+
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+    expect(screen.getByText('进度：2 / 3 题已作答')).toBeInTheDocument()
+  })
+
+  it('错误、提示辅助、提示状态未知和未判定可区分，提示标记不重复计入总题数', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(summaryPack('pack-summary-facets')),
+      submissions: {
+        'item-1': summaryReceipt('item-1', 'q-1', {
+          result: 'wrong',
+          hintUsed: true,
+          hintState: {
+            state: 'shown',
+            source: 'practice_pack',
+            scope: { kind: 'practice_pack_group', groupScoped: true },
+          },
+          review: { cardId: 'card-1', scheduled: true },
+        }),
+        'item-2': summaryReceipt('item-2', 'q-2', {
+          hintUsed: null,
+          hintState: {
+            state: 'unknown',
+            source: 'practice_pack',
+            scope: { kind: 'practice_pack_group', groupScoped: true },
+          },
+        }),
+        'item-3': summaryReceipt('item-3', 'q-3'),
+        'item-4': summaryReceipt('item-4', 'q-4', { result: 'unknown', judged: false }),
+      },
+    })
+    renderPane()
+
+    const summary = await screen.findByTestId('practice-summary')
+    expect(summary).toHaveTextContent('客观题答对 2 道，待复盘 1 道，简答待自查 1 道')
+    expect(summary).toHaveTextContent('共 4 道')
+    expect(summary).toHaveTextContent('提示辅助 1 道')
+    expect(summary).toHaveTextContent('提示状态未知 1 道')
+    expect(summary).toHaveTextContent('已安排复查 1 道')
+    expect(summary).toHaveTextContent('不重复计题')
+  })
+
+  it('仅有真实排期回执时才显示已安排，不用本地时间伪造', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(summaryPack('pack-summary-no-schedule')),
+      submissions: {
+        'item-1': summaryReceipt('item-1', 'q-1', {
+          result: 'wrong',
+          review: null,
+        }),
+        'item-2': summaryReceipt('item-2', 'q-2', {
+          review: { cardId: 'card-2', dueAt: '2026-12-20T00:00:00Z', scheduled: false },
+        }),
+        'item-3': summaryReceipt('item-3', 'q-3'),
+        'item-4': summaryReceipt('item-4', 'q-4', { result: 'unknown', judged: false }),
+      },
+    })
+    renderPane()
+
+    const summary = await screen.findByTestId('practice-summary')
+    expect(summary).not.toHaveTextContent(/已安排/)
+    expect(summary).not.toHaveTextContent(/已排期/)
+  })
+
+  it('有错误可直达首道待复盘题并把键盘焦点放到该题', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(summaryPack('pack-summary-review')),
+      submissions: {
+        'item-1': summaryReceipt('item-1', 'q-1'),
+        'item-2': summaryReceipt('item-2', 'q-2', { result: 'wrong' }),
+        'item-3': summaryReceipt('item-3', 'q-3', { result: 'wrong' }),
+        'item-4': summaryReceipt('item-4', 'q-4', { result: 'unknown', judged: false }),
+      },
+    })
+    renderPane()
+    const summary = await screen.findByTestId('practice-summary')
+    fireEvent.click(within(summary).getByRole('button', { name: '复盘首道错题' }))
+    expect(screen.getByText('第 2 题：哪种说法更稳妥？').closest('li')).toHaveFocus()
+  })
+
+  it('无错误但有未判题时可核对参考要点并定位到该题', async () => {
+    getPackMock.mockResolvedValue(completedResponse('pack-summary-check'))
+    renderPane()
+    const summary = await screen.findByTestId('practice-summary')
+    fireEvent.click(within(summary).getByRole('button', { name: '核对参考要点' }))
+    expect(
+      screen.getByText('第 4 题：用自己的话说明理由。').closest('li'),
+    ).toHaveFocus()
+  })
+
+  it('全部完成且无待复盘或未判题时可查看笔记或继续学习', async () => {
+    const onOpenNote = vi.fn()
+    const onContinueLearning = vi.fn()
+    getPackMock.mockResolvedValue({
+      ...readResponse(twoObjectivePack('pack-summary-clean')),
+      submissions: {
+        'item-1': summaryReceipt('item-1', 'q-1'),
+        'item-2': summaryReceipt('item-2', 'q-2'),
+      },
+    })
+    renderPane(undefined, { onOpenNote, onContinueLearning })
+
+    const summary = await screen.findByTestId('practice-summary')
+    fireEvent.click(within(summary).getByRole('button', { name: '查看笔记' }))
+    expect(onOpenNote).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(summary).getByRole('button', { name: '继续学习' }))
+    expect(onContinueLearning).toHaveBeenCalledTimes(1)
+    expect(within(summary).getByRole('button', { name: '换一组练习继续' })).toBeEnabled()
+  })
+
+  it('刷新已完成题包仍能直接看到小结，读题期间不提前伪造', async () => {
+    const completed = completedResponse('pack-summary-refresh')
+    const firstRead = deferred<PracticePackReadResponse>()
+    getPackMock.mockReturnValueOnce(firstRead.promise)
+    const first = renderPane()
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+    await act(async () => {
+      firstRead.resolve(completed)
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-summary')).toHaveTextContent(
+      '客观题答对 3 道，简答待自查 1 道',
+    )
+
+    first.unmount()
+    paneContentStore.resetForTests()
+    const secondRead = deferred<PracticePackReadResponse>()
+    getPackMock.mockReturnValueOnce(secondRead.promise)
+    renderPane()
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+    await act(async () => {
+      secondRead.resolve(completed)
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-summary')).toHaveTextContent(
+      '客观题答对 3 道，简答待自查 1 道',
+    )
+  })
+
+  it('换组后不携带旧题包统计，新题组未作答时不显示小结', async () => {
+    getPackMock.mockResolvedValue(completedResponse('pack-summary-before-switch'))
+    const generation = deferred<PracticePackResponse>()
+    generatePackMock.mockReturnValueOnce(generation.promise)
+    renderPane()
+    expect(await screen.findByTestId('practice-summary')).toHaveTextContent(
+      '客观题答对 3 道，简答待自查 1 道',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    const confirm = await screen.findByTestId('practice-regenerate-confirm')
+    fireEvent.click(within(confirm).getByRole('button', { name: '继续换组' }))
+    await act(async () => {
+      generation.resolve(
+        generateResponse({
+          packId: 'pack-summary-after-switch',
+          hint: null,
+          items: [
+            {
+              itemId: 'new-item-1',
+              questionId: 'new-q-1',
+              kind: 'single_choice',
+              prompt: '新题组的第一题',
+              options: [
+                { key: 'A', label: '新甲' },
+                { key: 'B', label: '新乙' },
+              ],
+            },
+          ],
+        }),
+      )
+      await Promise.resolve()
+    })
+
+    expect(await screen.findByText('新题组的第一题')).toBeInTheDocument()
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+    expect(screen.queryByText(/客观题答对 3 道/)).toBeNull()
+    expect(screen.getByText('进度：0 / 1 题已作答')).toBeInTheDocument()
+  })
+
+  it('刷新读题失败不沿用旧小结，也不伪造完成', async () => {
+    getPackMock.mockResolvedValueOnce(completedResponse('pack-summary-before-failure'))
+    const first = renderPane()
+    expect(await screen.findByTestId('practice-summary')).toBeInTheDocument()
+    first.unmount()
+    paneContentStore.resetForTests()
+
+    const failingRead = deferred<PracticePackReadResponse>()
+    getPackMock.mockReturnValueOnce(failingRead.promise)
+    renderPane()
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+    await waitFor(() => expect(getPackMock).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      failingRead.reject(new Error('network'))
+      await Promise.resolve()
+    })
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('idle'),
+    )
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+    expect(screen.queryByText(/客观题答对/)).toBeNull()
+    expect(screen.queryByText(/100%/)).toBeNull()
   })
 })
