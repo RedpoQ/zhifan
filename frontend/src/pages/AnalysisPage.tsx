@@ -722,7 +722,7 @@ export function AnalysisPage() {
           <Button variant="secondary" className="mt-3" onClick={() => setRetryCount((count) => count + 1)}>刷新解析状态</Button>
         </Alert>
       )}
-      {document.status === 'ready' && <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+      {document.status === 'ready' && <div className={`grid items-start gap-6 ${selectedDisplayUnit && !loading && !error && !isReprocessing ? 'xl:grid-cols-[minmax(0,1fr)_340px]' : ''}`}>
         {/* 壳只留一个 `main` landmark（UX 审计 F6）：这里只是页面内的一块内容。 */}
         <section aria-labelledby="units-heading" className="min-w-0">
           <div className="w-full min-w-0">
@@ -774,26 +774,45 @@ export function AnalysisPage() {
                   </p>
                 </CardContent></Card>
               ) : onDemand && !unitsConfirmed ? (
-                <Card><CardContent className="p-8 text-center" data-unit-list-status="unorganized" data-import-reading-status="ready">
+                <Card><CardContent className="p-4 text-center sm:p-6" data-unit-list-status="unorganized" data-import-reading-status="ready">
                   <h3 className="font-semibold">资料已可阅读，尚未组织教学</h3>
                   <p className="mt-2 text-sm font-medium text-[var(--ink)]">已导入，可以阅读</p>
                   <p className="mt-2 text-sm text-[var(--secondary)]">
-                    导入只产生可读资料。按什么顺序、按哪些章节学习由你决定，组织教学只在你说开始时发生。
+                    导入只产生可读资料。直接阅读原文不会创建学习单元；按章节学习只在你点「组织教学」时发生。
                   </p>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                    {outlineReadState === 'ready' && primaryReadingSection && (
+                      <Button variant="primary" asChild>
+                        <Link to={documentSectionReadingPath(documentId, primaryReadingSection.key)}>直接阅读原文</Link>
+                      </Button>
+                    )}
+                    <Button variant="secondary" disabled={generating} onClick={() => void handleOrganizeTeaching()}>
+                      {generating ? '正在组织教学…' : '组织教学'}
+                    </Button>
+                  </div>
+
                   {/* 这句话必须可执行：大纲节点就是正文入口，组织教学不是阅读的前提（#387）。 */}
-                  <p className="mt-1 text-xs text-[var(--muted)]">
+                  <p className="mt-2 text-xs text-[var(--muted)]">
                     现在就能从资料大纲点开任意一段正文；阅读不创建章节、不建线程，也不调用模型。
                   </p>
 
-                  <section aria-labelledby="direct-reading-heading" className="mt-6 rounded-lg bg-[var(--surface-soft)] p-4 text-left">
+                  <section aria-labelledby="direct-reading-heading" className="mt-3 rounded-lg bg-[var(--surface-soft)] p-4 text-left">
                     <h4 id="direct-reading-heading" className="text-sm font-semibold text-[var(--ink)]">直接阅读原文</h4>
+                    {outlineReadState === 'ready' && primaryReadingSection && (
+                      <p className="mt-1 text-xs text-[var(--secondary)]">
+                        {hasChapterDirectory
+                          ? '从第一段开始读，也可以在下面的目录里选一章。'
+                          : '这份资料没有章节目录，可以直接阅读全文。'}
+                      </p>
+                    )}
                     {outlineReadState === 'loading' && (
                       <p role="status" className="mt-2 flex items-center gap-2 text-sm text-[var(--secondary)]">
                         <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />正在读取资料目录…
                       </p>
                     )}
                     {outlineReadState === 'error' && (
-                      <div className="mt-2 flex flex-col items-start gap-2">
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
                         <p className="text-sm text-[var(--secondary)]">资料目录暂不可用，暂时无法直接打开原文。</p>
                         <Button
                           type="button"
@@ -807,50 +826,36 @@ export function AnalysisPage() {
                         </Button>
                       </div>
                     )}
-                    {outlineReadState === 'ready' && primaryReadingSection && (
-                      <>
-                        <p className="mt-2 text-xs text-[var(--secondary)]">
-                          {hasChapterDirectory
-                            ? '从第一段开始读，也可以在下面的目录里选一章。'
-                            : '这份资料没有章节目录，可以直接阅读全文。'}
-                        </p>
-                        <div className="mt-3 flex flex-wrap items-center gap-3">
-                          <Button variant="primary" asChild>
-                            <Link to={documentSectionReadingPath(documentId, primaryReadingSection.key)}>直接阅读原文</Link>
-                          </Button>
-                        </div>
-                        {hasChapterDirectory && (
-                          <nav aria-label="资料目录" className="mt-4 min-w-0 space-y-2">
-                            <p className="text-xs font-medium text-[var(--muted)]">目录选章</p>
-                            <ul className="min-w-0 space-y-2">
-                              {outlineSections.map((section) => (
-                                <li key={section.key} className="min-w-0">
-                                  <Button variant="secondary" asChild className="w-full min-w-0 justify-between">
-                                    <Link
-                                      aria-label={section.title}
-                                      title={section.title}
-                                      to={documentSectionReadingPath(documentId, section.key)}
-                                    >
-                                      <span className="min-w-0 flex-1 truncate text-left">{section.title}</span>
-                                      <span className="shrink-0 text-xs text-[var(--muted)]">{section.charCount} 字</span>
-                                    </Link>
-                                  </Button>
-                                </li>
-                              ))}
-                            </ul>
-                          </nav>
-                        )}
-                      </>
+                    {outlineReadState === 'ready' && primaryReadingSection && hasChapterDirectory && (
+                      <nav aria-label="资料目录" className="mt-3 min-w-0 space-y-2">
+                        <p className="text-xs font-medium text-[var(--muted)]">目录选章</p>
+                        <ul className="flex min-w-0 flex-wrap gap-2">
+                          {outlineSections.map((section) => (
+                            <li key={section.key} className="min-w-0 max-w-full">
+                              <Button variant="secondary" asChild className="max-w-full min-w-0 justify-between">
+                                <Link
+                                  aria-label={section.title}
+                                  title={section.title}
+                                  to={documentSectionReadingPath(documentId, section.key)}
+                                >
+                                  <span className="min-w-0 truncate text-left">{section.title}</span>
+                                  <span className="shrink-0 text-xs text-[var(--muted)]">{section.charCount} 字</span>
+                                </Link>
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      </nav>
                     )}
                     {outlineReadState === 'ready' && !primaryReadingSection && (
                       <p className="mt-2 text-sm text-[var(--secondary)]">资料结构里还没有可读章节，暂时无法直接打开原文。</p>
                     )}
                   </section>
 
-                  <section aria-labelledby="chapter-study-heading" className="mt-4 rounded-lg bg-[var(--surface-soft)] p-4 text-left">
+                  <section aria-labelledby="chapter-study-heading" className="mt-3 rounded-lg bg-[var(--surface-soft)] p-4 text-left">
                     <h4 id="chapter-study-heading" className="text-sm font-semibold text-[var(--ink)]">按章节学习</h4>
-                    <p className="mt-2 text-sm text-[var(--secondary)]">
-                      按章节学习会把资料整理成学习单元，之后你可以逐章开始学习。只有你点下面的按钮才会创建，阅读不需要它。
+                    <p className="mt-1 text-xs text-[var(--secondary)]">
+                      按章节学习会把资料整理成学习单元，之后可以逐章开始学习。只有你点上面的「组织教学」才会创建，阅读不需要它。
                     </p>
                     {organizeError && (
                       <Alert variant="destructive" className="mt-3">
@@ -863,11 +868,6 @@ export function AnalysisPage() {
                         </Button>
                       </Alert>
                     )}
-                    <div className="mt-3 flex flex-wrap items-center gap-3">
-                      <Button variant="secondary" disabled={generating} onClick={() => void handleOrganizeTeaching()}>
-                        {generating ? '正在组织教学…' : '组织教学'}
-                      </Button>
-                    </div>
                   </section>
                 </CardContent></Card>
               ) : (
