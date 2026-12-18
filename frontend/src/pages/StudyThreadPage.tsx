@@ -69,6 +69,7 @@ import {
   type CentralPracticeRequest,
 } from '@/lib/study-thread/thread-workbench-bridge'
 import { recordReviewPrompt } from '@/lib/clients/review'
+import { pitfallReviewDedupeKey } from '@/lib/review/review-facts'
 import { openCoachWith } from '@/lib/study-thread/coach-quote'
 import {
   pitfallCandidateStore,
@@ -166,11 +167,6 @@ function pitfallReviewAvailabilityOf(bundle: StudyThreadBundle): PitfallReviewAv
       '这是自由课题，还没有关联复习会话，所以暂时不能直接加入复查。请切到「2. 巩固测验」，展开「换题 / 进阶检验」，点「手动出题继续」写题面并启动；开始一次挑战后本线程会关联复查会话，再回到「3. 坑点笔记」加入这条坑点。笔记会保留，不会自动创建会话或排期。',
     guide: { target: 'quiz', label: '去「2. 巩固测验」开始一次挑战' },
   }
-}
-
-/** 「加入复查」的幂等键：同一会话、同一坑点跨刷新重试都必须是同一个键。 */
-function pitfallReviewDedupeKey(sessionId: string, text: string): string {
-  return `pitfall:${sessionId.slice(0, 80)}:${text.trim().slice(0, 80)}`
 }
 
 /**
@@ -777,16 +773,16 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     }
     setReviewNotice('正在加入复查…')
     try {
-      const trimmed = text.trim()
+      const normalizedBody = text.trim()
       const receipt = await reviewOperations.run(
         'pitfall-review',
-        JSON.stringify([sessionId, trimmed]),
+        JSON.stringify([sessionId, normalizedBody]),
         () =>
           recordReviewPrompt(sessionId, {
             interaction: 'recall',
-            body: text,
+            body: normalizedBody,
             origin: 'user',
-            dedupeKey: pitfallReviewDedupeKey(sessionId, trimmed),
+            dedupeKey: pitfallReviewDedupeKey(sessionId, normalizedBody),
           }),
       )
       if (!mountedRef.current) return

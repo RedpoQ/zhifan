@@ -29,6 +29,7 @@ import {
   type ObjectiveVersion,
 } from '@/lib/clients/objectives'
 import { getReviewSession, recordReviewPrompt } from '@/lib/clients/review'
+import { pitfallReviewDedupeKey } from '@/lib/review/review-facts'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 
 vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
@@ -2132,7 +2133,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
         interaction: 'recall',
         body: '相关性不等于因果性',
         origin: 'user',
-        dedupeKey: `pitfall:${bundle.thread.reviewSessionId}:相关性不等于因果性`,
+        dedupeKey: pitfallReviewDedupeKey(bundle.thread.reviewSessionId!, '相关性不等于因果性'),
       }),
     )
     expect(await screen.findByTestId('pitfall-review-notice')).toHaveTextContent('已加入复查')
@@ -2440,7 +2441,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       recordReviewPromptMock.mock.calls[1]?.[1] as { dedupeKey?: string } | undefined
     )?.dedupeKey
     expect(firstKey).toBe(
-      `pitfall:${bundle.thread.reviewSessionId}:相关性不等于因果性`,
+      pitfallReviewDedupeKey(bundle.thread.reviewSessionId!, '相关性不等于因果性'),
     )
     expect(secondKey).toBe(firstKey)
     first.unmount()
@@ -2494,9 +2495,169 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(recordReviewPromptMock).toHaveBeenCalledWith(
       bundle.thread.reviewSessionId,
       expect.objectContaining({
-        dedupeKey: `pitfall:${bundle.thread.reviewSessionId}:相关性不等于因果性`,
+        dedupeKey: pitfallReviewDedupeKey(bundle.thread.reviewSessionId!, '相关性不等于因果性'),
       }),
     )
+  })
+
+  it('前 80 字符相同、后文不同的两条坑点分别加入：dedupeKey 不同且后端各写一条 (#942)', async () => {
+    const sharedPrefix = '前'.repeat(80)
+    const firstText = `${sharedPrefix}甲`
+    const secondText = `${sharedPrefix}乙`
+    const bundle = fixtureBundle()
+    bundle.artifactNoteState.note!.bodyMarkdown = `- ${firstText}\n\n- ${secondText}`
+    getBundleMock.mockResolvedValue(bundle)
+    const records = new Map<string, string>()
+    recordReviewPromptMock.mockImplementation((async (_sessionId, input) => {
+      const dedupeKey = input.dedupeKey ?? ''
+      const prior = records.get(dedupeKey)
+      if (prior !== undefined && prior !== input.body) {
+        throw new Error('409 IDEMPOTENCY_CONFLICT: 同一记录标识不能写入不同的题目。')
+      }
+      if (prior !== undefined) {
+        return {
+          status: 'already_applied',
+          prompt: { id: 'prompt-prior' },
+        } as unknown as Awaited<ReturnType<typeof recordReviewPrompt>>
+      }
+      records.set(dedupeKey, input.body)
+      return {
+        status: 'applied',
+        prompt: { id: `prompt-${records.size}` },
+      } as unknown as Awaited<ReturnType<typeof recordReviewPrompt>>
+    }) as typeof recordReviewPrompt)
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+    fireEvent.click(await screen.findByTestId('pitfall-add-review-0'))
+    await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => {
+      expect(screen.getByTestId('pitfall-review-notice')).toHaveTextContent('已加入复查')
+      expect(screen.getByTestId('pitfall-review-notice')).not.toHaveTextContent('失败')
+    })
+
+    fireEvent.click(await screen.findByTestId('pitfall-add-review-1'))
+    await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(2))
+    await waitFor(() => {
+      expect(screen.getByTestId('pitfall-review-notice')).toHaveTextContent('已加入复查')
+      expect(screen.getByTestId('pitfall-review-notice')).not.toHaveTextContent('失败')
+    })
+    const calls = recordReviewPromptMock.mock.calls as unknown as Array<
+      [string, { body: string; dedupeKey?: string }]
+    >
+    expect(calls.map((call) => call[1].dedupeKey)).toHaveLength(2)
+    expect(calls[0]?.[1].dedupeKey).not.toBe(calls[1]?.[1].dedupeKey)
+    expect(calls[0]?.[1].body).toBe(firstText)
+    expect(calls[1]?.[1].body).toBe(secondText)
+    expect(records.size).toBe(2)
+    expect([...records.values()]).toEqual([firstText, secondText])
+  })
+
+  it('不同会话即使标识前 80 字符相同，同一坑点的 dedupeKey 也不同 (#942)', async () => {
+    const sharedSessionPrefix = 's'.repeat(80)
+    const sessionA = `${sharedSessionPrefix}-a`
+    const sessionB = `${sharedSessionPrefix}-b`
+    const bundleA = fixtureBundle()
+    bundleA.thread = { ...bundleA.thread, reviewSessionId: sessionA }
+    bundleA.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
+    const bundleB = fixtureBundle()
+    bundleB.thread = { ...bundleB.thread, reviewSessionId: sessionB }
+    bundleB.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
+    recordReviewPromptMock.mockResolvedValue({
+      status: 'applied',
+      prompt: { id: 'prompt-1' },
+    } as unknown as Awaited<ReturnType<typeof recordReviewPrompt>>)
+
+    getBundleMock.mockResolvedValue(bundleA)
+    const first = renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+    fireEvent.click(await screen.findByTestId('pitfall-add-review-0'))
+    await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(1))
+    const keyA = (
+      recordReviewPromptMock.mock.calls[0]?.[1] as { dedupeKey?: string } | undefined
+    )?.dedupeKey
+    first.unmount()
+
+    recordReviewPromptMock.mockClear()
+    getBundleMock.mockResolvedValue(bundleB)
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+    fireEvent.click(await screen.findByTestId('pitfall-add-review-0'))
+    await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(1))
+    const keyB = (
+      recordReviewPromptMock.mock.calls[0]?.[1] as { dedupeKey?: string } | undefined
+    )?.dedupeKey
+    expect(keyA).toBeTruthy()
+    expect(keyB).toBeTruthy()
+    expect(keyA).not.toBe(keyB)
+  })
+
+  it('长中文、换行与 Unicode 坑点重复点击复用同键，前 80 字符相同后文不同则分别写入 (#942)', async () => {
+    const sharedPrefix = '坑'.repeat(80)
+    const firstText = `${sharedPrefix}甲\n第二行：换行 😀 e\u0301 \u200b 𠀀`
+    const secondText = `${sharedPrefix}乙\n第二行：换行 😀 e\u0301 \u200b 𠀀`
+    const bundle = fixtureBundle()
+    bundle.artifactNoteState.note!.bodyMarkdown = `- ${firstText}\n\n- ${secondText}`
+    getBundleMock.mockResolvedValue(bundle)
+    const records = new Map<string, string>()
+    recordReviewPromptMock.mockImplementation((async (_sessionId, input) => {
+      const dedupeKey = input.dedupeKey ?? ''
+      const prior = records.get(dedupeKey)
+      if (prior !== undefined && prior !== input.body) {
+        throw new Error('409 IDEMPOTENCY_CONFLICT: 同一记录标识不能写入不同的题目。')
+      }
+      if (prior !== undefined) {
+        return {
+          status: 'already_applied',
+          prompt: { id: 'prompt-prior' },
+        } as unknown as Awaited<ReturnType<typeof recordReviewPrompt>>
+      }
+      records.set(dedupeKey, input.body)
+      return {
+        status: 'applied',
+        prompt: { id: `prompt-${records.size}` },
+      } as unknown as Awaited<ReturnType<typeof recordReviewPrompt>>
+    }) as typeof recordReviewPrompt)
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+    const firstAdd = await screen.findByTestId('pitfall-add-review-0')
+    fireEvent.click(firstAdd)
+    await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => {
+      expect(screen.getByTestId('pitfall-review-notice')).toHaveTextContent('已加入复查')
+    })
+
+    fireEvent.click(firstAdd)
+    await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(2))
+    await waitFor(() => {
+      expect(screen.getByTestId('pitfall-review-notice')).toHaveTextContent('已有这条记录')
+    })
+
+    fireEvent.click(await screen.findByTestId('pitfall-add-review-1'))
+    await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(3))
+    await waitFor(() => {
+      expect(screen.getByTestId('pitfall-review-notice')).toHaveTextContent('已加入复查')
+      expect(screen.getByTestId('pitfall-review-notice')).not.toHaveTextContent('失败')
+    })
+
+    const calls = recordReviewPromptMock.mock.calls as unknown as Array<
+      [string, { body: string; dedupeKey?: string }]
+    >
+    const keys = calls.map((call) => call[1].dedupeKey)
+    expect(keys[0]).toBe(keys[1])
+    expect(keys[2]).not.toBe(keys[0])
+    expect(keys.every((key) => key && key.length <= 21)).toBe(true)
+    expect(calls[0]?.[1].body).toBe(firstText)
+    expect(calls[1]?.[1].body).toBe(firstText)
+    expect(calls[2]?.[1].body).toBe(secondText)
+    expect(calls.every((call) => call[1].dedupeKey === pitfallReviewDedupeKey(call[0], call[1].body))).toBe(true)
+    expect(records.size).toBe(2)
+    expect([...records.values()]).toEqual([firstText, secondText])
   })
 
   it('加入复查成功以服务端 applied/already_applied 为准，未确认不算成功 (#942)', async () => {

@@ -10,6 +10,7 @@ import {
   hintDedupeKey,
   hintLevelLabel,
   latestScheduleFor,
+  pitfallReviewDedupeKey,
   promptDedupeKey,
   responseDedupeKey,
   reviewWriteFailure,
@@ -226,6 +227,28 @@ describe('idempotency keys', () => {
     expect(stableKey(['a', 'bc'])).toBe(stableKey(['a', 'bc']))
     expect(stableKey(['a', 'bc'])).not.toBe(stableKey(['ab', 'c']))
     expect(stableKey(['a'])).not.toBe(stableKey(['a ']))
+  })
+
+  it('keeps pitfall review keys stable, bounded and distinct across full content and sessions', () => {
+    const sessionId = `${'s'.repeat(80)}-session-a`
+    const otherSessionId = `${'s'.repeat(80)}-session-b`
+    const sharedPrefix = '坑'.repeat(80)
+    const longChinese = `${sharedPrefix}甲\n第二行：换行 😀 e\u0301 \u200b 𠀀`
+    const samePrefixDifferentTail = `${sharedPrefix}乙\n第二行：换行 😀 e\u0301 \u200b 𠀀`
+
+    const key = pitfallReviewDedupeKey(sessionId, longChinese)
+    expect(key).toBe(pitfallReviewDedupeKey(sessionId, longChinese))
+    expect(key).toMatch(/^pitfall:[0-9a-z]+$/)
+    expect(key.length).toBeLessThanOrEqual(21)
+    expect(key).toBe(pitfallReviewDedupeKey(sessionId, `  \n${longChinese}\t `))
+    expect(key).not.toBe(pitfallReviewDedupeKey(sessionId, samePrefixDifferentTail))
+    expect(key).not.toBe(pitfallReviewDedupeKey(otherSessionId, longChinese))
+    expect(pitfallReviewDedupeKey(sessionId, 'e\u0301')).not.toBe(
+      pitfallReviewDedupeKey(sessionId, 'é'),
+    )
+    expect(pitfallReviewDedupeKey(sessionId, '零宽\u200b')).not.toBe(
+      pitfallReviewDedupeKey(sessionId, '零宽'),
+    )
   })
 
   it('derives the same key for the same answer and a different one for edited content', () => {
