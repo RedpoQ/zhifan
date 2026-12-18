@@ -110,6 +110,14 @@ VALIDATION_TOOLS = (
         ("tests/test_docs_links_check.py",),
     ),
     ValidationTool(
+        "scripts/check_doc_drift.py",
+        ("tests/test_doc_drift_check.py",),
+    ),
+    ValidationTool(
+        "scripts/doc_drift_baseline.json",
+        ("tests/test_doc_drift_check.py",),
+    ),
+    ValidationTool(
         "scripts/check_new_python_comments.py",
         ("tests/test_new_python_comments_check.py",),
     ),
