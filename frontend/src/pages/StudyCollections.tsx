@@ -158,6 +158,7 @@ async function loadDueReviews(): Promise<PracticeDueReviewsData> {
     checkRes.status === 'rejected' &&
     sessionRes.status === 'rejected'
   ) {
+    publishReviewCount(null, null)
     throw dueRes.reason
   }
   const dueReviews = dueRes.status === 'fulfilled' ? dueRes.value : EMPTY_TODAY_REVIEWS
@@ -165,21 +166,26 @@ async function loadDueReviews(): Promise<PracticeDueReviewsData> {
   const sessions: ReviewSession[] = sessionRes.status === 'fulfilled' ? sessionRes.value : []
   const queue = buildTodayReviewQueue({
     dueReviews,
+    dueSource: { succeeded: dueRes.status === 'fulfilled', fetchLimit: PRACTICE_PREVIEW_LIMIT },
     checks,
+    checkSource: { succeeded: checkRes.status === 'fulfilled', fetchLimit: TODAY_CHECK_FETCH_LIMIT },
     sessions,
+    sessionSource: { succeeded: sessionRes.status === 'fulfilled', fetchLimit: TODAY_SESSION_FETCH_LIMIT },
     previewLimit: PRACTICE_PREVIEW_LIMIT,
   })
-  const allReady =
-    dueRes.status === 'fulfilled' &&
-    checkRes.status === 'fulfilled' &&
-    sessionRes.status === 'fulfilled'
-  if (allReady) {
+  if (queue.complete) {
     publishReviewCount(queue.dueCards.length, queue.otherCount)
+  } else {
+    publishReviewCount(null, null)
   }
   return {
     queue,
     dueCardsFailed: dueRes.status === 'rejected',
-    otherReviewsFailed: checkRes.status === 'rejected' || sessionRes.status === 'rejected',
+    otherReviewsFailed:
+      checkRes.status === 'rejected' ||
+      sessionRes.status === 'rejected' ||
+      queue.checkSourceFailed ||
+      queue.sessionSourceFailed,
   }
 }
 function loadQuizThreads() { return listStudyThreads({ limit: PRACTICE_PREVIEW_LIMIT }) }
@@ -295,13 +301,13 @@ export function PracticePage() {
     {selfTestId && <TimedSelfTestPanel key={selfTestId} selfTestId={selfTestId} onClose={closeSelfTest} />}
     <Collection title="今日到期复习" load={loadDueReviews}>
       {({ queue, dueCardsFailed, otherReviewsFailed }) => {
-        const { dueCards, dueChecks, unscheduledSessions, deferredReason, totalCount } = queue
+        const { dueCards, dueChecks, unscheduledSessions, deferredReason } = queue
         const reviewStart = { reviewProgress: { current: 1, total: dueCards.length } }
         return <div className="space-y-2" data-testid="practice-due-reviews">
-          {totalCount > 0 ? <div className={GROUP}>
+          {queue.previewCount > 0 ? <div className={GROUP}>
             {dueCards.map((item, index) => <CollectionRow key={item.cardId} to={dueReviewPath(item.cardId)} state={reviewStart}
               title={item.unitTitle} detail="到期复查：先凭记忆回答，再核对要点"
-              action={index === 0 ? (dueCards.length > 1 ? `连续复习 ${dueCards.length} 张` : '开始复习') : undefined} />)}
+              action={index === 0 ? (queue.cardRoundCount !== null && queue.cardRoundCount > 1 ? `连续复习 ${queue.cardRoundCount} 张` : '开始复习') : undefined} />)}
             {dueChecks.map((item) => item.threadId ? (
               <CollectionRow
                 key={`check-${item.scheduleId}`}
@@ -333,10 +339,25 @@ export function PracticePage() {
           ) : (
             <p role="alert" className="px-1 text-detail text-[var(--muted)]">部分到期复习安排暂时无法读取。</p>
           )}
-          {(dueCardsFailed || otherReviewsFailed) && totalCount > 0 && (
+          {(dueCardsFailed || otherReviewsFailed) && queue.previewCount > 0 && (
             <p role="status" className="px-1 text-detail text-[var(--muted)]">部分复习安排暂时无法读取，仅显示已加载项目。</p>
           )}
+          {queue.previewTruncated && queue.totalCount !== null && (
+            <p data-testid="practice-preview-note" className="px-1 text-detail text-[var(--muted)]">
+              当前预览 {queue.previewCount} 项，共 {queue.totalCount} 项待办。
+            </p>
+          )}
+          {!queue.complete && !dueCardsFailed && !otherReviewsFailed && (
+            <p data-testid="practice-window-note" className="px-1 text-detail text-[var(--muted)]">
+              部分待办可能超出当前读取窗口，总数未知。
+            </p>
+          )}
           {deferredReason === 'daily_limit' && <p className="px-1 text-detail text-[var(--muted)]">受每日复习上限限制，部分项目已延后。</p>}
+          {deferredReason === 'daily_limit' && (
+            <p data-testid="practice-due-preview-note" className="px-1 text-detail text-[var(--muted)]">
+              本轮仅显示 {dueCards.length} 张到期卡，其余延后到之后的复习安排。
+            </p>
+          )}
         </div>
       }}
     </Collection>

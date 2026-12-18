@@ -18,14 +18,22 @@ import {
   getTodayReviews,
   type DueReviewSelectionReason,
   type DueReviewTarget,
-  type TodayReviews,
 } from '@/lib/clients/release'
-import { publishReviewCount } from '@/lib/chrome/palette-recent-cache'
+import { listReviewSessions, listTodayChecks } from '@/lib/clients/review'
+import { hasPublishedOtherReviewCount, publishReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { REVIEW_FEEDBACK_VERDICT_LABELS } from '@/lib/review/review-labels'
+import {
+  TODAY_CHECK_FETCH_LIMIT,
+  TODAY_REVIEW_PREVIEW_LIMIT,
+  TODAY_REVIEW_STATES,
+  TODAY_SESSION_FETCH_LIMIT,
+  buildTodayReviewQueue,
+  type TodayReviewQueue,
+} from '@/lib/review/today-queue'
 import { dueReviewPath, pageTitleForPath } from '@/lib/routes'
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 
-const TODAY_REVIEW_LIMIT = 5
+const TODAY_REVIEW_LIMIT = TODAY_REVIEW_PREVIEW_LIMIT
 const REVIEW_SURFACE = `${SURFACE_GROUP} p-5 sm:p-6`
 type ReviewProgress = { current: number; total: number }
 
@@ -107,27 +115,78 @@ function submissionFingerprint(target: DueReviewTarget, answer: string): string 
 
 type QueueState =
   | { status: 'loading' }
-  | { status: 'ready'; queue: TodayReviews }
+  | {
+      status: 'ready'
+      queue: TodayReviewQueue
+      remainingToday: number
+      deferredReason: 'daily_limit' | null
+      sourcesSucceeded: boolean
+    }
   | { status: 'error' }
 
-/** 作答已经保存。只重读服务端队列，失败或重试都不重复提交。 */
+/** 作答已经保存。只重读服务端队列与其余待办来源，失败或重试都不重复提交。 */
 function ReviewContinuation({ cardId, current }: { cardId: string; current: number }) {
   const [state, setState] = useState<QueueState>({ status: 'loading' })
   const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
-    getTodayReviews({ limit: TODAY_REVIEW_LIMIT, signal: controller.signal })
-      .then((queue) => {
-        if (controller.signal.aborted) return
-        publishReviewCount(queue.remainingToday)
-        setState({ status: 'ready', queue })
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return
+    void Promise.allSettled([
+      getTodayReviews({ limit: TODAY_REVIEW_LIMIT, signal: controller.signal }),
+      listTodayChecks({ limit: TODAY_CHECK_FETCH_LIMIT, signal: controller.signal }),
+      listReviewSessions({
+        states: TODAY_REVIEW_STATES,
+        limit: TODAY_SESSION_FETCH_LIMIT,
+        signal: controller.signal,
+      }),
+    ]).then(([dueResult, checkResult, sessionResult]) => {
+      if (controller.signal.aborted) return
+      if (dueResult.status === 'rejected') {
         publishReviewCount(null)
         setState({ status: 'error' })
+        return
+      }
+      const dueReviews = dueResult.value
+      const checks = checkResult.status === 'fulfilled' ? checkResult.value : []
+      const sessions = sessionResult.status === 'fulfilled' ? sessionResult.value : []
+      const queue = buildTodayReviewQueue({
+        dueReviews,
+        dueSource: { succeeded: true, fetchLimit: TODAY_REVIEW_LIMIT },
+        checks,
+        checkSource: {
+          succeeded: checkResult.status === 'fulfilled',
+          fetchLimit: TODAY_CHECK_FETCH_LIMIT,
+        },
+        sessions,
+        sessionSource: {
+          succeeded: sessionResult.status === 'fulfilled',
+          fetchLimit: TODAY_SESSION_FETCH_LIMIT,
+        },
+        previewLimit: TODAY_REVIEW_LIMIT,
       })
+      const sourcesSucceeded =
+        checkResult.status === 'fulfilled' &&
+        sessionResult.status === 'fulfilled' &&
+        !queue.checkSourceFailed &&
+        !queue.sessionSourceFailed
+      if (queue.complete) {
+        const otherCount = queue.otherCount ?? 0
+        if (otherCount > 0 || hasPublishedOtherReviewCount()) {
+          publishReviewCount(dueReviews.remainingToday, otherCount)
+        } else {
+          publishReviewCount(dueReviews.remainingToday)
+        }
+      } else {
+        publishReviewCount(null, null)
+      }
+      setState({
+        status: 'ready',
+        queue,
+        remainingToday: dueReviews.remainingToday,
+        deferredReason: dueReviews.deferredReason,
+        sourcesSucceeded,
+      })
+    })
     return () => controller.abort()
   }, [retry])
 
@@ -147,26 +206,65 @@ function ReviewContinuation({ cardId, current }: { cardId: string; current: numb
     )
   }
 
-  const { items, remainingToday, deferredReason } = state.queue
+  const { queue, remainingToday, deferredReason, sourcesSucceeded } = state
+  const totalKnown = queue.complete
+  const items = queue.dueCards
   const next = items.find((item) => item.cardId !== cardId)
   const finishedTitle = deferredReason === 'daily_limit' ? '已达到今日复习上限' : '本轮到期卡已完成'
+  const remainingCards = items.filter((item) => item.cardId !== cardId).length
+  const remainingArrangements = totalKnown
+    ? remainingCards + (queue.otherCount ?? 0)
+    : null
+  const heading = next
+    ? `接下来 · ${next.unitTitle}`
+    : remainingToday > 0
+      ? '这张卡仍在复习队列中'
+      : finishedTitle
+
   return (
     <div className="space-y-3 border-t border-[var(--border-soft)] pt-4" aria-live="polite">
-      <h3 className={CARD_TITLE}>
-        {next ? `接下来 · ${next.unitTitle}` : remainingToday > 0 ? '这张卡仍在复习队列中' : finishedTitle}
-      </h3>
-      <p data-testid="due-review-remaining" className="text-sm tabular-nums text-[var(--secondary)]">
-        本轮剩余 {remainingToday} 张卡
-        {deferredReason === 'daily_limit' && ' · 受每日复习上限限制，部分项目已延后。'}
-      </p>
-      <Button variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium" asChild>
-        {next ? (
+      <h3 className={CARD_TITLE}>{heading}</h3>
+      {totalKnown && (
+        <p data-testid="due-review-remaining" className="text-sm tabular-nums text-[var(--secondary)]">
+          本轮剩余 {remainingToday} 张卡
+          {deferredReason === 'daily_limit' && ' · 受每日复习上限限制，部分项目已延后。'}
+        </p>
+      )}
+      {!totalKnown && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p data-testid="due-review-partial-error" role="status" className="text-sm text-[var(--secondary)]">
+            {sourcesSucceeded
+              ? '作答已保存，但当前队列未包含全部复习安排，剩余安排数量未知。'
+              : '作答已保存，但部分复习安排暂时无法读取，剩余安排数量未知。'}
+          </p>
+          <Button onClick={() => { setState({ status: 'loading' }); setRetry((n) => n + 1) }}>
+            <Icon icon={RotateCw} />重试读取
+          </Button>
+        </div>
+      )}
+      {totalKnown && !next && remainingToday === 0 && remainingArrangements !== null && remainingArrangements > 0 && (
+        <p data-testid="due-review-remaining-arrangements" className="text-sm tabular-nums text-[var(--secondary)]">
+          还有 {remainingArrangements} 项其他复习安排
+        </p>
+      )}
+      {totalKnown && !next && remainingToday === 0 && remainingArrangements !== null && remainingArrangements > 0 && (
+        <Button variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium" asChild>
+          <Link to="/" replace>返回剩余安排<Icon icon={ArrowRight} /></Link>
+        </Button>
+      )}
+      {next && (
+        <Button variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium" asChild>
           <Link to={dueReviewPath(next.cardId)} replace
             state={{ reviewProgress: { current: current + 1, total: current + remainingToday } }}>
             下一张<Icon icon={ArrowRight} />
           </Link>
-        ) : <Link to="/" replace>回到今天</Link>}
-      </Button>
+        </Button>
+      )}
+      {(!totalKnown || (!next && (remainingToday > 0 || remainingArrangements === 0))) && (
+        <Button variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium" asChild>
+          <Link to="/" replace>回到今天</Link>
+        </Button>
+      )}
     </div>
   )
 }

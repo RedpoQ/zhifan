@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { generateLearningUnits, getUnitsPolicy, uploadDocument } from '@/lib/api'
 import { resetUnitsPolicyCache } from '@/lib/units-policy'
+import { publishReviewCount, resetPaletteRecentCache, useReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { getTodayReviews } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import {
@@ -142,6 +143,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    resetPaletteRecentCache()
     listReviewSessionsMock.mockResolvedValue([])
     listTodayChecksMock.mockResolvedValue([])
     getTodayReviewsMock.mockResolvedValue({
@@ -647,6 +649,87 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(listStudyThreadsMock).toHaveBeenCalledTimes(2)
   })
 
+
+  it('shows 5 aggregated todos while the continuous card round is only 3 cards', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: ['1', '2', '3'].map((index) => ({
+        cardId: `card-${index}`,
+        targetKind: 'unit' as const,
+        learningUnitId: `u-${index}`,
+        objectiveVersionId: null,
+        unitTitle: `到期卡 ${index}`,
+        dueAt: '2026-12-18T00:00:00Z',
+        coverage: null,
+        materialState: 'current' as const,
+      })),
+      remainingToday: 3,
+      deferredReason: null,
+      recoverableItems: [],
+    })
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(1, { sessionState: 'active', title: '排期 S', scope: { noteId: 'n-s', title: '排期 S' } }),
+    ])
+    listReviewSessionsMock.mockResolvedValue([
+      makeReviewSession(1, 'active'),
+      makeReviewSession(2, 'prepared'),
+    ])
+
+    renderTodayDesk()
+
+    expect(await screen.findByRole('heading', { name: '今日复习 · 5 项' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '连续复习 3 张卡' }))
+      .toHaveAttribute('href', '/review/due/card-1')
+    expect(within(screen.getByTestId('today-due-list')).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(screen.getByTestId('today-check-list')).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(screen.getByTestId('today-review-list')).getAllByRole('listitem')).toHaveLength(1)
+  })
+
+  it('labels preview truncation separately from the loaded todo total', async () => {
+    listReviewSessionsMock.mockResolvedValue(
+      Array.from({ length: 7 }, (_, index) => makeReviewSession(index + 1, 'prepared')),
+    )
+
+    renderTodayDesk()
+
+    expect(await screen.findByRole('heading', { name: '今日复习 · 7 项' })).toBeInTheDocument()
+    const list = screen.getByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+    expect(await screen.findByTestId('today-preview-note')).toHaveTextContent(/预览 5 项.*共 7 项/)
+  })
+
+  it('keeps the total unknown when one read fails and another loaded source is preview-truncated', async () => {
+    publishReviewCount(0, 2)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(2)
+    listTodayChecksMock.mockRejectedValueOnce(new Error('排期暂不可用'))
+    listReviewSessionsMock.mockResolvedValue(
+      Array.from({ length: 7 }, (_, index) => makeReviewSession(index + 1, 'prepared')),
+    )
+    renderTodayDesk()
+
+    expect(await screen.findByTestId('today-check-error')).toHaveTextContent('排期暂不可用')
+    const list = await screen.findByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+    expect(list).toHaveTextContent('复查项目 1')
+    expect(within(screen.getByTestId('today-review-card')).getByRole('heading'))
+      .toHaveTextContent(/^今日复习$/)
+    expect(screen.queryByTestId('today-preview-note')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/共 \d+ 项/)
+    expect(screen.getByTestId('today-review-card').textContent)
+      .not.toMatch(/今日复习\s*·\s*\d+\s*项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('keeps loaded sources visible and hides the total when one read fails', async () => {
+    listReviewSessionsMock.mockResolvedValue([makeReviewSession(3)])
+    listTodayChecksMock.mockRejectedValueOnce(new Error('排期暂不可用'))
+    renderTodayDesk()
+
+    expect(await screen.findByTestId('today-check-error')).toHaveTextContent('排期暂不可用')
+    expect(within(screen.getByTestId('today-review-list')).getByText('复查项目 3')).toBeInTheDocument()
+    expect(within(screen.getByTestId('today-review-card')).getByRole('heading')).toHaveTextContent(/^今日复习$/)
+  })
+
   it('shows an overdue manual check the session list cannot show, and returns to its thread', async () => {
     // #119：源会话已结束，所以「复习会话」不会列出它；到期信息只在排期里。
     listReviewSessionsMock.mockResolvedValue([])
@@ -813,5 +896,146 @@ describe('TodayDeskPage (S1 + S2)', () => {
     const row = await screen.findByTestId('today-recoverable-item')
     expect(within(row).queryByRole('link')).not.toBeInTheDocument()
     expect(within(row).getByTestId('today-recoverable-status')).toHaveTextContent('不可回看')
+  })
+
+  it('keeps the 20-session window preview but hides the exact total (24 open sessions with due check S)', async () => {
+    publishReviewCount(10, 9)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(19)
+    listReviewSessionsMock.mockResolvedValue(
+      Array.from({ length: 20 }, (_, index) => makeReviewSession(index + 1, 'prepared')),
+    )
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(11, {
+        sessionId: 'rs-24',
+        title: '跨窗口排期 S',
+        scope: { noteId: 'n-s', title: '跨窗口排期 S' },
+        sessionState: 'active',
+      }),
+    ])
+    renderTodayDesk()
+
+    const checkList = await screen.findByTestId('today-check-list')
+    expect(within(checkList).getByText('跨窗口排期 S')).toBeInTheDocument()
+    expect(within(checkList).getAllByRole('listitem')).toHaveLength(1)
+    const list = await screen.findByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(screen.getByTestId('today-review-card')).getByRole('heading'))
+      .toHaveTextContent(/^今日复习$/)
+    expect(screen.queryByTestId('today-preview-note')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/共 \d+ 项/)
+    expect(screen.getByTestId('today-review-card').textContent)
+      .not.toMatch(/今日复习\s*·\s*\d+\s*项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('shows the exact mixed total below the windows with deduplicated S (19 sessions)', async () => {
+    const { result } = renderHook(useReviewCount)
+    listReviewSessionsMock.mockResolvedValue(
+      Array.from({ length: 19 }, (_, index) => makeReviewSession(index + 1, 'prepared')),
+    )
+    listTodayChecksMock.mockResolvedValue([makeCheck(1, { sessionState: 'prepared' })])
+    renderTodayDesk()
+
+    expect(await screen.findByRole('heading', { name: '今日复习 · 19 项' })).toBeInTheDocument()
+    const list = await screen.findByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(list).queryByText('复查项目 1')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('today-preview-note'))
+      .toHaveTextContent(/预览 6 项.*共 19 项/)
+    await waitFor(() => expect(result.current).toBe(19))
+  })
+
+  it('keeps all 10 loaded checks visible but hides the total at the check window limit', async () => {
+    publishReviewCount(5, 5)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(10)
+    listTodayChecksMock.mockResolvedValue(
+      Array.from({ length: 10 }, (_, index) =>
+        makeCheck(index + 1, { threadId: `t-${index + 1}` })),
+    )
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-check-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(10)
+    expect(within(screen.getByTestId('today-review-card')).getByRole('heading'))
+      .toHaveTextContent(/^今日复习$/)
+    expect(screen.queryByTestId('today-preview-note')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('keeps loaded preview and clears the total when a read fails while sessions fill the window', async () => {
+    publishReviewCount(5, 5)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(10)
+    listTodayChecksMock.mockRejectedValueOnce(new Error('排期暂不可用'))
+    listReviewSessionsMock.mockResolvedValue(
+      Array.from({ length: 20 }, (_, index) => makeReviewSession(index + 1, 'prepared')),
+    )
+    renderTodayDesk()
+
+    expect(await screen.findByTestId('today-check-error')).toHaveTextContent('排期暂不可用')
+    const list = await screen.findByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+    expect(list).toHaveTextContent('复查项目 1')
+    expect(screen.queryByTestId('today-preview-note')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('treats a non-array checks payload as a failed source, keeps loaded cards and sessions, and retries', async () => {
+    publishReviewCount(3, 2)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(5)
+    getTodayReviewsMock.mockResolvedValue({
+      items: [{
+        cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null,
+        unitTitle: '到期卡 1', dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
+      }],
+      remainingToday: 1, deferredReason: null, recoverableItems: [],
+    })
+    listTodayChecksMock
+      .mockResolvedValueOnce(null as unknown as TodayCheckItem[])
+      .mockResolvedValueOnce([makeCheck(1, { threadId: 'thread-1' })])
+    listReviewSessionsMock.mockResolvedValue([makeReviewSession(2, 'prepared')])
+    renderTodayDesk()
+
+    expect(await screen.findByTestId('today-check-error')).toHaveTextContent('读取排期复习失败')
+    expect(within(screen.getByTestId('today-due-list')).getByText('到期卡 1')).toBeInTheDocument()
+    expect(within(screen.getByTestId('today-review-list')).getByText('复查项目 2')).toBeInTheDocument()
+    expect(screen.getByTestId('today-review-card').textContent).not.toMatch(/今日复习\s*·\s*\d+\s*项/)
+    expect(document.body.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+
+    fireEvent.click(within(screen.getByTestId('today-check-error')).getByRole('button'))
+    expect(await screen.findByText('排期 1')).toBeInTheDocument()
+    expect(screen.queryByTestId('today-check-error')).not.toBeInTheDocument()
+    await waitFor(() => expect(result.current).toBe(3))
+  })
+
+  it('treats a non-array sessions payload as a failed source, keeps loaded cards and checks, and retries', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: [{
+        cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null,
+        unitTitle: '到期卡 1', dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
+      }],
+      remainingToday: 1, deferredReason: null, recoverableItems: [],
+    })
+    listTodayChecksMock.mockResolvedValue([makeCheck(1, { threadId: 'thread-1' })])
+    listReviewSessionsMock
+      .mockResolvedValueOnce(null as unknown as ReviewSession[])
+      .mockResolvedValueOnce([makeReviewSession(2, 'prepared')])
+    renderTodayDesk()
+
+    expect(await screen.findByTestId('today-review-error')).toHaveTextContent('读取复习安排失败')
+    expect(within(screen.getByTestId('today-due-list')).getByText('到期卡 1')).toBeInTheDocument()
+    expect(within(screen.getByTestId('today-check-list')).getByText('排期 1')).toBeInTheDocument()
+    expect(screen.getByTestId('today-review-card').textContent).not.toMatch(/今日复习\s*·\s*\d+\s*项/)
+    expect(document.body.textContent).not.toMatch(/共 \d+ 项/)
+
+    fireEvent.click(within(screen.getByTestId('today-review-error')).getByRole('button'))
+    expect(await screen.findByTestId('today-review-list')).toHaveTextContent('复查项目 2')
+    expect(screen.queryByTestId('today-review-error')).not.toBeInTheDocument()
   })
 })

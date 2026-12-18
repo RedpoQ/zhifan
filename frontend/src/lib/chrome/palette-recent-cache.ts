@@ -33,6 +33,10 @@ export function publishReviewCount(cards: number | null, other: number | null = 
   emitChange()
 }
 
+export function hasPublishedOtherReviewCount(): boolean {
+  return otherReviewCount !== null
+}
+
 function readReviewCount() {
   return dueCardCount === null || otherReviewCount === null ? null : dueCardCount + otherReviewCount
 }
