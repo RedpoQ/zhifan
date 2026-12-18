@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  MAX_PERSISTED_PRACTICE_DRAFTS,
   PRACTICE_DRAFT_KEY_PREFIX,
   clearPracticeDraft,
   clearPracticeDraftsForThread,
   practiceDraftStorageKey,
   readPracticeDraft,
+  readPracticeDraftState,
   writePracticeDraft,
   type PracticeDraftStorageLike,
 } from './practice-draft-persistence'
@@ -83,6 +85,53 @@ describe('practice-draft-persistence', () => {
     storage.setItem(key, '{not-json')
     expect(readPracticeDraft(SCOPE, { storage })).toBeNull()
     expect(storage.getItem(key)).toBeNull()
+  })
+
+  it('已使用提示事实与草稿同 scope 持久化，空草稿仍保留提示且不串 scope', () => {
+    const storage = memoryStorage()
+    expect(
+      writePracticeDraft(SCOPE, { picks: {}, texts: {} }, { storage, hintExposed: true }),
+    ).toBe(true)
+    expect(readPracticeDraft(SCOPE, { storage })).toBeNull()
+    expect(readPracticeDraftState(SCOPE, { storage })).toEqual({
+      picks: {},
+      texts: {},
+      hintExposed: true,
+    })
+    expect(readPracticeDraftState({ ...SCOPE, packKey: 'id:other' }, { storage })).toBeNull()
+    expect(readPracticeDraftState({ ...SCOPE, threadId: 'thread-other' }, { storage })).toBeNull()
+
+    writePracticeDraft(
+      SCOPE,
+      { picks: { 'item-1': ['A'] }, texts: {} },
+      { storage, hintExposed: true },
+    )
+    expect(readPracticeDraftState(SCOPE, { storage })).toEqual({
+      picks: { 'item-1': ['A'] },
+      texts: {},
+      hintExposed: true,
+    })
+    clearPracticeDraft(SCOPE, { storage })
+    expect(readPracticeDraftState(SCOPE, { storage })).toBeNull()
+  })
+
+  it('超过上限时驱逐最旧练习草稿，保留当前写入', () => {
+    const storage = memoryStorage()
+    for (let index = 0; index <= MAX_PERSISTED_PRACTICE_DRAFTS; index += 1) {
+      writePracticeDraft(
+        { ...SCOPE, packKey: `id:pack-${index}` },
+        { picks: { 'item-1': ['A'] }, texts: {} },
+        { storage, now: () => index },
+      )
+    }
+    expect(readPracticeDraftState({ ...SCOPE, packKey: 'id:pack-0' }, { storage })).toBeNull()
+    expect(
+      readPracticeDraftState(
+        { ...SCOPE, packKey: `id:pack-${MAX_PERSISTED_PRACTICE_DRAFTS}` },
+        { storage },
+      ),
+    ).not.toBeNull()
+    expect(Object.keys(storage.dump())).toHaveLength(MAX_PERSISTED_PRACTICE_DRAFTS)
   })
 
   it('存储不可用或写入抛错时不虚报持久化，也不抛错', () => {
