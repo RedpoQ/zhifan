@@ -211,16 +211,31 @@ stage_order           gate@1 -> workbench@2 of 3 recorded states
 | 项 | 事实与边界 |
 | --- | --- |
 | 生命周期 | 由 `/usr/bin/omarchy-windows-vm` 管理；数据在宿主 `~/.windows`、共享目录 `~/Windows`，经 root 拥有的挂载锚点绑定到容器 `/storage`、`/shared`。不要绕过脚本直接 `docker start`，否则数据会写进锚点并让官方脚本拒绝启动（本轮已修复并保留旧 `~/.windows` 备份） |
-| 通道 | Windows 内 `\\host.lan\Data`（即 `\\172.30.0.1\Data`）指向共享目录。`C:\zf\verify\launcher.ps1` 是固定用户级 launcher，只接受 `zhifan-verify/requests/<runId>.json` 中白名单 `journey`、合法 timeoutSeconds、manifest 与请求一致的 nonce，以及 SHA256 匹配的候选包；解压到 `C:\zf\verify\work\<runId>` 后只运行 `C:\zf\verify\verify-windows-vm-journey.ps1`（由 bootstrap 从仓库固定安装，共享包里的同名脚本不会被执行），不执行请求携带的命令行或脚本，不开放新端口，不需要管理员权限。共享目录本身仍属于宿主当前用户信任边界，不用于防御同用户恶意写入 |
+| 通道 | Windows 内 `\\host.lan\Data`（即 `\\172.30.0.1\Data`）指向共享目录。`C:\zf\verify\launcher.ps1` 是固定用户级 launcher，只接受 `zhifan-verify/requests/<runId>.json` 中白名单 `journey`、合法 timeoutSeconds、manifest 与请求一致的 nonce，以及 SHA256 匹配的候选包；解压到 `C:\zf\verify\work\<runId>` 后只运行 `C:\zf\verify\verify-windows-vm-journey.ps1`（由 bootstrap 从仓库固定安装，共享包里的同名脚本不会被执行），不执行请求携带的命令行或脚本，不开放新端口，不需要管理员权限。共享目录本身仍属于宿主当前用户信任边界，不用于防御同用户恶意写入。固定 launcher 每轮在 `requests` 目录创建并删除唯一临时文件，刷新 Windows 的 SMB3 目录租约缓存，避免 Linux 侧写入的请求被缓存数分钟 |
 | 一次性安装 | 先在 Linux 仓库根执行 `bash scripts/prepare-windows-vm-bootstrap.sh`，把 `bootstrap.ps1`、`launcher.ps1`、`verify-windows-vm-journey.ps1` 复制到共享目录的 `zhifan-verify/bootstrap/`；再登录一次 Windows 桌面执行 `powershell -NoProfile -ExecutionPolicy Bypass -File \\host.lan\Data\zhifan-verify\bootstrap\bootstrap.ps1`（或 `\\172.30.0.1\Data\...`）；它把 launcher 与固定旅程脚本放到 `C:\zf\verify` 并注册当前用户登录启动项。更新 launcher 或旅程脚本后重新执行 bootstrap。`launcher.ready` 是带 Python / WebView2 探测结果的心跳 |
 | 登录 | Windows 每次启动停在登录界面，没有修改登录策略或自动登录配置。`verify-windows-vm.sh` 仅在本次启动 VM 时调用本地 noVNC 控制台自动登录（凭据来自 `~/.config/windows/credentials`，不打印、不落日志）；用户已在操作运行中的 VM 时不抢占会话 |
 | 入口 | `bash scripts/verify-windows-vm.sh --doctor`（只读检查）、`--dry-run --journey smoke`（只打印计划）、`--journey smoke|business|acceptance`（真实执行） |
 | 安全与恢复 | 本地 flock 互斥；仅支持 originally `running` 或 `exited`，其他状态在 preflight 以 `BLOCKED` 结束；运行中但 bind mounts 失效同样 `BLOCKED`；本次启动的 VM 在失败路径也会尝试停止并核对回到 `exited`，原本 running 时不抢占；`--session` 与 `--timeout` 在进入路径/清理前校验；结果必须匹配同一 `runId`、候选 SHA、`journey` 与随机 `nonce`，旧 PASS 不会被复用；只清理本次请求与 stage 目录；`PASS` / `FAIL` / `BLOCKED` / `NOT RUN` 分开 |
-| 已覆盖 | `smoke`：release 构建真实 WebView2 窗口、workspace 可见、后端自动启动、**无自动化 socket**、精确停止；`business`：e2e 宿主 + `mygo-automation` 页面与桥、隔离数据目录、`import-batch` 导入 Markdown、笔记创建回读、只读 SQLite 核对、宿主重启后笔记与资料仍在、`provider_calls=0` |
-| 未覆盖 | `acceptance`（VM 固定驱动中返回 `BLOCKED`）；安装包/便携 Python/正式发布首次启动、DPI、输入法、原生文件选择器属 CUA/后续范围；不能用交叉编译成功或 Linux dev 窗口结果冒充 |
+| 已覆盖 | `smoke`：release 构建真实 WebView2 窗口、workspace 可见、后端自动启动、**无自动化 socket**、精确停止；`business`：e2e 宿主 + `mygo-automation` 页面与桥、隔离数据目录、`import-batch` 导入 Markdown、笔记创建回读、只读 SQLite 核对、宿主重启后笔记与资料仍在、`provider_calls=0`；`acceptance`：18 项确定性检查（无模型阅读、笔记建改读、跨天复习与重开、教练两轮经过、手动题判定、图解工件/CSP/边界与保留、取消请求、worker 退出与恢复、无模型入口按名 503、`provider_calls=0`、隔离数据根、无残留 worker），路径与判据同 §8.1 |
+| 未覆盖 | 安装包/便携 Python/正式发布首次启动、DPI、输入法、原生文件选择器属 W3 人工发布清单或 CUA 后续范围（见 §4.3）；不能用交叉编译成功或 Linux dev 窗口结果冒充 |
 | 证据 | `.logs/verify-windows-vm/<runId>/result.json`、`run-meta.json`、`windows/` 下的检查、日志与截图；`--doctor` 不修改 VM、容器或共享目录状态。结果中的 `exitCode` 由固定旅程脚本写入，launcher 不再覆盖为进程退出码空值 |
 
 VM 内 Python 运行时当前来自 `C:\zf\app\python\python.exe`（可用 `ZHIFAN_WIN_PYTHON` 指定），WebView2 来自系统 EdgeWebView 运行时（本机实际检测到 159.0.4402.55）。
+
+### 4.3 W3 人工发布验收清单（当前全部 `NOT RUN`）
+
+以下项目必须由用户在真实交互式 Windows 桌面验收；不自动调用付费模型，不改 Windows 安全策略/登录策略/UAC/Defender/防火墙。若使用现有 Omarchy VM，建议另建干净本地测试用户或使用隔离数据，不重置、不删除现有 VM 与数据。
+
+| # | 检查项 | 步骤与证据 | 当前状态 |
+| --- | --- | --- | --- |
+| W3-1 | 安装包安装/卸载 | 在干净 Windows 桌面运行安装程序；记录安装路径、开始菜单/桌面入口、卸载后残留目录；保存安装日志与截图 | `NOT RUN` |
+| W3-2 | 正式发布首次启动 | 首次启动无 `e2e` tag 的发布包；确认窗口可见、无自动化 socket、后端自动启动；记录版本/提交与日志 | `NOT RUN` |
+| W3-3 | 便携 Python / 运行时策略 | 确认发布包是否自带 Python 运行时；若使用外部 `ZHIFAN_WIN_PYTHON`，记录路径与版本；确认缺运行时按名失败 | `NOT RUN` |
+| W3-4 | DPI 缩放 | 分别以 100%、125%、150% 启动；检查窗口几何、文字不截断、滚动与主要操作可用；保存截图 | `NOT RUN` |
+| W3-5 | 中文输入法 | 在笔记/搜索/输入框用中文输入法输入并提交，检查回读与保存；记录输入法名称与截图 | `NOT RUN` |
+| W3-6 | 最小真实模型冒烟（可选） | 仅在用户明确批准一次最小真实调用且提供运行时配置时执行；记录 `provider_calls` 与实际回复；否则保持 `L3 = NOT RUN` | `NOT RUN` |
+
+清单结果写回发布交付报告：每项写 `PASS`/`FAIL`/`BLOCKED`/`NOT RUN`、Windows 版本、候选 SHA、截图/日志路径与操作者。W1（`smoke`/`business`）与 W2（`acceptance` 确定性路径）已在 VM 自动化覆盖；W3 不阻塞日常 PR，但正式发布前必须逐项处置。
 
 ## 5. 隔离与生命周期
 
@@ -303,7 +318,7 @@ VM 内 Python 运行时当前来自 `C:\zf\app\python\python.exe`（可用 `ZHIF
 | 7 | 笔记 | `acceptance-note-create-edit-readback` | 有 | **PASS**：建（rev 1）→改（rev 2）→读回正文一致，`note_revisions` 两行 | 不需要 | **PASS** | `NOT RUN` |
 | 8 | 复习跨天 | `acceptance-review-clock-proxy-scheduled`、`acceptance-review-due-after-restart` | 有 | **PASS**：`dueAt` 写成昨天（时钟代理，不改系统时间）→ 今日检查项为 `due`；重开宿主后 API 与页面（`today-check-status[data-due-status=due]`）都还在 | 不需要 | **PASS** | `NOT RUN` |
 | 9 | 取消模型任务 | `acceptance-cancel-inflight-code`、`acceptance-cancel-no-residue` | 有（`desktop/internal/ipc` 取消单测） | **PASS**：未结束的 `IpcSend` 被 `IpcCancel` 撤回，页面收到 `IPC_CANCELLED`（非 `DESKTOP_INTERNAL`），下一次调用 200 | `NOT RUN`：取消的是一条确定性 `reprocess`，不是真模型长跑 | **PASS** | `NOT RUN` |
-| 10 | 后端异常恢复 | `acceptance-backend-exit-observed`、`acceptance-backend-start-after-exit`、`acceptance-backend-restart-healthy` | 有（`desktop/backend_test.go`） | **PASS**：杀 worker → `has_child=false`/`running=false`/`status=stopped`，业务调用 `BACKEND_EXITED`；`StopBackend`+`StartBackend` 恢复 healthy 且业务 200。**`StartBackend` 单独不能恢复（真实缺陷，§14）** | 不需要 | **PASS** | `NOT RUN` |
+| 10 | 后端异常恢复 | `acceptance-backend-exit-observed`、`acceptance-backend-start-after-exit`、`acceptance-backend-restart-healthy` | 有（`desktop/backend_test.go`） | **PASS**：杀 worker → `has_child=false`/`running=false`/`status=stopped`，业务调用 `BACKEND_EXITED`；`StartBackend` 单独可恢复（回归判据 `acceptance-backend-start-after-exit`），`StopBackend`+`StartBackend` 恢复 healthy 且业务 200 | 不需要 | **PASS** | `NOT RUN` |
 | 11 | 无模型已有能力 | `acceptance-nomodel-reading-available`、`acceptance-note-create-edit-readback`、`acceptance-review-clock-proxy-scheduled`、`acceptance-nomodel-model-gate`、`acceptance-provider-calls-zero` | 有 | **PASS**：资料/大纲/阅读、笔记、复习调度都不需要模型；`agent/runs`、模型出题、模型点评三个入口都按名 503；`provider_calls=0` | `NOT RUN`（本路径就是无模型档） | **PASS** | `NOT RUN` |
 
 `P`（发布产物）整列为 `NOT RUN`：安装器与便携运行时不在本 Skill 范围（§4、§10）。

@@ -106,6 +106,10 @@ VALIDATION_TOOLS = (
         ("tests/test_drive_feature_entries.py", "tests/test_drive_preview_and_errors.py"),
     ),
     ValidationTool(
+        "scripts/check_browse.py",
+        ("tests/test_check_browse.py",),
+    ),
+    ValidationTool(
         "scripts/check_docs_links.py",
         ("tests/test_docs_links_check.py",),
     ),

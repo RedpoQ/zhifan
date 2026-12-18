@@ -258,13 +258,21 @@ export function writePracticeDraft(
     storage.setItem(key, serialized)
     return true
   } catch {
-    evictExcessPracticeDrafts(storage, key, 0)
-    try {
-      storage.setItem(key, serialized)
-      return true
-    } catch {
-      return false
+    const others = collectLocalDraftKeys(
+      storage,
+      PRACTICE_DRAFT_KEY_PREFIX,
+      persistedPracticeUpdatedAt,
+    ).filter((item) => item.key !== key)
+    for (let keep = others.length - 1; keep >= 0; keep -= 1) {
+      evictExcessPracticeDrafts(storage, key, keep)
+      try {
+        storage.setItem(key, serialized)
+        return true
+      } catch {
+        continue
+      }
     }
+    return false
   }
 }
 

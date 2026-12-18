@@ -48,9 +48,9 @@ planner 看不到的两类仍需人工补：
 | --- | --- |
 | 后端行为 | 真实 `uvicorn` + 空数据目录 + 公开 HTTP 接口 |
 | 前端行为 | 浏览器自动化驱动真实页面与路由 |
-| Windows 桌面 | 真实 EXE + 真实 WebView2（纯 Linux 主机走 `bash scripts/verify-windows-vm.sh --doctor` / `--journey smoke|business`） |
+| Windows 桌面 | 真实 EXE + 真实 WebView2（纯 Linux 主机走 `bash scripts/verify-windows-vm.sh --doctor` / `--journey smoke|business|acceptance`） |
 
-纯 Linux 主机的 Windows 验收边界：`smoke` 证明发布态无 automation socket 的真实窗口；`business` 证明 e2e 宿主 + WebView2 + IPC 导入/笔记 + 重启恢复；`acceptance`、安装器、便携 Python 仍标 `NOT RUN`。VM 生命周期、共享目录与证据路径见 `.claude/skills/verify-zhifan-desktop/SKILL.md` §4 与 `docs/DESKTOP_VERIFICATION.md` §4.2。Linux 原生 MyGo 窗口只证明开发态 WebKitGTK 历史回读。
+纯 Linux 主机的 Windows 验收边界：`smoke` 证明发布态无 automation socket 的真实窗口；`business` 证明 e2e 宿主 + WebView2 + IPC 导入/笔记 + 重启恢复；`acceptance` 在 VM 固定驱动中覆盖 18 项确定性验收；安装器、便携 Python、首次启动、DPI、输入法仍按 W3 人工发布清单标 `NOT RUN`（`docs/DESKTOP_VERIFICATION.md` §4.3）。VM 生命周期、共享目录与证据路径见 `.claude/skills/verify-zhifan-desktop/SKILL.md` §4 与 `docs/DESKTOP_VERIFICATION.md` §4.2。Linux 原生 MyGo 窗口只证明开发态 WebKitGTK 历史回读。
 
 入口与证据要求：
 
@@ -64,7 +64,7 @@ planner 看不到的两类仍需人工补：
 
 - 数据库、文件系统、HTTP 契约、进程生命周期**不得 mock** 后宣称验证通过；只有已被生产代码隔离的
   外部系统（LLM Provider）可以用无 Key 或替代实现。
-- Linux 上能用 Omarchy Windows VM 做 `smoke` / `business` 的真实 Windows 验收；未迁移到 VM 固定驱动的旅程（如 `acceptance`、安装器、便携 Python）标 `NOT RUN` 或 `BLOCKED` 并写原因，**不允许**用 Linux 浏览器或 dev 窗口代替。
+- Linux 上能用 Omarchy Windows VM 做 `smoke` / `business` / `acceptance` 的真实 Windows 验收；安装器、便携 Python、正式发布首次启动、DPI、输入法按 W3 人工发布清单标 `NOT RUN`，**不允许**用 Linux 浏览器或 dev 窗口代替。
 - 一次只驱动一个实例；8010 / 5173 / 3199 留给验收任务。
 
 ## 3. 机械检查

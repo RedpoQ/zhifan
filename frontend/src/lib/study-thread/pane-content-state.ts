@@ -104,6 +104,8 @@ export type PracticePaneState = {
   draftTexts: Record<string, string>
   draftWorkspaceId: string | null
   notedItems: Record<string, boolean>
+  /** 草稿写本机存储失败（配额/不可用）；只影响提示，不丢当前页面状态。 */
+  draftSaveFailed: boolean
   /** 出题/读题的失败。 */
   failure: PaneContentFailure | null
   /** 单题作答的失败；与内容相位无关，内容仍可继续作答。 */
@@ -230,6 +232,7 @@ const EMPTY_PRACTICE: PracticePaneState = Object.freeze({
   draftTexts: Object.freeze({}) as Record<string, string>,
   draftWorkspaceId: null,
   notedItems: Object.freeze({}) as Record<string, boolean>,
+  draftSaveFailed: false,
   failure: null,
   submitFailure: null,
 })
@@ -339,11 +342,14 @@ function persistPracticeDraft(
   if (!packKey) return
   const filtered = pack ? filterPracticeDraftForPack(pack, drafts, {}) : drafts
   const scope = { workspaceId, threadId, packKey }
+  let saved = true
   if (!hasPracticeDraftData(filtered) && !hintExposed) {
     clearPracticeDraft(scope)
-    return
+  } else {
+    saved = writePracticeDraft(scope, filtered, { hintExposed })
   }
-  writePracticeDraft(scope, filtered, { hintExposed })
+  if (read(threadId).practice.draftSaveFailed === !saved) return
+  patchPractice(threadId, { draftSaveFailed: !saved })
 }
 
 function read(threadId: string): ThreadPaneContent {
@@ -511,6 +517,7 @@ export const paneContentStore = {
       draftTexts: drafts.texts,
       draftWorkspaceId: packKey ? workspaceId : null,
       notedItems: samePack ? current.notedItems : {},
+      draftSaveFailed: samePack ? current.draftSaveFailed : false,
       failure: null,
       submitFailure: samePack ? current.submitFailure : null,
     })
@@ -573,6 +580,7 @@ export const paneContentStore = {
       draftTexts: drafts.texts,
       draftWorkspaceId: packKey ? workspaceId : null,
       notedItems: samePack ? current.notedItems : {},
+      draftSaveFailed: samePack ? current.draftSaveFailed : false,
       failure: null,
       submitFailure: samePack ? current.submitFailure : null,
     })
