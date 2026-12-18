@@ -8,6 +8,8 @@
 - `F-D02-unavailable`：面板里出现 `[data-testid="agent-readiness-state"]`，文本「教练暂不可用」，并给出原因码与下一步指引。
 - `F-D02-no-call`：整个过程 `provider_calls` 保持 0。
 - `F-D02-model-reply`：真实模型讲解与回复 —— `BLOCKED`（无 Provider 凭据，默认不跑）。
+- `F-D02-correction-and-actions`：题包/挑战答错纠正与迁移提示、对话流工件卡展开、Agent 草稿/确认/重放、目标与计划工具提示 —— `NOT RUN`（目前只有前端组件与后端测试）。
+- `F-D02-nomodel-entry-gating`：无模型时线程页与工作区讲解/练习标签隐藏模型生成/换组/问教练入口，保留原文阅读与手动练习 —— `NOT RUN`。
 
 ## How to get to it (user POV)
 

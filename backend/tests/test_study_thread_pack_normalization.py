@@ -258,3 +258,20 @@ def test_labels_that_collide_only_after_truncation_are_refused() -> None:
         _fail("labels that differ inside the bound stay distinct", {"stored": stored})
     if any(len(label) > boundary for label in stored):
         _fail("a stored label is never longer than the bound", {"stored": stored})
+
+
+def test_choice_wording_rule_and_validation_name_every_rejected_term() -> None:
+    from app.models.question_delivery import CHOICE_LANGUAGE_TERMS
+    from app.services import study_thread_prompt_rules
+
+    raw = _raw_pack()
+    raw["items"][1]["prompt"] = "关于 TCP 的建连与关闭，哪些说法成立？"
+    try:
+        _normalize(raw)
+    except StudyThreadError as error:
+        message = str(error)
+    else:
+        raise AssertionError("a stem with choice wording must be refused")
+    for term in CHOICE_LANGUAGE_TERMS:
+        assert term in message
+        assert term in study_thread_prompt_rules.INDEPENDENT_STEM_RULE

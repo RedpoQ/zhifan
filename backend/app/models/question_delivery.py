@@ -7,7 +7,21 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-_CHOICE_LANGUAGE = re.compile(r"选择|哪一项|哪些说法|请选择|选项|下列")
+CHOICE_LANGUAGE_TERMS: tuple[str, ...] = (
+    "请选择",
+    "下列",
+    "选项",
+    "哪一项",
+    "选择",
+    "哪些说法",
+)
+CHOICE_LANGUAGE_BAN = "/".join(CHOICE_LANGUAGE_TERMS)
+INDEPENDENT_STEM_MESSAGE = (
+    f"题面必须自包含，不能包含“{CHOICE_LANGUAGE_BAN}”等选择措辞。"
+)
+_CHOICE_LANGUAGE = re.compile(
+    "|".join(re.escape(term) for term in CHOICE_LANGUAGE_TERMS)
+)
 _DANGLING_REFERENCE = re.compile(
     r"^(?:它|其|该|这个说法|这种说法|上述|前述|以下内容|此说法)"
 )

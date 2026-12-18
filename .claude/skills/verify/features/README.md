@@ -47,10 +47,10 @@ Linux 实测记录 `20261218-133137-930391` 使用 Playwright 新建 context，�
 | ID | 功能 | 源码状态 | 默认验证状态 |
 | --- | --- | --- | --- |
 | F-01 | [资料中心导入与继续学习](./material-import.md) | `IMPLEMENTED`：导入只产生可读资料，教学组织与开始学习都是显式动作 | Markdown 导入→组织教学→开始学习→工作台 `VERIFIED`；PDF/DOCX/PPTX `NOT RUN` |
-| F-02 | [教练对话与教学工作台](./coach-workbench.md) | 本地工作台 `IMPLEMENTED`；`/coach/now` 只读 30 分钟计划 `IMPLEMENTED`；对话/生成 `UNVERIFIABLE WITHOUT PROVIDER` | 本地线程/草稿 `VERIFIED`；无 Provider 提示 `VERIFIED`；`/coach/now` 快速跳转、计划与同线程回跳 `VERIFIED`（Playwright 主流程）；模型回复 `NOT RUN`；Windows MyGo `NOT RUN` |
-| F-03 | [学习状态持久化](./learning-state-persistence.md) | 线程草稿 `IMPLEMENTED`；其他草稿 `PARTIAL` | 线程草稿刷新、列表重开与后端重启恢复 `VERIFIED`（两章独立笔记）；布局/Coach 历史 `NOT RUN` |
-| F-04 | [练习、主动回忆与校验](./practice-recall.md) | 手动/已存题目 `IMPLEMENTED`；生成与旧推进 `PARTIAL`/`NOT IMPLEMENTED`；短答回执 `IMPLEMENTED`（`judged=false`、`result=unknown`） | 自主核对和再次回忆 `VERIFIED`；已存 pack 提示/错题候选/建模回跳 `VERIFIED`；浏览器短答提交与刷新回读 `VERIFIED`（隔离的预置题包，Playwright `20261211-203643`，35/35）；Provider 生成 `NOT RUN` |
-| F-05 | [学习历史与学习证据](./learning-evidence.md) | 历史/证据投影 `IMPLEMENTED`；部分工作台只读 | 历史与自主核对回读 `VERIFIED`；目标进度 `NOT RUN` |
+| F-02 | [教练对话与教学工作台](./coach-workbench.md) | 本地工作台 `IMPLEMENTED`；`/coach/now` 只读 30 分钟计划 `IMPLEMENTED`；对话/生成 `UNVERIFIABLE WITHOUT PROVIDER` | 本地线程/草稿 `VERIFIED`；无 Provider 提示 `VERIFIED`；`/coach/now` 快速跳转、计划与同线程回跳 `VERIFIED`（Playwright 主流程）；新增线程连续性/工件卡/Agent 动作状态/无模型入口 `NOT RUN`；模型回复 `NOT RUN`；Windows MyGo `NOT RUN` |
+| F-03 | [学习状态持久化](./learning-state-persistence.md) | 线程草稿 `IMPLEMENTED`；其他草稿 `PARTIAL` | 线程草稿刷新、列表重开与后端重启恢复 `VERIFIED`（两章独立笔记）；练习草稿持久化/换版回看/笔记草稿求助 `NOT RUN`；布局/Coach 历史 `NOT RUN` |
+| F-04 | [练习、主动回忆与校验](./practice-recall.md) | 手动/已存题目 `IMPLEMENTED`；生成与旧推进 `PARTIAL`/`NOT IMPLEMENTED`；短答回执 `IMPLEMENTED`（`judged=false`、`result=unknown`） | 自主核对和再次回忆 `VERIFIED`；已存 pack 提示/错题候选/建模回跳 `VERIFIED`；浏览器短答提交与刷新回读 `VERIFIED`（隔离的预置题包，Playwright `20261211-203643`，35/35）；定时自测/教练纠错 `NOT RUN`；Provider 生成 `NOT RUN` |
+| F-05 | [学习历史与学习证据](./learning-evidence.md) | 历史/证据投影 `IMPLEMENTED`；部分工作台只读 | 历史与自主核对回读 `VERIFIED`；目标进度 `NOT RUN`；开放成果自评与撤回复习 `NOT RUN` |
 | F-06 | [自由探索旅程](./free-journey.md) | 无来源线程的能力目标 → 仪器 → 证据 `IMPLEMENTED`；不创建资料与单元、不调用模型 | 专用驱动 `VERIFIED`（增量 documents/learning_units/provider_calls = 0；含后端重启恢复） |
 | F-07 | [桌面 IPC 旅程](./ipc-journey.md) | 同一 FastAPI 应用经 NDJSON 帧服务桌面端 `IMPLEMENTED` | 专用驱动 `VERIFIED`（9/9 步、49/49 断言；含 worker 重启恢复与反向证据）；GUI/Windows 原生包 `NOT RUN` |
 | F-08 | [全路由控件巡检](./ui-sweep.md) | 逐控件点击并分类 `IMPLEMENTED`；不判断业务正确性、不修问题 | `NOT RUN`；首次全量巡检通过后再绑定 PR 引用的 `.logs/ui-sweep/<run-id>/` 证据目录 |
