@@ -251,7 +251,7 @@ Linux MyGo 历史回读 PASS（开发态 HTTP，不是 Windows 发布路径）�
 
 ### 4.3 W3 人工发布验收清单（2026-12-19 增量：修复后候选 `440908d9`）
 
-W2 固定 VM 旅程证据沿用 §4.2.1 / PR #974，本轮未重跑；本节只记录 W3 增量。环境：Omarchy Windows VM（Windows 11 Pro `10.0.26200` build `26200`，WebView2 `159.0.4402.55`，`1280x800`，100% 缩放，仅 `en-US` 输入法，无 Provider）。此前候选 `8c7940c5` 的增量验证暴露两个发布缺陷（后端 Python 启动出现可见控制台窗口、release 缺内置运行时仍回落 PATH 的 Python），分别由 `b069b0da`、`440908d9` 修复；本节数据来自含这两个修复的 Windows 安装包 `zhifan-setup-w3fix.exe`（`zhifan-setup-0.2.0-alpha.2-amd64.exe` 副本，161,968,122 B，sha256 `2a4a213cd4bc3c7aa3ae6e69a1af41ba6b0bb196a8efb8a5b525a5edb9175a24`），由 Linux 主机按 `desktop/scripts/package-installer.ps1` 的目录契约交叉组装（NSIS 3.13、python-build-standalone 20250409、Node `v24.14.1` win-x64、`@deepseek-ai/dsh@0.2.1-rc.5`）；未在 Windows 上运行 `package-installer.ps1` 本身。证据在宿主 `~/Windows/zhifan-verify/w3/`（VM 共享 `\\host.lan\Data\zhifan-verify\w3`）。
+W2 固定 VM 旅程证据沿用 §4.2.1 / PR #974，本轮未重跑；本节只记录 W3 增量。环境：Omarchy Windows VM（Windows 11 Pro `10.0.26200` build `26200`，WebView2 `159.0.4402.55`，`1280x800`，100% 缩放，仅 `en-US` 输入法，无 Provider）。此前候选 `8c7940c5` 的增量验证暴露两个发布缺陷（后端 Python 启动出现可见控制台窗口、release 缺内置运行时仍回落 PATH 的 Python），分别由 `b069b0da`、`440908d9` 修复；本节数据来自含这两个修复的 Windows 安装包 `zhifan-setup-w3fix.exe`（`zhifan-setup-0.2.0-alpha.2-amd64.exe` 副本，161,968,122 B，sha256 `2a4a213cd4bc3c7aa3ae6e69a1af41ba6b0bb196a8efb8a5b525a5edb9175a24`），由 Linux 主机按 `desktop/scripts/package-installer.ps1` 的目录契约交叉组装（NSIS 3.13、python-build-standalone 20250409、Node `v24.14.1` win-x64、`@deepseek-ai/dsh@0.2.1-rc.5`）；未在 Windows 上运行 `package-installer.ps1` 本身。证据在宿主 `~/Windows/zhifan-verify/`（W3 安装/启动/运行时日志、旧缺陷截图与 OS 状态文件；安装/启动/运行时于 `w3/` 子目录，VM 共享 `\\host.lan\Data\zhifan-verify\w3`）。
 
 | # | 检查项 | 本轮实测与证据 | 状态 |
 | --- | --- | --- | --- |
