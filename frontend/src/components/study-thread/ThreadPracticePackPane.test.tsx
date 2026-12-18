@@ -1553,6 +1553,52 @@ describe('无模型降级：先说明可用条件，不留重复失败按钮（#
     expect(await screen.findByText('重试后的题目')).toBeInTheDocument()
     expect(generatePackMock).toHaveBeenCalledTimes(2)
   })
+
+  it('模型明确阻塞时错题反馈不留教练入口，仍可回到讲解查看作答', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack()))
+    submitItemMock.mockResolvedValue(wrongItem1())
+    const openExplainer = vi.fn()
+
+    renderPane(openExplainer, { modelBlockedReason: 'no_profile', hasMaterial: true })
+    fireEvent.click(await screen.findByRole('button', { name: /^能$/ }))
+    expect(await screen.findByText('参考答案：不能')).toBeInTheDocument()
+
+    expect(screen.queryByTestId('practice-ask-coach')).not.toBeInTheDocument()
+    expect(screen.queryByText('让教练点破盲区')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('coach-review-trigger')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('practice-back-to-model'))
+    expect(openExplainer).toHaveBeenCalledTimes(1)
+  })
+
+  it('非模型失败消息在能力就绪时保留重试，模型明确阻塞后不留下必然失败的出题重试', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack('已有题目')))
+    generatePackMock.mockRejectedValue(
+      new StudyThreadApiError('连不上 Provider，请检查网络与地址', 'PROVIDER_UNAVAILABLE', 502),
+    )
+    const view = (modelBlockedReason: 'no_profile' | null) => (
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          modelBlockedReason={modelBlockedReason}
+          hasMaterial
+        />
+      </MemoryRouter>
+    )
+
+    const { rerender } = render(view(null))
+    fireEvent.click(await screen.findByRole('button', { name: '换一组练习' }))
+    const failure = await screen.findByTestId('practice-failure')
+    expect(failure).toHaveAttribute('data-failure-kind', 'message')
+    expect(within(failure).getByRole('button', { name: '重试出题' })).toBeInTheDocument()
+
+    rerender(view('no_profile'))
+    expect(
+      within(screen.getByTestId('practice-failure')).queryByRole('button', { name: '重试出题' }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByTestId('practice-failure')).toHaveTextContent('连不上 Provider')
+  })
 })
 
 describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () => {

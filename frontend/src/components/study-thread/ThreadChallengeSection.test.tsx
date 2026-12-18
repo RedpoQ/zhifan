@@ -24,6 +24,7 @@ import {
   snapshotFromSaved,
   type ChallengeSnapshot,
 } from '@/lib/study-thread/challenge-snapshot'
+import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { ThreadChallengeSection } from './ThreadChallengeSection'
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
@@ -177,10 +178,14 @@ function Harness({
   initialSnapshot = null,
   activeChallenge,
   onSnapshot,
+  modelBlockedReason = null,
+  modelCapabilityLoading = false,
 }: {
   initialSnapshot?: ChallengeSnapshot | null
   activeChallenge?: StudyThreadChallenge | null
   onSnapshot?: (snapshot: ChallengeSnapshot | null) => void
+  modelBlockedReason?: ModelUnavailableReason | null
+  modelCapabilityLoading?: boolean
 }) {
   const [snapshot, setSnapshot] = useState<ChallengeSnapshot | null>(initialSnapshot)
   useEffect(() => {
@@ -196,6 +201,8 @@ function Harness({
       snapshot={snapshot}
       setSnapshot={setSnapshot}
       onOpenExplainer={() => {}}
+      modelBlockedReason={modelBlockedReason}
+      modelCapabilityLoading={modelCapabilityLoading}
     />
   )
 }
@@ -860,5 +867,105 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
       }),
     )
     expect(onRefreshBundle).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ThreadChallengeSection 无模型降级（#946 复审）', () => {
+  it('模型明确阻塞时不渲染 AI 出题与换新情境，保留手动和本单元标准题入口', async () => {
+    render(<Harness activeChallenge={null} modelBlockedReason="no_profile" />)
+
+    expect(screen.queryByRole('button', { name: 'AI 出题检验' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '换新情境出题' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '手动出题继续' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '用本单元标准题检验' })).toBeEnabled()
+  })
+
+  it('模型明确阻塞时手动出题仍发起 mode=manual 请求，不请求模型出题', async () => {
+    const manualChallenge: StudyThreadChallenge = {
+      ...BOUND_CHALLENGE,
+      id: 'challenge-manual-blocked',
+      promptId: 'prompt-manual-blocked',
+      promptBody: '无模型时的手动演练题',
+      interaction: 'text',
+      mode: 'manual',
+      practiceQuestionId: null,
+      practiceChoice: null,
+    }
+    startChallengeMock.mockResolvedValue({
+      status: 'applied',
+      challenge: manualChallenge,
+      thread: { ...THREAD, revision: 3 },
+    })
+
+    render(<Harness activeChallenge={null} modelBlockedReason="no_active_provider" />)
+    fireEvent.click(screen.getByRole('button', { name: '手动出题继续' }))
+    fireEvent.change(screen.getByLabelText('手动题面（无模型时同样可保存演练记录）'), {
+      target: { value: '只靠本地也能演练的题面' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '启动手动演练题' }))
+
+    await waitFor(() => expect(startChallengeMock).toHaveBeenCalledTimes(1))
+    expect(startChallengeMock).toHaveBeenCalledWith(
+      THREAD.id,
+      expect.objectContaining({
+        mode: 'manual',
+        promptBody: '只靠本地也能演练的题面',
+      }),
+    )
+    expect(
+      startChallengeMock.mock.calls.some(([, body]) => body.mode === 'model' || body.mode === 'new_condition'),
+    ).toBe(false)
+  })
+
+  it('已有作答在模型阻塞时不留下模型点评按钮，仍可查看解析', async () => {
+    const snapshot = snapshotFromSaved(savedBoundSubmission())
+    expect(snapshot).not.toBeNull()
+    render(
+      <Harness
+        initialSnapshot={snapshot}
+        modelBlockedReason="no_credential"
+      />,
+    )
+
+    expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看解析图解' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: '生成 AI 点评' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重试模型点评' })).not.toBeInTheDocument()
+  })
+
+  it('模型阻塞时已有错题不提供生成错因入口，本地迁移题仍可发起', async () => {
+    const wrongSnapshot: ChallengeSnapshot = {
+      promptBody: BOUND_CHALLENGE.promptBody,
+      submission: wrongBoundSubmission().submission,
+      feedback: null,
+    }
+    const first = render(
+      <Harness initialSnapshot={wrongSnapshot} modelBlockedReason="no_credential" />,
+    )
+    expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '生成错因与纠正' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '生成 AI 点评' })).not.toBeInTheDocument()
+    first.unmount()
+
+    render(
+      <Harness initialSnapshot={wrongCorrectionSnapshot()} modelBlockedReason="no_profile" />,
+    )
+    expect(await screen.findByTestId('challenge-correction')).toHaveTextContent('错因：')
+    expect(screen.getByTestId('challenge-transfer-start')).toBeEnabled()
+  })
+
+  it('已有进行中的挑战在模型阻塞时不渲染换一题，仍可作答', async () => {
+    render(<Harness modelBlockedReason="no_profile" />)
+
+    expect(screen.queryByTestId('challenge-reroll-button')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '保存本次作答' })).toBeInTheDocument()
+  })
+
+  it('能力读取中不先渲染可点击的模型出题入口，手动入口仍可用', () => {
+    render(<Harness activeChallenge={null} modelCapabilityLoading />)
+
+    expect(screen.queryByRole('button', { name: 'AI 出题检验' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '换新情境出题' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '手动出题继续' })).toBeEnabled()
   })
 })

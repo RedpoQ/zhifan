@@ -18,6 +18,7 @@ import type { AgentCapabilityReason } from '@/lib/api-types'
 
 export type ModelUnavailableReason =
   AgentCapabilityReason
+  | 'credential_unreadable'
   | 'runtime_loading'
   | 'ai_disabled'
   | 'unknown'
@@ -76,6 +77,13 @@ export const MODEL_GUIDANCE: Record<ModelUnavailableReason, ModelGuidance> = {
     stateLabel: '缺少 API Key',
     detail: '这个提供商需要 API Key，但本地还没有可用的 Key；为它填写后即可使用，在此之前不会发起任何模型请求。本地阅读、笔记与复习不受影响。',
     action: '去设置填 API Key',
+  },
+  credential_unreadable: {
+    reason: 'credential_unreadable',
+    title: '本机保存的 API Key 无法读取',
+    stateLabel: 'API Key 无法读取',
+    detail: '本机保存的 API Key 无法读取（可能已损坏或缺失）；请到设置里重新填写并保存这个提供商的 API Key。在此之前不会发起任何模型请求，本地阅读、笔记与复习不受影响。',
+    action: '去设置重新填写 API Key',
   },
   ai_disabled: {
     reason: 'ai_disabled',

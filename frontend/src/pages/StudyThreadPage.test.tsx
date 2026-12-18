@@ -3013,10 +3013,14 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
 
     renderThread()
 
-    const failure = await screen.findByTestId('explainer-failure')
-    expect(failure).toHaveTextContent('讲解需要模型。')
-    expect(failure).toHaveTextContent('还没有可用的模型')
-    const settings = within(failure).getByRole('link', { name: '去设置配置模型' })
+    const guidance = await screen.findByTestId('model-guidance')
+    expect(guidance).toHaveAttribute('data-model-reason', 'no_profile')
+    expect(guidance).toHaveTextContent('还没有可用的模型')
+    const failure = guidance.closest(
+      '[data-testid="explainer-failure"], [data-testid="explainer-model-blocked"]',
+    )
+    expect(failure).not.toBeNull()
+    const settings = within(failure as HTMLElement).getByRole('link', { name: '去设置配置模型' })
     expect(settings).toHaveAttribute('href', '/settings?tab=settings-learning')
     expect(settings.className).not.toContain('bg-[var(--primary)]')
     expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
@@ -3039,6 +3043,10 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
     expect(within(quizPane).queryByRole('button', { name: '生成本节练习' })).not.toBeInTheDocument()
     expect(within(quizPane).queryByRole('button', { name: '重试出题' })).not.toBeInTheDocument()
     expect(within(quizPane).queryByTestId('practice-failure')).not.toBeInTheDocument()
+    expect(within(quizPane).queryByRole('button', { name: 'AI 出题检验' })).not.toBeInTheDocument()
+    expect(within(quizPane).queryByRole('button', { name: '换新情境出题' })).not.toBeInTheDocument()
+    expect(within(quizPane).getByRole('button', { name: '手动出题继续' })).toBeEnabled()
+    expect(within(quizPane).getByRole('button', { name: '用本单元标准题检验' })).toBeEnabled()
     expect(generatePracticePackMock).not.toHaveBeenCalled()
 
     const quizReadSource = within(quizPane).getByRole('button', { name: '查看原文对照' })
@@ -3087,7 +3095,8 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
   })
 
   it('自由线程无资料时不展示原文或章节指引，可记下理解并进入模型设置，只保留本地练习', async () => {
-    getBundleMock.mockResolvedValue(fixtureBundle())
+    const initial = fixtureBundle()
+    getBundleMock.mockResolvedValue(initial)
     getExplanationMock.mockRejectedValue(new ModelNotConfiguredError('no_active_provider'))
     getCapabilityMock.mockResolvedValue({
       runtime_ready: true,
@@ -3095,6 +3104,28 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
       credential_configured: true,
       reason: 'no_active_provider',
       selectionReady: false,
+    })
+    startThreadChallengeMock.mockReset()
+    const manualChallenge: StudyThreadChallenge = {
+      id: 'challenge-free-manual',
+      threadId: initial.thread.id,
+      reviewSessionId: 'review-session-free-manual',
+      promptId: 'prompt-free-manual',
+      promptBody: '自由线程无模型时的手动演练题',
+      interaction: 'text',
+      origin: 'user',
+      mode: 'manual',
+      state: 'active',
+      targetSource: null,
+      practiceQuestionId: null,
+      practiceChoice: null,
+      createdAt: '2026-11-18T04:00:00+00:00',
+      updatedAt: '2026-11-18T04:00:00+00:00',
+    }
+    startThreadChallengeMock.mockResolvedValue({
+      status: 'applied',
+      challenge: manualChallenge,
+      thread: { ...initial.thread, revision: 4 },
     })
 
     renderThread()
@@ -3126,7 +3157,30 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
       'href',
       '/settings?tab=settings-learning',
     )
-    expect(within(quizPane).getByRole('button', { name: '手动出题继续' })).toBeEnabled()
+    expect(within(quizPane).queryByRole('button', { name: 'AI 出题检验' })).not.toBeInTheDocument()
+    expect(within(quizPane).queryByRole('button', { name: '换新情境出题' })).not.toBeInTheDocument()
+    const manualEntry = within(quizPane).getByRole('button', { name: '手动出题继续' })
+    expect(manualEntry).toBeEnabled()
+    fireEvent.click(manualEntry)
+    fireEvent.change(
+      within(quizPane).getByLabelText('手动题面（无模型时同样可保存演练记录）'),
+      { target: { value: '自由线程无模型时的手动题面' } },
+    )
+    fireEvent.click(within(quizPane).getByRole('button', { name: '启动手动演练题' }))
+
+    await waitFor(() => expect(startThreadChallengeMock).toHaveBeenCalledTimes(1))
+    expect(startThreadChallengeMock).toHaveBeenCalledWith(
+      initial.thread.id,
+      expect.objectContaining({
+        mode: 'manual',
+        promptBody: '自由线程无模型时的手动题面',
+      }),
+    )
+    expect(
+      startThreadChallengeMock.mock.calls.some(
+        ([, body]) => body.mode === 'model' || body.mode === 'new_condition',
+      ),
+    ).toBe(false)
     expect(generatePracticePackMock).not.toHaveBeenCalled()
   })
 
@@ -3428,6 +3482,45 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
       'no_active_provider',
     )
     expect(within(second).getByRole('link', { name: '去设置选择' })).toBeInTheDocument()
+  })
+
+  it('本机密钥无法读取与缺少 API Key 分开：页面派生 credential_unreadable 并给出重填动作', async () => {
+    getBundleMock.mockResolvedValue(materialBundle())
+    getExplanationMock.mockRejectedValue(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: false,
+      reason: 'no_credential',
+      selectionReady: true,
+      activeProviderId: 'provider-1',
+      authStatus: 'credential_unreadable',
+      credentialConfigured: true,
+      credentialReadable: false,
+      authentication_ready: false,
+    })
+
+    renderThread()
+
+    const blocked = await screen.findByTestId('explainer-model-blocked')
+    const guidance = within(blocked).getByTestId('model-guidance')
+    expect(guidance).toHaveAttribute('data-model-reason', 'credential_unreadable')
+    expect(guidance).toHaveTextContent('无法读取')
+    expect(guidance).not.toHaveTextContent('缺少可用的 API Key')
+    expect(within(blocked).getByRole('link', { name: '去设置重新填写 API Key' })).toHaveAttribute(
+      'href',
+      '/settings?tab=settings-learning',
+    )
+
+    await openView('巩固测验')
+    const quizPane = await screen.findByRole('region', { name: '巩固测验' })
+    const quizGuidance = await within(
+      await within(quizPane).findByTestId('practice-model-blocked'),
+    ).findByTestId('model-guidance')
+    expect(quizGuidance).toHaveAttribute('data-model-reason', 'credential_unreadable')
+    expect(within(quizPane).getByRole('link', { name: '去设置重新填写 API Key' })).toBeInTheDocument()
   })
 })
 })

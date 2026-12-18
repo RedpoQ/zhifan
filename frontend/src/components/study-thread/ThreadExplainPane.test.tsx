@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -307,7 +308,9 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     // 没有任何内容被造出来冒充讲解。
     expect(paneContentStore.read(THREAD.id).explain.explainer).toBeNull()
     expect(screen.queryByTestId('explainer-legacy-fallback')).not.toBeInTheDocument()
-    expect(screen.getByText('未绑定资料，讲解基于一般知识，不是来自你的资料。')).toBeInTheDocument()
+    expect(screen.getByTestId('explainer-model-blocked-local')).toHaveTextContent('模型暂不可用')
+    expect(screen.queryByTestId('explainer-no-material')).not.toBeInTheDocument()
+    expect(screen.queryByText(/讲解基于一般知识/)).not.toBeInTheDocument()
   })
 
   it('讲解正文渲染加粗与行内代码，且 summary 与首个降级块同文时只显示一次', async () => {
@@ -1196,10 +1199,16 @@ describe('无模型降级：原文优先、配置次要（#946）', () => {
     expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
     expect(generateExplanationMock).not.toHaveBeenCalled()
 
-    readSource.focus()
-    expect(document.activeElement).toBe(readSource)
-    settings.focus()
-    expect(document.activeElement).toBe(settings)
+    const expectedTabOrder = Array.from(
+      document.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]'),
+    ).filter((element) => element.getAttribute('tabindex') !== '-1')
+    expect(expectedTabOrder).toContain(readSource)
+    expect(expectedTabOrder).toContain(settings)
+    const user = userEvent.setup()
+    for (const element of expectedTabOrder) {
+      await user.tab()
+      expect(document.activeElement).toBe(element)
+    }
 
     fireEvent.click(readSource)
     expect(screen.getByRole('region', { name: '原文对照' })).toBeInTheDocument()
@@ -1247,6 +1256,9 @@ describe('无模型降级：原文优先、配置次要（#946）', () => {
     expect(screen.queryByRole('button', { name: '查看原文对照' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '去绑定资料' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('explainer-no-material')).not.toBeInTheDocument()
+    expect(screen.queryByText(/讲解基于一般知识/)).not.toBeInTheDocument()
+    expect(guidance).toHaveTextContent('还没有选择 Agent 使用的提供商')
 
     const noteButton = screen.getByRole('button', { name: '记下我的理解' })
     noteButton.focus()
@@ -1299,5 +1311,51 @@ describe('无模型降级：原文优先、配置次要（#946）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
     expect(await screen.findByText('重试后的讲解')).toBeInTheDocument()
+  })
+
+  it('已有降级讲解且模型明确阻塞时保留降级说明，不给必然失败的重新生成演示', async () => {
+    const degraded = explainerResponse('降级后的可读正文')
+    degraded.artifact.document.demoFallbackReason = 'param:family'
+    getExplanationMock.mockResolvedValue(degraded)
+
+    renderWithModel({ hasMaterial: true, modelBlockedReason: 'no_profile' })
+
+    expect(await screen.findByText('降级后的可读正文')).toBeInTheDocument()
+    const notice = screen.getByTestId('explainer-degraded')
+    expect(notice).toHaveAttribute('data-degraded-reason', 'param:family')
+    expect(within(notice).queryByTestId('explainer-degraded-regenerate')).not.toBeInTheDocument()
+    expect(
+      within(notice).queryByRole('button', { name: '重新生成演示' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重新生成' })).not.toBeInTheDocument()
+  })
+
+  it('非模型错误在能力就绪时保留重试，模型明确阻塞后收起必然失败的模型重试入口', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('已有讲解'))
+    generateExplanationMock.mockRejectedValue(
+      new ArtifactApiError('AUTH_INVALID', 'Provider 拒绝了这组凭据，请检查 API Key', 401),
+    )
+
+    const view = (modelBlockedReason: ModelUnavailableReason | null) => (
+      <MemoryRouter>
+        <PaneHarness
+          hasMaterial
+          modelBlockedReason={modelBlockedReason}
+          showModelBlocker
+        />
+      </MemoryRouter>
+    )
+    const { rerender } = render(view(null))
+    expect(await screen.findByText('已有讲解')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    const failure = await screen.findByTestId('explainer-failure')
+    expect(failure).toHaveAttribute('data-failure-kind', 'message')
+    expect(within(failure).getByRole('button', { name: '重试生成' })).toBeInTheDocument()
+
+    rerender(view('no_profile'))
+    expect(
+      within(screen.getByTestId('explainer-failure')).queryByRole('button', { name: '重试生成' }),
+    ).not.toBeInTheDocument()
   })
 })

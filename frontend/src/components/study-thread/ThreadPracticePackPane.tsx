@@ -59,6 +59,7 @@ interface ThreadPracticePackPaneProps {
   onOpenExplainer?: () => void
   onRefreshThread?: () => Promise<void> | void
   modelBlockedReason?: ModelUnavailableReason | null
+  modelCapabilityLoading?: boolean
   hasMaterial?: boolean
   onOpenSource?: () => void
 }
@@ -264,6 +265,7 @@ export function ThreadPracticePackPane({
   onOpenExplainer,
   onRefreshThread,
   modelBlockedReason = null,
+  modelCapabilityLoading = false,
   hasMaterial = false,
   onOpenSource,
 }: ThreadPracticePackPaneProps) {
@@ -288,8 +290,11 @@ export function ThreadPracticePackPane({
   const submitFailure = pane.submitFailure
   const generateModelFailure = failure?.kind === 'model' ? failure : null
   const modelBlockReason: ModelUnavailableReason | null =
-    generateModelFailure?.reason ?? modelBlockedReason ?? null
+    generateModelFailure?.reason === 'no_credential' && modelBlockedReason === 'credential_unreadable'
+      ? 'credential_unreadable'
+      : generateModelFailure?.reason ?? modelBlockedReason ?? null
   const modelBlocked = modelBlockReason !== null
+  const modelPending = modelCapabilityLoading && !modelBlocked
   // 展开与否是本地 UI 状态；「看过提示」记在 paneContentStore，收起与重挂载都不清。
   const [hintView, setHintView] = useState<{ packKey: string | null; shown: boolean }>({
     packKey: null,
@@ -535,7 +540,7 @@ export function ThreadPracticePackPane({
               {hintShown ? '收起提示' : '查看提示'}
             </Button>
           )}
-          {pack && !modelBlocked && (
+          {pack && !modelBlocked && !modelPending && (
             <Button
               type="button"
               variant="secondary"
@@ -563,7 +568,7 @@ export function ThreadPracticePackPane({
             <p>{failure.message}</p>
           )}
           {/* 没有可保留的旧题包时，下面的空状态主按钮就是重试入口，不重复给第二个。 */}
-          {failure.kind !== 'model' && failure.retry && pack && (
+          {failure.kind !== 'model' && failure.retry && pack && !modelBlocked && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -614,7 +619,7 @@ export function ThreadPracticePackPane({
       ) : !pack || pack.items.length === 0 ? (
         <div className="space-y-3 py-2">
           <p className="text-sm text-[var(--secondary)]">尚未生成本节练习题。</p>
-          {!modelBlocked && (
+          {!modelBlocked && !modelPending && (
             <Button
               type="button"
               variant="primary"
@@ -625,6 +630,11 @@ export function ThreadPracticePackPane({
               <Icon icon={Cpu} className="h-5 w-5" />
               {generating ? '正在出题…' : '生成本节练习'}
             </Button>
+          )}
+          {modelPending && (
+            <p role="status" data-testid="practice-model-loading" className="text-xs text-[var(--secondary)]">
+              正在读取模型状态…
+            </p>
           )}
           {modelBlocked && hasMaterial && onOpenSource && (
             <Button
@@ -1113,27 +1123,29 @@ export function ThreadPracticePackPane({
                                 回到 1. 讲解
                               </button>
                             )}
-                            <button
-                              type="button"
-                              data-testid="practice-ask-coach"
-                              onClick={() => {
-                                agentSession.setDraft(
-                                  `这道题我卡住了：「${activeItem.prompt}」。${
-                                    isPendingJudgement
-                                      ? '请帮我看看我的作答思路哪里需要补充。'
-                                      : `参考答案是「${verdict.correctLabel}」，请帮我点破可能的直觉盲区。`
-                                  }`,
-                                )
-                                openAgentAndFocus()
-                              }}
-                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--brand-blue-soft)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                            >
-                              <Icon icon={Cpu} className="h-4 w-4" />
-                              让教练点破盲区
-                            </button>
+                            {!modelBlocked && (
+                              <button
+                                type="button"
+                                data-testid="practice-ask-coach"
+                                onClick={() => {
+                                  agentSession.setDraft(
+                                    `这道题我卡住了：「${activeItem.prompt}」。${
+                                      isPendingJudgement
+                                        ? '请帮我看看我的作答思路哪里需要补充。'
+                                        : `参考答案是「${verdict.correctLabel}」，请帮我点破可能的直觉盲区。`
+                                    }`,
+                                  )
+                                  openAgentAndFocus()
+                                }}
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--brand-blue-soft)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                              >
+                                <Icon icon={Cpu} className="h-4 w-4" />
+                                让教练点破盲区
+                              </button>
+                            )}
                           </div>
                         )}
-                        {showCoachReview && typeof effectiveRevision === 'number' && (
+                        {showCoachReview && !modelBlocked && typeof effectiveRevision === 'number' && (
                           <CoachReviewAction
                             threadId={threadId}
                             threadRevision={effectiveRevision}
@@ -1164,6 +1176,8 @@ export function ThreadPracticePackPane({
                               </Button>
                             ) : modelBlocked ? (
                               <p className="text-[var(--secondary)]">配置模型后可换一组练习继续。</p>
+                            ) : modelPending ? (
+                              <p className="text-[var(--secondary)]">正在读取模型状态…</p>
                             ) : (
                               <button
                                 type="button"

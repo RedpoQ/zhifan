@@ -22,7 +22,12 @@ import { Icon } from '@/components/ui/icon'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { WORKBENCH_HEADER_TITLE } from '@/components/ui/typography'
 import { agentSession } from '@/lib/agent/session-store'
-import { agentBlockedReason, agentReadiness, isAgentSendable } from '@/lib/agent-status'
+import {
+  agentBlockedReason,
+  agentCredentialFacts,
+  agentReadiness,
+  isAgentSendable,
+} from '@/lib/agent-status'
 import type { AgentCapability } from '@/lib/api-types'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import { getAgentCapability } from '@/lib/clients/agent'
@@ -279,12 +284,19 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   const modelBlockedReason: ModelUnavailableReason | null =
     capabilityState.status === 'ready'
-      ? agentBlockedReason(
-          agentReadiness(capabilityState.capability, {
-            credentialFallback: capabilityState.credentialFallback,
-          }),
-        )
+      ? (() => {
+          const reason = agentBlockedReason(
+            agentReadiness(capabilityState.capability, {
+              credentialFallback: capabilityState.credentialFallback,
+            }),
+          )
+          return reason === 'no_credential' &&
+            agentCredentialFacts(capabilityState.capability).unreadable
+            ? 'credential_unreadable'
+            : reason
+        })()
       : null
+  const modelCapabilityLoading = capabilityState.status === 'loading'
 
   const activeNoteId =
     bundle?.artifactNoteState.status === 'ready' ? bundle.artifactNoteState.note.id : null
@@ -1007,6 +1019,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   sourceState={sourceState}
                   showModelBlocker
                   modelBlockedReason={modelBlockedReason}
+                  modelCapabilityLoading={modelCapabilityLoading}
                   onOpenNote={() => selectView('pitfall')}
                   onBindSource={handleBindSource}
                   onAppendToNote={appendToNote}
@@ -1107,6 +1120,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   threadRevision={thread.revision}
                   checkpoints={bundle.checkpoints}
                   modelBlockedReason={modelBlockedReason}
+                  modelCapabilityLoading={modelCapabilityLoading}
                   hasMaterial={sourceState.status !== 'none'}
                   onOpenSource={() => {
                     selectView('model')
@@ -1182,6 +1196,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   activeChallenge={activeChallenge}
                   schedule={schedule}
                   isPrimaryFocus={false}
+                  modelBlockedReason={modelBlockedReason}
+                  modelCapabilityLoading={modelCapabilityLoading}
                   onFlushDraftSave={flushDraftSave}
                   onRefreshBundle={() => loadBundle()}
                   snapshot={shownChallengeSnapshot}
