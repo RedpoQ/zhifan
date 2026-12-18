@@ -12,7 +12,11 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
-import type { DocumentDetailResponse, LearningUnitResponse } from '@/lib/api-types'
+import type {
+  DocumentDetailResponse,
+  LearningUnitResponse,
+  TeachingOutlineResponse,
+} from '@/lib/api-types'
 import { resetUnitsPolicyCache } from '@/lib/units-policy'
 import { findOrCreateUnitThread } from '@/lib/study-thread/open-unit-thread'
 import { AnalysisPage } from '@/pages/AnalysisPage'
@@ -21,6 +25,7 @@ vi.mock('@/lib/api', () => ({
   generateLearningUnits: vi.fn(),
   getDocumentById: vi.fn(),
   getLearningUnits: vi.fn(),
+  getTeachingOutline: vi.fn(),
   getUnitsPolicy: vi.fn(async () => ({ onDemand: true })),
   getWeaknessItems: vi.fn(),
   reprocessDocument: vi.fn(),
@@ -77,12 +82,43 @@ function ThreadWithReturn() {
   )
 }
 
+const READING_OUTLINE: TeachingOutlineResponse = {
+  documentId: 'doc-1',
+  organizedRanges: [],
+  unorganizedRanges: [],
+  organizedChunkCount: 0,
+  totalChunkCount: 4,
+  sections: [
+    {
+      key: 'network / 一、分层模型',
+      title: '一、分层模型',
+      section: 'network / 一、分层模型',
+      chunkIds: ['chunk-1', 'chunk-2'],
+      charCount: 40,
+      pageStart: 1,
+      pageEnd: 1,
+      unitIds: [],
+    },
+    {
+      key: 'network / 二、传输层',
+      title: '二、传输层',
+      section: 'network / 二、传输层',
+      chunkIds: ['chunk-3', 'chunk-4'],
+      charCount: 40,
+      pageStart: 1,
+      pageEnd: 1,
+      unitIds: [],
+    },
+  ],
+}
+
 function renderMap() {
   return render(
     <MemoryRouter initialEntries={['/analysis/doc-1']}>
       <Routes>
         <Route path="/analysis/:documentId" element={<AnalysisPage />} />
         <Route path="/threads/:threadId" element={<ThreadWithReturn />} />
+        <Route path="/read/:documentId" element={<LocationProbe />} />
         <Route path="/read/:documentId/:unitId" element={<LocationProbe />} />
         <Route path="/recall/:documentId/:unitId" element={<LocationProbe />} />
       </Routes>
@@ -105,6 +141,7 @@ beforeEach(() => {
     items: [],
     total: 0,
   })
+  vi.mocked(api.getTeachingOutline).mockResolvedValue(READING_OUTLINE)
   vi.mocked(findOrCreateUnitThread).mockResolvedValue('thread-9')
 })
 
@@ -176,6 +213,31 @@ describe('starting a study thread from an organized unit', () => {
     await user.click((await screen.findAllByRole('button', { name: '开始学习' }))[0])
 
     expect(await screen.findByRole('alert')).toHaveTextContent('读取学习线程失败')
+    expect(screen.queryByTestId('path')).toBeNull()
+  })
+
+  it('does not create a thread from the imported reading entry before teaching exists', async () => {
+    vi.mocked(api.getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 })
+    const user = userEvent.setup()
+    renderMap()
+
+    await screen.findByText('已导入，可以阅读')
+    await user.click(screen.getByRole('link', { name: '一、分层模型' }))
+    expect(await screen.findByTestId('path')).toHaveTextContent('/read/doc-1')
+    expect(findOrCreateUnitThread).not.toHaveBeenCalled()
+    expect(api.generateLearningUnits).not.toHaveBeenCalled()
+  })
+
+  it('does not reopen or create a thread just by refreshing or returning to an organized map', async () => {
+    const first = renderMap()
+    await screen.findAllByRole('button', { name: '开始学习' })
+    expect(findOrCreateUnitThread).not.toHaveBeenCalled()
+    first.unmount()
+
+    renderMap()
+    await screen.findAllByRole('button', { name: '开始学习' })
+    expect(findOrCreateUnitThread).not.toHaveBeenCalled()
+    expect(api.generateLearningUnits).not.toHaveBeenCalled()
     expect(screen.queryByTestId('path')).toBeNull()
   })
 
