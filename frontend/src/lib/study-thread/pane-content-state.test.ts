@@ -817,6 +817,233 @@ describe('paneContentStore：换组生成期间冻结旧题写入（#943 P1 竞�
   })
 })
 
+describe('paneContentStore：提交在飞冻结本题草稿写入（#964）', () => {
+  function submitRacePack(packId = 'pack-submit-race'): PracticePack {
+    return {
+      packId,
+      hint: '先想清楚因果方向',
+      items: [
+        {
+          itemId: 'item-sa',
+          questionId: 'q-sa',
+          kind: 'short_answer',
+          prompt: '先说明甲为什么先发生。',
+          options: [],
+        },
+        {
+          itemId: 'item-sa2',
+          questionId: 'q-sa2',
+          kind: 'short_answer',
+          prompt: '再说明乙如何受影响。',
+          options: [],
+        },
+        {
+          itemId: 'item-mc',
+          questionId: 'q-mc',
+          kind: 'multiple_choice',
+          prompt: '图 3 里哪些关系有原文依据？',
+          options: [
+            { key: 'A', label: '甲先于乙' },
+            { key: 'B', label: '乙影响甲' },
+            { key: 'C', label: '两者有因果关系' },
+          ],
+        },
+      ],
+    }
+  }
+
+  function shortAnswerVerdict(itemId: string, answerText: string): SubmitPracticePackItemResult {
+    return {
+      status: 'applied',
+      itemId,
+      questionId: 'q-sa',
+      unitId: null,
+      cardId: null,
+      result: 'unknown',
+      selectedKey: '',
+      selectedLabel: '',
+      correctKey: '',
+      correctLabel: '参考要点。',
+      correctExplanation: '参考要点。',
+      answerText,
+      expectedAnswer: '参考要点。',
+      judged: false,
+      hintUsed: false,
+      wrongOrHint: false,
+      review: null,
+    }
+  }
+
+  function mcVerdict(itemId: string): SubmitPracticePackItemResult {
+    return {
+      status: 'applied',
+      itemId,
+      questionId: 'q-mc',
+      unitId: null,
+      cardId: null,
+      result: 'wrong',
+      selectedKey: 'A',
+      selectedLabel: '甲先于乙',
+      selectedKeys: ['A'],
+      selectedLabels: ['甲先于乙'],
+      correctKey: 'A\nC',
+      correctLabel: '甲先于乙\n两者有因果关系',
+      correctKeys: ['A', 'C'],
+      correctLabels: ['甲先于乙', '两者有因果关系'],
+      correctExplanation: '原文给了两条依据。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: true,
+      review: null,
+    }
+  }
+
+  function persistedDraft(packId: string) {
+    const entries = practiceDraftStorageEntries()
+    const raw = entries[
+      Object.keys(entries).find((key) => key.includes(encodeURIComponent(`id:${packId}`))) ?? ''
+    ]
+    return raw ? (JSON.parse(raw) as { picks: Record<string, string[]>; texts: Record<string, string> }) : null
+  }
+
+  it('简答提交在飞时拒绝直接写本题草稿，不写 localStorage，其他题目仍可写', () => {
+    workspaceStore.reset({ workspaceId: 'ws-submit-race-sa' })
+    const packId = 'pack-submit-race-sa'
+    paneContentStore.resolvePracticeRead(THREAD_ID, submitRacePack(packId), {})
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', 'original')
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa2', '另一题原稿')
+    expect(persistedDraft(packId)?.texts['item-sa']).toBe('original')
+
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-sa', `id:${packId}`),
+    ).toBe(true)
+    const before = practiceDraftStorageEntries()
+
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', 'original plus edits')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa']).toBe('original')
+    expect(practiceDraftStorageEntries()).toEqual(before)
+    expect(persistedDraft(packId)?.texts['item-sa']).toBe('original')
+
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa2', '另一题修改后')
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'B')
+    const practice = paneContentStore.read(THREAD_ID).practice
+    expect(practice.draftTexts['item-sa']).toBe('original')
+    expect(practice.draftTexts['item-sa2']).toBe('另一题修改后')
+    expect(practice.draftPicks['item-mc']).toEqual(['B'])
+    expect(persistedDraft(packId)?.texts['item-sa']).toBe('original')
+    expect(persistedDraft(packId)?.texts['item-sa2']).toBe('另一题修改后')
+    expect(persistedDraft(packId)?.picks['item-mc']).toEqual(['B'])
+  })
+
+  it('多选题提交在飞时拒绝勾选写入；成功回执只清本题并保留其他题目草稿', () => {
+    workspaceStore.reset({ workspaceId: 'ws-submit-race-mc' })
+    const packId = 'pack-submit-race-mc'
+    paneContentStore.resolvePracticeRead(THREAD_ID, submitRacePack(packId), {})
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'A')
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa2', '另一题原稿')
+
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-mc', `id:${packId}`),
+    ).toBe(true)
+    const before = practiceDraftStorageEntries()
+
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'B')
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'A')
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A'])
+    expect(practiceDraftStorageEntries()).toEqual(before)
+    expect(persistedDraft(packId)?.picks['item-mc']).toEqual(['A'])
+
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa2', '另一题修改后')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa2']).toBe('另一题修改后')
+
+    expect(
+      paneContentStore.recordPracticeSubmission(
+        THREAD_ID,
+        'item-mc',
+        mcVerdict('item-mc'),
+        `id:${packId}`,
+      ),
+    ).toBe(true)
+    const after = paneContentStore.read(THREAD_ID).practice
+    expect(after.pendingSubmission).toBeNull()
+    expect(after.submissions['item-mc']).toBeDefined()
+    expect(after.draftPicks['item-mc']).toBeUndefined()
+    expect(after.draftTexts['item-sa2']).toBe('另一题修改后')
+    expect(persistedDraft(packId)?.picks['item-mc']).toBeUndefined()
+    expect(persistedDraft(packId)?.texts['item-sa2']).toBe('另一题修改后')
+  })
+
+  it('提交失败不清原始草稿并恢复可写；成功回执只清本题草稿', () => {
+    workspaceStore.reset({ workspaceId: 'ws-submit-race-fail' })
+    const packId = 'pack-submit-race-fail'
+    paneContentStore.resolvePracticeRead(THREAD_ID, submitRacePack(packId), {})
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', 'original')
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa2', '另一题原稿')
+
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-sa', `id:${packId}`),
+    ).toBe(true)
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', '提交期间被拒的编辑')
+    expect(
+      paneContentStore.failPracticeSubmission(
+        THREAD_ID,
+        new Error('network'),
+        `id:${packId}`,
+        'item-sa',
+      ),
+    ).toBe(true)
+    const failed = paneContentStore.read(THREAD_ID).practice
+    expect(failed.pendingSubmission).toBeNull()
+    expect(failed.draftTexts['item-sa']).toBe('original')
+    expect(failed.draftTexts['item-sa2']).toBe('另一题原稿')
+    expect(persistedDraft(packId)?.texts['item-sa']).toBe('original')
+
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', '恢复后的编辑')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa']).toBe('恢复后的编辑')
+
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-sa', `id:${packId}`),
+    ).toBe(true)
+    expect(
+      paneContentStore.recordPracticeSubmission(
+        THREAD_ID,
+        'item-sa',
+        shortAnswerVerdict('item-sa', '恢复后的编辑'),
+        `id:${packId}`,
+      ),
+    ).toBe(true)
+    const done = paneContentStore.read(THREAD_ID).practice
+    expect(done.submissions['item-sa']?.answerText).toBe('恢复后的编辑')
+    expect(done.draftTexts['item-sa']).toBeUndefined()
+    expect(done.draftTexts['item-sa2']).toBe('另一题原稿')
+    expect(persistedDraft(packId)?.texts['item-sa']).toBeUndefined()
+    expect(persistedDraft(packId)?.texts['item-sa2']).toBe('另一题原稿')
+  })
+
+  it('记入笔记在本题提交在飞时被冻结，其他题目与提示暴露不受影响', () => {
+    workspaceStore.reset({ workspaceId: 'ws-submit-race-noted' })
+    const packId = 'pack-submit-race-noted'
+    paneContentStore.resolvePracticeRead(THREAD_ID, submitRacePack(packId), {})
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', 'original')
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-sa', `id:${packId}`),
+    ).toBe(true)
+
+    paneContentStore.markPracticeItemNoted(THREAD_ID, 'item-sa')
+    expect(paneContentStore.read(THREAD_ID).practice.notedItems['item-sa']).toBeUndefined()
+    paneContentStore.markPracticeItemNoted(THREAD_ID, 'item-sa2')
+    expect(paneContentStore.read(THREAD_ID).practice.notedItems['item-sa2']).toBe(true)
+
+    paneContentStore.markPracticeHintExposed(THREAD_ID)
+    const afterHint = paneContentStore.read(THREAD_ID).practice
+    expect(afterHint.hintExposedPackKey).toBe(`id:${packId}`)
+    expect(afterHint.draftTexts['item-sa']).toBe('original')
+    expect(persistedDraft(packId)?.texts['item-sa']).toBe('original')
+  })
+})
+
 describe('describePaneContentFailure：失败归类', () => {
   it('模型未配置走 ModelGuidance 的分类，而不是当普通错误', () => {
     const failure = describePaneContentFailure(

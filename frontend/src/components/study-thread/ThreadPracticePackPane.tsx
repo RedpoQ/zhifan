@@ -309,6 +309,9 @@ export function ThreadPracticePackPane({
   const answerTexts = pane.draftTexts
   // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
   const activeItemRef = useRef<HTMLLIElement | null>(null)
+  // IME 组合状态记在 ref 里：composition 事件与 keyDown 可能不同步，
+  // 组合期间 Enter 不能绕过提交守卫。
+  const composingRef = useRef(false)
   const packKey = practicePackKey(pack)
   const pendingSubmission = pane.pendingSubmission
   const submitInFlight = pendingSubmission !== null
@@ -485,7 +488,16 @@ export function ThreadPracticePackPane({
   }
 
   function togglePick(itemId: string, key: string) {
-    if (paneContentStore.read(threadId).practice.phase === 'generating') return
+    const current = paneContentStore.read(threadId).practice
+    if (current.phase === 'generating') return
+    const pending = current.pendingSubmission
+    if (
+      pending &&
+      pending.itemId === itemId &&
+      (pending.packKey === null || pending.packKey === practicePackKey(current.pack))
+    ) {
+      return
+    }
     paneContentStore.togglePracticeDraftPick(threadId, itemId, key)
   }
 
@@ -860,8 +872,14 @@ export function ThreadPracticePackPane({
                           aria-label={`第 ${activeIdx + 1} 题作答`}
                           data-testid={`practice-answer-text-${activeItem.itemId}`}
                           value={verdict?.answerText ?? answerTexts[activeItem.itemId] ?? ''}
-                          readOnly={Boolean(verdict) || generating}
+                          readOnly={Boolean(verdict) || generating || isSubmitting}
                           placeholder="用自己的话写出关键要点…"
+                          onCompositionStart={() => {
+                            composingRef.current = true
+                          }}
+                          onCompositionEnd={() => {
+                            composingRef.current = false
+                          }}
                           onKeyDown={(event) => {
                             if (
                               !verdict &&
@@ -869,7 +887,9 @@ export function ThreadPracticePackPane({
                               !generating &&
                               event.key === 'Enter' &&
                               (event.ctrlKey || event.metaKey) &&
-                              !event.nativeEvent.isComposing
+                              !event.nativeEvent.isComposing &&
+                              !composingRef.current &&
+                              event.keyCode !== 229
                             ) {
                               const trimmed = (answerTexts[activeItem.itemId] ?? '').trim()
                               if (trimmed.length > 0) {
@@ -879,7 +899,7 @@ export function ThreadPracticePackPane({
                             }
                           }}
                           onChange={(event) => {
-                            if (generating) return
+                            if (generating || isSubmitting) return
                             paneContentStore.setPracticeDraftText(
                               threadId,
                               activeItem.itemId,

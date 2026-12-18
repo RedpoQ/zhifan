@@ -317,6 +317,13 @@ function mergePracticeDraftForPack(
   return { picks, texts }
 }
 
+function itemSubmissionInFlight(state: PracticePaneState, itemId: string): boolean {
+  const pending = state.pendingSubmission
+  if (!pending || pending.itemId !== itemId) return false
+  if (pending.packKey === null) return true
+  return pending.packKey === practicePackKey(state.pack)
+}
+
 function hasPracticeDraftData(data: PracticeDraftData): boolean {
   return Object.keys(data.picks).length > 0 || Object.keys(data.texts).length > 0
 }
@@ -592,6 +599,7 @@ export const paneContentStore = {
   togglePracticeDraftPick(threadId: string, itemId: string, key: string): void {
     const current = read(threadId).practice
     if (current.phase === 'generating') return
+    if (itemSubmissionInFlight(current, itemId)) return
     const keys = current.draftPicks[itemId] ?? []
     const nextKeys = keys.includes(key)
       ? keys.filter((value) => value !== key)
@@ -615,6 +623,7 @@ export const paneContentStore = {
   setPracticeDraftText(threadId: string, itemId: string, text: string): void {
     const current = read(threadId).practice
     if (current.phase === 'generating') return
+    if (itemSubmissionInFlight(current, itemId)) return
     if ((current.draftTexts[itemId] ?? '') === text) return
     const nextTexts = { ...current.draftTexts, [itemId]: text }
     patchPractice(threadId, {
@@ -635,6 +644,7 @@ export const paneContentStore = {
   markPracticeItemNoted(threadId: string, itemId: string): void {
     const current = read(threadId).practice
     if (current.phase === 'generating') return
+    if (itemSubmissionInFlight(current, itemId)) return
     if (current.notedItems[itemId]) return
     patchPractice(threadId, {
       notedItems: { ...current.notedItems, [itemId]: true },

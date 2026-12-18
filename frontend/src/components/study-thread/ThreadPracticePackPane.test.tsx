@@ -2554,3 +2554,484 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     expect(await screen.findByText('新题组题目')).toBeInTheDocument()
   })
 })
+
+describe('ThreadPracticePackPane 提交在飞冻结草稿（#964）', () => {
+  function submitRacePack(packId = 'pack-submit-race'): PracticePack {
+    return {
+      packId,
+      hint: '先想清楚因果方向',
+      items: [
+        {
+          itemId: 'item-sa-1',
+          questionId: 'q-sa-1',
+          kind: 'short_answer',
+          prompt: '先说明甲为什么先发生。',
+          options: [],
+        },
+        {
+          itemId: 'item-mc',
+          questionId: 'q-mc',
+          kind: 'multiple_choice',
+          prompt: '图 3 里哪些关系有原文依据？',
+          options: [
+            { key: 'A', label: '选项甲' },
+            { key: 'B', label: '选项乙' },
+            { key: 'C', label: '选项丙' },
+          ],
+        },
+        {
+          itemId: 'item-sa-2',
+          questionId: 'q-sa-2',
+          kind: 'short_answer',
+          prompt: '再说明乙如何受影响。',
+          options: [],
+        },
+      ],
+    }
+  }
+
+  function textReceipt(itemId: string, questionId: string, answerText: string) {
+    return {
+      status: 'applied' as const,
+      itemId,
+      questionId,
+      unitId: null,
+      cardId: null,
+      result: 'unknown' as const,
+      selectedKey: '',
+      selectedLabel: '',
+      selectedKeys: [],
+      selectedLabels: [],
+      correctKey: '',
+      correctLabel: '参考要点。',
+      correctKeys: [],
+      correctLabels: [],
+      correctExplanation: '参考要点。',
+      answerText,
+      expectedAnswer: '参考要点。',
+      judged: false,
+      hintUsed: false,
+      wrongOrHint: false,
+      review: null,
+    }
+  }
+
+  function raceMcReceipt() {
+    return {
+      status: 'applied' as const,
+      itemId: 'item-mc',
+      questionId: 'q-mc',
+      unitId: null,
+      cardId: null,
+      result: 'wrong' as const,
+      selectedKey: 'A',
+      selectedLabel: '选项甲',
+      selectedKeys: ['A'],
+      selectedLabels: ['选项甲'],
+      correctKey: 'A\nC',
+      correctLabel: '选项甲\n选项丙',
+      correctKeys: ['A', 'C'],
+      correctLabels: ['选项甲', '选项丙'],
+      correctExplanation: '原文给了两条依据。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: true,
+      review: null,
+    }
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  function localDraftEntries(): Record<string, string> {
+    const entries: Record<string, string> = {}
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      if (!key || !key.includes('practice-draft')) continue
+      entries[key] = window.localStorage.getItem(key) ?? ''
+    }
+    return entries
+  }
+
+  it('按钮提交在飞时冻结简答输入、拒绝 later edits，成功后显示真正提交的正文', async () => {
+    const submission = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack()))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+    const storageBeforeSubmit = localDraftEntries()
+    expect(Object.keys(storageBeforeSubmit).length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textarea).toHaveAttribute('readonly'))
+    expect(textarea).toHaveValue('original')
+
+    fireEvent.compositionStart(textarea)
+    fireEvent.change(textarea, { target: { value: 'original plus edits' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+    fireEvent.compositionEnd(textarea, { data: 'original plus edits' })
+
+    expect.soft(textarea).toHaveAttribute('readonly')
+    expect.soft(textarea).toHaveValue('original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+    expect.soft(localDraftEntries()).toEqual(storageBeforeSubmit)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      submission.resolve(textReceipt('item-sa-1', 'q-sa-1', 'original'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('practice-answer-text-item-sa-1')).toHaveValue('original')
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    expect(paneContentStore.read(THREAD_ID).practice.submissions['item-sa-1']?.answerText).toBe(
+      'original',
+    )
+  })
+
+  it('提交失败后简答恢复可编辑并保留原始草稿', async () => {
+    const submission = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack()))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+
+    fireEvent.change(textarea, { target: { value: 'original plus edits' } })
+    expect.soft(textarea).toHaveValue('original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+
+    await act(async () => {
+      submission.reject(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    const restored = screen.getByTestId('practice-answer-text-item-sa-1')
+    expect(restored).not.toHaveAttribute('readonly')
+    expect(restored).toHaveValue('original')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+
+    fireEvent.change(restored, { target: { value: 'original retry' } })
+    expect(restored).toHaveValue('original retry')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe(
+      'original retry',
+    )
+    expect(Object.values(localDraftEntries()).join('\n')).toContain('original retry')
+  })
+
+  it('Ctrl+Enter 与 Meta+Enter 提交在飞期间输入冻结，IME 组合期间不绕过提交', async () => {
+    const first = deferred<ReturnType<typeof textReceipt>>()
+    const second = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack()))
+    submitItemMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+
+    renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+
+    fireEvent.compositionStart(textarea)
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+    expect(submitItemMock).not.toHaveBeenCalled()
+    fireEvent.compositionEnd(textarea)
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true, isComposing: true })
+    expect(submitItemMock).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    expect(submitItemMock).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      'item-sa-1',
+      expect.objectContaining({ text: 'original' }),
+    )
+    const storageWhileFirstPending = localDraftEntries()
+
+    fireEvent.change(textarea, { target: { value: 'ctrl edits' } })
+    fireEvent.compositionStart(textarea)
+    fireEvent.change(textarea, { target: { value: 'ime edits' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    fireEvent.compositionEnd(textarea, { data: 'ime edits' })
+
+    expect.soft(textarea).toHaveAttribute('readonly')
+    expect.soft(textarea).toHaveValue('original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+    expect.soft(localDraftEntries()).toEqual(storageWhileFirstPending)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      first.resolve(textReceipt('item-sa-1', 'q-sa-1', 'original'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 3 题（未作答）' }))
+    const secondTextarea = await screen.findByTestId('practice-answer-text-item-sa-2')
+    fireEvent.change(secondTextarea, { target: { value: 'second original' } })
+    fireEvent.keyDown(secondTextarea, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
+    expect(submitItemMock).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      'item-sa-2',
+      expect.objectContaining({ text: 'second original' }),
+    )
+
+    fireEvent.change(secondTextarea, { target: { value: 'second later edits' } })
+    expect.soft(secondTextarea).toHaveAttribute('readonly')
+    expect.soft(secondTextarea).toHaveValue('second original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-2']).toBe(
+      'second original',
+    )
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      second.resolve(textReceipt('item-sa-2', 'q-sa-2', 'second original'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('practice-answer-text-item-sa-2')).toHaveValue('second original')
+  })
+
+  it('提交在飞时重挂载仍只读并保留原稿，成功回执显示真正提交正文', async () => {
+    const submission = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-remount')))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    const first = renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-remount')))
+    renderPane()
+    const remounted = await screen.findByTestId('practice-answer-text-item-sa-1')
+    expect.soft(remounted).toHaveAttribute('readonly')
+    expect.soft(remounted).toHaveValue('original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toEqual({
+      itemId: 'item-sa-1',
+      packKey: 'id:pack-race-remount',
+    })
+    const storageWhilePending = localDraftEntries()
+
+    fireEvent.compositionStart(remounted)
+    fireEvent.change(remounted, { target: { value: 'remount edits' } })
+    fireEvent.keyDown(remounted, { key: 'Enter', ctrlKey: true })
+    fireEvent.compositionEnd(remounted, { data: 'remount edits' })
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa-1', 'store direct edits')
+
+    expect.soft(remounted).toHaveValue('original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+    expect.soft(localDraftEntries()).toEqual(storageWhilePending)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      submission.resolve(textReceipt('item-sa-1', 'q-sa-1', 'original'))
+      await Promise.resolve()
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '跳到第 1 题（待判断）' }))
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('practice-answer-text-item-sa-1')).toHaveValue('original')
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    expect(submitItemMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('提交在飞时重挂载仍只读，失败后恢复可编辑并保留原稿', async () => {
+    const submission = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-remount-fail')))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    const first = renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-remount-fail')))
+    renderPane()
+    const remounted = await screen.findByTestId('practice-answer-text-item-sa-1')
+    expect.soft(remounted).toHaveAttribute('readonly')
+    expect.soft(remounted).toHaveValue('original')
+    fireEvent.change(remounted, { target: { value: 'remount edits' } })
+    expect.soft(remounted).toHaveValue('original')
+
+    await act(async () => {
+      submission.reject(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    const restored = screen.getByTestId('practice-answer-text-item-sa-1')
+    expect(restored).not.toHaveAttribute('readonly')
+    expect(restored).toHaveValue('original')
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    fireEvent.change(restored, { target: { value: 'edited after failure' } })
+    expect(restored).toHaveValue('edited after failure')
+  })
+
+  it('提交在飞只冻结正在提交的题目：其他题目的草稿仍可编辑并持久化', async () => {
+    const submission = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-scope')))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textarea).toHaveAttribute('readonly'))
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    const option = screen.getByRole('button', { name: /选项乙/ })
+    expect(option).toBeEnabled()
+    fireEvent.click(option)
+    expect(option).toHaveAttribute('aria-pressed', 'true')
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['B'])
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 3 题（未作答）' }))
+    const other = await screen.findByTestId('practice-answer-text-item-sa-2')
+    expect(other).not.toHaveAttribute('readonly')
+    fireEvent.change(other, { target: { value: '其他题目草稿' } })
+    expect(other).toHaveValue('其他题目草稿')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-2']).toBe('其他题目草稿')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+    expect(Object.values(localDraftEntries()).join('\n')).toContain('其他题目草稿')
+
+    await act(async () => {
+      submission.resolve(textReceipt('item-sa-1', 'q-sa-1', 'original'))
+      await Promise.resolve()
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '跳到第 1 题（待判断）' }))
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('practice-answer-text-item-sa-1')).toHaveValue('original')
+    const after = paneContentStore.read(THREAD_ID).practice
+    expect(after.draftTexts['item-sa-1']).toBeUndefined()
+    expect(after.draftTexts['item-sa-2']).toBe('其他题目草稿')
+    expect(after.draftPicks['item-mc']).toEqual(['B'])
+  })
+
+  it('多选提交在飞时冻结勾选与直接写入；成功后按服务端选择显示，失败保留勾选', async () => {
+    const submission = deferred<ReturnType<typeof raceMcReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-mc')))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    renderPane()
+    await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    const optionA = screen.getByRole('button', { name: /选项甲/ })
+    fireEvent.click(optionA)
+    expect(optionA).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    expect(submitItemMock).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      'item-mc',
+      expect.objectContaining({ selectedKeys: ['A'] }),
+    )
+    const storageWhilePending = localDraftEntries()
+
+    expect(optionA).toBeDisabled()
+    expect(screen.getByRole('button', { name: /选项乙/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /选项乙/ }))
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'B')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A'])
+    expect.soft(localDraftEntries()).toEqual(storageWhilePending)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      submission.resolve(raceMcReceipt())
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    const practice = paneContentStore.read(THREAD_ID).practice
+    expect(practice.pendingSubmission).toBeNull()
+    expect(practice.draftPicks['item-mc']).toBeUndefined()
+    expect(practice.submissions['item-mc']?.selectedKeys).toEqual(['A'])
+    expect(screen.getByRole('button', { name: /选项甲/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /选项乙/ })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('多选提交失败后保留原勾选并恢复可切换，重试提交反映真实勾选', async () => {
+    const submission = deferred<ReturnType<typeof raceMcReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-mc-fail')))
+    submitItemMock
+      .mockReturnValueOnce(submission.promise)
+      .mockResolvedValueOnce(raceMcReceipt())
+
+    renderPane()
+    await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    fireEvent.click(screen.getByRole('button', { name: /选项甲/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+
+    await act(async () => {
+      submission.reject(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    const optionA = screen.getByRole('button', { name: /选项甲/ })
+    const optionB = screen.getByRole('button', { name: /选项乙/ })
+    expect(optionA).toBeEnabled()
+    expect(optionA).toHaveAttribute('aria-pressed', 'true')
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A'])
+
+    fireEvent.click(optionB)
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A', 'B'])
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
+    expect(submitItemMock).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      'item-mc',
+      expect.objectContaining({ selectedKeys: ['A', 'B'] }),
+    )
+  })
+
+  it('单选/判断点击即提交期间不产生第二次提交或草稿改动', async () => {
+    const submission = deferred<ReturnType<typeof wrongItem1>>()
+    getPackMock.mockResolvedValue(
+      readResponse(pack('相关性能否直接推出因果？', 'pack-race-tf')),
+    )
+    submitItemMock
+      .mockReturnValueOnce(submission.promise)
+      .mockResolvedValueOnce(wrongItem1())
+
+    renderPane()
+    await screen.findByText('相关性能否直接推出因果？')
+    fireEvent.click(screen.getByRole('button', { name: '能' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    const yes = screen.getByRole('button', { name: '能' })
+    const no = screen.getByRole('button', { name: '不能' })
+    expect(yes).toBeDisabled()
+    expect(no).toBeDisabled()
+    fireEvent.click(no)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      submission.reject(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '不能' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: '不能' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
+  })
+})
