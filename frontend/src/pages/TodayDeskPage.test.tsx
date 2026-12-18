@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { generateLearningUnits, getUnitsPolicy, uploadDocument } from '@/lib/api'
 import { resetUnitsPolicyCache } from '@/lib/units-policy'
+import { publishReviewCount, resetPaletteRecentCache, useReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { getTodayReviews } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import {
@@ -142,6 +143,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    resetPaletteRecentCache()
     listReviewSessionsMock.mockResolvedValue([])
     listTodayChecksMock.mockResolvedValue([])
     getTodayReviewsMock.mockResolvedValue({
@@ -693,6 +695,29 @@ describe('TodayDeskPage (S1 + S2)', () => {
     const list = screen.getByTestId('today-review-list')
     expect(within(list).getAllByRole('listitem')).toHaveLength(5)
     expect(await screen.findByTestId('today-preview-note')).toHaveTextContent(/预览 5 项.*共 7 项/)
+  })
+
+  it('keeps the total unknown when one read fails and another loaded source is preview-truncated', async () => {
+    publishReviewCount(0, 2)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(2)
+    listTodayChecksMock.mockRejectedValueOnce(new Error('排期暂不可用'))
+    listReviewSessionsMock.mockResolvedValue(
+      Array.from({ length: 7 }, (_, index) => makeReviewSession(index + 1, 'prepared')),
+    )
+    renderTodayDesk()
+
+    expect(await screen.findByTestId('today-check-error')).toHaveTextContent('排期暂不可用')
+    const list = await screen.findByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+    expect(list).toHaveTextContent('复查项目 1')
+    expect(within(screen.getByTestId('today-review-card')).getByRole('heading'))
+      .toHaveTextContent(/^今日复习$/)
+    expect(screen.queryByTestId('today-preview-note')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/共 \d+ 项/)
+    expect(screen.getByTestId('today-review-card').textContent)
+      .not.toMatch(/今日复习\s*·\s*\d+\s*项/)
+    await waitFor(() => expect(result.current).toBeNull())
   })
 
   it('keeps loaded sources visible and hides the total when one read fails', async () => {

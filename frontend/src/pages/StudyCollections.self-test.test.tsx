@@ -171,6 +171,46 @@ describe('PracticePage timed self-test entry', () => {
     await waitFor(() => expect(result.current).toBeNull())
   })
 
+  it('keeps the total unknown when one source fails and another loaded source is preview-truncated', async () => {
+    publishReviewCount(3, 2)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(5)
+    vi.mocked(getTodayReviews).mockResolvedValue({
+      ...emptyToday,
+      items: [{
+        cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null,
+        unitTitle: '到期卡 1', dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
+      }],
+      remainingToday: 1,
+    })
+    vi.mocked(listTodayChecks).mockRejectedValue(new Error('排期读取失败'))
+    vi.mocked(listReviewSessions).mockResolvedValue(
+      Array.from({ length: 7 }, (_, index) => ({
+        id: `sess-${index + 1}`,
+        title: `会话 ${index + 1}`,
+        scopeKind: 'concept',
+        scope: { conceptId: `concept-${index + 1}`, label: `会话 ${index + 1}` },
+        state: 'prepared',
+        revision: 1,
+        createdAt: '2026-12-18T00:00:00Z',
+        updatedAt: '2026-12-18T00:00:00Z',
+      } as ReviewSession)),
+    )
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getByRole('link', { name: /到期卡 1/ })).toBeInTheDocument()
+    expect(within(due).getAllByRole('button')).toHaveLength(5)
+    expect(within(due).getByRole('status')).toHaveTextContent(/部分复习安排暂时无法读取/)
+    expect(within(due).queryByTestId('practice-preview-note')).not.toBeInTheDocument()
+    expect(due.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
   it('labels session preview truncation separately from the loaded todo count', async () => {
     vi.mocked(listReviewSessions).mockResolvedValue(
       Array.from({ length: 7 }, (_, index) => ({

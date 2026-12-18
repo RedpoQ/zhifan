@@ -72,6 +72,7 @@ function check(index: number, overrides: Partial<TodayCheckItem> = {}): TodayChe
 describe('buildTodayReviewQueue', () => {
   it('aggregates 3 cards, due check S and open session S once, plus unfinished session T', () => {
     const queue = buildTodayReviewQueue({
+      complete: true,
       dueReviews: reviews([card(1), card(2), card(3)]),
       checks: [check(1)],
       sessions: [session(1), session(2)],
@@ -87,6 +88,7 @@ describe('buildTodayReviewQueue', () => {
 
   it('deduplicates by session id, not by title or label', () => {
     const queue = buildTodayReviewQueue({
+      complete: true,
       dueReviews: reviews([]),
       checks: [check(1, { title: '同名复习', scope: { conceptId: 'c-1', label: '同名复习' } })],
       sessions: [
@@ -102,6 +104,7 @@ describe('buildTodayReviewQueue', () => {
 
   it('keeps future, undated and missing-source checks out of due todo rows', () => {
     const queue = buildTodayReviewQueue({
+      complete: true,
       dueReviews: reviews([]),
       checks: [
         check(1),
@@ -123,6 +126,7 @@ describe('buildTodayReviewQueue', () => {
 
   it('excludes completed and abandoned sessions', () => {
     const queue = buildTodayReviewQueue({
+      complete: true,
       dueReviews: reviews([]),
       checks: [],
       sessions: [
@@ -142,6 +146,7 @@ describe('buildTodayReviewQueue', () => {
 
   it('keeps preview rows separate from the full loaded todo count when sessions are truncated', () => {
     const queue = buildTodayReviewQueue({
+      complete: true,
       dueReviews: reviews([card(1)]),
       checks: [],
       sessions: [1, 2, 3, 4, 5, 6, 7].map((index) => session(index)),
@@ -157,6 +162,7 @@ describe('buildTodayReviewQueue', () => {
 
   it('carries server remainingToday and daily-limit deferral instead of inventing a total', () => {
     const queue = buildTodayReviewQueue({
+      complete: true,
       dueReviews: reviews([card(1), card(2)], {
         remainingToday: 2,
         deferredReason: 'daily_limit',
@@ -172,8 +178,25 @@ describe('buildTodayReviewQueue', () => {
     expect(queue.recoverableCards).toEqual([])
   })
 
+  it('does not expose a complete total or preview truncation when a source is incomplete', () => {
+    const queue = buildTodayReviewQueue({
+      dueReviews: reviews([card(1)]),
+      checks: [],
+      sessions: [1, 2, 3, 4, 5, 6, 7].map((index) => session(index)),
+      previewLimit: 5,
+      complete: false,
+    })
+
+    expect(queue.dueCards).toHaveLength(1)
+    expect(queue.unscheduledSessions).toHaveLength(5)
+    expect(queue.previewCount).toBe(6)
+    expect(queue.totalCount).toBeNull()
+    expect(queue.previewTruncated).toBe(false)
+  })
+
   it('counts recoverable cards separately from open todos', () => {
     const queue = buildTodayReviewQueue({
+      complete: true,
       dueReviews: reviews([], {
         recoverableItems: [{
           cardId: 'old-card',

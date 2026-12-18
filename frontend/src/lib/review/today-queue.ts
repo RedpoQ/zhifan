@@ -17,7 +17,7 @@ export type TodayReviewQueue = {
   unscheduledSessions: ReviewSession[]
   cardRoundCount: number
   otherCount: number
-  totalCount: number
+  totalCount: number | null
   previewCount: number
   previewTruncated: boolean
 }
@@ -28,18 +28,22 @@ export type TodayReviewQueue = {
  * 规则：
  * - `dueChecks` 只计已到期且来源可用的手动排期，按 `sessionId` 与会话去重，不看标题或文案；
  * - `dueCards` 是服务端返回的本轮到期卡预览，`remainingToday` / `deferredReason` 保留服务端事实；
- * - `totalCount` 是已加载的全部待办，`previewCount` 是页面目前展开的行数，`previewTruncated` 说明两者不同；
- * - `totalCount = dueCards.length + dueChecks.length + 未结束且未排期的会话总数`。
+ * - `complete` 由调用方按三个来源是否都读取成功传入；不完整时 `totalCount` 为 `null`，
+ *   不把已加载的部分计数当成完整总数，`previewTruncated` 也不宣布截断总数；
+ * - `previewCount` 是页面目前展开的行数，来源完整时 `previewTruncated` 说明它与总数不同；
+ * - `totalCount = dueCards.length + dueChecks.length + 未结束且未排期的会话总数`（仅来源完整时）。
  */
 export function buildTodayReviewQueue({
   dueReviews,
   checks,
   sessions,
+  complete,
   previewLimit = TODAY_REVIEW_PREVIEW_LIMIT,
 }: {
   dueReviews: TodayReviews
   checks: readonly TodayCheckItem[]
   sessions: readonly ReviewSession[]
+  complete: boolean
   previewLimit?: number
 }): TodayReviewQueue {
   const dueCards = dueReviews.items
@@ -54,7 +58,7 @@ export function buildTodayReviewQueue({
   )
   const unscheduledSessions = openSessions.slice(0, previewLimit)
   const otherCount = dueChecks.length + openSessions.length
-  const totalCount = dueCards.length + otherCount
+  const totalCount = complete ? dueCards.length + otherCount : null
   const previewCount = dueCards.length + dueChecks.length + unscheduledSessions.length
 
   return {
@@ -69,6 +73,6 @@ export function buildTodayReviewQueue({
     otherCount,
     totalCount,
     previewCount,
-    previewTruncated: previewCount < totalCount,
+    previewTruncated: totalCount !== null && previewCount < totalCount,
   }
 }

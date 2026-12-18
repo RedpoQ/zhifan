@@ -163,16 +163,17 @@ async function loadDueReviews(): Promise<PracticeDueReviewsData> {
   const dueReviews = dueRes.status === 'fulfilled' ? dueRes.value : EMPTY_TODAY_REVIEWS
   const checks: TodayCheckItem[] = checkRes.status === 'fulfilled' ? checkRes.value : []
   const sessions: ReviewSession[] = sessionRes.status === 'fulfilled' ? sessionRes.value : []
-  const queue = buildTodayReviewQueue({
-    dueReviews,
-    checks,
-    sessions,
-    previewLimit: PRACTICE_PREVIEW_LIMIT,
-  })
   const allReady =
     dueRes.status === 'fulfilled' &&
     checkRes.status === 'fulfilled' &&
     sessionRes.status === 'fulfilled'
+  const queue = buildTodayReviewQueue({
+    dueReviews,
+    checks,
+    sessions,
+    complete: allReady,
+    previewLimit: PRACTICE_PREVIEW_LIMIT,
+  })
   if (allReady) {
     publishReviewCount(queue.dueCards.length, queue.otherCount)
   } else {
@@ -297,10 +298,10 @@ export function PracticePage() {
     {selfTestId && <TimedSelfTestPanel key={selfTestId} selfTestId={selfTestId} onClose={closeSelfTest} />}
     <Collection title="今日到期复习" load={loadDueReviews}>
       {({ queue, dueCardsFailed, otherReviewsFailed }) => {
-        const { dueCards, dueChecks, unscheduledSessions, deferredReason, totalCount } = queue
+        const { dueCards, dueChecks, unscheduledSessions, deferredReason } = queue
         const reviewStart = { reviewProgress: { current: 1, total: dueCards.length } }
         return <div className="space-y-2" data-testid="practice-due-reviews">
-          {totalCount > 0 ? <div className={GROUP}>
+          {queue.previewCount > 0 ? <div className={GROUP}>
             {dueCards.map((item, index) => <CollectionRow key={item.cardId} to={dueReviewPath(item.cardId)} state={reviewStart}
               title={item.unitTitle} detail="到期复查：先凭记忆回答，再核对要点"
               action={index === 0 ? (dueCards.length > 1 ? `连续复习 ${dueCards.length} 张` : '开始复习') : undefined} />)}
@@ -335,10 +336,10 @@ export function PracticePage() {
           ) : (
             <p role="alert" className="px-1 text-detail text-[var(--muted)]">部分到期复习安排暂时无法读取。</p>
           )}
-          {(dueCardsFailed || otherReviewsFailed) && totalCount > 0 && (
+          {(dueCardsFailed || otherReviewsFailed) && queue.previewCount > 0 && (
             <p role="status" className="px-1 text-detail text-[var(--muted)]">部分复习安排暂时无法读取，仅显示已加载项目。</p>
           )}
-          {queue.previewTruncated && (
+          {queue.previewTruncated && queue.totalCount !== null && (
             <p data-testid="practice-preview-note" className="px-1 text-detail text-[var(--muted)]">
               当前预览 {queue.previewCount} 项，共 {queue.totalCount} 项待办。
             </p>

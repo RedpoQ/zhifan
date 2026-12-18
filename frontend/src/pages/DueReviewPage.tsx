@@ -155,6 +155,7 @@ function ReviewContinuation({ cardId, current }: { cardId: string; current: numb
         dueReviews,
         checks,
         sessions,
+        complete,
         previewLimit: TODAY_REVIEW_LIMIT,
       })
       if (complete) {
@@ -164,7 +165,7 @@ function ReviewContinuation({ cardId, current }: { cardId: string; current: numb
           publishReviewCount(dueReviews.remainingToday)
         }
       } else {
-        publishReviewCount(dueReviews.remainingToday, null)
+        publishReviewCount(null, null)
       }
       setState({
         status: 'ready',

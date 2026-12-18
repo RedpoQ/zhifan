@@ -436,6 +436,7 @@ export function TodayDeskPage() {
         : { items: [], remainingToday: 0, deferredReason: null, recoverableItems: [] },
     checks: checkState.status === 'ready' ? checkState.items : [],
     sessions: reviewState.status === 'ready' ? reviewState.items : [],
+    complete: [dueState, checkState, reviewState].every((state) => state.status === 'ready'),
     previewLimit: MAX_TODAY_REVIEW_ITEMS,
   })
   const due = queue.dueCards
@@ -639,7 +640,7 @@ export function TodayDeskPage() {
         <section aria-labelledby="today-review-heading" data-testid="today-review-card">
           <div className="mb-1 flex min-h-10 flex-wrap items-center justify-between gap-2">
             <h2 id="today-review-heading" className={GROUP_TITLE}>
-              今日复习{reviewsReady && reviewCount > 0 ? ` · ${reviewCount} 项` : ''}
+              今日复习{reviewsReady && reviewCount !== null && reviewCount > 0 ? ` · ${reviewCount} 项` : ''}
             </h2>
             {due.length > 1 && (
               <Button asChild variant="ghost" className="min-h-8 gap-2 px-3 text-xs font-medium text-[var(--secondary)]">
@@ -647,7 +648,7 @@ export function TodayDeskPage() {
               </Button>
             )}
           </div>
-          {queue.previewTruncated && (
+          {queue.previewTruncated && queue.totalCount !== null && (
             <p data-testid="today-preview-note" className={META}>
               当前预览 {queue.previewCount} 项，共 {queue.totalCount} 项待办。
             </p>
