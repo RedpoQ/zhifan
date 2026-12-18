@@ -493,6 +493,18 @@ def stop_vm():
     return True, ""
 
 
+def claim_run_id(env, run_id):
+    directory = state_dir(env) / "run-ids"
+    directory.mkdir(parents=True, exist_ok=True)
+    marker = directory / run_id
+    try:
+        descriptor = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError as error:
+        raise Blocked(f"session {run_id} was already used; choose a new --session or let the default generate one") from error
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(now() + "\n")
+
+
 def with_lock(env):
     directory = state_dir(env)
     directory.mkdir(parents=True, exist_ok=True)
@@ -566,6 +578,7 @@ def execute_journey(args):
     exit_code = EXIT["FAIL"]
     try:
         handle = with_lock(env)
+        claim_run_id(env, run_id)
         original_state = docker_state()
         if original_state not in ("running", "exited"):
             raise Blocked(f"unsupported VM state {original_state}; stop/start through omarchy-windows-vm before verification")

@@ -266,9 +266,12 @@ while ($true) {
     if (-not $request) {
       $stamp = (Get-Item -Path $file.FullName -ErrorAction SilentlyContinue).LastWriteTimeUtc.Ticks
       $doneMarker = Join-Path $handledRoot $runId
-      if ((Test-Path $doneMarker) -and ([string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() -eq ('invalid:' + $stamp))) { continue }
+      if ((Test-Path $doneMarker) -and ([string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() -eq ('invalid:' + $stamp))) {
+        $existingInvalid = Join-Path $resultsDir (Join-Path $runId 'result.json')
+        if (Test-Path $existingInvalid) { continue }
+      }
       [IO.File]::WriteAllText($doneMarker, ('invalid:' + $stamp), [Text.UTF8Encoding]::new($false))
-      Blocked-Result $null 'request is not valid JSON'
+      Blocked-Result ([pscustomobject]@{ runId = $runId; sha = ''; journey = ''; nonce = '' }) 'request is not valid JSON'
       continue
     }
     $signature = [string]$request.nonce + ':' + [string]$request.payloadSha256

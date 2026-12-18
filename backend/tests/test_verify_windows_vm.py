@@ -348,6 +348,18 @@ def test_journey_rejects_a_stale_result_from_another_nonce(tmp_path, monkeypatch
     assert "nonce" in meta["error"]
 
 
+def test_journey_rejects_reusing_a_session_id(tmp_path, monkeypatch, capsys):
+    module = load_entry()
+    share, calls, repo = prepare_execute(module, tmp_path, monkeypatch, "running", anchor_mounted=True)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    args = module.parse_args(["--journey", "smoke", "--share", str(share), "--session", "run-1"])
+    assert module.execute_journey(args) == 0
+    capsys.readouterr()
+    assert module.execute_journey(args) == 3
+    assert "already used" in capsys.readouterr().out
+    assert calls["start"] == 0 and calls["stop"] == 0
+
+
 def test_journey_lock_conflict_returns_blocked_exit_code(tmp_path, monkeypatch, capsys):
     module = load_entry()
     share, calls, repo = prepare_execute(module, tmp_path, monkeypatch, "running", anchor_mounted=True)
