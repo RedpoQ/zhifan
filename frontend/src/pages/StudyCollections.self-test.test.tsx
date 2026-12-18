@@ -171,6 +171,33 @@ describe('PracticePage timed self-test entry', () => {
     await waitFor(() => expect(result.current).toBeNull())
   })
 
+  it('clears the published sidebar total when all three due sources fail and retry rereads the queue', async () => {
+    publishReviewCount(3, 2)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(5)
+    vi.mocked(getTodayReviews).mockRejectedValue(new Error('到期卡读取失败'))
+    vi.mocked(listTodayChecks).mockRejectedValue(new Error('排期读取失败'))
+    vi.mocked(listReviewSessions).mockRejectedValue(new Error('会话读取失败'))
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/暂时无法读取今日到期复习/)).toBeInTheDocument()
+    await waitFor(() => expect(result.current).toBeNull())
+
+    vi.mocked(getTodayReviews).mockResolvedValue(emptyToday)
+    vi.mocked(listTodayChecks).mockResolvedValue([])
+    vi.mocked(listReviewSessions).mockResolvedValue([])
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getByText('今天没有到期复习，可以做一次巩固测验或按资料练习。')).toBeInTheDocument()
+    await waitFor(() => expect(result.current).toBe(0))
+    expect(getTodayReviews).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps the total unknown when one source fails and another loaded source is preview-truncated', async () => {
     publishReviewCount(3, 2)
     const { result } = renderHook(useReviewCount)

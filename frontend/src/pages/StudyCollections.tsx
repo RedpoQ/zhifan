@@ -158,6 +158,7 @@ async function loadDueReviews(): Promise<PracticeDueReviewsData> {
     checkRes.status === 'rejected' &&
     sessionRes.status === 'rejected'
   ) {
+    publishReviewCount(null, null)
     throw dueRes.reason
   }
   const dueReviews = dueRes.status === 'fulfilled' ? dueRes.value : EMPTY_TODAY_REVIEWS
