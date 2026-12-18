@@ -17,7 +17,7 @@ description: 知返真实应用行为验证。端到端交付、联调、验收�
 
 Linux 回归用 `bash scripts/verify-linux.sh`，同时检查 WebKitGTK 历史回读时加 `--desktop`。入口先跑练习失效、笔记去重、复习队列与无模型回忆的定向测试，再运行下述隔离旅程。原生证据范围见桌面技能 §4.3。
 
-Windows 桌面验收在纯 Linux 主机上走 Omarchy Windows 11 VM：`bash scripts/verify-windows-vm.sh --doctor` 只读检查环境，`--journey smoke` 证明发布态真实窗口与无自动化 socket，`--journey business` 证明 e2e 宿主 + WebView2 + IPC 业务回读与重启恢复；`acceptance` 当前明确 `BLOCKED`。`desktop/scripts/verify-windows.sh` 在无 WSL 的纯 Linux 主机以退出码 3 `BLOCKED`。详见桌面技能 §4。
+Windows 桌面验收在纯 Linux 主机上走 Omarchy Windows 11 VM：`bash scripts/verify-windows-vm.sh --doctor` 只读检查环境，`--journey smoke` 证明发布态真实窗口与无自动化 socket，`--journey business` 证明 e2e 宿主 + WebView2 + IPC 业务回读与重启恢复，`--journey acceptance` 覆盖 18 项无模型确定性验收路径。`desktop/scripts/verify-windows.sh` 在无 WSL 的纯 Linux 主机以退出码 3 `BLOCKED`。详见桌面技能 §4。
 
 ## 2. Launch
 

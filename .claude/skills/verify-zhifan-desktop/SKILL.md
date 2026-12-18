@@ -101,12 +101,13 @@ bash scripts/verify-windows-vm.sh --doctor                 # 只检查环境，�
 bash scripts/verify-windows-vm.sh --dry-run --journey smoke
 bash scripts/verify-windows-vm.sh --journey smoke          # 发布态真实窗口 + 无自动化 socket
 bash scripts/verify-windows-vm.sh --journey business       # e2e 宿主 + WebView2 + IPC + 导入/笔记 + 重启恢复
+bash scripts/verify-windows-vm.sh --journey acceptance     # 18 项确定性验收（无模型路径）
 ```
 
 - 入口通过 `~/Windows` 共享目录提交受限请求，Windows 侧固定 launcher 只接受白名单 journey 和 SHA/nonce 校验过的候选包；不开放新端口，不接受任意命令。
 - 证据绑定 `runId`、候选 SHA、nonce，写入 `.logs/verify-windows-vm/<runId>/`；`PASS` / `FAIL` / `BLOCKED` 不混报。
-- `acceptance` 旅程在 VM 固定驱动中尚未迁移，当前明确返回 `BLOCKED`，不冒充通过。
-- VM 只做未打包构建（e2e 与 release exe 来自同一候选）；安装包、便携 Python、正式发布首次启动仍属 `NOT RUN`。
+- `acceptance` 旅程已迁移到 VM 固定驱动，覆盖 18 项确定性验收（无模型阅读、笔记、跨天复习、教练两轮、手动题判定、图解工件、取消、worker 恢复、无模型门禁、隔离数据根与无残留 worker）；所有检查都要求真实宿主/worker 与只读 SQLite 证据。
+- VM 只做未打包构建（e2e 与 release exe 来自同一候选）；安装包、便携 Python、正式发布首次启动、DPI、中文输入法仍属 W3 人工发布清单 `NOT RUN`，见 `docs/DESKTOP_VERIFICATION.md` §4.3。
 - 首次或 VM 重启后若停在登录界面，登录一次控制台即可；先执行 `bash scripts/prepare-windows-vm-bootstrap.sh` 把 `bootstrap.ps1`、`launcher.ps1`、`verify-windows-vm-journey.ps1` 放入共享目录，再在 Windows 执行 `\\host.lan\Data\zhifan-verify\bootstrap\bootstrap.ps1`：一次性 bootstrap 把 launcher 与固定旅程脚本安装到 `C:\zf\verify` 并注册当前用户登录启动项（无需管理员权限）。更新这两个脚本后需要重跑 bootstrap。**不要反复尝试调用 `pwsh.exe`**，也不要拿 Linux dev 窗口结果冒充 Windows 发布路径。
 
 从 WSL（模块与前端在 WSL，窗口在 Windows）：
