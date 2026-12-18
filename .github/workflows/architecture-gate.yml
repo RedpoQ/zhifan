@@ -187,6 +187,8 @@ jobs:
           git config --global url."git@github.com:".insteadOf "https://github.com/"
 
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: ./.github/actions/setup-backend-runtime
 

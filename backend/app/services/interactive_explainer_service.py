@@ -157,7 +157,7 @@ _MAX_BODY_CHARS = 6000
 #: Bounded draft text (the thread's artifact note) handed to the model in
 #: no-material mode, so a general-knowledge explanation still knows what the
 #: user is working on. Never a source of citations.
-_MAX_DRAFT_CHARS = 2000
+MAX_DRAFT_CHARS = 2000
 
 
 def default_db_path() -> Path:
@@ -223,7 +223,7 @@ def _thread_draft(conn: Any, thread: Any) -> str:
     body = row["body_markdown"] if "body_markdown" in row_keys else None
     if not isinstance(body, str):
         return ""
-    return body.strip()[: _MAX_DRAFT_CHARS]
+    return body.strip()[: MAX_DRAFT_CHARS]
 
 
 def _resolve_binding(
@@ -332,7 +332,7 @@ def _stable_hash(payload: Any) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def _content_fingerprint(title: Any, problem_statement: Any, draft: Any) -> str:
+def content_fingerprint(title: Any, problem_statement: Any, draft: Any) -> str:
     return _stable_hash(
         {
             "title": str(title or "").strip(),
@@ -343,7 +343,7 @@ def _content_fingerprint(title: Any, problem_statement: Any, draft: Any) -> str:
 
 
 def _thread_content_fingerprint(thread: Mapping[str, Any], draft: Any) -> str:
-    return _content_fingerprint(
+    return content_fingerprint(
         thread.get("title"), thread.get("problem_statement"), draft
     )
 
@@ -429,7 +429,7 @@ def _draft_at(revisions: Any, timestamp: Any) -> str | None:
     if not eligible:
         return None
     row = max(eligible, key=lambda item: int(item["revision"]))
-    return str(row["body_markdown"] or "").strip()[: _MAX_DRAFT_CHARS]
+    return str(row["body_markdown"] or "").strip()[: MAX_DRAFT_CHARS]
 
 
 def _legacy_content_matches(
@@ -459,7 +459,7 @@ def _legacy_content_matches(
     if draft is None:
         return False
     return (
-        _content_fingerprint(
+        content_fingerprint(
             snapshot.get("title"), snapshot.get("problemStatement"), draft
         )
         == fingerprint

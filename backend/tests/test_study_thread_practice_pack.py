@@ -368,6 +368,88 @@ def test_get_before_generation_is_missing_and_pure(
     assert got["reason"] == "not_generated"
 
 
+def test_pack_scope_identity_survives_note_edits_for_unit_and_objective_threads(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Note drift recovers each target from its own identity, never another one."""
+
+    from app.services import note_service, study_thread_objective
+
+    source = _seed_source(db_path)
+    _seed_unit(db_path, "unit-2")
+    unit_thread = _create_thread(db_path, key="unit-scope-one", source=source)
+    other_unit_thread = _create_thread(
+        db_path,
+        key="unit-scope-two",
+        source={**source, "learningUnitId": "unit-2"},
+    )
+    objective_thread = _create_thread(db_path, key="objective-scope")
+    sealed = study_thread_objective.seal_objective_version(
+        objective_thread["id"],
+        db_path=db_path,
+        idempotency_key="objective-scope-seal",
+        action_text="回忆并写出",
+        content_text="三个必要条件：定义域、对应法则、值域。",
+        criterion={
+            "type": "retrieval_text_set_v1",
+            "responseMode": "text",
+            "completion": "all_required",
+            "requiredElements": [
+                {
+                    "id": "r1",
+                    "acceptedTexts": ["三个必要条件：定义域、对应法则、值域。"],
+                }
+            ],
+        },
+    )
+    version_id = sealed["objectiveVersion"]["id"]
+
+    _fake_pack_generator(monkeypatch)
+    unit_pack = study_thread_service.generate_structured_practice_pack(
+        unit_thread["id"], db_path=db_path
+    )["pack"]
+    other_unit_pack = study_thread_service.generate_structured_practice_pack(
+        other_unit_thread["id"], db_path=db_path
+    )["pack"]
+    objective_pack = study_thread_service.generate_structured_practice_pack(
+        objective_thread["id"], db_path=db_path
+    )["pack"]
+
+    for thread, key in (
+        (unit_thread, "unit-note-one"),
+        (other_unit_thread, "unit-note-two"),
+        (objective_thread, "objective-note"),
+    ):
+        note = note_service.get_note(thread["noteId"], db_path=db_path)
+        note_service.update_note(
+            thread["noteId"],
+            expected_revision=note["revision"],
+            body_markdown="【笔记】写笔记后仍按各自目标恢复。",
+            idempotency_key=key,
+            db_path=db_path,
+        )
+
+    read_unit = study_thread_service.get_practice_pack(
+        unit_thread["id"], db_path=db_path
+    )
+    read_other = study_thread_service.get_practice_pack(
+        other_unit_thread["id"], db_path=db_path
+    )
+    read_objective = study_thread_service.get_practice_pack(
+        objective_thread["id"], db_path=db_path
+    )
+    assert read_unit["status"] == "ready"
+    assert read_unit["unitId"] == "unit-1"
+    assert read_unit["pack"]["packId"] == unit_pack["packId"]
+    assert read_other["status"] == "ready"
+    assert read_other["unitId"] == "unit-2"
+    assert read_other["pack"]["packId"] == other_unit_pack["packId"]
+    assert unit_pack["packId"] != other_unit_pack["packId"]
+    assert read_objective["status"] == "ready"
+    assert read_objective["objectiveVersionId"] == version_id
+    assert read_objective["pack"]["packId"] == objective_pack["packId"]
+
+
 def test_generate_requires_a_source_unit_and_rejects_bad_composition(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

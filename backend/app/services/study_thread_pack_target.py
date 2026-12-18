@@ -39,8 +39,13 @@ from app.services.study_thread_scope import (
     source_status,
 )
 from app.storage.goal_objective_repository import get_objective_version
+from app.storage.note_repository import list_note_revisions
 from app.storage.repositories import get_learning_unit
-from app.storage.study_thread_repository import latest_thread_command_receipt
+from app.storage.study_thread_repository import (
+    get_thread,
+    latest_thread_command_receipt,
+    list_thread_receipt_results,
+)
 
 MAX_PACK_SOURCE_CHARS = 6000
 MAX_EXPLAINER_SUMMARY_CHARS = 1800
@@ -131,6 +136,21 @@ def _explainer_context_from_artifact(
     )
 
 
+def _explainer_artifact_from_read(
+    *, thread_id: str, db_path: Path | str | None
+) -> Mapping[str, Any] | None:
+    """The envelope's artifact view from the explainer owner's public read."""
+
+    try:
+        envelope = interactive_explainer_service.get_unit_explanation(
+            study_thread_id=thread_id, db_path=db_path
+        )
+    except (interactive_explainer_service.ExplainerError, sqlite3.Error, ValueError):
+        return None
+    artifact = envelope.get("artifact") if isinstance(envelope, Mapping) else None
+    return artifact if isinstance(artifact, Mapping) else None
+
+
 def read_explainer_context(
     *, thread_id: str, db_path: Path | str | None = None
 ) -> ExplainerContext | None:
@@ -143,14 +163,25 @@ def read_explainer_context(
     no context: practice falls back to whatever target it does have.
     """
 
-    try:
-        envelope = interactive_explainer_service.get_unit_explanation(
-            study_thread_id=thread_id, db_path=db_path
-        )
-    except (interactive_explainer_service.ExplainerError, sqlite3.Error, ValueError):
-        return None
-    artifact = envelope.get("artifact") if isinstance(envelope, Mapping) else None
+    artifact = _explainer_artifact_from_read(thread_id=thread_id, db_path=db_path)
     return _explainer_context_from_artifact(artifact)
+
+
+def _read_explainer_artifact_view(
+    *,
+    artifact_id: str,
+    revision: int | None = None,
+    db_path: Path | str | None = None,
+) -> Mapping[str, Any] | None:
+    if db_path is None or not artifact_id.strip():
+        return None
+    try:
+        artifact = artifact_service.get_artifact_view(
+            artifact_id, revision=revision, db_path=db_path
+        )
+    except (artifact_service.ArtifactError, sqlite3.Error, ValueError):
+        return None
+    return artifact if isinstance(artifact, Mapping) else None
 
 
 def read_explainer_artifact(
@@ -161,14 +192,9 @@ def read_explainer_artifact(
 ) -> ExplainerContext | None:
     """Read an explainer artifact directly by id when its draft fingerprint moved."""
 
-    if db_path is None or not artifact_id.strip():
-        return None
-    try:
-        artifact = artifact_service.get_artifact_view(
-            artifact_id, revision=revision, db_path=db_path
-        )
-    except (artifact_service.ArtifactError, sqlite3.Error, ValueError):
-        return None
+    artifact = _read_explainer_artifact_view(
+        artifact_id=artifact_id, revision=revision, db_path=db_path
+    )
     return _explainer_context_from_artifact(artifact)
 
 
@@ -185,14 +211,183 @@ def _connection_db_path(conn: sqlite3.Connection) -> Path | None:
     return None
 
 
-def explainer_context_for_connection(
-    conn: sqlite3.Connection, thread_id: str
-) -> ExplainerContext | None:
-    """The explainer context for a read that only holds a connection."""
-
-    return read_explainer_context(
-        thread_id=thread_id, db_path=_connection_db_path(conn)
+def _artifact_names_thread(artifact: Mapping[str, Any], thread_id: str) -> bool:
+    sources = artifact.get("sources")
+    if not isinstance(sources, list):
+        return False
+    return any(
+        isinstance(source, Mapping)
+        and source.get("kind") == "study_thread"
+        and str(source.get("id") or "") == thread_id
+        for source in sources
     )
+
+
+def _receipt_thread_snapshot(result: object) -> Mapping[str, Any] | None:
+    if not isinstance(result, Mapping):
+        return None
+    snapshot = result.get("thread")
+    if not isinstance(snapshot, Mapping):
+        bundle = result.get("bundle")
+        snapshot = bundle.get("thread") if isinstance(bundle, Mapping) else None
+    return snapshot if isinstance(snapshot, Mapping) else None
+
+
+def _thread_draft_candidates(
+    conn: sqlite3.Connection, note_id: object
+) -> tuple[str, ...]:
+    drafts: list[str] = [""]
+    if not note_id:
+        return tuple(drafts)
+    limit = interactive_explainer_service.MAX_DRAFT_CHARS
+    for row in list_note_revisions(conn, str(note_id)):
+        draft = str(row["body_markdown"] or "").strip()[:limit]
+        if draft not in drafts:
+            drafts.append(draft)
+    try:
+        note = note_service.get_note_in_tx(conn, str(note_id))
+    except (sqlite3.Error, ValueError):
+        note = None
+    if note is not None and note.get("deletedAt") is None:
+        draft = str(note.get("bodyMarkdown") or "").strip()[:limit]
+        if draft not in drafts:
+            drafts.append(draft)
+    return tuple(drafts)
+
+
+def _thread_source_or_note_changed_since(
+    conn: sqlite3.Connection, thread: sqlite3.Row, generated_at: str
+) -> bool:
+    previous: tuple[object, object] | None = None
+    for row in list_thread_receipt_results(conn, str(thread["id"])):
+        snapshot = _receipt_thread_snapshot(load_json(row["result_json"], None))
+        if snapshot is None:
+            continue
+        marker = (snapshot.get("sourceRef"), snapshot.get("noteId"))
+        if previous is None:
+            previous = marker
+            continue
+        if marker != previous:
+            if str(row["created_at"] or "") >= generated_at:
+                return True
+            previous = marker
+    if previous is None:
+        return True
+    return previous != (load_json(thread["source_json"], None), thread["note_id"])
+
+
+def _artifact_matches_current_thread(
+    artifact: Mapping[str, Any], thread: sqlite3.Row, conn: sqlite3.Connection
+) -> bool:
+    """Whether a no-material artifact still belongs to this thread's topic/source."""
+
+    if not _artifact_names_thread(artifact, str(thread["id"])):
+        return False
+    document = artifact.get("document")
+    if not isinstance(document, Mapping):
+        return False
+    if (
+        str(document.get("materialScope") or "none")
+        != interactive_explainer_service.MATERIAL_SCOPE_NONE
+    ):
+        return False
+    stored = document.get("threadContentFingerprint")
+    if not isinstance(stored, str) or not stored:
+        return False
+    source = load_json(thread["source_json"], None)
+    if source_kind(source) == SOURCE_KIND_DOCUMENT:
+        return False
+    title = thread["title"]
+    statement = thread["problem_statement"]
+    if not any(
+        interactive_explainer_service.content_fingerprint(title, statement, draft)
+        == stored
+        for draft in _thread_draft_candidates(conn, thread["note_id"])
+    ):
+        return False
+    generated_at = artifact.get("updatedAt") or artifact.get("createdAt")
+    if not isinstance(generated_at, str) or not generated_at:
+        return False
+    return not _thread_source_or_note_changed_since(conn, thread, generated_at)
+
+
+def _latest_thread_explainer_artifact_id(
+    conn: sqlite3.Connection, thread_id: str
+) -> str | None:
+    """The newest live explainer artifact whose source identity names this thread."""
+
+    try:
+        rows = conn.execute(
+            "SELECT id, sources_json FROM artifacts "
+            "WHERE id NOT LIKE '%@%' AND kind = 'lesson' "
+            "AND renderer_kind = 'interactive_html' AND sources_json LIKE ? "
+            "ORDER BY updated_at DESC, rowid DESC;",
+            (f"%{thread_id}%",),
+        ).fetchall()
+    except sqlite3.Error:
+        return None
+    for row in rows:
+        sources = load_json(row["sources_json"], [])
+        if not isinstance(sources, list):
+            continue
+        if any(
+            isinstance(source, Mapping)
+            and source.get("kind") == "study_thread"
+            and str(source.get("id") or "") == thread_id
+            for source in sources
+        ):
+            return str(row["id"])
+    return None
+
+
+def _recovered_explainer_context_for_connection(
+    conn: sqlite3.Connection, thread: sqlite3.Row
+) -> ExplainerContext | None:
+    """The thread's latest stored explanation when only its note draft moved."""
+
+    db_path = _connection_db_path(conn)
+    thread_id = str(thread["id"])
+    artifact_id = _latest_thread_explainer_artifact_id(conn, thread_id)
+    if db_path is None or artifact_id is None:
+        return None
+    artifact = _read_explainer_artifact_view(artifact_id=artifact_id, db_path=db_path)
+    if artifact is None or not _artifact_matches_current_thread(artifact, thread, conn):
+        return None
+    return _explainer_context_from_artifact(artifact)
+
+
+def explainer_context_for_connection(
+    conn: sqlite3.Connection,
+    thread_id: str,
+    *,
+    thread: sqlite3.Row | None = None,
+) -> ExplainerContext | None:
+    """The explainer context for a read that only holds a connection.
+
+    A note edit shifts the no-material draft fingerprint so the explainer owner's
+    draft-keyed read misses. The thread's latest stored artifact is then the
+    current explanation *version*, and only its own current revision counts when
+    the same topic and source still hold.
+    """
+
+    db_path = _connection_db_path(conn)
+    row = thread if thread is not None else get_thread(conn, thread_id)
+    artifact = _explainer_artifact_from_read(thread_id=thread_id, db_path=db_path)
+    if artifact is not None:
+        context = _explainer_context_from_artifact(artifact)
+        if context is not None:
+            if (
+                context.material_scope
+                != interactive_explainer_service.MATERIAL_SCOPE_NONE
+            ):
+                return context
+            if row is not None and _artifact_matches_current_thread(
+                artifact, row, conn
+            ):
+                return context
+    if row is None:
+        return None
+    return _recovered_explainer_context_for_connection(conn, row)
 
 
 @dataclass(frozen=True)
@@ -287,7 +482,7 @@ def pack_target(
 def committed_explainer_pack_receipt(
     conn: sqlite3.Connection, thread: sqlite3.Row
 ) -> tuple[PackTarget, dict[str, Any]] | None:
-    """Recover an already-committed explainer pack after a draft-hash shift."""
+    """Recover a committed explainer pack only at its artifact's current revision."""
 
     source = load_json(thread["source_json"], None)
     if source_kind(source) == SOURCE_KIND_DOCUMENT:
@@ -314,18 +509,24 @@ def committed_explainer_pack_receipt(
         revision = int(raw_revision) if raw_revision is not None else None
     except (TypeError, ValueError):
         revision = None
-    explainer = read_explainer_artifact(
+    artifact = _read_explainer_artifact_view(
         artifact_id=artifact_id,
-        revision=revision if revision and revision > 0 else None,
         db_path=_connection_db_path(conn),
     )
-    resolved_revision = content_revision_id or (
-        "" if explainer is None else explainer.identity
-    )
+    if artifact is None or not _artifact_matches_current_thread(artifact, thread, conn):
+        return None
+    explainer = _explainer_context_from_artifact(artifact)
+    if explainer is None:
+        return None
+    resolved_revision = content_revision_id or explainer.identity
+    if resolved_revision != explainer.identity:
+        return None
+    if revision is not None and (revision <= 0 or revision != explainer.revision):
+        return None
     target = PackTarget(
         unit_id=None,
         objective_version_id=None,
-        content_revision_id=resolved_revision,
+        content_revision_id=explainer.identity,
         explainer=explainer,
     )
     return target, pack
@@ -343,7 +544,9 @@ def resolve_pack_target(
     target = pack_target(thread)
     if target is not None:
         return target
-    explainer = explainer_context_for_connection(conn, str(thread["id"]))
+    explainer = explainer_context_for_connection(
+        conn, str(thread["id"]), thread=thread
+    )
     if explainer is not None:
         return pack_target(thread, explainer=explainer)
     committed = committed_explainer_pack_receipt(conn, thread)
