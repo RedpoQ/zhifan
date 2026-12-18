@@ -13,7 +13,6 @@
  *   教练会话），本组件只负责意图与文案。
  */
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import { AlertCircle, Check, ChevronDown, Cpu, FileText, RotateCcw, Trash2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -27,12 +26,18 @@ import {
 import { parsePitfallEntries } from '@/lib/study-thread/pitfall-notes'
 import { anchorLabel, type PitfallAnchor } from '@/lib/study-thread/selection'
 
+export type PitfallReviewGuide = {
+  /** 当前只有线程内「巩固测验」能创建并绑定复查会话，因此 guide 是动作而不是外链。 */
+  target: 'quiz'
+  label: string
+}
+
 export type PitfallReviewAvailability =
   | { status: 'available' }
   | {
       status: 'unavailable'
       reason: string
-      guide?: { to: string; label: string } | null
+      guide?: PitfallReviewGuide | null
     }
 
 export type ThreadPitfallNotesPaneProps = {
@@ -55,6 +60,7 @@ export type ThreadPitfallNotesPaneProps = {
   onOpenAnchor: (anchor: PitfallAnchor) => void
   onAddToReview: (entryText: string) => void
   onQuizMe: () => void
+  onOpenQuizForReview: () => void
   recoveringNote: boolean
   recoverNoteError: string | null
   onRecoverNote: () => void
@@ -191,6 +197,7 @@ export function ThreadPitfallNotesPane({
   onOpenAnchor,
   onAddToReview,
   onQuizMe,
+  onOpenQuizForReview,
   recoveringNote,
   recoverNoteError,
   onRecoverNote,
@@ -346,13 +353,15 @@ export function ThreadPitfallNotesPane({
             >
               <p>{reviewAvailability.reason}</p>
               {reviewAvailability.guide && (
-                <Link
-                  to={reviewAvailability.guide.to}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="h-8 min-h-0 px-3 text-xs"
                   data-testid="pitfall-review-guide"
-                  className="inline-flex font-medium text-[var(--primary)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  onClick={onOpenQuizForReview}
                 >
                   {reviewAvailability.guide.label}
-                </Link>
+                </Button>
               )}
             </div>
           )}

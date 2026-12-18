@@ -52,6 +52,7 @@ function renderPane(overrides: {
     onOpenAnchor: vi.fn(),
     onAddToReview: vi.fn(),
     onQuizMe: vi.fn(),
+    onOpenQuizForReview: vi.fn(),
     onRecoverNote: vi.fn(),
     ...overrides.handlers,
   }
@@ -194,19 +195,39 @@ describe('ThreadPitfallNotesPane（视图 3：坑点笔记）', () => {
     expect(handlers.onAddToReview).not.toHaveBeenCalled()
   })
 
-  it('资料课题无会话时给出指向正确资料的实际入口', () => {
-    renderPane({
+  it('无会话时指引是切到线程内巩固测验的动作按钮，不是 /analysis 外链', () => {
+    const handlers = renderPane({
       body: '- 相关性不等于因果性',
       reviewAvailability: {
         status: 'unavailable',
-        reason: '这次学习还没有关联复习会话，请先去学习地图为对应单元开始复习。',
-        guide: { to: '/analysis/doc-1', label: '打开这份资料的学习地图' },
+        reason: '这次学习还没有关联复习会话，请切到「2. 巩固测验」开始一次挑战。',
+        guide: { target: 'quiz', label: '去「2. 巩固测验」开始一次挑战' },
       },
     })
 
     const guide = screen.getByTestId('pitfall-review-guide')
-    expect(guide).toHaveTextContent('打开这份资料的学习地图')
-    expect(guide).toHaveAttribute('href', '/analysis/doc-1')
+    expect(guide.tagName).toBe('BUTTON')
+    expect(guide).toHaveTextContent('去「2. 巩固测验」开始一次挑战')
+    expect(guide).not.toHaveAttribute('href')
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getByTestId('pitfall-add-review-0')).toBeDisabled()
+
+    fireEvent.click(guide)
+    expect(handlers.onOpenQuizForReview).toHaveBeenCalledTimes(1)
+  })
+
+  it('资料失效时只说明限制，没有任何引导入口', () => {
+    renderPane({
+      body: '- 相关性不等于因果性',
+      reviewAvailability: {
+        status: 'unavailable',
+        reason: '这次学习还没有关联复习会话，而且原资料已缺失，暂时不能从这里开始复习；笔记会保留。',
+      },
+    })
+
+    expect(screen.queryByTestId('pitfall-review-guide')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getByTestId('pitfall-review-restriction')).toHaveTextContent('笔记会保留')
     expect(screen.getByTestId('pitfall-add-review-0')).toBeDisabled()
   })
 })

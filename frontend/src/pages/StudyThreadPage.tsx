@@ -115,9 +115,11 @@ function sourceSummaryLabel(bundle: StudyThreadBundle): string | null {
 /**
  * 「加入复查」在这一份 bundle 下能不能直接执行。
  *
- * 只有三种事实：既有复查会话（直接可写）、仍有效的资料单元（去学习地图走
- * 「为这个单元开始复习」的既可达入口）、以及既无会话也无有效资料（只能把限制
- * 在点击前说清楚，并保留笔记）。资料失效时不给出链接，避免死链。
+ * 线程的 `reviewSessionId` 只在启动挑战时由后端写入（`study_thread_challenge.py`
+ * 的 `_ensure_review_session`），所以没有会话时的可达下一步是线程内「巩固测验」：
+ * 打开「换题 / 进阶检验」开始一次挑战。资料单元仍有效时优先走本单元标准题，
+ * 没有绑定单元或没有可用标准题时走手动出题；自由课题只能手动出题。资料失效时
+ * 只说明限制，不给出任何链接或无法执行的指引。
  */
 function pitfallReviewAvailabilityOf(bundle: StudyThreadBundle): PitfallReviewAvailability {
   if (bundle.thread.reviewSessionId) return { status: 'available' }
@@ -129,14 +131,14 @@ function pitfallReviewAvailabilityOf(bundle: StudyThreadBundle): PitfallReviewAv
     source.documentId &&
     source.learningUnitId
   ) {
+    const boundUnitLabel = `绑定资料 ${source.documentId} · 学习单元 ${source.learningUnitId}`
+    const steps = bundle.thread.sourceRef?.learningUnitId
+      ? '请切到「2. 巩固测验」，展开「换题 / 进阶检验」，点「用本单元标准题检验」选一道本单元的题开始（没有可绑定标准题时，点「手动出题继续」写题面并启动）'
+      : '请切到「2. 巩固测验」，展开「换题 / 进阶检验」，点「手动出题继续」写题面并启动'
     return {
       status: 'unavailable',
-      reason:
-        '这次学习还没有关联复习会话。请打开这份资料的学习地图，为它绑定的学习单元点击「为这个单元开始复习」，再回来加入这条坑点；笔记会保留。',
-      guide: {
-        to: `/analysis/${encodeURIComponent(source.documentId)}`,
-        label: '打开这份资料的学习地图',
-      },
+      reason: `这次学习还没有关联复习会话（${boundUnitLabel}）。${steps}；开始一次挑战后本线程会关联复查会话，再回到「3. 坑点笔记」加入这条坑点。笔记会保留。`,
+      guide: { target: 'quiz', label: '去「2. 巩固测验」开始一次挑战' },
     }
   }
   if (sourceState.status === 'missing' || sourceState.status === 'unlocatable') {
@@ -151,8 +153,14 @@ function pitfallReviewAvailabilityOf(bundle: StudyThreadBundle): PitfallReviewAv
   return {
     status: 'unavailable',
     reason:
-      '这是自由课题，没有对应的资料章节和复习会话，所以暂时不能把坑点加入复查；笔记会保留，不会自动创建会话或排期。',
+      '这是自由课题，还没有关联复习会话，所以暂时不能直接加入复查。请切到「2. 巩固测验」，展开「换题 / 进阶检验」，点「手动出题继续」写题面并启动；开始一次挑战后本线程会关联复查会话，再回到「3. 坑点笔记」加入这条坑点。笔记会保留，不会自动创建会话或排期。',
+    guide: { target: 'quiz', label: '去「2. 巩固测验」开始一次挑战' },
   }
+}
+
+/** 「加入复查」的幂等键：同一会话、同一坑点跨刷新重试都必须是同一个键。 */
+function pitfallReviewDedupeKey(sessionId: string, text: string): string {
+  return `pitfall:${sessionId.slice(0, 80)}:${text.trim().slice(0, 80)}`
 }
 
 /**
@@ -687,15 +695,16 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     }
     setReviewNotice('正在加入复查…')
     try {
+      const trimmed = text.trim()
       const receipt = await reviewOperations.run(
         'pitfall-review',
-        JSON.stringify([sessionId, text.trim()]),
-        (dedupeKey) =>
+        JSON.stringify([sessionId, trimmed]),
+        () =>
           recordReviewPrompt(sessionId, {
             interaction: 'recall',
             body: text,
             origin: 'user',
-            dedupeKey,
+            dedupeKey: pitfallReviewDedupeKey(sessionId, trimmed),
           }),
       )
       if (!mountedRef.current) return
@@ -1219,6 +1228,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               onQuizMe={() => {
                 void handleQuizMeWithNotes()
               }}
+              onOpenQuizForReview={() => selectView('quiz')}
               recoveringNote={recoveringNote}
               recoverNoteError={recoverNoteError}
               onRecoverNote={() => {
