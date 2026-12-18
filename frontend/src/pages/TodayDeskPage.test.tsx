@@ -647,6 +647,64 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(listStudyThreadsMock).toHaveBeenCalledTimes(2)
   })
 
+
+  it('shows 5 aggregated todos while the continuous card round is only 3 cards', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: ['1', '2', '3'].map((index) => ({
+        cardId: `card-${index}`,
+        targetKind: 'unit' as const,
+        learningUnitId: `u-${index}`,
+        objectiveVersionId: null,
+        unitTitle: `到期卡 ${index}`,
+        dueAt: '2026-12-18T00:00:00Z',
+        coverage: null,
+        materialState: 'current' as const,
+      })),
+      remainingToday: 3,
+      deferredReason: null,
+      recoverableItems: [],
+    })
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(1, { sessionState: 'active', title: '排期 S', scope: { noteId: 'n-s', title: '排期 S' } }),
+    ])
+    listReviewSessionsMock.mockResolvedValue([
+      makeReviewSession(1, 'active'),
+      makeReviewSession(2, 'prepared'),
+    ])
+
+    renderTodayDesk()
+
+    expect(await screen.findByRole('heading', { name: '今日复习 · 5 项' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '连续复习 3 张卡' }))
+      .toHaveAttribute('href', '/review/due/card-1')
+    expect(within(screen.getByTestId('today-due-list')).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(screen.getByTestId('today-check-list')).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(screen.getByTestId('today-review-list')).getAllByRole('listitem')).toHaveLength(1)
+  })
+
+  it('labels preview truncation separately from the loaded todo total', async () => {
+    listReviewSessionsMock.mockResolvedValue(
+      Array.from({ length: 7 }, (_, index) => makeReviewSession(index + 1, 'prepared')),
+    )
+
+    renderTodayDesk()
+
+    expect(await screen.findByRole('heading', { name: '今日复习 · 7 项' })).toBeInTheDocument()
+    const list = screen.getByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+    expect(await screen.findByTestId('today-preview-note')).toHaveTextContent(/预览 5 项.*共 7 项/)
+  })
+
+  it('keeps loaded sources visible and hides the total when one read fails', async () => {
+    listReviewSessionsMock.mockResolvedValue([makeReviewSession(3)])
+    listTodayChecksMock.mockRejectedValueOnce(new Error('排期暂不可用'))
+    renderTodayDesk()
+
+    expect(await screen.findByTestId('today-check-error')).toHaveTextContent('排期暂不可用')
+    expect(within(screen.getByTestId('today-review-list')).getByText('复查项目 3')).toBeInTheDocument()
+    expect(within(screen.getByTestId('today-review-card')).getByRole('heading')).toHaveTextContent(/^今日复习$/)
+  })
+
   it('shows an overdue manual check the session list cannot show, and returns to its thread', async () => {
     // #119：源会话已结束，所以「复习会话」不会列出它；到期信息只在排期里。
     listReviewSessionsMock.mockResolvedValue([])

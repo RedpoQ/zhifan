@@ -175,6 +175,8 @@ async function loadDueReviews(): Promise<PracticeDueReviewsData> {
     sessionRes.status === 'fulfilled'
   if (allReady) {
     publishReviewCount(queue.dueCards.length, queue.otherCount)
+  } else {
+    publishReviewCount(null, null)
   }
   return {
     queue,
@@ -336,7 +338,17 @@ export function PracticePage() {
           {(dueCardsFailed || otherReviewsFailed) && totalCount > 0 && (
             <p role="status" className="px-1 text-detail text-[var(--muted)]">部分复习安排暂时无法读取，仅显示已加载项目。</p>
           )}
+          {queue.previewTruncated && (
+            <p data-testid="practice-preview-note" className="px-1 text-detail text-[var(--muted)]">
+              当前预览 {queue.previewCount} 项，共 {queue.totalCount} 项待办。
+            </p>
+          )}
           {deferredReason === 'daily_limit' && <p className="px-1 text-detail text-[var(--muted)]">受每日复习上限限制，部分项目已延后。</p>}
+          {deferredReason === 'daily_limit' && (
+            <p data-testid="practice-due-preview-note" className="px-1 text-detail text-[var(--muted)]">
+              本轮仅显示 {dueCards.length} 张到期卡，其余延后到之后的复习安排。
+            </p>
+          )}
         </div>
       }}
     </Collection>

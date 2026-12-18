@@ -447,8 +447,8 @@ export function TodayDeskPage() {
   const reviewCount = queue.totalCount
   const reviewsReady = [dueState, reviewState, checkState].every((state) => state.status === 'ready')
   useEffect(() => {
-    publishReviewCount(reviewsReady ? due.length : null, reviewsReady ? queue.otherCount : null)
-  }, [reviewsReady, due.length, queue.otherCount])
+    publishReviewCount(reviewsReady ? queue.dueCards.length : null, reviewsReady ? queue.otherCount : null)
+  }, [reviewsReady, queue.dueCards.length, queue.otherCount])
 
   const loading = [dueState, reviewState, checkState, threadState].some((state) => state.status === 'loading')
   const deferred = dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit'
@@ -643,10 +643,15 @@ export function TodayDeskPage() {
             </h2>
             {due.length > 1 && (
               <Button asChild variant="ghost" className="min-h-8 gap-2 px-3 text-xs font-medium text-[var(--secondary)]">
-                <Link to={dueReviewPath(due[0].cardId)} state={reviewStart}>连续复习 {due.length} 张卡<Icon icon={ArrowRight} className="size-4" iconClassName="size-3.5" /></Link>
+                <Link to={dueReviewPath(due[0].cardId)} state={reviewStart} data-testid="today-card-round">连续复习 {due.length} 张卡<Icon icon={ArrowRight} className="size-4" iconClassName="size-3.5" /></Link>
               </Button>
             )}
           </div>
+          {queue.previewTruncated && (
+            <p data-testid="today-preview-note" className={META}>
+              当前预览 {queue.previewCount} 项，共 {queue.totalCount} 项待办。
+            </p>
+          )}
           {[dueState, checkState, reviewState].some((state) => state.status === 'loading') &&
             <p role="status" className={META}>正在读取复习安排…</p>}
           {dueState.status === 'error' && <ReadError testId="today-due-error" message={dueState.message} retry={retryDue} />}
@@ -732,6 +737,11 @@ export function TodayDeskPage() {
             </ul>
           )}
           {deferred && <p className={META}>受每日复习上限限制，部分项目已延后。</p>}
+          {deferred && (
+            <p data-testid="today-due-preview-note" className={META}>
+              本轮仅显示 {due.length} 张到期卡，其余延后到之后的复习安排。
+            </p>
+          )}
           {reviewsReady && !reviewCount && !recoverable.length && !deferred && (
             <p data-testid="today-review-empty" className={META}>今天暂时没有待复习项目。</p>
           )}

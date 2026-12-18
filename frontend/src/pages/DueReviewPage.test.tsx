@@ -6,6 +6,7 @@ import { createDueRecall, submitAnswer } from '@/lib/api'
 import { publishReviewCount, resetPaletteRecentCache, useReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 import { generateDueReviewVariant, getDueReviewTarget, getTodayReviews, type DueReviewTarget } from '@/lib/clients/release'
+import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import { DueReviewPage } from './DueReviewPage'
 
 vi.mock('@/lib/api', () => ({ createDueRecall: vi.fn(), submitAnswer: vi.fn() }))
@@ -15,9 +16,15 @@ vi.mock('@/lib/clients/release', () => ({
   getDueReviewTarget: vi.fn(),
   getTodayReviews: vi.fn(),
 }))
+vi.mock('@/lib/clients/review', () => ({
+  listTodayChecks: vi.fn(),
+  listReviewSessions: vi.fn(),
+}))
 
 const getTargetMock = vi.mocked(getDueReviewTarget)
 const getQueueMock = vi.mocked(getTodayReviews)
+const listTodayChecksMock = vi.mocked(listTodayChecks)
+const listReviewSessionsMock = vi.mocked(listReviewSessions)
 const submitMock = vi.mocked(submitAnswer)
 const notifyUnitReleaseChangedMock = vi.mocked(notifyUnitReleaseChanged)
 
@@ -100,10 +107,82 @@ beforeEach(() => {
   getQueueMock.mockResolvedValue({
     items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
   })
+  listTodayChecksMock.mockResolvedValue([])
+  listReviewSessionsMock.mockResolvedValue([])
   submitMock.mockResolvedValue(answerResult())
 })
 
 describe('DueReviewPage', () => {
+
+  it('announces only the card round finished and points to the 2 remaining mixed review items', async () => {
+    const checkS: TodayCheckItem = {
+      scheduleId: 'sch-s',
+      sessionId: 'session-s',
+      dueAt: '2026-12-18T00:00:00Z',
+      dueStatus: 'due',
+      state: 'scheduled',
+      revision: 1,
+      scopeKind: 'concept',
+      scope: { conceptId: 'concept-s', label: '排期 S' },
+      title: '排期 S',
+      sessionState: 'active',
+      sourceStatus: 'ready',
+      threadId: null,
+      mastery: null,
+      capabilityConclusion: null,
+    }
+    const sessionS: ReviewSession = {
+      id: 'session-s', scopeKind: 'concept', scope: { conceptId: 'concept-s', label: '排期 S' },
+      state: 'active', revision: 1, activityId: null, title: '排期 S',
+      createdAt: '2026-12-18T00:00:00Z', updatedAt: '2026-12-18T00:00:00Z',
+      startedAt: null, endedAt: null, mastery: null, capabilityConclusion: null,
+    }
+    const sessionT: ReviewSession = {
+      ...sessionS, id: 'session-t', scope: { conceptId: 'concept-t', label: '会话 T' }, title: '会话 T',
+    }
+    listTodayChecksMock.mockResolvedValue([checkS])
+    listReviewSessionsMock.mockResolvedValue([sessionS, sessionT])
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+
+    expect(await screen.findByText('本轮到期卡已完成')).toBeInTheDocument()
+    expect(await screen.findByTestId('due-review-remaining-arrangements')).toHaveTextContent(/2 项/)
+    expect(screen.getByRole('link', { name: '返回剩余安排' })).toHaveAttribute('href', '/')
+    expect(screen.queryByText(/今天.*完成|全部.*完成/)).not.toBeInTheDocument()
+  })
+
+  it('shows only the return entry when the remaining count is unknown, then retries reads without resubmitting', async () => {
+    publishReviewCount(0, 2)
+    const { result } = renderHook(useReviewCount)
+    const sessionS: ReviewSession = {
+      id: 'session-s', scopeKind: 'concept', scope: { conceptId: 'concept-s', label: '会话 S' },
+      state: 'active', revision: 1, activityId: null, title: '会话 S',
+      createdAt: '2026-12-18T00:00:00Z', updatedAt: '2026-12-18T00:00:00Z',
+      startedAt: null, endedAt: null, mastery: null, capabilityConclusion: null,
+    }
+    listTodayChecksMock.mockResolvedValue([])
+    listReviewSessionsMock
+      .mockRejectedValueOnce(new Error('会话读取失败'))
+      .mockResolvedValueOnce([sessionS])
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+
+    expect(await screen.findByText('本轮到期卡已完成')).toBeInTheDocument()
+    expect(await screen.findByTestId('due-review-partial-error')).toHaveTextContent(/剩余安排暂时无法读取|部分复习安排暂时无法读取/)
+    expect(screen.queryByTestId('due-review-remaining')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('due-review-remaining-arrangements')).not.toBeInTheDocument()
+    expect(screen.queryByText(/剩余 0 张卡|还有 2 项/)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '回到今天' })).toHaveAttribute('href', '/')
+    expect(result.current).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    expect(await screen.findByTestId('due-review-remaining-arrangements')).toHaveTextContent(/1 项/)
+    expect(result.current).toBe(1)
+    expect(submitMock).toHaveBeenCalledTimes(1)
+  })
+
   it('moves through loading, answering and feedback as exclusive phases', async () => {
     renderPage()
     expect(screen.getByRole('heading', { name: '到期复习' })).toBeInTheDocument()
@@ -158,6 +237,13 @@ describe('DueReviewPage', () => {
       items: [{ ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null }],
       remainingToday: 1, deferredReason: null, recoverableItems: [],
     })
+    listTodayChecksMock.mockResolvedValue([{
+      scheduleId: 'sch-other', sessionId: 'session-other', dueAt: '2026-12-18T00:00:00Z',
+      dueStatus: 'due', state: 'scheduled', revision: 1, scopeKind: 'concept',
+      scope: { conceptId: 'concept-other', label: '另一项安排' }, title: '另一项安排',
+      sessionState: 'active', sourceStatus: 'ready', threadId: null, mastery: null,
+      capabilityConclusion: null,
+    }])
     renderPage()
     fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
     fireEvent.click(screen.getByRole('button', { name: '提交答案' }))

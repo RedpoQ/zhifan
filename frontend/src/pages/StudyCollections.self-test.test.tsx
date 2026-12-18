@@ -3,7 +3,7 @@ import { MemoryRouter, useSearchParams } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDocuments } from '@/lib/api'
-import { resetPaletteRecentCache, useReviewCount } from '@/lib/chrome/palette-recent-cache'
+import { publishReviewCount, resetPaletteRecentCache, useReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { getTodayReviews, type TodayReviews } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import { listStudyThreads, type StudyThreadSummary } from '@/lib/clients/study-threads'
@@ -107,6 +107,94 @@ describe('PracticePage timed self-test entry', () => {
     vi.mocked(listTodayChecks).mockResolvedValue([])
     vi.mocked(listReviewSessions).mockResolvedValue([])
     vi.mocked(listStudyThreads).mockResolvedValue({ threads: [], nextCursor: null })
+  })
+
+
+  it('shows mixed due cards, due check S and open session T with the preview total separated', async () => {
+    vi.mocked(getTodayReviews).mockResolvedValue({
+      ...emptyToday,
+      items: ['1', '2', '3'].map((index) => ({
+        cardId: `card-${index}`, targetKind: 'unit' as const, learningUnitId: `lu-${index}`,
+        objectiveVersionId: null, unitTitle: `到期卡 ${index}`,
+        dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current' as const,
+      })),
+      remainingToday: 3,
+    })
+    vi.mocked(listTodayChecks).mockResolvedValue([{
+      scheduleId: 'sched-s', sessionId: 'sess-s', state: 'scheduled', revision: 1,
+      dueAt: '2026-12-18T00:00:00Z', dueStatus: 'due', sourceStatus: 'ready',
+      threadId: null, title: '排期 S', scopeKind: 'concept',
+      scope: { conceptId: 'concept-s', label: '排期 S' }, sessionState: 'active',
+      mastery: null, capabilityConclusion: null,
+    }])
+    vi.mocked(listReviewSessions).mockResolvedValue([
+      { id: 'sess-s', title: '排期 S', scopeKind: 'concept', scope: { conceptId: 'concept-s', label: '排期 S' }, state: 'active', revision: 1, createdAt: '2026-12-18T00:00:00Z', updatedAt: '2026-12-18T00:00:00Z' } as ReviewSession,
+      { id: 'sess-t', title: '会话 T', scopeKind: 'concept', scope: { conceptId: 'concept-t', label: '会话 T' }, state: 'prepared', revision: 1, createdAt: '2026-12-18T00:00:00Z', updatedAt: '2026-12-18T00:00:00Z' } as ReviewSession,
+    ])
+    const { result } = renderHook(useReviewCount)
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getAllByRole('link')).toHaveLength(3)
+    expect(within(due).getByRole('link', { name: /连续复习 3 张/ })).toBeInTheDocument()
+    expect(within(due).getAllByRole('button')).toHaveLength(2)
+    await waitFor(() => expect(result.current).toBe(5))
+  })
+
+  it('shows loaded sources but clears the sidebar total when one source read fails', async () => {
+    publishReviewCount(3, 2)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(5)
+    vi.mocked(getTodayReviews).mockResolvedValue({
+      ...emptyToday,
+      items: [{
+        cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null,
+        unitTitle: '到期卡 1', dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
+      }],
+      remainingToday: 1,
+    })
+    vi.mocked(listTodayChecks).mockRejectedValue(new Error('排期读取失败'))
+    vi.mocked(listReviewSessions).mockResolvedValue([])
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getByRole('link', { name: /到期卡 1/ })).toBeInTheDocument()
+    expect(within(due).getByRole('status')).toHaveTextContent(/部分复习安排暂时无法读取/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('labels session preview truncation separately from the loaded todo count', async () => {
+    vi.mocked(listReviewSessions).mockResolvedValue(
+      Array.from({ length: 7 }, (_, index) => ({
+        id: `sess-${index + 1}`,
+        title: `会话 ${index + 1}`,
+        scopeKind: 'concept',
+        scope: { conceptId: `concept-${index + 1}`, label: `会话 ${index + 1}` },
+        state: 'prepared',
+        revision: 1,
+        createdAt: '2026-12-18T00:00:00Z',
+        updatedAt: '2026-12-18T00:00:00Z',
+      } as ReviewSession)),
+    )
+    const { result } = renderHook(useReviewCount)
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(await within(due).findByTestId('practice-preview-note')).toHaveTextContent(/预览 5 项.*共 7 项/)
+    expect(within(due).getAllByRole('button')).toHaveLength(5)
+    await waitFor(() => expect(result.current).toBe(7))
   })
 
   it('creates and starts a document self-test from the ready document row, then opens the panel', async () => {

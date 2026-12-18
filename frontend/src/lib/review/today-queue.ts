@@ -10,21 +10,26 @@ export const TODAY_SESSION_FETCH_LIMIT = 20
 export type TodayReviewQueue = {
   dueCards: TodayReviews['items']
   recoverableCards: TodayReviews['recoverableItems']
+  remainingToday: TodayReviews['remainingToday']
   deferredReason: TodayReviews['deferredReason']
   dueChecks: TodayCheckItem[]
   otherChecks: TodayCheckItem[]
   unscheduledSessions: ReviewSession[]
-  totalCount: number
+  cardRoundCount: number
   otherCount: number
+  totalCount: number
+  previewCount: number
+  previewTruncated: boolean
 }
 
 /**
  * 统一派生今日复习队列与待复习计数（`/` 今日台、左侧「今天」角标、`/practice` 首屏共用）。
  *
  * 规则：
- * - `dueChecks` 只计已到期且来源可用的手动排期；
- * - 若一个未结束会话（`prepared` / `active`）已经在 `dueChecks` 中，去重不重复计数；
- * - `totalCount = dueCards.length + dueChecks.length + unscheduledSessions.length`。
+ * - `dueChecks` 只计已到期且来源可用的手动排期，按 `sessionId` 与会话去重，不看标题或文案；
+ * - `dueCards` 是服务端返回的本轮到期卡预览，`remainingToday` / `deferredReason` 保留服务端事实；
+ * - `totalCount` 是已加载的全部待办，`previewCount` 是页面目前展开的行数，`previewTruncated` 说明两者不同；
+ * - `totalCount = dueCards.length + dueChecks.length + 未结束且未排期的会话总数`。
  */
 export function buildTodayReviewQueue({
   dueReviews,
@@ -43,22 +48,27 @@ export function buildTodayReviewQueue({
   const scheduledSessions = new Set(
     dueChecks.map((item) => item.sessionId).filter((id): id is string => Boolean(id)),
   )
-  const unscheduledSessions = sessions
-    .filter(
-      (item) =>
-        (item.state === 'prepared' || item.state === 'active') && !scheduledSessions.has(item.id),
-    )
-    .slice(0, previewLimit)
-  const otherCount = dueChecks.length + unscheduledSessions.length
+  const openSessions = sessions.filter(
+    (item) =>
+      (item.state === 'prepared' || item.state === 'active') && !scheduledSessions.has(item.id),
+  )
+  const unscheduledSessions = openSessions.slice(0, previewLimit)
+  const otherCount = dueChecks.length + openSessions.length
+  const totalCount = dueCards.length + otherCount
+  const previewCount = dueCards.length + dueChecks.length + unscheduledSessions.length
 
   return {
     dueCards,
     recoverableCards: dueReviews.recoverableItems,
+    remainingToday: dueReviews.remainingToday,
     deferredReason: dueReviews.deferredReason,
     dueChecks,
     otherChecks,
     unscheduledSessions,
-    totalCount: dueCards.length + otherCount,
+    cardRoundCount: dueCards.length,
     otherCount,
+    totalCount,
+    previewCount,
+    previewTruncated: previewCount < totalCount,
   }
 }
