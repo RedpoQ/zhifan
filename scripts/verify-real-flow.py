@@ -160,6 +160,88 @@ def _explainer_data(html: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+_EXPLAINER_PROCESS_ID_RE = re.compile(r'id="((?:mode-\d+-)?msg-\d+)"')
+
+
+def explainer_verdict(*, body: dict) -> tuple[bool, str, dict]:
+    """Whether the model's explainer artifact is renderable and internally consistent.
+
+    The preferred prompt contract is the generic declarative ``scene`` (``process``
+    for the TCP fixture); the older ``mechanism`` demo contract is still valid.
+    Both are checked against the artifact's own data node and the trusted template's
+    rendered message ids, not against a second copy of the fixture.
+    """
+
+    artifact = body.get("artifact") if isinstance(body.get("artifact"), dict) else {}
+    document = (
+        artifact.get("document") if isinstance(artifact.get("document"), dict) else {}
+    )
+    html = str(document.get("html") or "")
+    demo_shape = str(document.get("demoShape") or body.get("demoShape") or "")
+    data_node = _explainer_data(html)
+    artifact_id = artifact.get("artifactId") or artifact.get("id") or ""
+    base_ok = (
+        body.get("status") == "generated"
+        and body.get("provenance") == "model"
+        and bool(artifact_id)
+    )
+    expected_ids: list[str] = []
+    unit_count = 0
+    if demo_shape == "mechanism":
+        demo = data_node.get("demo") if isinstance(data_node.get("demo"), dict) else {}
+        messages = (
+            demo.get("messages") if isinstance(demo.get("messages"), list) else []
+        )
+        unit_count = len(messages)
+        expected_ids = [f"msg-{position}" for position in range(1, unit_count + 1)]
+        rendered_ids = _EXPLAINER_PROCESS_ID_RE.findall(html)
+        shape_ok = (
+            unit_count >= 2
+            and html.count('id="msg-') == unit_count
+            and sorted(rendered_ids) == sorted(expected_ids)
+        )
+    elif demo_shape == "process":
+        scene = data_node.get("scene") if isinstance(data_node.get("scene"), dict) else {}
+        if data_node.get("kind") == "process" and scene.get("kind") == "process":
+            modes = scene.get("modes")
+            if isinstance(modes, list):
+                for index, mode in enumerate(modes):
+                    steps = mode.get("steps") if isinstance(mode, dict) else None
+                    if not isinstance(steps, list):
+                        expected_ids = []
+                        break
+                    expected_ids.extend(
+                        f"mode-{index}-msg-{position}"
+                        for position in range(1, len(steps) + 1)
+                    )
+            else:
+                steps = scene.get("steps") if isinstance(scene.get("steps"), list) else []
+                expected_ids = [
+                    f"msg-{position}" for position in range(1, len(steps) + 1)
+                ]
+        unit_count = len(expected_ids)
+        rendered_ids = _EXPLAINER_PROCESS_ID_RE.findall(html)
+        shape_ok = (
+            data_node.get("kind") == "process"
+            and scene.get("kind") == "process"
+            and unit_count >= 2
+            and sorted(rendered_ids) == sorted(expected_ids)
+        )
+    else:
+        rendered_ids = _EXPLAINER_PROCESS_ID_RE.findall(html)
+        shape_ok = False
+    rendered = len(rendered_ids)
+    ok = base_ok and shape_ok
+    detail = (
+        f"status={body.get('status')} provenance={body.get('provenance')} "
+        f"kind={artifact.get('kind')} id={artifact_id} "
+        f"demoShape={demo_shape or '-'} units={unit_count} "
+        f"renderedArrows={rendered} "
+        f"fallback={body.get('demoFallbackReason') or '-'}"
+    )
+    return ok, detail, {"body": body, "expectedIds": expected_ids}
+
+
 # ---------------------------------------------------------------------------
 # The three facts that make the ``coach-card`` scenario a pass (#685)
 # ---------------------------------------------------------------------------
@@ -829,32 +911,11 @@ def run(
         )
         fail_if(status, body, "explainer")
         artifact = body.get("artifact") or {}
-        document = artifact.get("document") or {}
-        html = document.get("html") or ""
-        demo_shape = document.get("demoShape") or body.get("demoShape") or ""
-        # 同一份数据，不靠猜：iframe 自己读的 JSON 节点里有几条报文，
-        # 模板就必须画出几根箭头。fixture 是「三次握手」——有过程的内容。
-        data_node = _explainer_data(html)
-        messages = ((data_node.get("demo") or {}).get("messages")) or []
-        rendered = html.count('id="msg-')
-        ok = (
-            body.get("status") == "generated"
-            and body.get("provenance") == "model"
-            and bool(artifact.get("artifactId") or artifact.get("id"))
-            and demo_shape == "mechanism"
-            and len(messages) >= 2
-            and rendered == len(messages)
-        )
+        ok, detail, payload = explainer_verdict(body=body)
         artifact_id = artifact.get("artifactId") or artifact.get("id")
         body["_artifactId"] = artifact_id
         state["artifactKind"] = artifact.get("kind")
-        return ok, (
-            f"status={body.get('status')} provenance={body.get('provenance')} "
-            f"kind={artifact.get('kind')} id={artifact_id} "
-            f"demoShape={demo_shape or '-'} messages={len(messages)} "
-            f"renderedArrows={rendered} "
-            f"fallback={body.get('demoFallbackReason') or '-'}"
-        ), {"body": body}
+        return ok, detail, payload
 
     # 6 - practice pack
     def step_pack() -> tuple[bool, str, dict]:
