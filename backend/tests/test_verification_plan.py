@@ -564,6 +564,7 @@ def test_packaging_script_change_falls_back_to_full_tier_two(tmp_path: Path) -> 
 # scripts/ change that affects the build or the runtime may cost more.
 VALIDATION_TOOL_SELECTIONS = {
     "scripts/check_verify_skill.py": ["tests/test_verify_skill_check.py"],
+    "scripts/check_browse.py": ["tests/test_check_browse.py"],
     "scripts/drive": [
         "tests/test_drive_feature_entries.py",
         "tests/test_drive_preview_and_errors.py",
@@ -666,6 +667,7 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "scripts/frontend-node.sh": "#!/usr/bin/env bash\n",
             "scripts/plan-verification.py": "print('plan')\n",
             "scripts/check_verify_skill.py": "print('map')\n",
+            "scripts/check_browse.py": "print('browse')\n",
             "scripts/check_doc_drift.py": "print('drift')\n",
             "scripts/doc_drift_baseline.json": "{}\n",
             "scripts/worktree-new.sh": "#!/usr/bin/env bash\n",
@@ -685,6 +687,7 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "backend/tests/test_verify_desktop_cua_script.py": "def test_cua():\n    pass\n",
             "backend/tests/test_verify_windows_page_probe.py": "def test_probe():\n    pass\n",
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
+            "backend/tests/test_check_browse.py": "def test_browse():\n    pass\n",
             "backend/tests/test_docs_links_check.py": "def test_links():\n    pass\n",
             "backend/tests/test_doc_drift_check.py": "def test_drift():\n    pass\n",
             "backend/tests/test_new_python_comments_check.py": "def test_comments():\n    pass\n",
