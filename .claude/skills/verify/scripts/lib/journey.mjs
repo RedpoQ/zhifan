@@ -177,6 +177,62 @@ async function openSecondChapter(driver, documentId, unitId) {
 
 // --- Phase 1: the material journey ---------------------------------------
 
+const rawAnswerTarget = TARGET.css('[data-record-status] > pre')
+const recallAnswer = '先合上资料，自己回想。\n再对照原文。'
+
+async function saveRecall(driver, documentId, unitId) {
+  await driver.goto(`${driver.config.uiUrl}/recall/${encodeURIComponent(documentId)}/${encodeURIComponent(unitId)}`)
+  await driver.click(TARGET.role('button', '开始回忆'))
+  await driver.assertVisible(TARGET.css('[data-recall-generation-status="source_bound"] #recall-answer'))
+  await driver.assertCount(TARGET.role('heading', '冻结参考内容与来源'), 0)
+  await driver.fill(TARGET.css('#recall-answer'), recallAnswer)
+  await driver.click(TARGET.role('button', '提交回答'))
+  await driver.assertVisible(TARGET.css('[data-record-status="awaiting_self_check"][data-record-evaluation-status="unknown"]'))
+  await driver.assertText(rawAnswerTarget, recallAnswer)
+  await driver.assertVisible(TARGET.role('heading', '冻结参考内容与来源'))
+  await driver.click(TARGET.css('input[value="PARTIALLY_MATCHES"]'))
+  await driver.click(TARGET.role('button', '保存自主核对'))
+  await driver.assertVisible(TARGET.css('[data-record-status="self_checked"]'))
+  const history = await driver.api(`/api/documents/${documentId}/history`)
+  await driver.assertEqual(history.attempts.length, 1, '首次回忆只保存一份作答')
+  const attemptId = history.attempts[0].attemptId
+  const record = await driver.api(`/api/documents/${documentId}/history/${attemptId}`)
+  await driver.assertEqual(record.rawAnswer, recallAnswer, '保留原始作答与换行')
+  await driver.assertEqual(record.selfAssessment, 'PARTIALLY_MATCHES', '自主核对选择落盘')
+  await driver.assertEqual(record.systemEvaluation.result, 'unknown', '自主核对不能代替评分')
+  await driver.assertTrue(Boolean(record.instrumentSnapshotId && record.referenceReading), '冻结参考和任务快照存在')
+  await driver.proof('10c-recall-self-checked')
+  return { attemptId, snapshotId: record.instrumentSnapshotId, rawAnswer: record.rawAnswer }
+}
+
+async function reopenRecall(driver, { documentId, recall }) {
+  const historyPath = `/documents/${documentId}/history`
+  await driver.goto(`${driver.config.uiUrl}/history/${encodeURIComponent(documentId)}`)
+  await driver.click(TARGET.linkContaining('初次/普通回答'))
+  await driver.waitForUrl(new RegExp(`/history/${documentId}/${recall.attemptId}$`))
+  await driver.assertVisible(TARGET.css('[data-record-status="self_checked"] input[value="PARTIALLY_MATCHES"]:checked'))
+  await driver.assertText(rawAnswerTarget, recallAnswer)
+  const original = await driver.api(`/api${historyPath}/${recall.attemptId}`)
+  await driver.assertEqual(original.instrumentSnapshotId, recall.snapshotId, '重启后回到同一冻结快照')
+  await driver.assertEqual(original.rawAnswer, recallAnswer, '重启后原始作答未变')
+  await driver.proof('10d-history-restored')
+  await driver.click(TARGET.role('button', '再次主动回忆'))
+  await driver.assertVisible(TARGET.css('[data-recall-task-status="review_round"] #recall-answer'))
+  await driver.assertCount(TARGET.role('heading', '冻结参考内容与来源'), 0)
+  await driver.click(TARGET.role('button', '明确跳过'))
+  await driver.assertVisible(TARGET.css('[data-record-activity="skip"][data-record-evaluation-status="unknown"]'))
+  const history = await driver.api(`/api${historyPath}`)
+  await driver.assertEqual(history.attempts.length, 2, '再次回忆新增且仅新增一次作答')
+  const repeat = history.attempts.find(item => item.attemptId !== recall.attemptId)
+  const saved = await driver.api(`/api${historyPath}/${repeat.attemptId}`)
+  await driver.assertEqual(saved.sourceAttemptId, recall.attemptId, '复习指向原始作答')
+  await driver.assertEqual(saved.instrumentSnapshotId, recall.snapshotId, '复习沿用原任务')
+  await driver.assertEqual(saved.referenceReading, original.referenceReading, '复习沿用冻结参考')
+  await driver.assertEqual([saved.activity, saved.rawAnswer, saved.systemEvaluation.result], ['skip', '', 'unknown'], '跳过不算错误')
+  await driver.proof('10e-frozen-review-skip')
+  return repeat.attemptId
+}
+
 async function runPrimary(driver) {
   const { uiUrl, expectedVersion, samplePath } = driver.config
   const unitRow = (unitId) => `article[data-unit-id="${unitId}"]`
@@ -457,6 +513,7 @@ async function runPrimary(driver) {
   await driver.assertEqual(await threadCount(driver), 2, '两章各有一条线程')
   await driver.proof('10b-second-chapter-saved')
   const state = {
+    recall: await saveRecall(driver, documentId, unitId),
     second: {
       unitId: units[1].id, threadId: secondId, noteId: secondNote.id,
       noteRevision: secondNote.revision, draftBody: secondDraft,
@@ -489,6 +546,7 @@ async function runPrimary(driver) {
 async function runRestartRecovery(driver) {
   const { uiUrl } = driver.config
   const state = JSON.parse(await driver.readEvidence('drive-state.json'))
+  const repeatAttemptId = await reopenRecall(driver, state)
 
   // The normal entry, not a remembered deep link: the thread list the user sees
   // after reopening the app.
@@ -557,6 +615,8 @@ async function runRestartRecovery(driver) {
   await driver.proof('14-second-chapter-restored')
 
   return {
+    recall: state.recall,
+    repeatAttemptId,
     second: state.second,
     threadId: state.threadId,
     documentId: state.documentId,

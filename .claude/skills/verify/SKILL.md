@@ -15,6 +15,10 @@ description: 知返真实应用行为验证。端到端交付、联调、验收�
 3. 记录候选 `git rev-parse HEAD`、`git status --short` 和未提交 diff。验证脚本会记录 HEAD、版本和 worktree diff 摘要。
 4. 无 Key、无 Provider 的环境只能验证本地路径和真实的不可用提示。模型生成、真实教练回复和付费调用不在默认范围内。
 
+Linux 回归用 `bash scripts/verify-linux.sh`，同时检查 WebKitGTK 历史回读时加 `--desktop`。入口先跑练习失效、笔记去重、复习队列与无模型回忆的定向测试，再运行下述隔离旅程。原生证据范围见桌面技能 §4.3。
+
+Windows 桌面验收在纯 Linux 主机上走 Omarchy Windows 11 VM：`bash scripts/verify-windows-vm.sh --doctor` 只读检查环境，`--journey smoke` 证明发布态真实窗口与无自动化 socket，`--journey business` 证明 e2e 宿主 + WebView2 + IPC 业务回读与重启恢复；`acceptance` 当前明确 `BLOCKED`。`desktop/scripts/verify-windows.sh` 在无 WSL 的纯 Linux 主机以退出码 3 `BLOCKED`。详见桌面技能 §4。
+
 ## 2. Launch
 
 在**当前任务 worktree 根目录**执行唯一完整命令：
@@ -135,6 +139,8 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 9. 回 `/threads`，从列表重开同一线程，再次核对草稿。
 10. 开始第二章并写入不同的笔记，检查第一章未变。重启后重新打开两章，核对线程、笔记 ID、正文与版本。
 
+11. 首次回忆保存多行原文与自评。重启后从历史再次回忆并跳过，核对冻结快照、两次作答关联、未评价状态和零模型调用。
+
 首页 `/` 是「今日学习台」（`TodayDeskPage`），`/threads` 保留旧的问题表单入口；两者都能进入学习，驱动默认走 `/upload` 导入资料、显式组织教学后再显式开始学习。
 
 其他功能按 Feature Map 的步骤扩展驱动或使用同一已启动实例操作。禁止用内部 setter、直接写库或测试专用端点替代用户动作。编写新断言时优先 ARIA 名称、路由和现有 `data-*` 状态，不使用坐标或 DOM 顺序。
@@ -176,6 +182,16 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 - 外部 Provider 只有在任务明确授权且已有生产隔离方式时才替换；默认不调用真实模型。
 
 ## 6. Cleanup
+
+### OpenCode Browse 探索式验证（可选）
+
+`Browse` 由官方 CLI、Chrome 扩展与 MCP server 组成，只用来补“探索式用户体验”这一层，不替代 Playwright/ego 的可重复断言。先跑只读体检：
+
+```bash
+python3 scripts/check_browse.py --json
+```
+
+通用返回码：全部条件满足为 `PASS`（0），否则 `BLOCKED`（3）并列出缺失项。当前本机实测：CLI、Chrome 扩展与 Magpie 注册均缺失（`BLOCKED`），因此探索式任务尚未执行，不得用 Playwright 结果冒充 Browse 探索通过。恢复前必须先备份 `~/.config/magpie` 与 `~/.config/opencode`，只通过 `magpie library mcp add browse ...` 和官方来源安装；Chrome 扩展只能装在专用隔离 profile，配对码由人工完成，不得读取或复用用户日常 Chrome profile 的登录态。
 
 Launch/Drive 无论成功或失败都会执行 EXIT/INT/TERM cleanup：向本次启动的进程组发 TERM，并等待自身子进程；不按进程名杀服务。进程结束后保留整个证据目录，包括 scratch 数据库与资料目录。
 

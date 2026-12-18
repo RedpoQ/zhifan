@@ -107,12 +107,17 @@ def test_a_run_that_executes_still_refuses_without_power_shell(tmp_path: Path) -
     Nothing is printed and nothing is executed: the wrapper names the missing
     environment and exits non-zero, because only the plan is platform-free.
     """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    wslpath = bin_dir / "wslpath"
+    wslpath.write_text("#!/bin/sh\nprintf '%s\\n' 'C:/repo/verify-windows.ps1'\n", encoding="utf-8")
+    wslpath.chmod(0o755)
     result = subprocess.run(
         ["sh", str(WRAPPER), "acceptance"],
         capture_output=True,
         text=True,
         check=False,
-        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)},
     )
 
     assert result.returncode == 1
@@ -127,6 +132,11 @@ def test_a_real_run_hands_power_shell_the_same_argv(tmp_path: Path) -> None:
     host. It is the control for the dry run being moved: if reordering had also
     changed the real invocation, this would print a different argv.
     """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    wslpath = bin_dir / "wslpath"
+    wslpath.write_text("#!/bin/sh\nprintf '%s\\n' 'C:/repo/verify-windows.ps1'\n", encoding="utf-8")
+    wslpath.chmod(0o755)
     stand_in = tmp_path / ".local" / "bin" / "pwsh.exe"
     stand_in.parent.mkdir(parents=True)
     stand_in.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n', encoding="utf-8")
@@ -137,7 +147,7 @@ def test_a_real_run_hands_power_shell_the_same_argv(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
-        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)},
     )
 
     assert result.returncode == 0, result.stderr

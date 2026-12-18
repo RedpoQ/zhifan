@@ -2,11 +2,13 @@
 
 ## Drive entry
 
-- `entry_linux`: `none`
-- `entry_linux_reason`: `已存题包/简答题/到期卡的浏览器驱动尚未提交；Linux 上没有覆盖本表全部要点的已提交驱动，部分场景仍为 NOT RUN。`
+- `entry_linux`: `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`
+- `verify_case`: `.claude/skills/verify/scripts/lib/journey.mjs#10c-recall-self-checked`
 - `entry_wsl`: `bash desktop/scripts/verify-windows.sh acceptance`
 - `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey acceptance`
-- `verify_case`: `desktop/scripts/verify-windows.ps1#acceptance-practice-manual-verdict`
+- `desktop_case`: `desktop/scripts/verify-windows.ps1#acceptance-practice-manual-verdict`
+
+Linux 通过同一份双章资料验证首次作答、自主核对、重启后历史回读和沿用冻结快照再次回忆。检查 `10c-recall-self-checked.png`、`10d-history-restored.png`、`10e-frozen-review-skip.png` 与两阶段 JSON。明确跳过保留为未评价。该路径不请求模型。
 
 用户对绑定资料做主动回忆、手动演练、已存题目练习或复习，并保存原始答案、提示、核对结论和下次检查安排。
 

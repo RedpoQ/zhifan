@@ -81,7 +81,7 @@ fail() {
 browser_result_flags() {
   case "${1:-}" in
     primary) printf '%s' '.draftRestored == true and .explicitStart == true and .readingCreatesNoThread == true and .startIdempotent == true and .coachNowPlanRead == true and .coachNowStartReturnsThread == true' ;;
-    restart) printf '%s' '.draftRestored == true and .threadListUnchanged == true and .startStillIdempotent == true' ;;
+    restart) printf '%s' '.draftRestored == true and .threadListUnchanged == true and .startStillIdempotent == true and (.repeatAttemptId | type == "string" and length > 0) and .repeatAttemptId != .recall.attemptId' ;;
     *) return 2 ;;
   esac
 }
@@ -116,6 +116,7 @@ check_browser_result() {
     .phase == $phase and (.result == "PASS" or .result == "INCOMPLETE")
     and (.assertions.passed | type == "number" and . > 0)
     and .assertions.failed == 0 and .assertions.skipped == 0
+    and ([.recall.attemptId, .recall.snapshotId, .recall.rawAnswer] | all(type == "string" and length > 0))
     and valid_chapter and (.second | valid_chapter)
     and .unitId != .second.unitId and .threadId != .second.threadId and .noteId != .second.noteId
     and ('"$flags"')
@@ -188,6 +189,15 @@ trap cleanup EXIT INT TERM
 
 [ -x "$PYTHON" ] || fail "backend/.venv/bin/python missing; see docs/TEST_GATE.md"
 [ -f "$ROOT/VERSION.json" ] || fail "VERSION.json missing at the repository root"
+case "${VERIFY_LINUX_DESKTOP:-0}" in
+  0) ;;
+  1)
+    [ "$BROWSER_MODE" = 1 ] || fail "VERIFY_LINUX_DESKTOP=1 requires VERIFY_BROWSER=1"
+    [ "$(uname -s)" = Linux ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] ||
+      fail "Linux desktop needs a graphical session"
+    ;;
+  *) fail "VERIFY_LINUX_DESKTOP must be 0 or 1" ;;
+esac
 case "$BROWSER_MODE" in 0|1) ;; *) fail "VERIFY_BROWSER must be 0 or 1" ;; esac
 case "$PROFILE_MODE" in clean|real) ;; *) fail "VERIFY_PROFILE must be clean or real" ;; esac
 case "$DRIVER_MODE" in auto|ego|playwright) ;; *) fail "VERIFY_DRIVER must be ego or playwright" ;; esac
@@ -327,7 +337,7 @@ fi
 # --- Optional UI launch ---------------------------------------------------
 if [ "$BROWSER_MODE" = "1" ]; then
   [ -f "$ROOT/.claude/skills/verify/scripts/drive-browser.mjs" ] || fail "browser driver missing"
-  setsid env "VITE_API_BASE_URL=$BASE" bash "$ROOT/scripts/frontend-node.sh" \
+  setsid env "VITE_API_BASE_URL=$BASE" "VITE_DEV_BACKEND_URL=$BASE" bash "$ROOT/scripts/frontend-node.sh" \
     node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$UI_PORT" --strictPort \
     >"$EVIDENCE/ui.log" 2>&1 &
   UI_PID=$!
@@ -400,10 +410,14 @@ if [ "$BROWSER_MODE" = "1" ]; then
   run_drive restart "$EVIDENCE/browser-restart.log"
   check_browser_result restart "$EVIDENCE/browser-result-restart.json" || exit 1
   jq -e -s '
-    def identity: {documentId, unitId, threadId, noteId, noteRevision, second};
+    def identity: {documentId, unitId, threadId, noteId, noteRevision, second, recall};
     (.[0] | identity) == (.[1] | identity)
   ' "$EVIDENCE/browser-result.json" "$EVIDENCE/browser-result-restart.json" >/dev/null ||
     fail "a chapter, thread or draft changed across restart"
+
+  if [ "${VERIFY_LINUX_DESKTOP:-0}" = 1 ]; then
+    "$PYTHON" "$ROOT/desktop/scripts/verify-linux.py" "$EVIDENCE" "$UI_BASE"
+  fi
 
   # --- Evidence path: the two phases must be provable independently (#529) ---
   # The restart only proves server-side recovery if the backend process really
@@ -500,11 +514,27 @@ db_path, out, browser_mode, result_path = sys.argv[1:5]
 conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
 counts = {
     table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-    for table in ("documents", "pages", "chunks", "learning_units", "study_threads", "notes", "note_revisions")
+    for table in ("documents", "pages", "chunks", "learning_units", "study_threads", "notes", "note_revisions",
+                  "answer_attempts", "attempt_self_assessments", "review_tasks", "provider_calls")
 }
 if browser_mode == "1":
     with open(result_path, encoding="utf-8") as handle:
         result = json.load(handle)
+    from pathlib import Path
+
+    restart = json.loads(Path(result_path).with_name("browser-result-restart.json").read_text())
+    recall = result["recall"]
+    rows = conn.execute(
+        "SELECT t.document_id, t.learning_unit_id, a.id, a.user_answer, a.result, s.self_assessment, "
+        "v.id, v.user_answer, v.result, t.validation_result FROM review_tasks t "
+        "JOIN answer_attempts a ON t.source_attempt_id = a.id "
+        "JOIN attempt_self_assessments s ON s.attempt_id = a.id "
+        "JOIN answer_attempts v ON t.validation_attempt_id = v.id"
+    ).fetchall()
+    expected = (result["documentId"], result["unitId"], recall["attemptId"], recall["rawAnswer"],
+                "unknown", "PARTIALLY_MATCHES", restart["repeatAttemptId"], "", "unknown", "unknown")
+    if rows != [expected] or counts["answer_attempts"] != 2 or counts["provider_calls"] != 0:
+        raise SystemExit("unexpected recall, self-check, review linkage or provider activity")
     for chapter in (result, result["second"]):
         row = conn.execute(
             "SELECT note_id, revision, body_markdown FROM note_revisions "
@@ -547,6 +577,7 @@ fi
     echo "note_revision=$(jq -r '.noteRevision' "$EVIDENCE/browser-result-restart.json")"
     echo "browser=PASS"
     echo "restart_recovery=PASS"
+    if [ "${VERIFY_LINUX_DESKTOP:-0}" = 1 ]; then echo "linux_history=PASS"; fi
     cat "$EVIDENCE/evidence-path.txt"
   else
     echo "blocks=$(jq '.blocks | length' "$EVIDENCE/reading.json")"

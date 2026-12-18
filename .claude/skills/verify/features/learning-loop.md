@@ -2,13 +2,15 @@
 
 ## Drive entry
 
-- `entry_linux`: `none`
-- `entry_linux_reason`: `Linux 浏览器旅程 verify-backend-flow.sh 只覆盖导入→建线程→草稿，不含手动判定进复习；无模型闭环的真机断言在 Windows 桌面旅程 business+acceptance。`
+- `entry_linux`: `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`
+- `verify_case`: `.claude/skills/verify/scripts/lib/journey.mjs#10e-frozen-review-skip`
 - `entry_wsl`: `bash desktop/scripts/verify-windows.sh business acceptance`
 - `entry_windows`: `pwsh -NoProfile -ExecutionPolicy Bypass -Command desktop/scripts/verify-windows.ps1 -Journey business,acceptance`
-- `verify_case`: `desktop/scripts/verify-windows.ps1#acceptance-practice-manual-verdict`
+- `desktop_case`: `desktop/scripts/verify-windows.ps1#acceptance-practice-manual-verdict`
 
-同一份资料在同一个库上走完三段：Markdown 导入并创建学习线程（`business`）、手动判定一道题并排进复习、草稿与计数在重启后仍是同一事实（`acceptance`）。两次 journey 在**一次驱动调用**里跑，所以共享一个 stage 目录、一个数据根和一个 app 进程；分成两次调用会得到两个互不相干的库，「同一份资料」这个前提就没了。
+Linux 通过同一份双章资料验证首次作答、自主核对、重启后历史回读和沿用冻结快照再次回忆。检查 `10c-recall-self-checked.png`、`10d-history-restored.png`、`10e-frozen-review-skip.png` 与两阶段 JSON。明确跳过保留为未评价。该路径不请求模型。
+
+Windows 桌面旅程在同一个库上走完三段：Markdown 导入并创建学习线程（`business`）、保存无冻结评分标准的作答、草稿与计数在重启后仍是同一事实（`acceptance`）。两次 journey 在**一次驱动调用**里跑，所以共享一个 stage 目录、一个数据根和一个 app 进程；分成两次调用会得到两个互不相干的库，「同一份资料」这个前提就没了。
 
 **这条线只到「无模型」为止。** 它建的是自由探索线程，`db-counts.json` 里 `learning_units` 仍是 0——不是从资料单元开始的线程。
 
@@ -24,7 +26,7 @@
 - `F-02-import-then-thread`：导入后资料可读，再用快捷表单建一个自由探索线程；两步都不调用模型。
 - `F-02-answer-on-same-document`：作答落在刚导入那份资料的学习单元上，不是空白库里的另一个线程。
 - `F-02-organize-teaching-writes-unit`：组织教学是显式动作，上传本身不写单元；单元落库后属于同一份资料（`practice` 旅程）。
-- `F-02-manual-verdict-enters-review`：手动判定后 `judged=true` 且复习排期有值，不会停在 `pending_judgement`。
+- `F-02-unjudged-answer`：Windows acceptance 检查答案落库与 checkpoint，结果为 `unknown/not_judged/no_frozen_rubric`。复习排期另验。
 - `F-02-persistence-across-restart`：重启后资料、单元、线程与草稿仍在，计数不变。
 
 ## How to get to it (user POV)
