@@ -81,10 +81,20 @@ export function explainerReadFailureReason(state: ExplainerPaneState): ModelUnav
     : null
 }
 
+export type PendingPracticeSubmission = {
+  itemId: string
+  packKey: string | null
+}
+
 export type PracticePaneState = {
   phase: PaneContentPhase
   pack: PracticePack | null
   submissions: Record<string, SubmitPracticePackItemResult>
+  /**
+   * 已发出、尚未收到回执的提交。保存在 store 里，组件卸载/重挂载后
+   * 「提交在飞禁止换组」仍然成立；同一时刻只允许一个提交。
+   */
+  pendingSubmission: PendingPracticeSubmission | null
   /**
    * 已展开过提示的题包身份。单调：看过后不会因收起、重挂载或再次读同一题包
    * 而丢失，只有成功换成另一组题才清掉（出题失败保留旧题包时不清）。
@@ -214,6 +224,7 @@ const EMPTY_PRACTICE: PracticePaneState = Object.freeze({
   phase: 'loading',
   pack: null,
   submissions: Object.freeze({}) as Record<string, SubmitPracticePackItemResult>,
+  pendingSubmission: null,
   hintExposedPackKey: null,
   draftPicks: Object.freeze({}) as Record<string, string[]>,
   draftTexts: Object.freeze({}) as Record<string, string>,
@@ -304,6 +315,13 @@ function mergePracticeDraftForPack(
     if (rawText.length > 0) texts[item.itemId] = rawText
   }
   return { picks, texts }
+}
+
+function itemSubmissionInFlight(state: PracticePaneState, itemId: string): boolean {
+  const pending = state.pendingSubmission
+  if (!pending || pending.itemId !== itemId) return false
+  if (pending.packKey === null) return true
+  return pending.packKey === practicePackKey(state.pack)
 }
 
 function hasPracticeDraftData(data: PracticeDraftData): boolean {
@@ -430,7 +448,7 @@ export const paneContentStore = {
     const readToken = nextPracticeSeq(practiceReadSeq, threadId)
     const { phase, pack } = read(threadId).practice
     if (pack) return readToken
-    if (phase === 'loading') return readToken
+    if (phase === 'loading' || phase === 'generating') return readToken
     patchPractice(threadId, { phase: 'loading' })
     return readToken
   },
@@ -487,12 +505,14 @@ export const paneContentStore = {
       pack,
       // 同题包重读不能抹掉本次已提交、但旧读取快照里还没有的判定。
       submissions: effectiveSubmissions,
+      pendingSubmission: samePack ? current.pendingSubmission : null,
       hintExposedPackKey: hintExposed ? packKey : null,
       draftPicks: drafts.picks,
       draftTexts: drafts.texts,
       draftWorkspaceId: packKey ? workspaceId : null,
       notedItems: samePack ? current.notedItems : {},
       failure: null,
+      submitFailure: samePack ? current.submitFailure : null,
     })
     if (packKey && (persistedState || hasPracticeDraftData(drafts) || hintExposed)) {
       const filtered = filterPracticeDraftForPack(pack, drafts, effectiveSubmissions)
@@ -519,6 +539,8 @@ export const paneContentStore = {
     ) {
       return false
     }
+    // 生成完成瞬间，使生成期间发起的缓存读 token 失效，避免迟到旧题包覆盖新题。
+    nextPracticeSeq(practiceReadSeq, threadId)
     const current = read(threadId).practice
     const packKey = practicePackKey(pack)
     const samePack = packKey !== null && packKey === practicePackKey(current.pack)
@@ -545,12 +567,14 @@ export const paneContentStore = {
       pack,
       // 换了一组题，上一组的作答判定与提示暴露不再适用；同一组保留。
       submissions: samePack ? current.submissions : {},
+      pendingSubmission: samePack ? current.pendingSubmission : null,
       hintExposedPackKey: samePack ? current.hintExposedPackKey : null,
       draftPicks: drafts.picks,
       draftTexts: drafts.texts,
       draftWorkspaceId: packKey ? workspaceId : null,
       notedItems: samePack ? current.notedItems : {},
       failure: null,
+      submitFailure: samePack ? current.submitFailure : null,
     })
     return true
   },
@@ -558,6 +582,7 @@ export const paneContentStore = {
   /** 组件只在用户真正展开提示时调用；同一题包重复调用不产生额外状态。 */
   markPracticeHintExposed(threadId: string): void {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return
     const packKey = practicePackKey(current.pack)
     if (!packKey || current.hintExposedPackKey === packKey) return
     patchPractice(threadId, { hintExposedPackKey: packKey })
@@ -573,6 +598,8 @@ export const paneContentStore = {
 
   togglePracticeDraftPick(threadId: string, itemId: string, key: string): void {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return
+    if (itemSubmissionInFlight(current, itemId)) return
     const keys = current.draftPicks[itemId] ?? []
     const nextKeys = keys.includes(key)
       ? keys.filter((value) => value !== key)
@@ -595,6 +622,8 @@ export const paneContentStore = {
 
   setPracticeDraftText(threadId: string, itemId: string, text: string): void {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return
+    if (itemSubmissionInFlight(current, itemId)) return
     if ((current.draftTexts[itemId] ?? '') === text) return
     const nextTexts = { ...current.draftTexts, [itemId]: text }
     patchPractice(threadId, {
@@ -614,6 +643,8 @@ export const paneContentStore = {
 
   markPracticeItemNoted(threadId: string, itemId: string): void {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return
+    if (itemSubmissionInFlight(current, itemId)) return
     if (current.notedItems[itemId]) return
     patchPractice(threadId, {
       notedItems: { ...current.notedItems, [itemId]: true },
@@ -632,6 +663,8 @@ export const paneContentStore = {
     ) {
       return
     }
+    // 生成失败后同样使生成期间发起的缓存读失效，避免旧读覆盖恢复的旧题/失败状态。
+    nextPracticeSeq(practiceReadSeq, threadId)
     patchPractice(threadId, {
       phase: 'failed',
       failure: describePaneContentFailure(error, {
@@ -641,6 +674,40 @@ export const paneContentStore = {
     })
   },
 
+  beginPracticeSubmission(
+    threadId: string,
+    itemId: string,
+    expectedPackKey?: string | null,
+  ): boolean {
+    const current = read(threadId).practice
+    if (current.phase === 'generating') return false
+    if (current.pendingSubmission) return false
+    const currentPackKey = practicePackKey(current.pack)
+    if (expectedPackKey !== undefined && expectedPackKey !== currentPackKey) {
+      return false
+    }
+    patchPractice(threadId, {
+      pendingSubmission: {
+        itemId,
+        packKey: expectedPackKey === undefined ? currentPackKey : expectedPackKey,
+      },
+    })
+    return true
+  },
+
+  clearPracticeSubmission(
+    threadId: string,
+    itemId?: string,
+    expectedPackKey?: string | null,
+  ): void {
+    const current = read(threadId).practice
+    const pending = current.pendingSubmission
+    if (!pending) return
+    if (itemId !== undefined && pending.itemId !== itemId) return
+    if (expectedPackKey !== undefined && pending.packKey !== expectedPackKey) return
+    patchPractice(threadId, { pendingSubmission: null })
+  },
+
   recordPracticeSubmission(
     threadId: string,
     itemId: string,
@@ -648,6 +715,7 @@ export const paneContentStore = {
     expectedPackKey?: string | null,
   ): boolean {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return false
     if (
       expectedPackKey !== undefined &&
       expectedPackKey !== practicePackKey(current.pack)
@@ -664,6 +732,10 @@ export const paneContentStore = {
       submitFailure: null,
       draftPicks,
       draftTexts,
+      pendingSubmission:
+        current.pendingSubmission?.itemId === itemId
+          ? null
+          : current.pendingSubmission,
     })
     const packKey = practicePackKey(current.pack)
     if (!packKey || !current.pack) return true
@@ -682,25 +754,35 @@ export const paneContentStore = {
     threadId: string,
     error: unknown,
     expectedPackKey?: string | null,
+    itemId?: string,
   ): boolean {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return false
     if (
       expectedPackKey !== undefined &&
       expectedPackKey !== practicePackKey(current.pack)
     ) {
       return false
     }
+    const pending = current.pendingSubmission
+    const clearPending =
+      pending !== null &&
+      (itemId === undefined || pending.itemId === itemId) &&
+      (expectedPackKey === undefined || pending.packKey === expectedPackKey)
     patchPractice(threadId, {
       submitFailure: describePaneContentFailure(error, {
         fallback: '提交作答失败，请重试。',
         retry: null,
       }),
+      pendingSubmission: clearPending ? null : current.pendingSubmission,
     })
     return true
   },
 
   clearPracticeSubmissionFailure(threadId: string): void {
-    if (!read(threadId).practice.submitFailure) return
+    const current = read(threadId).practice
+    if (current.phase === 'generating') return
+    if (!current.submitFailure) return
     patchPractice(threadId, { submitFailure: null })
   },
 

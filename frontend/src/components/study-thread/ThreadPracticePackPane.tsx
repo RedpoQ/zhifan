@@ -280,7 +280,7 @@ export function ThreadPracticePackPane({
   const effectiveRefresh =
     onRefreshThread ?? (bridge.threadId === threadId ? bridge.onRefreshBundle ?? undefined : undefined)
   // 题包内容、作答判定与内容相位只有一份，归 `paneContentStore`（#189）。
-  // 本组件只剩纯 UI 状态（提示是否展开、哪道题正在提交）。
+  // 本组件只剩纯 UI 状态（提示是否展开、哪道题在看）。
   const pane = usePaneContent(threadId).practice
   const pack = pane.pack
   const results = pane.submissions
@@ -304,18 +304,21 @@ export function ThreadPracticePackPane({
     packKey: null,
     itemId: null,
   })
-  const [submitting, setSubmitting] = useState<{
-    packKey: string | null
-    itemId: string
-  } | null>(null)
   const [regenerateConfirm, setRegenerateConfirm] = useState<RegenerateConfirmState | null>(null)
   const pickedKeys = pane.draftPicks
   const answerTexts = pane.draftTexts
   // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
   const activeItemRef = useRef<HTMLLIElement | null>(null)
+  // IME 组合状态记在 ref 里：composition 事件与 keyDown 可能不同步，
+  // 组合期间 Enter 不能绕过提交守卫。
+  const composingRef = useRef(false)
   const packKey = practicePackKey(pack)
+  const pendingSubmission = pane.pendingSubmission
+  const submitInFlight = pendingSubmission !== null
   const submittingItemId =
-    submitting && submitting.packKey === packKey ? submitting.itemId : null
+    pendingSubmission && pendingSubmission.packKey === packKey
+      ? pendingSubmission.itemId
+      : null
   const hintShown = hintView.packKey === packKey && hintView.shown
   const resultShowsHint = Object.values(results).some((result) =>
     result.hintState ? result.hintState.state === 'shown' : result.hintUsed,
@@ -335,6 +338,7 @@ export function ThreadPracticePackPane({
   }
 
   function handleToggleHint() {
+    if (paneContentStore.read(threadId).practice.phase === 'generating') return
     const next = !hintShown
     setHintView({ packKey, shown: next })
     if (next) paneContentStore.markPracticeHintExposed(threadId)
@@ -375,6 +379,7 @@ export function ThreadPracticePackPane({
   }, [threadId, resolveCached])
 
   async function performGenerate() {
+    if (paneContentStore.read(threadId).practice.pendingSubmission) return
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
     const current = paneContentStore.read(threadId).practice.pack
     const intent = JSON.stringify([threadId, practicePackKey(current)])
@@ -405,6 +410,7 @@ export function ThreadPracticePackPane({
 
   function handleGenerateRequest() {
     const current = paneContentStore.read(threadId).practice
+    if (current.pendingSubmission) return
     const currentPack = current.pack
     if (!currentPack) {
       void performGenerate()
@@ -433,6 +439,10 @@ export function ThreadPracticePackPane({
   }
 
   function confirmRegenerate() {
+    if (paneContentStore.read(threadId).practice.pendingSubmission) {
+      setRegenerateConfirm(null)
+      return
+    }
     setRegenerateConfirm(null)
     void performGenerate()
   }
@@ -441,12 +451,17 @@ export function ThreadPracticePackPane({
     item: PracticePackItem,
     answer: { selectedKeys?: string[]; text?: string },
   ) {
-    if (submittingItemId || results[item.itemId]) return
+    const before = paneContentStore.read(threadId).practice
+    if (before.phase === 'generating') return
+    if (before.pendingSubmission || before.submissions[item.itemId]) return
     const submittedPackKey = packKey
     const intent = JSON.stringify([threadId, submittedPackKey, item.itemId, answer, hintUsed])
     return operations.run('practice-answer', intent, async (idempotencyKey) => {
+      if (paneContentStore.read(threadId).practice.phase === 'generating') return
+      if (!paneContentStore.beginPracticeSubmission(threadId, item.itemId, submittedPackKey)) {
+        return
+      }
       setActiveView({ packKey: submittedPackKey, itemId: item.itemId })
-      setSubmitting({ packKey: submittedPackKey, itemId: item.itemId })
       paneContentStore.clearPracticeSubmissionFailure(threadId)
       try {
         const res = await submitPracticePackItem(threadId, item.itemId, {
@@ -465,20 +480,24 @@ export function ThreadPracticePackPane({
           onSubmitted?.({ item, result: res })
         }
       } catch (reason: unknown) {
-        paneContentStore.failPracticeSubmission(threadId, reason, submittedPackKey)
+        paneContentStore.failPracticeSubmission(threadId, reason, submittedPackKey, item.itemId)
       } finally {
-        setSubmitting((current) =>
-          current &&
-          current.packKey === submittedPackKey &&
-          current.itemId === item.itemId
-            ? null
-            : current,
-        )
+        paneContentStore.clearPracticeSubmission(threadId, item.itemId, submittedPackKey)
       }
     })
   }
 
   function togglePick(itemId: string, key: string) {
+    const current = paneContentStore.read(threadId).practice
+    if (current.phase === 'generating') return
+    const pending = current.pendingSubmission
+    if (
+      pending &&
+      pending.itemId === itemId &&
+      (pending.packKey === null || pending.packKey === practicePackKey(current.pack))
+    ) {
+      return
+    }
     paneContentStore.togglePracticeDraftPick(threadId, itemId, key)
   }
 
@@ -497,7 +516,7 @@ export function ThreadPracticePackPane({
             <Button type="button" variant="ghost" onClick={closeRegenerateConfirm}>
               取消
             </Button>
-            <Button type="button" variant="primary" onClick={confirmRegenerate}>
+            <Button type="button" variant="primary" onClick={confirmRegenerate} disabled={submitInFlight}>
               继续换组
             </Button>
           </>
@@ -534,6 +553,8 @@ export function ThreadPracticePackPane({
               variant="secondary"
               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
               aria-expanded={hintShown}
+              disabled={generating}
+              title={generating ? '生成新题组期间当前题目暂时只读' : undefined}
               onClick={handleToggleHint}
             >
               <Icon icon={Lightbulb} className="size-4" iconClassName="size-4" />
@@ -545,7 +566,7 @@ export function ThreadPracticePackPane({
               type="button"
               variant="secondary"
               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-              disabled={generating}
+              disabled={generating || submitInFlight}
               onClick={() => handleGenerateRequest()}
             >
               <Icon icon={RefreshCw} className="size-4" iconClassName="size-4" />
@@ -574,7 +595,7 @@ export function ThreadPracticePackPane({
                 type="button"
                 variant="secondary"
                 className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-                disabled={generating}
+                disabled={generating || submitInFlight}
                 onClick={() => handleGenerateRequest()}
               >
                 <Icon icon={RefreshCw} className="h-5 w-5" />
@@ -624,7 +645,7 @@ export function ThreadPracticePackPane({
               type="button"
               variant="primary"
               className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-              disabled={generating}
+              disabled={generating || submitInFlight}
               onClick={() => handleGenerateRequest()}
             >
               <Icon icon={Cpu} className="h-5 w-5" />
@@ -809,7 +830,7 @@ export function ThreadPracticePackPane({
                     data-testid="practice-regenerating"
                     className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
                   >
-                    正在生成新的题组（通常需要 20–40 秒），当前题目保留到新题组返回。
+                    正在生成新的题组（通常需要 20–40 秒），当前题目暂时只读；生成完成后会切换到新题组，失败则恢复原题可作答。
                   </p>
                 )}
                 <ol className="list-none">
@@ -851,15 +872,24 @@ export function ThreadPracticePackPane({
                           aria-label={`第 ${activeIdx + 1} 题作答`}
                           data-testid={`practice-answer-text-${activeItem.itemId}`}
                           value={verdict?.answerText ?? answerTexts[activeItem.itemId] ?? ''}
-                          readOnly={Boolean(verdict)}
+                          readOnly={Boolean(verdict) || generating || isSubmitting}
                           placeholder="用自己的话写出关键要点…"
+                          onCompositionStart={() => {
+                            composingRef.current = true
+                          }}
+                          onCompositionEnd={() => {
+                            composingRef.current = false
+                          }}
                           onKeyDown={(event) => {
                             if (
                               !verdict &&
                               !isSubmitting &&
+                              !generating &&
                               event.key === 'Enter' &&
                               (event.ctrlKey || event.metaKey) &&
-                              !event.nativeEvent.isComposing
+                              !event.nativeEvent.isComposing &&
+                              !composingRef.current &&
+                              event.keyCode !== 229
                             ) {
                               const trimmed = (answerTexts[activeItem.itemId] ?? '').trim()
                               if (trimmed.length > 0) {
@@ -868,13 +898,14 @@ export function ThreadPracticePackPane({
                               }
                             }
                           }}
-                          onChange={(event) =>
+                          onChange={(event) => {
+                            if (generating || isSubmitting) return
                             paneContentStore.setPracticeDraftText(
                               threadId,
                               activeItem.itemId,
                               event.target.value,
                             )
-                          }
+                          }}
                           rows={4}
                           className="w-full rounded-control border border-[var(--field-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                         />
@@ -885,6 +916,7 @@ export function ThreadPracticePackPane({
                               variant="secondary"
                               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
                               disabled={
+                                generating ||
                                 isSubmitting ||
                                 (answerTexts[activeItem.itemId] ?? '').trim().length === 0
                               }
@@ -941,14 +973,17 @@ export function ThreadPracticePackPane({
                                 key={opt.key}
                                 type="button"
                                 aria-pressed={activeItem.kind === 'multiple_choice' ? chosen : undefined}
-                                disabled={Boolean(verdict) || isSubmitting}
-                                onClick={() =>
-                                  activeItem.kind === 'multiple_choice'
-                                    ? togglePick(activeItem.itemId, opt.key)
-                                    : void handleSubmitAnswer(activeItem, {
-                                        selectedKeys: [opt.key],
-                                      })
-                                }
+                                disabled={Boolean(verdict) || isSubmitting || generating}
+                                onClick={() => {
+                                  if (generating) return
+                                  if (activeItem.kind === 'multiple_choice') {
+                                    togglePick(activeItem.itemId, opt.key)
+                                  } else {
+                                    void handleSubmitAnswer(activeItem, {
+                                      selectedKeys: [opt.key],
+                                    })
+                                  }
+                                }}
                                 className={`flex min-h-10 items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${pillClass}`}
                               >
                                 <span className="inline-flex items-center gap-2">
@@ -1009,7 +1044,9 @@ export function ThreadPracticePackPane({
                             variant="secondary"
                             className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
                             disabled={
-                              isSubmitting || (pickedKeys[activeItem.itemId] ?? []).length === 0
+                              generating ||
+                              isSubmitting ||
+                              (pickedKeys[activeItem.itemId] ?? []).length === 0
                             }
                             onClick={() =>
                               void handleSubmitAnswer(activeItem, {
@@ -1059,7 +1096,11 @@ export function ThreadPracticePackPane({
                               <button
                                 type="button"
                                 data-testid={`practice-retry-note-save-${activeItem.itemId}`}
-                                onClick={noteSync.onRetrySave}
+                                disabled={generating}
+                                onClick={() => {
+                                  if (generating) return
+                                  noteSync.onRetrySave?.()
+                                }}
                                 className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--error-text)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                               >
                                 重试保存
@@ -1067,7 +1108,7 @@ export function ThreadPracticePackPane({
                             )}
                             <button
                               type="button"
-                              disabled={!canAppend}
+                              disabled={!canAppend || generating}
                               data-testid={`practice-append-note-${activeItem.itemId}`}
                               data-noted={isNoted ? 'true' : 'false'}
                               data-note-entry-state={entryState}
@@ -1079,7 +1120,7 @@ export function ThreadPracticePackPane({
                                     : undefined
                               }
                               onClick={() => {
-                                if (!canAppend) return
+                                if (!canAppend || generating) return
                                 onAppendToNote(entryText)
                               }}
                               className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:cursor-default ${
@@ -1127,7 +1168,9 @@ export function ThreadPracticePackPane({
                               <button
                                 type="button"
                                 data-testid="practice-ask-coach"
+                                disabled={generating}
                                 onClick={() => {
+                                  if (generating) return
                                   agentSession.setDraft(
                                     `这道题我卡住了：「${activeItem.prompt}」。${
                                       isPendingJudgement
@@ -1137,7 +1180,7 @@ export function ThreadPracticePackPane({
                                   )
                                   openAgentAndFocus()
                                 }}
-                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--brand-blue-soft)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--brand-blue-soft)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:cursor-default disabled:opacity-60"
                               >
                                 <Icon icon={Cpu} className="h-4 w-4" />
                                 让教练点破盲区
@@ -1151,6 +1194,7 @@ export function ThreadPracticePackPane({
                             threadRevision={effectiveRevision}
                             submissionRef={{ kind: 'practice_pack_item', itemId: activeItem.itemId }}
                             pendingJudgement={isPendingJudgement}
+                            disabled={generating}
                             onRefreshThread={effectiveRefresh}
                           />
                         )}
@@ -1181,7 +1225,7 @@ export function ThreadPracticePackPane({
                             ) : (
                               <button
                                 type="button"
-                                disabled={generating}
+                                disabled={generating || submitInFlight}
                                 onClick={() => handleGenerateRequest()}
                                 className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                               >
