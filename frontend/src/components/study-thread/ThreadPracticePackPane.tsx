@@ -280,7 +280,7 @@ export function ThreadPracticePackPane({
   const effectiveRefresh =
     onRefreshThread ?? (bridge.threadId === threadId ? bridge.onRefreshBundle ?? undefined : undefined)
   // 题包内容、作答判定与内容相位只有一份，归 `paneContentStore`（#189）。
-  // 本组件只剩纯 UI 状态（提示是否展开、哪道题正在提交）。
+  // 本组件只剩纯 UI 状态（提示是否展开、哪道题在看）。
   const pane = usePaneContent(threadId).practice
   const pack = pane.pack
   const results = pane.submissions
@@ -304,20 +304,18 @@ export function ThreadPracticePackPane({
     packKey: null,
     itemId: null,
   })
-  const [submitting, setSubmitting] = useState<{
-    packKey: string | null
-    itemId: string
-  } | null>(null)
-  const [submitInFlight, setSubmitInFlight] = useState(false)
-  const pendingSubmitCountRef = useRef(0)
   const [regenerateConfirm, setRegenerateConfirm] = useState<RegenerateConfirmState | null>(null)
   const pickedKeys = pane.draftPicks
   const answerTexts = pane.draftTexts
   // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
   const activeItemRef = useRef<HTMLLIElement | null>(null)
   const packKey = practicePackKey(pack)
+  const pendingSubmission = pane.pendingSubmission
+  const submitInFlight = pendingSubmission !== null
   const submittingItemId =
-    submitting && submitting.packKey === packKey ? submitting.itemId : null
+    pendingSubmission && pendingSubmission.packKey === packKey
+      ? pendingSubmission.itemId
+      : null
   const hintShown = hintView.packKey === packKey && hintView.shown
   const resultShowsHint = Object.values(results).some((result) =>
     result.hintState ? result.hintState.state === 'shown' : result.hintUsed,
@@ -378,7 +376,7 @@ export function ThreadPracticePackPane({
   }, [threadId, resolveCached])
 
   async function performGenerate() {
-    if (pendingSubmitCountRef.current > 0) return
+    if (paneContentStore.read(threadId).practice.pendingSubmission) return
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
     const current = paneContentStore.read(threadId).practice.pack
     const intent = JSON.stringify([threadId, practicePackKey(current)])
@@ -408,8 +406,8 @@ export function ThreadPracticePackPane({
   }
 
   function handleGenerateRequest() {
-    if (pendingSubmitCountRef.current > 0) return
     const current = paneContentStore.read(threadId).practice
+    if (current.pendingSubmission) return
     const currentPack = current.pack
     if (!currentPack) {
       void performGenerate()
@@ -438,7 +436,7 @@ export function ThreadPracticePackPane({
   }
 
   function confirmRegenerate() {
-    if (pendingSubmitCountRef.current > 0) {
+    if (paneContentStore.read(threadId).practice.pendingSubmission) {
       setRegenerateConfirm(null)
       return
     }
@@ -450,16 +448,17 @@ export function ThreadPracticePackPane({
     item: PracticePackItem,
     answer: { selectedKeys?: string[]; text?: string },
   ) {
-    if (paneContentStore.read(threadId).practice.phase === 'generating') return
-    if (submittingItemId || results[item.itemId]) return
+    const before = paneContentStore.read(threadId).practice
+    if (before.phase === 'generating') return
+    if (before.pendingSubmission || before.submissions[item.itemId]) return
     const submittedPackKey = packKey
     const intent = JSON.stringify([threadId, submittedPackKey, item.itemId, answer, hintUsed])
     return operations.run('practice-answer', intent, async (idempotencyKey) => {
       if (paneContentStore.read(threadId).practice.phase === 'generating') return
-      pendingSubmitCountRef.current += 1
-      setSubmitInFlight(true)
+      if (!paneContentStore.beginPracticeSubmission(threadId, item.itemId, submittedPackKey)) {
+        return
+      }
       setActiveView({ packKey: submittedPackKey, itemId: item.itemId })
-      setSubmitting({ packKey: submittedPackKey, itemId: item.itemId })
       paneContentStore.clearPracticeSubmissionFailure(threadId)
       try {
         const res = await submitPracticePackItem(threadId, item.itemId, {
@@ -478,17 +477,9 @@ export function ThreadPracticePackPane({
           onSubmitted?.({ item, result: res })
         }
       } catch (reason: unknown) {
-        paneContentStore.failPracticeSubmission(threadId, reason, submittedPackKey)
+        paneContentStore.failPracticeSubmission(threadId, reason, submittedPackKey, item.itemId)
       } finally {
-        pendingSubmitCountRef.current = Math.max(0, pendingSubmitCountRef.current - 1)
-        setSubmitInFlight(pendingSubmitCountRef.current > 0)
-        setSubmitting((current) =>
-          current &&
-          current.packKey === submittedPackKey &&
-          current.itemId === item.itemId
-            ? null
-            : current,
-        )
+        paneContentStore.clearPracticeSubmission(threadId, item.itemId, submittedPackKey)
       }
     })
   }

@@ -702,6 +702,96 @@ describe('paneContentStore：换组生成期间冻结旧题写入（#943 P1 竞�
     expect(paneContentStore.read(THREAD_ID).practice.pack?.packId).toBe('pack-fresh')
   })
 
+  it('提交在飞写入 store，同题包重读保留，回执成功应用并清理', () => {
+    workspaceStore.reset({ workspaceId: 'ws-pending-submit' })
+    paneContentStore.resolvePracticeRead(THREAD_ID, mixedPracticePack('pack-pending'), {})
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-mc', 'id:pack-pending'),
+    ).toBe(true)
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toEqual({
+      itemId: 'item-mc',
+      packKey: 'id:pack-pending',
+    })
+
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-sa', 'id:pack-pending'),
+    ).toBe(false)
+
+    paneContentStore.resolvePracticeRead(THREAD_ID, mixedPracticePack('pack-pending'), {})
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toEqual({
+      itemId: 'item-mc',
+      packKey: 'id:pack-pending',
+    })
+
+    expect(
+      paneContentStore.recordPracticeSubmission(
+        THREAD_ID,
+        'item-mc',
+        verdict('item-mc'),
+        'id:pack-other',
+      ),
+    ).toBe(false)
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toEqual({
+      itemId: 'item-mc',
+      packKey: 'id:pack-pending',
+    })
+
+    expect(
+      paneContentStore.recordPracticeSubmission(
+        THREAD_ID,
+        'item-mc',
+        verdict('item-mc'),
+        'id:pack-pending',
+      ),
+    ).toBe(true)
+    const afterSuccess = paneContentStore.read(THREAD_ID).practice
+    expect(afterSuccess.pendingSubmission).toBeNull()
+    expect(afterSuccess.submissions['item-mc']).toBeDefined()
+  })
+
+  it('提交失败回执应用并清理在飞事实，生成中拒绝新提交', () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, mixedPracticePack('pack-pending-fail'), {})
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-mc', 'id:pack-pending-fail'),
+    ).toBe(true)
+    expect(
+      paneContentStore.failPracticeSubmission(
+        THREAD_ID,
+        new Error('network'),
+        'id:pack-pending-fail',
+        'item-mc',
+      ),
+    ).toBe(true)
+    const afterFailure = paneContentStore.read(THREAD_ID).practice
+    expect(afterFailure.pendingSubmission).toBeNull()
+    expect(afterFailure.submitFailure).not.toBeNull()
+
+    const token = paneContentStore.beginPracticeGeneration(THREAD_ID)
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-sa', 'id:pack-pending-fail'),
+    ).toBe(false)
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    expect(
+      paneContentStore.resolvePracticeGeneration(
+        THREAD_ID,
+        mixedPracticePack('pack-pending-next'),
+        token,
+      ),
+    ).toBe(true)
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-mc', 'id:pack-pending-next'),
+    ).toBe(true)
+  })
+
+  it('换到不同题包时清掉旧题包的在飞提交事实', () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, mixedPracticePack('pack-pending-old'), {})
+    expect(
+      paneContentStore.beginPracticeSubmission(THREAD_ID, 'item-mc', 'id:pack-pending-old'),
+    ).toBe(true)
+    paneContentStore.resolvePracticeRead(THREAD_ID, mixedPracticePack('pack-pending-newer'), {})
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+  })
+
   it('换组成功只清理本线程旧草稿，不误删其他线程的草稿', () => {
     workspaceStore.reset({ workspaceId: 'ws-race-scope' })
     const oldPack = mixedPracticePack('pack-race-old')

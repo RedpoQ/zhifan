@@ -81,10 +81,20 @@ export function explainerReadFailureReason(state: ExplainerPaneState): ModelUnav
     : null
 }
 
+export type PendingPracticeSubmission = {
+  itemId: string
+  packKey: string | null
+}
+
 export type PracticePaneState = {
   phase: PaneContentPhase
   pack: PracticePack | null
   submissions: Record<string, SubmitPracticePackItemResult>
+  /**
+   * 已发出、尚未收到回执的提交。保存在 store 里，组件卸载/重挂载后
+   * 「提交在飞禁止换组」仍然成立；同一时刻只允许一个提交。
+   */
+  pendingSubmission: PendingPracticeSubmission | null
   /**
    * 已展开过提示的题包身份。单调：看过后不会因收起、重挂载或再次读同一题包
    * 而丢失，只有成功换成另一组题才清掉（出题失败保留旧题包时不清）。
@@ -214,6 +224,7 @@ const EMPTY_PRACTICE: PracticePaneState = Object.freeze({
   phase: 'loading',
   pack: null,
   submissions: Object.freeze({}) as Record<string, SubmitPracticePackItemResult>,
+  pendingSubmission: null,
   hintExposedPackKey: null,
   draftPicks: Object.freeze({}) as Record<string, string[]>,
   draftTexts: Object.freeze({}) as Record<string, string>,
@@ -487,6 +498,7 @@ export const paneContentStore = {
       pack,
       // 同题包重读不能抹掉本次已提交、但旧读取快照里还没有的判定。
       submissions: effectiveSubmissions,
+      pendingSubmission: samePack ? current.pendingSubmission : null,
       hintExposedPackKey: hintExposed ? packKey : null,
       draftPicks: drafts.picks,
       draftTexts: drafts.texts,
@@ -548,6 +560,7 @@ export const paneContentStore = {
       pack,
       // 换了一组题，上一组的作答判定与提示暴露不再适用；同一组保留。
       submissions: samePack ? current.submissions : {},
+      pendingSubmission: samePack ? current.pendingSubmission : null,
       hintExposedPackKey: samePack ? current.hintExposedPackKey : null,
       draftPicks: drafts.picks,
       draftTexts: drafts.texts,
@@ -651,6 +664,40 @@ export const paneContentStore = {
     })
   },
 
+  beginPracticeSubmission(
+    threadId: string,
+    itemId: string,
+    expectedPackKey?: string | null,
+  ): boolean {
+    const current = read(threadId).practice
+    if (current.phase === 'generating') return false
+    if (current.pendingSubmission) return false
+    const currentPackKey = practicePackKey(current.pack)
+    if (expectedPackKey !== undefined && expectedPackKey !== currentPackKey) {
+      return false
+    }
+    patchPractice(threadId, {
+      pendingSubmission: {
+        itemId,
+        packKey: expectedPackKey === undefined ? currentPackKey : expectedPackKey,
+      },
+    })
+    return true
+  },
+
+  clearPracticeSubmission(
+    threadId: string,
+    itemId?: string,
+    expectedPackKey?: string | null,
+  ): void {
+    const current = read(threadId).practice
+    const pending = current.pendingSubmission
+    if (!pending) return
+    if (itemId !== undefined && pending.itemId !== itemId) return
+    if (expectedPackKey !== undefined && pending.packKey !== expectedPackKey) return
+    patchPractice(threadId, { pendingSubmission: null })
+  },
+
   recordPracticeSubmission(
     threadId: string,
     itemId: string,
@@ -675,6 +722,10 @@ export const paneContentStore = {
       submitFailure: null,
       draftPicks,
       draftTexts,
+      pendingSubmission:
+        current.pendingSubmission?.itemId === itemId
+          ? null
+          : current.pendingSubmission,
     })
     const packKey = practicePackKey(current.pack)
     if (!packKey || !current.pack) return true
@@ -693,6 +744,7 @@ export const paneContentStore = {
     threadId: string,
     error: unknown,
     expectedPackKey?: string | null,
+    itemId?: string,
   ): boolean {
     const current = read(threadId).practice
     if (current.phase === 'generating') return false
@@ -702,11 +754,17 @@ export const paneContentStore = {
     ) {
       return false
     }
+    const pending = current.pendingSubmission
+    const clearPending =
+      pending !== null &&
+      (itemId === undefined || pending.itemId === itemId) &&
+      (expectedPackKey === undefined || pending.packKey === expectedPackKey)
     patchPractice(threadId, {
       submitFailure: describePaneContentFailure(error, {
         fallback: '提交作答失败，请重试。',
         retry: null,
       }),
+      pendingSubmission: clearPending ? null : current.pendingSubmission,
     })
     return true
   },

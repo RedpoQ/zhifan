@@ -2398,6 +2398,101 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     expect(generatePackMock).not.toHaveBeenCalled()
   })
 
+  it('提交在飞时卸载再挂载仍禁止换组，成功回执记录判定并清理在飞事实', async () => {
+    let resolveSubmit!: (value: ReturnType<typeof wrongItem1>) => void
+    const pendingSubmit = new Promise<ReturnType<typeof wrongItem1>>((resolve) => {
+      resolveSubmit = resolve
+    })
+    getPackMock.mockResolvedValue(
+      readResponse(pack('相关性能否直接推出因果？', 'pack-remount-submit')),
+    )
+    submitItemMock.mockReturnValueOnce(pendingSubmit)
+    generatePackMock.mockResolvedValueOnce(generateResponse(pack('新题目', 'pack-2')))
+
+    const first = renderPane()
+    await screen.findByText('相关性能否直接推出因果？')
+    fireEvent.click(screen.getByRole('button', { name: '能' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    getPackMock.mockResolvedValue(
+      readResponse(pack('相关性能否直接推出因果？', 'pack-remount-submit')),
+    )
+    renderPane()
+    await screen.findByText('相关性能否直接推出因果？')
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toEqual({
+      itemId: 'item-1',
+      packKey: 'id:pack-remount-submit',
+    })
+    const regenerate = screen.getByRole('button', { name: '换一组练习' })
+    expect(regenerate).toBeDisabled()
+    expect(screen.getByRole('button', { name: '能' })).toBeDisabled()
+    fireEvent.click(regenerate)
+    expect(screen.queryByTestId('practice-regenerate-confirm')).not.toBeInTheDocument()
+    expect(generatePackMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveSubmit(wrongItem1())
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    expect(regenerate).toBeEnabled()
+
+    fireEvent.click(regenerate)
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    expect(dialog).toHaveTextContent(/已作答 1 \/ 1/)
+    expect(generatePackMock).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    expect(await screen.findByText('新题目')).toBeInTheDocument()
+    expect(generatePackMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('提交在飞时卸载再挂载仍禁止换组，失败回执显示提示并恢复入口', async () => {
+    let rejectSubmit!: (reason?: unknown) => void
+    const pendingSubmit = new Promise<never>((_resolve, reject) => {
+      rejectSubmit = reject
+    })
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-remount-fail')))
+    submitItemMock.mockReturnValueOnce(pendingSubmit)
+
+    const first = renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-remount-fail')))
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    const regenerate = screen.getByRole('button', { name: '换一组练习' })
+    expect(regenerate).toBeDisabled()
+    expect(
+      within(screen.getByTestId('practice-active-item')).getByRole('button', { name: '正在提交…' }),
+    ).toBeDisabled()
+    fireEvent.click(regenerate)
+    expect(screen.queryByTestId('practice-regenerate-confirm')).not.toBeInTheDocument()
+    expect(generatePackMock).not.toHaveBeenCalled()
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toEqual({
+      itemId: 'item-mc',
+      packKey: 'id:pack-remount-fail',
+    })
+
+    await act(async () => {
+      rejectSubmit(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    expect(regenerate).toBeEnabled()
+    fireEvent.click(regenerate)
+    expect(await screen.findByTestId('practice-regenerate-confirm')).toHaveTextContent(
+      /未提交的草稿/,
+    )
+    expect(generatePackMock).not.toHaveBeenCalled()
+  })
+
   it('生成期间冻结教练点评入口：触发、重试与刷新按钮都 disabled 且点击不发请求', async () => {
     const startCoachReview = vi.spyOn(agentSession, 'startCoachReview').mockResolvedValueOnce({
       ok: false,
