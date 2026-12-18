@@ -1731,9 +1731,13 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
       'item-mc',
       expect.objectContaining({ selectedKeys: ['A'], hintUsed: true }),
     )
-    expect(await screen.findByText(/本组已展示提示，可以换一组再试。/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '下一题' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '换一组练习继续' })).toBeInTheDocument()
+    expect(
+      await screen.findByText(/本组已展示提示，也可以直接接着做下一题。/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '下一题' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }))
+    expect(await screen.findByTestId('practice-answer-text-item-sa')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /换一组练习/ })).toBeInTheDocument()
   })
 
   it('草稿本机写入失败时显示暂存失败提示', async () => {
