@@ -62,6 +62,23 @@ def test_linux_launch_selects_the_browser_journey() -> None:
     assert payload["verify_case"].endswith("#import-lands-on-material-map")
 
 
+def test_recall_and_history_keep_platform_specific_evidence(monkeypatch, capsys) -> None:
+    drive = load_drive()
+    for name in ("learning-loop", "practice-recall", "learning-evidence"):
+        platforms = ("linux",) if name == "learning-evidence" else ("linux", "wsl", "windows")
+        for platform in platforms:
+            monkeypatch.setattr(drive, "platform_kind", lambda: platform)
+            monkeypatch.setattr(sys, "argv", ["drive", "launch", name, "--dry-run", "--json"])
+            assert drive.main() == 0
+            payload = json.loads(capsys.readouterr().out)
+            if platform == "linux":
+                assert "scripts/verify-backend-flow.sh" in payload["command"]
+                assert "journey.mjs#10" in payload["verify_case"]
+            else:
+                assert "verify-windows" in payload["entry"]
+                assert payload["verify_case"].endswith("verify-windows.ps1#acceptance-practice-manual-verdict")
+
+
 def test_wrapped_frontend_entry_stays_in_the_frontend_directory() -> None:
     result = run_drive("launch", "ui-sweep", "--dry-run", "--json")
 

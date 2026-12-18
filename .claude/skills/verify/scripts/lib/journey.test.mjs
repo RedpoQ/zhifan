@@ -479,6 +479,7 @@ const primaryResult = (overrides = {}) => ({
   noteId: 'note-1',
   noteRevision: 2,
   second: { unitId: 'unit-2', threadId: 'thread-2', noteId: 'note-2', noteRevision: 2 },
+  recall: { attemptId: 'answer-1', snapshotId: 'snapshot-1', rawAnswer: 'answer' },
   draftRestored: true,
   explicitStart: true,
   readingCreatesNoThread: true,
@@ -492,9 +493,12 @@ const primaryResult = (overrides = {}) => ({
 
 /** 一条断言全过、证据完整的 restart 结果。 */
 const restartResult = (overrides = {}) =>
-  primaryResult({ phase: 'restart', threadListUnchanged: true, startStillIdempotent: true, ...overrides })
+  primaryResult({ phase: 'restart', threadListUnchanged: true, startStillIdempotent: true, repeatAttemptId: 'answer-2', ...overrides })
 
 describe('浏览器验收不能凭 PASS 字段放行', () => {
+  it('重试不得复用原作答 ID', () => {
+    assert.equal(checkBrowserResult('restart', restartResult({ repeatAttemptId: 'answer-1' })).status, 1)
+  })
   for (const flag of ['explicitStart', 'readingCreatesNoThread', 'startIdempotent', 'coachNowPlanRead', 'coachNowStartReturnsThread']) {
     it(`primary 缺少 ${flag} 时拒绝`, () => {
       assert.equal(checkBrowserResult('primary', primaryResult({ [flag]: undefined })).status, 1)
@@ -510,6 +514,9 @@ describe('浏览器验收不能凭 PASS 字段放行', () => {
     }
     for (const [reason, patch] of [
       ['缺少第二章', { second: undefined }],
+      ['缺失回忆记录', { recall: undefined }],
+      ['缺失冻结快照', { recall: { attemptId: 'answer-1', rawAnswer: 'answer' } }],
+      ['缺失原始答案', { recall: { attemptId: 'answer-1', snapshotId: 'snapshot-1' } }],
       ['阶段不符', { phase: 'other' }],
       ['跳过断言', { assertions: { passed: 10, failed: 0, skipped: 1 } }],
       ['断言失败', { assertions: { passed: 10, failed: 1, skipped: 0 } }],
