@@ -101,12 +101,13 @@ bash scripts/verify-windows-vm.sh --doctor                 # 只检查环境，�
 bash scripts/verify-windows-vm.sh --dry-run --journey smoke
 bash scripts/verify-windows-vm.sh --journey smoke          # 发布态真实窗口 + 无自动化 socket
 bash scripts/verify-windows-vm.sh --journey business       # e2e 宿主 + WebView2 + IPC + 导入/笔记 + 重启恢复
+bash scripts/verify-windows-vm.sh --journey acceptance     # 18 项确定性验收（无模型路径）
 ```
 
 - 入口通过 `~/Windows` 共享目录提交受限请求，Windows 侧固定 launcher 只接受白名单 journey 和 SHA/nonce 校验过的候选包；不开放新端口，不接受任意命令。
 - 证据绑定 `runId`、候选 SHA、nonce，写入 `.logs/verify-windows-vm/<runId>/`；`PASS` / `FAIL` / `BLOCKED` 不混报。
-- `acceptance` 旅程在 VM 固定驱动中尚未迁移，当前明确返回 `BLOCKED`，不冒充通过。
-- VM 只做未打包构建（e2e 与 release exe 来自同一候选）；安装包、便携 Python、正式发布首次启动仍属 `NOT RUN`。
+- `acceptance` 旅程已迁移到 VM 固定驱动，覆盖 18 项确定性验收（无模型阅读、笔记、跨天复习、教练两轮、手动题判定、图解工件、取消、worker 恢复、无模型门禁、隔离数据根与无残留 worker）；所有检查都要求真实宿主/worker 与只读 SQLite 证据。
+- VM 只做未打包构建（e2e 与 release exe 来自同一候选）；安装包、便携 Python、正式发布首次启动、DPI、中文输入法仍属 W3 人工发布清单 `NOT RUN`，见 `docs/DESKTOP_VERIFICATION.md` §4.3。
 - 首次或 VM 重启后若停在登录界面，登录一次控制台即可；先执行 `bash scripts/prepare-windows-vm-bootstrap.sh` 把 `bootstrap.ps1`、`launcher.ps1`、`verify-windows-vm-journey.ps1` 放入共享目录，再在 Windows 执行 `\\host.lan\Data\zhifan-verify\bootstrap\bootstrap.ps1`：一次性 bootstrap 把 launcher 与固定旅程脚本安装到 `C:\zf\verify` 并注册当前用户登录启动项（无需管理员权限）。更新这两个脚本后需要重跑 bootstrap。**不要反复尝试调用 `pwsh.exe`**，也不要拿 Linux dev 窗口结果冒充 Windows 发布路径。
 
 从 WSL（模块与前端在 WSL，窗口在 Windows）：
@@ -243,7 +244,7 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 | `desktop/scripts/verify-windows.ps1` | 唯一的桌面驱动：构建、舞台、启动、全部旅程（shell / business / acceptance / release / parallel / model）、证据、退出码 |
 | `desktop/scripts/verify-windows.sh` | 从 WSL 调 PowerShell 的包装（找 pwsh、转 Windows 路径、分流参数）；纯 Linux 上明确 `BLOCKED` |
 | `scripts/verify-windows-vm.sh` + `scripts/windows_vm_verify.py` | Omarchy Windows VM 统一入口：`--doctor` / `--dry-run` / `--journey smoke\|business\|acceptance`，互斥锁、原始状态恢复、SHA+nonce 结果校验与证据归档 |
-| `desktop/scripts/verify-windows-vm-journey.ps1` | VM 内固定旅程驱动：smoke（真实 WebView2 发布态）与 business（e2e + IPC + 导入/笔记 + 重启恢复） |
+| `desktop/scripts/verify-windows-vm-journey.ps1` | VM 内固定旅程驱动：smoke（真实 WebView2 发布态）、business（e2e + IPC + 导入/笔记 + 重启恢复）与 acceptance（18 项无模型确定性验收） |
 | `desktop/scripts/windows-vm/launcher.ps1` + `bootstrap.ps1` + `scripts/prepare-windows-vm-bootstrap.sh` | 把固定的 launcher 与旅程脚本放入共享目录、在 Windows 安装到 `C:\zf\verify`（用户级登录启动项，无需管理员）；请求只运行本地固定旅程脚本，manifest/nonce/timeout 均校验 |
 | `scripts/windows_vm_console_login.mjs` | VM 启动后通过本地 noVNC 控制台自动登录（凭据只读凭证文件，不打印） |
 | `desktop/scripts/falsify-windows-assertions.ps1` | **改了 `verify-windows.ps1` 的判据（`Test-*`）就必须跑它**：按 AST 取出这些纯函数，喂诚实证据（必须 `true`）与变异证据（必须 `false`）；有判据翻不过来、或判据被改名/删除就 exit 1。不需要舞台、宿主与模型 |

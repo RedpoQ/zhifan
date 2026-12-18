@@ -10,6 +10,7 @@ import {
   appendPracticePitfallToNote,
   practiceNoteSyncFromDraft,
 } from '@/lib/study-thread/practice-note-sync'
+import { useModelReadiness } from '@/lib/use-model-readiness'
 import { openContent } from '@/lib/workspace/open-content'
 
 export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
@@ -19,6 +20,7 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
+  const { blockedReason: modelBlockedReason, loading: modelCapabilityLoading } = useModelReadiness()
 
   const activeNoteId =
     bundle?.artifactNoteState.status === 'ready' ? bundle.artifactNoteState.note.id : null
@@ -121,6 +123,8 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
           void loadBundle()
         }}
         onRefreshThread={loadBundle}
+        modelBlockedReason={modelBlockedReason}
+        modelCapabilityLoading={modelCapabilityLoading}
       />
       <ThreadChallengeSection
         thread={bundle.thread}
@@ -134,6 +138,8 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
         onOpenExplainer={() => {
           openContent({ kind: 'lesson', id: bundle.thread.id })
         }}
+        modelBlockedReason={modelBlockedReason}
+        modelCapabilityLoading={modelCapabilityLoading}
       />
     </div>
   )

@@ -25,17 +25,9 @@ import { Icon } from '@/components/ui/icon'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { WORKBENCH_HEADER_TITLE } from '@/components/ui/typography'
 import { agentSession } from '@/lib/agent/session-store'
-import {
-  agentBlockedReason,
-  agentCredentialFacts,
-  agentReadiness,
-  isAgentSendable,
-} from '@/lib/agent-status'
-import type { AgentCapability } from '@/lib/api-types'
+import { agentReadiness, isAgentSendable } from '@/lib/agent-status'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import { getAgentCapability } from '@/lib/clients/agent'
-import { getConfigStatus } from '@/lib/desktop-config-api'
-import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { createNote } from '@/lib/clients/notes'
 import {
   getStudyThreadBundle,
@@ -47,6 +39,7 @@ import {
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
 import { THREADS_PATH, studyThreadPath } from '@/lib/routes'
+import { useModelReadiness } from '@/lib/use-model-readiness'
 import {
   snapshotFromSaved,
   visibleChallengeSnapshot,
@@ -183,13 +176,6 @@ async function isModelReadyForCoachSend(): Promise<boolean> {
   }
 }
 
-const RUNTIME_LOADING_RETRY_MS = 400
-
-type ThreadModelCapabilityState =
-  | { status: 'loading' }
-  | { status: 'ready'; capability: AgentCapability; credentialFallback?: boolean }
-  | { status: 'error' }
-
 export function StudyThreadPage() {
   const { threadId = '' } = useParams<{ threadId: string }>()
   return <StudyThreadWorkspace key={threadId} threadId={threadId} />
@@ -283,71 +269,9 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   const mountedRef = useRef(true)
   const loadSeqRef = useRef(0)
-  const [capabilityState, setCapabilityState] = useState<ThreadModelCapabilityState>({
-    status: 'loading',
+  const { blockedReason: modelBlockedReason, loading: modelCapabilityLoading } = useModelReadiness({
+    onLoaded: () => paneContentStore.clearModelFailures(threadId),
   })
-  const capabilityRequestRef = useRef(0)
-  const reloadCapability = useCallback(() => {
-    const seq = ++capabilityRequestRef.current
-    Promise.all([getAgentCapability(), getConfigStatus().catch(() => null)])
-      .then(([capability, config]) => {
-        if (!mountedRef.current || seq !== capabilityRequestRef.current) return
-        setCapabilityState({
-          status: 'ready',
-          capability,
-          credentialFallback: config?.configured,
-        })
-        paneContentStore.clearModelFailures(threadId)
-      })
-      .catch(() => {
-        if (!mountedRef.current || seq !== capabilityRequestRef.current) return
-        setCapabilityState({ status: 'error' })
-      })
-  }, [threadId])
-
-  useEffect(() => {
-    reloadCapability()
-  }, [reloadCapability])
-
-  useEffect(() => {
-    const onFocus = () => reloadCapability()
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') reloadCapability()
-    }
-    window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      window.removeEventListener('focus', onFocus)
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [reloadCapability])
-
-  useEffect(() => {
-    if (
-      capabilityState.status !== 'ready' ||
-      capabilityState.capability.runtime_state !== 'assembling'
-    ) {
-      return
-    }
-    const timer = window.setTimeout(reloadCapability, RUNTIME_LOADING_RETRY_MS)
-    return () => window.clearTimeout(timer)
-  }, [capabilityState, reloadCapability])
-
-  const modelBlockedReason: ModelUnavailableReason | null =
-    capabilityState.status === 'ready'
-      ? (() => {
-          const reason = agentBlockedReason(
-            agentReadiness(capabilityState.capability, {
-              credentialFallback: capabilityState.credentialFallback,
-            }),
-          )
-          return reason === 'no_credential' &&
-            agentCredentialFacts(capabilityState.capability).unreadable
-            ? 'credential_unreadable'
-            : reason
-        })()
-      : null
-  const modelCapabilityLoading = capabilityState.status === 'loading'
 
   const activeNoteId =
     bundle?.artifactNoteState.status === 'ready' ? bundle.artifactNoteState.note.id : null

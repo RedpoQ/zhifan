@@ -504,6 +504,38 @@ def test_journey_names_are_identical_across_entry_whitelist_and_driver():
     assert "Register-ScheduledTask" not in bootstrap_text
 
 
+def test_vm_acceptance_journey_covers_deterministic_paths():
+    journey = JOURNEY_PS1.read_text(encoding="utf-8")
+    assert journey.isascii()
+    assert "function Invoke-Acceptance {" in journey
+    assert "'acceptance' { Invoke-Acceptance }" in journey
+    assert "acceptance-journey" not in journey
+    expected = {
+        "acceptance-nomodel-reading-available",
+        "acceptance-note-create-edit-readback",
+        "acceptance-review-clock-proxy-scheduled",
+        "acceptance-review-due-after-restart",
+        "acceptance-coach-two-turn-context",
+        "acceptance-practice-manual-verdict",
+        "acceptance-preview-artifact",
+        "acceptance-preview-untrusted",
+        "acceptance-preview-bounds",
+        "acceptance-cancel-inflight-code",
+        "acceptance-cancel-no-residue",
+        "acceptance-backend-exit-observed",
+        "acceptance-backend-start-after-exit",
+        "acceptance-backend-restart-healthy",
+        "acceptance-nomodel-model-gate",
+        "acceptance-provider-calls-zero",
+        "acceptance-data-root-isolated",
+        "acceptance-no-residual-worker",
+    }
+    for name in expected:
+        assert f"'{name}'" in journey
+    assert "'MODEL_NOT_CONFIGURED'" in journey
+    assert "Clear-SensitiveEnv" in journey
+
+
 def test_no_machine_specific_windows_python_paths_remain():
     forbidden = re.compile(r"C:\\Users\\[A-Za-z0-9_]+\\zhifan-win-venv|C:\\Users\\20634")
     targets = [
