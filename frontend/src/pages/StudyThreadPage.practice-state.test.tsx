@@ -228,10 +228,11 @@ beforeEach(() => {
   workspaceStore.reset()
 
   vi.mocked(getAgentCapability).mockResolvedValue({
-    runtime_ready: false,
-    profile_ready: false,
-    credential_configured: false,
-    reason: 'no_active_provider',
+    runtime_ready: true,
+    profile_ready: true,
+    credential_configured: true,
+    reason: null,
+    selectionReady: true,
   })
   vi.mocked(getConfigStatus).mockResolvedValue({
     configured: false,

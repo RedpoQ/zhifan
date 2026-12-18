@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,7 +20,10 @@ import {
 } from '@/lib/clients/artifacts'
 import { listConversationArtifacts } from '@/lib/clients/agent'
 import type { StudyThread } from '@/lib/clients/study-threads'
-import { MODEL_GUIDANCE_SETTINGS_TAB } from '@/lib/model-guidance'
+import {
+  MODEL_GUIDANCE_SETTINGS_TAB,
+  type ModelUnavailableReason,
+} from '@/lib/model-guidance'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
@@ -105,10 +109,16 @@ function PaneHarness({
   hasMaterial = false,
   onAppendToNote = vi.fn(),
   recreateAppendCallback = false,
+  modelBlockedReason = null,
+  showModelBlocker = false,
+  onOpenNote,
 }: {
   hasMaterial?: boolean
   onAppendToNote?: (text: string) => boolean | void
   recreateAppendCallback?: boolean
+  modelBlockedReason?: ModelUnavailableReason | null
+  showModelBlocker?: boolean
+  onOpenNote?: () => void
 }) {
   // 原文对照的开合由宿主持有（线程页 / 工作区标签各一份），这里模拟宿主。
   const [sourceOpen, setSourceOpen] = useState(false)
@@ -130,6 +140,9 @@ function PaneHarness({
             }
           : { status: 'none', source: null, detail: null }
       }
+      modelBlockedReason={modelBlockedReason}
+      showModelBlocker={showModelBlocker}
+      onOpenNote={onOpenNote}
       onBindSource={vi.fn().mockResolvedValue(undefined)}
       onAppendToNote={appendHandler}
     />
@@ -295,7 +308,9 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     // 没有任何内容被造出来冒充讲解。
     expect(paneContentStore.read(THREAD.id).explain.explainer).toBeNull()
     expect(screen.queryByTestId('explainer-legacy-fallback')).not.toBeInTheDocument()
-    expect(screen.getByText('未绑定资料，讲解基于一般知识，不是来自你的资料。')).toBeInTheDocument()
+    expect(screen.getByTestId('explainer-model-blocked-local')).toHaveTextContent('模型暂不可用')
+    expect(screen.queryByTestId('explainer-no-material')).not.toBeInTheDocument()
+    expect(screen.queryByText(/讲解基于一般知识/)).not.toBeInTheDocument()
   })
 
   it('讲解正文渲染加粗与行内代码，且 summary 与首个降级块同文时只显示一次', async () => {
@@ -1140,5 +1155,207 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
     expect(notice).toHaveAttribute('data-snapshot-state', 'write-failed')
     expect(notice).toHaveTextContent('未能写入笔记')
     expect(notice).not.toHaveTextContent('已将当前演示状态记入笔记')
+  })
+})
+
+describe('无模型降级：原文优先、配置次要（#946）', () => {
+  function renderWithModel(options: {
+    hasMaterial?: boolean
+    modelBlockedReason?: ModelUnavailableReason | null
+    onOpenNote?: () => void
+    onAppendToNote?: (text: string) => boolean | void
+  }) {
+    return render(
+      <MemoryRouter>
+        <PaneHarness
+          hasMaterial={options.hasMaterial ?? true}
+          modelBlockedReason={options.modelBlockedReason ?? null}
+          showModelBlocker
+          onOpenNote={options.onOpenNote}
+          onAppendToNote={options.onAppendToNote}
+        />
+      </MemoryRouter>,
+    )
+  }
+
+  it('有资料且明确无模型时，原文阅读是首要动作，配置模型是次要动作，且不显示生成按钮', async () => {
+    getExplanationMock.mockRejectedValue(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
+
+    renderWithModel({ hasMaterial: true, modelBlockedReason: 'no_profile' })
+
+    const guidance = await screen.findByTestId('explainer-model-blocked')
+    expect(within(guidance).getByTestId('model-guidance')).toHaveAttribute(
+      'data-model-reason',
+      'no_profile',
+    )
+    const settings = screen.getByRole('link', { name: '去设置配置模型' })
+    expect(settings).toHaveAttribute('href', `/settings?tab=${MODEL_GUIDANCE_SETTINGS_TAB}`)
+    expect(settings.className).not.toContain('bg-[var(--primary)]')
+
+    const readSource = screen.getByRole('button', { name: '查看原文对照' })
+    expect(readSource.className).toContain('bg-[var(--primary)]')
+    expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+
+    const expectedTabOrder = Array.from(
+      document.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]'),
+    ).filter((element) => element.getAttribute('tabindex') !== '-1')
+    expect(expectedTabOrder).toContain(readSource)
+    expect(expectedTabOrder).toContain(settings)
+    const user = userEvent.setup()
+    for (const element of expectedTabOrder) {
+      await user.tab()
+      expect(document.activeElement).toBe(element)
+    }
+
+    fireEvent.click(readSource)
+    expect(screen.getByRole('region', { name: '原文对照' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看原文对照' })).not.toBeInTheDocument()
+  })
+
+  it('首次出题失败提示模型未配置后，不再留下重复的生成按钮', async () => {
+    getExplanationMock.mockRejectedValue(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
+    generateExplanationMock.mockRejectedValue(
+      new ArtifactApiError('MODEL_NOT_CONFIGURED', '还没有可用的模型。', 503),
+    )
+
+    renderPane(true)
+
+    fireEvent.click(await screen.findByRole('button', { name: '生成本节讲解' }))
+
+    const alert = await screen.findByTestId('explainer-failure')
+    expect(alert).toHaveAttribute('data-failure-kind', 'model')
+    expect(screen.getAllByTestId('model-guidance')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重试生成' })).not.toBeInTheDocument()
+    const readSource = screen.getByRole('button', { name: '查看原文对照' })
+    expect(readSource.className).toContain('bg-[var(--primary)]')
+  })
+
+  it('自由线程无资料时不展示原文或章节指引，可记下理解并进入模型设置', async () => {
+    getExplanationMock.mockRejectedValue(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
+    const onOpenNote = vi.fn()
+
+    renderWithModel({ hasMaterial: false, modelBlockedReason: 'no_active_provider', onOpenNote })
+
+    const guidance = await screen.findByTestId('explainer-model-blocked')
+    expect(within(guidance).getByTestId('model-guidance')).toHaveAttribute(
+      'data-model-reason',
+      'no_active_provider',
+    )
+    const settings = screen.getByRole('link', { name: '去设置选择' })
+    expect(settings).toHaveAttribute('href', `/settings?tab=${MODEL_GUIDANCE_SETTINGS_TAB}`)
+
+    expect(screen.queryByRole('button', { name: '原文对照' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看原文对照' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '去绑定资料' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('explainer-no-material')).not.toBeInTheDocument()
+    expect(screen.queryByText(/讲解基于一般知识/)).not.toBeInTheDocument()
+    expect(guidance).toHaveTextContent('还没有选择 Agent 使用的提供商')
+
+    const noteButton = screen.getByRole('button', { name: '记下我的理解' })
+    noteButton.focus()
+    expect(document.activeElement).toBe(noteButton)
+    fireEvent.click(noteButton)
+    expect(onOpenNote).toHaveBeenCalledTimes(1)
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+  })
+
+  it('已有讲解在模型未配置时仍可阅读和记入笔记，只收起会调用模型的生成入口', async () => {
+    const onAppendToNote = vi.fn(() => true)
+    getExplanationMock.mockResolvedValue(explainerResponse('已经生成的讲解'))
+
+    renderWithModel({
+      hasMaterial: true,
+      modelBlockedReason: 'no_credential',
+      onAppendToNote,
+    })
+
+    expect(await screen.findByText('已经生成的讲解')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重新生成' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '转为可交互演示' })).not.toBeInTheDocument()
+    const guidance = await screen.findByTestId('explainer-model-blocked')
+    expect(within(guidance).getByTestId('model-guidance')).toHaveAttribute(
+      'data-model-reason',
+      'no_credential',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '记入笔记' }))
+    expect(onAppendToNote).toHaveBeenCalledWith('【本节精讲】\n已经生成的讲解')
+  })
+
+  it('密钥错误与未配置分开：运行时认证失败沿用领域错误和重试，不显示无模型引导', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('已经生成的讲解'))
+    generateExplanationMock
+      .mockRejectedValueOnce(
+        new ArtifactApiError('AUTH_INVALID', 'Provider 拒绝了这组凭据，请检查 API Key', 401),
+      )
+      .mockResolvedValueOnce(explainerResponse('重试后的讲解'))
+
+    renderPane(false)
+
+    expect(await screen.findByText('已经生成的讲解')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+
+    const failure = await screen.findByTestId('explainer-failure')
+    expect(failure).toHaveAttribute('data-failure-kind', 'message')
+    expect(failure).toHaveTextContent('Provider 拒绝了这组凭据')
+    expect(screen.queryByTestId('model-guidance')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
+    expect(await screen.findByText('重试后的讲解')).toBeInTheDocument()
+  })
+
+  it('已有降级讲解且模型明确阻塞时保留降级说明，不给必然失败的重新生成演示', async () => {
+    const degraded = explainerResponse('降级后的可读正文')
+    degraded.artifact.document.demoFallbackReason = 'param:family'
+    getExplanationMock.mockResolvedValue(degraded)
+
+    renderWithModel({ hasMaterial: true, modelBlockedReason: 'no_profile' })
+
+    expect(await screen.findByText('降级后的可读正文')).toBeInTheDocument()
+    const notice = screen.getByTestId('explainer-degraded')
+    expect(notice).toHaveAttribute('data-degraded-reason', 'param:family')
+    expect(within(notice).queryByTestId('explainer-degraded-regenerate')).not.toBeInTheDocument()
+    expect(
+      within(notice).queryByRole('button', { name: '重新生成演示' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重新生成' })).not.toBeInTheDocument()
+  })
+
+  it('非模型错误在能力就绪时保留重试，模型明确阻塞后收起必然失败的模型重试入口', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('已有讲解'))
+    generateExplanationMock.mockRejectedValue(
+      new ArtifactApiError('AUTH_INVALID', 'Provider 拒绝了这组凭据，请检查 API Key', 401),
+    )
+
+    const view = (modelBlockedReason: ModelUnavailableReason | null) => (
+      <MemoryRouter>
+        <PaneHarness
+          hasMaterial
+          modelBlockedReason={modelBlockedReason}
+          showModelBlocker
+        />
+      </MemoryRouter>
+    )
+    const { rerender } = render(view(null))
+    expect(await screen.findByText('已有讲解')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    const failure = await screen.findByTestId('explainer-failure')
+    expect(failure).toHaveAttribute('data-failure-kind', 'message')
+    expect(within(failure).getByRole('button', { name: '重试生成' })).toBeInTheDocument()
+
+    rerender(view('no_profile'))
+    expect(
+      within(screen.getByTestId('explainer-failure')).queryByRole('button', { name: '重试生成' }),
+    ).not.toBeInTheDocument()
   })
 })

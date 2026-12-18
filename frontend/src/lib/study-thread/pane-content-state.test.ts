@@ -294,6 +294,43 @@ describe('paneContentStore：讲解/练习内容相位唯一事实源', () => {
     expect(paneContentStore.read(THREAD_ID).practice.submitFailure).toBeNull()
   })
 
+  it('能力重读后可清掉旧的模型失败并保留内容，普通失败不受影响', () => {
+    paneContentStore.resolveExplainerRead(THREAD_ID, explainer('保留讲解'))
+    paneContentStore.resolvePracticeRead(THREAD_ID, pack('pack-1'), {})
+    paneContentStore.failExplainer(THREAD_ID, new ModelNotConfiguredError('no_profile'), null)
+    paneContentStore.failPractice(
+      THREAD_ID,
+      new StudyThreadApiError('还没有可用的模型。', 'MODEL_NOT_CONFIGURED', 503, {
+        reason: 'no_profile',
+      }),
+      'generate',
+    )
+    paneContentStore.failPracticeSubmission(THREAD_ID, new ModelNotConfiguredError('no_profile'))
+
+    paneContentStore.clearModelFailures(THREAD_ID)
+    const cleared = paneContentStore.read(THREAD_ID)
+    expect(cleared.explain).toMatchObject({ phase: 'ready', failure: null })
+    expect(cleared.explain.explainer?.artifact.document.summaryMarkdown).toBe('保留讲解')
+    expect(cleared.practice).toMatchObject({
+      phase: 'ready',
+      failure: null,
+      submitFailure: null,
+    })
+    expect(cleared.practice.pack?.packId).toBe('pack-1')
+
+    paneContentStore.failExplainer(
+      THREAD_ID,
+      new Error('请求超时 (15000ms)'),
+      'force-interactive',
+    )
+    paneContentStore.clearModelFailures(THREAD_ID)
+    expect(paneContentStore.read(THREAD_ID).explain.failure).toEqual({
+      kind: 'message',
+      message: '生成讲解失败，已有内容已保留，可重试。',
+      retry: 'force-interactive',
+    })
+  })
+
   it('订阅只通知本线程，并在退订后停止', () => {
     const listener = vi.fn()
     const unsubscribe = paneContentStore.subscribe(THREAD_ID, listener)
