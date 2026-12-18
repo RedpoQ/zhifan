@@ -516,6 +516,19 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     })
   }, [threadId, explicitTab, practiceItemParam, practiceSummaryParam])
 
+  /**
+   * 用户离开巩固测验视图即放弃尚未执行的深链自动定位（#971）：
+   * 读取完成前切到其它标签后，新数据到达或再切回来都不抢回焦点。
+   */
+  const previousViewRef = useRef(view)
+  useEffect(() => {
+    const previous = previousViewRef.current
+    previousViewRef.current = view
+    if (previous === 'quiz' && view !== 'quiz') {
+      setPracticeFocusRequest(null)
+    }
+  }, [view])
+
   // 桥接请求（AgentDock / 工作区）翻译成视图；映射只有一份。
   useEffect(() => {
     let lastTab = threadWorkbenchBridge.getTabForThread(threadId)
