@@ -245,7 +245,7 @@ function hasUnsubmittedPracticeDraft(practice: PracticePaneState): boolean {
 
 type RegenerateConfirmState = {
   hasDraft: boolean
-  hasPartialProgress: boolean
+  hasAnsweredProgress: boolean
   answeredCount: number
   totalItems: number
 }
@@ -288,13 +288,18 @@ export function ThreadPracticePackPane({
     packKey: null,
     itemId: null,
   })
-  const [submittingItemId, setSubmittingItemId] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState<{
+    packKey: string | null
+    itemId: string
+  } | null>(null)
   const [regenerateConfirm, setRegenerateConfirm] = useState<RegenerateConfirmState | null>(null)
   const pickedKeys = pane.draftPicks
   const answerTexts = pane.draftTexts
   // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
   const activeItemRef = useRef<HTMLLIElement | null>(null)
   const packKey = practicePackKey(pack)
+  const submittingItemId =
+    submitting && submitting.packKey === packKey ? submitting.itemId : null
   const hintShown = hintView.packKey === packKey && hintView.shown
   const resultShowsHint = Object.values(results).some((result) =>
     result.hintState ? result.hintState.state === 'shown' : result.hintUsed,
@@ -394,11 +399,11 @@ export function ThreadPracticePackPane({
       Boolean(current.submissions[item.itemId]),
     ).length
     const hasDraft = hasUnsubmittedPracticeDraft(current)
-    const hasPartialProgress = totalItems > 0 && answeredCount > 0 && answeredCount < totalItems
-    if (hasDraft || hasPartialProgress) {
+    const hasAnsweredProgress = totalItems > 0 && answeredCount > 0
+    if (hasDraft || hasAnsweredProgress) {
       setRegenerateConfirm({
         hasDraft,
-        hasPartialProgress,
+        hasAnsweredProgress,
         answeredCount,
         totalItems,
       })
@@ -421,10 +426,11 @@ export function ThreadPracticePackPane({
     answer: { selectedKeys?: string[]; text?: string },
   ) {
     if (submittingItemId || results[item.itemId]) return
-    const intent = JSON.stringify([threadId, packKey, item.itemId, answer, hintUsed])
+    const submittedPackKey = packKey
+    const intent = JSON.stringify([threadId, submittedPackKey, item.itemId, answer, hintUsed])
     return operations.run('practice-answer', intent, async (idempotencyKey) => {
-      setActiveView({ packKey, itemId: item.itemId })
-      setSubmittingItemId(item.itemId)
+      setActiveView({ packKey: submittedPackKey, itemId: item.itemId })
+      setSubmitting({ packKey: submittedPackKey, itemId: item.itemId })
       paneContentStore.clearPracticeSubmissionFailure(threadId)
       try {
         const res = await submitPracticePackItem(threadId, item.itemId, {
@@ -432,12 +438,26 @@ export function ThreadPracticePackPane({
           ...answer,
           hintUsed,
         })
-        paneContentStore.recordPracticeSubmission(threadId, item.itemId, res)
-        onSubmitted?.({ item, result: res })
+        if (
+          paneContentStore.recordPracticeSubmission(
+            threadId,
+            item.itemId,
+            res,
+            submittedPackKey,
+          )
+        ) {
+          onSubmitted?.({ item, result: res })
+        }
       } catch (reason: unknown) {
-        paneContentStore.failPracticeSubmission(threadId, reason)
+        paneContentStore.failPracticeSubmission(threadId, reason, submittedPackKey)
       } finally {
-        setSubmittingItemId(null)
+        setSubmitting((current) =>
+          current &&
+          current.packKey === submittedPackKey &&
+          current.itemId === item.itemId
+            ? null
+            : current,
+        )
       }
     })
   }
@@ -454,7 +474,7 @@ export function ThreadPracticePackPane({
           if (!open) closeRegenerateConfirm()
         }}
         title="换一组练习？"
-        description="当前题组的未提交内容会受影响"
+        description="当前题组的未提交内容与作答进度会受影响"
         data-testid="practice-regenerate-confirm"
         footer={
           <>
@@ -473,10 +493,14 @@ export function ThreadPracticePackPane({
               当前题组还有未提交的草稿。确认换组后，这些草稿会被清除，且无法恢复。
             </p>
           )}
-          {regenerateConfirm?.hasPartialProgress && (
+          {regenerateConfirm?.hasAnsweredProgress && (
             <p>
               当前题组已作答 {regenerateConfirm.answeredCount} / {regenerateConfirm.totalItems}{' '}
-              题。换组后，未完成题目的作答进度与草稿会清除；已提交的作答记录仍保留。
+              题。换组后，
+              {regenerateConfirm.answeredCount < regenerateConfirm.totalItems
+                ? '未完成题目的作答进度与草稿会清除；'
+                : '本组题目的作答判定与草稿会清除；'}
+              已提交的作答记录仍保留。
             </p>
           )}
           <p className="text-xs text-[var(--secondary)]">取消不会发起新的出题请求。</p>

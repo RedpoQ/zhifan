@@ -1,26 +1,32 @@
 /**
  * 练习未提交草稿的本地持久化（#943）。
  *
- * 只保存选择键与简答文本，不写答案、不提交、不触发任何请求。作用域按
- * 工作区 / 线程 / 题包身份隔离；题包身份来自 `practicePackKey`，身份不明时
- * 读写都退回空操作，避免旧包串到新题组。
+ * 只保存选择键、简答文本与「本组已使用提示」事实，不写答案、不提交、不触发
+ * 任何请求。作用域按工作区 / 线程 / 题包身份隔离；题包身份来自
+ * `practicePackKey`，身份不明时读写都退回空操作，避免旧包串到新题组。
  */
 import { workspaceStore } from '@/lib/workspace/workspace-store'
+import {
+  MAX_PERSISTED_LOCAL_DRAFTS,
+  collectLocalDraftKeys,
+  defaultLocalDraftStorage,
+  evictExcessLocalDrafts,
+  removeLocalDraftKey,
+  type LocalDraftStorageLike,
+} from '@/lib/study-thread/local-draft-storage'
 
 export const PRACTICE_DRAFT_KEY_PREFIX = 'zhifan.study-thread.practice-draft:v1:'
-export const MAX_PERSISTED_PRACTICE_DRAFTS = 50
+export const MAX_PERSISTED_PRACTICE_DRAFTS = MAX_PERSISTED_LOCAL_DRAFTS
 
-export type PracticeDraftStorageLike = Pick<
-  Storage,
-  'getItem' | 'setItem' | 'removeItem'
-> & {
-  length?: number
-  key?: (index: number) => string | null
-}
+export type PracticeDraftStorageLike = LocalDraftStorageLike
 
 export type PracticeDraftData = {
   picks: Record<string, string[]>
   texts: Record<string, string>
+}
+
+export type PracticeDraftState = PracticeDraftData & {
+  hintExposed: boolean
 }
 
 export type PracticeDraftScope = {
@@ -35,11 +41,16 @@ export type PersistedPracticeDraft = PracticeDraftData & {
   threadId: string
   packKey: string
   updatedAt: number
+  hintExposed?: boolean
 }
 
 export type PracticeDraftOptions = {
   storage?: PracticeDraftStorageLike | null
   now?: () => number
+}
+
+export type PracticeDraftWriteOptions = PracticeDraftOptions & {
+  hintExposed?: boolean
 }
 
 export function currentPracticeWorkspaceId(): string {
@@ -51,20 +62,10 @@ export function currentPracticeWorkspaceId(): string {
   }
 }
 
-function defaultStorage(): PracticeDraftStorageLike | null {
-  try {
-    return typeof globalThis !== 'undefined' && 'localStorage' in globalThis
-      ? (globalThis.localStorage ?? null)
-      : null
-  } catch {
-    return null
-  }
-}
-
 function resolveStorage(options: PracticeDraftOptions): PracticeDraftStorageLike | null {
   if (options.storage === null) return null
   if (options.storage !== undefined) return options.storage
-  return defaultStorage()
+  return defaultLocalDraftStorage()
 }
 
 export function practiceDraftStorageKey(scope: PracticeDraftScope): string {
@@ -112,64 +113,52 @@ function isPersistedPracticeDraft(
     value.workspaceId === scope.workspaceId &&
     value.threadId === scope.threadId &&
     value.packKey === scope.packKey &&
+    (value.hintExposed === undefined || typeof value.hintExposed === 'boolean') &&
     typeof value.updatedAt === 'number' &&
     Number.isFinite(value.updatedAt)
   )
 }
 
+function persistedPracticeUpdatedAt(_key: string, raw: string): number {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (isRecord(parsed) && typeof parsed.updatedAt === 'number') {
+      return parsed.updatedAt
+    }
+  } catch {
+    // 损坏或非练习草稿 JSON 按 0 处理，优先驱逐。
+  }
+  return 0
+}
+
 function collectPracticeDraftKeys(
   storage: PracticeDraftStorageLike,
 ): Array<{ key: string; updatedAt: number }> {
-  if (typeof storage.length !== 'number' || typeof storage.key !== 'function') return []
-  const items: Array<{ key: string; updatedAt: number }> = []
-  for (let index = 0; index < storage.length; index += 1) {
-    let key: string | null
-    try {
-      key = storage.key(index)
-    } catch {
-      continue
-    }
-    if (!key || !key.startsWith(PRACTICE_DRAFT_KEY_PREFIX)) continue
-    let updatedAt = 0
-    try {
-      const raw = storage.getItem(key)
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw)
-        if (isRecord(parsed) && typeof parsed.updatedAt === 'number') {
-          updatedAt = parsed.updatedAt
-        }
-      }
-    } catch {
-      updatedAt = 0
-    }
-    items.push({ key, updatedAt })
-  }
-  items.sort((left, right) => left.updatedAt - right.updatedAt)
-  return items
+  return collectLocalDraftKeys(
+    storage,
+    PRACTICE_DRAFT_KEY_PREFIX,
+    persistedPracticeUpdatedAt,
+  )
 }
 
-function evictExcessDrafts(
+function evictExcessPracticeDrafts(
   storage: PracticeDraftStorageLike,
   excludeKey: string,
   maxKeep: number,
 ): void {
-  const existing = collectPracticeDraftKeys(storage).filter((item) => item.key !== excludeKey)
-  let over = existing.length - maxKeep
-  for (const item of existing) {
-    if (over <= 0) break
-    try {
-      storage.removeItem(item.key)
-    } catch {
-      // 清理失败不阻塞当前草稿写入。
-    }
-    over -= 1
-  }
+  evictExcessLocalDrafts(
+    storage,
+    PRACTICE_DRAFT_KEY_PREFIX,
+    excludeKey,
+    maxKeep,
+    persistedPracticeUpdatedAt,
+  )
 }
 
-export function readPracticeDraft(
+function readStoredPracticeDraftState(
   scope: PracticeDraftScope,
   options: PracticeDraftOptions & { itemIds?: ReadonlySet<string> } = {},
-): PracticeDraftData | null {
+): PracticeDraftState | null {
   if (!scope.packKey.trim()) return null
   const storage = resolveStorage(options)
   if (!storage) return null
@@ -184,37 +173,49 @@ export function readPracticeDraft(
   try {
     const parsed: unknown = JSON.parse(raw)
     if (!isPersistedPracticeDraft(parsed, scope)) {
-      try {
-        storage.removeItem(key)
-      } catch {
-        // 损坏条目清理失败时按无草稿处理。
-      }
+      removeLocalDraftKey(storage, key)
       return null
     }
     const sanitized = sanitizeDraftData(parsed, options.itemIds)
     if (!sanitized) {
-      try {
-        storage.removeItem(key)
-      } catch {
-        // 同上。
-      }
+      removeLocalDraftKey(storage, key)
       return null
     }
-    return sanitized
+    return { ...sanitized, hintExposed: parsed.hintExposed === true }
   } catch {
-    try {
-      storage.removeItem(key)
-    } catch {
-      // 同上。
-    }
+    removeLocalDraftKey(storage, key)
     return null
   }
+}
+
+export function readPracticeDraftState(
+  scope: PracticeDraftScope,
+  options: PracticeDraftOptions & { itemIds?: ReadonlySet<string> } = {},
+): PracticeDraftState | null {
+  const state = readStoredPracticeDraftState(scope, options)
+  if (!state) return null
+  return { picks: state.picks, texts: state.texts, hintExposed: state.hintExposed }
+}
+
+export function readPracticeDraft(
+  scope: PracticeDraftScope,
+  options: PracticeDraftOptions & { itemIds?: ReadonlySet<string> } = {},
+): PracticeDraftData | null {
+  const state = readStoredPracticeDraftState(scope, options)
+  if (!state) return null
+  if (
+    Object.keys(state.picks).length === 0 &&
+    Object.keys(state.texts).length === 0
+  ) {
+    return null
+  }
+  return { picks: state.picks, texts: state.texts }
 }
 
 export function writePracticeDraft(
   scope: PracticeDraftScope,
   data: PracticeDraftData,
-  options: PracticeDraftOptions = {},
+  options: PracticeDraftWriteOptions = {},
 ): boolean {
   if (!scope.packKey.trim()) return false
   const sanitized = sanitizeDraftData(data)
@@ -223,16 +224,14 @@ export function writePracticeDraft(
   if (!storage) return false
 
   const key = practiceDraftStorageKey(scope)
+  const hintExposed = options.hintExposed === true
   if (
     Object.keys(sanitized.picks).length === 0 &&
-    Object.keys(sanitized.texts).length === 0
+    Object.keys(sanitized.texts).length === 0 &&
+    !hintExposed
   ) {
-    try {
-      storage.removeItem(key)
-      return true
-    } catch {
-      return false
-    }
+    removeLocalDraftKey(storage, key)
+    return true
   }
 
   const payload: PersistedPracticeDraft = {
@@ -243,14 +242,23 @@ export function writePracticeDraft(
     picks: sanitized.picks,
     texts: sanitized.texts,
     updatedAt: (options.now ?? (() => Date.now()))(),
+    ...(hintExposed ? { hintExposed: true } : {}),
   }
   const serialized = JSON.stringify(payload)
-  evictExcessDrafts(storage, key, MAX_PERSISTED_PRACTICE_DRAFTS - 1)
+  let existed: boolean
+  try {
+    existed = storage.getItem(key) !== null
+  } catch {
+    existed = false
+  }
+  if (!existed) {
+    evictExcessPracticeDrafts(storage, key, MAX_PERSISTED_PRACTICE_DRAFTS - 1)
+  }
   try {
     storage.setItem(key, serialized)
     return true
   } catch {
-    evictExcessDrafts(storage, key, 0)
+    evictExcessPracticeDrafts(storage, key, 0)
     try {
       storage.setItem(key, serialized)
       return true
@@ -267,11 +275,7 @@ export function clearPracticeDraft(
   if (!scope.packKey.trim()) return
   const storage = resolveStorage(options)
   if (!storage) return
-  try {
-    storage.removeItem(practiceDraftStorageKey(scope))
-  } catch {
-    // 存储被禁用时忽略清理失败。
-  }
+  removeLocalDraftKey(storage, practiceDraftStorageKey(scope))
 }
 
 export function clearPracticeDraftsForThread(
@@ -286,11 +290,7 @@ export function clearPracticeDraftsForThread(
   )}:${encodeURIComponent(threadId)}:`
   for (const item of collectPracticeDraftKeys(storage)) {
     if (!item.key.startsWith(prefix)) continue
-    try {
-      storage.removeItem(item.key)
-    } catch {
-      // 忽略清理异常。
-    }
+    removeLocalDraftKey(storage, item.key)
   }
 }
 
@@ -298,10 +298,6 @@ export function clearAllPracticeDrafts(options: PracticeDraftOptions = {}): void
   const storage = resolveStorage(options)
   if (!storage) return
   for (const item of collectPracticeDraftKeys(storage)) {
-    try {
-      storage.removeItem(item.key)
-    } catch {
-      // 忽略清理异常。
-    }
+    removeLocalDraftKey(storage, item.key)
   }
 }

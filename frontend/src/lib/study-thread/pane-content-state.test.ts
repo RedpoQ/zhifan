@@ -96,8 +96,6 @@ beforeEach(() => {
   paneContentStore.resetForTests()
 })
 
-
-
 function mixedPracticePack(packId = 'pack-mixed'): PracticePack {
   return {
     packId,
@@ -404,7 +402,7 @@ describe('paneContentStore：练习未提交草稿持久化（#943）', () => {
     expect(paneContentStore.read(THREAD_ID).practice.draftTexts).toEqual({})
   })
 
-  it('身份不明的旧包不恢复也不写入本地草稿', () => {
+  it('身份不明的旧包不恢复也不写入本地草稿，内存草稿不带入另一个身份不明包', () => {
     const legacyUnknown: PracticePack = {
       hint: null,
       items: [
@@ -417,9 +415,17 @@ describe('paneContentStore：练习未提交草稿持久化（#943）', () => {
         },
       ],
     }
+    const anotherUnknown: PracticePack = {
+      ...legacyUnknown,
+      items: [{ ...legacyUnknown.items[0]!, prompt: '另一个身份不明的题' }],
+    }
     paneContentStore.resolvePracticeRead(THREAD_ID, legacyUnknown, {})
     paneContentStore.setPracticeDraftText(THREAD_ID, '', '不应持久化')
     expect(paneContentStore.read(THREAD_ID).practice.draftTexts['']).toBe('不应持久化')
+    expect(practiceDraftStorageEntries()).toEqual({})
+
+    paneContentStore.resolvePracticeRead(THREAD_ID, anotherUnknown, {})
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts).toEqual({})
     expect(practiceDraftStorageEntries()).toEqual({})
   })
 
@@ -447,6 +453,27 @@ describe('paneContentStore：练习未提交草稿持久化（#943）', () => {
     expect(practice.hintExposedPackKey).toBe('id:pack-hint')
     expect(practice.draftPicks['item-mc']).toEqual(['B'])
     expect(practice.submissions).toEqual({})
+  })
+
+  it('真实刷新后从本地恢复已使用提示事实，不串到其他线程或新题包', () => {
+    workspaceStore.reset({ workspaceId: 'ws-hint-refresh' })
+    const initial = mixedPracticePack('pack-hint-refresh')
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    paneContentStore.markPracticeHintExposed(THREAD_ID)
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'A')
+    expect(practiceDraftStorageEntries()).not.toEqual({})
+
+    simulatePracticeDraftRefresh()
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    const restored = paneContentStore.read(THREAD_ID).practice
+    expect(restored.hintExposedPackKey).toBe('id:pack-hint-refresh')
+    expect(restored.draftPicks['item-mc']).toEqual(['A'])
+
+    paneContentStore.resolvePracticeRead('thread-hint-other', initial, {})
+    expect(paneContentStore.read('thread-hint-other').practice.hintExposedPackKey).toBeNull()
+
+    paneContentStore.resolvePracticeGeneration(THREAD_ID, mixedPracticePack('pack-hint-next'))
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBeNull()
   })
 })
 
