@@ -157,6 +157,48 @@ describe('practice-draft-persistence', () => {
     expect(() => clearPracticeDraft(SCOPE, { storage: throwing })).not.toThrow()
   })
 
+  it('配额抛错时逐条驱逐最旧草稿，保留其他线程直到写入成功', () => {
+    const data = new Map<string, string>()
+    let maxEntries = 2
+    const storage: PracticeDraftStorageLike = {
+      get length() {
+        return data.size
+      },
+      key(index: number) {
+        return [...data.keys()][index] ?? null
+      },
+      getItem(key: string) {
+        return data.get(key) ?? null
+      },
+      setItem(key: string, value: string) {
+        if (!data.has(key) && data.size >= maxEntries) throw new Error('QuotaExceededError')
+        data.set(key, value)
+      },
+      removeItem(key: string) {
+        data.delete(key)
+      },
+    }
+    writePracticeDraft({ ...SCOPE, packKey: 'id:old' }, { picks: { 'item-1': ['A'] }, texts: {} }, { storage, now: () => 1 })
+    writePracticeDraft({ ...SCOPE, packKey: 'id:mid' }, { picks: { 'item-1': ['A'] }, texts: {} }, { storage, now: () => 2 })
+    expect(
+      writePracticeDraft({ ...SCOPE, packKey: 'id:new' }, { picks: { 'item-1': ['B'] }, texts: {} }, { storage, now: () => 3 }),
+    ).toBe(true)
+    expect(readPracticeDraftState({ ...SCOPE, packKey: 'id:old' }, { storage })).toBeNull()
+    expect(readPracticeDraftState({ ...SCOPE, packKey: 'id:mid' }, { storage })).not.toBeNull()
+    expect(readPracticeDraftState({ ...SCOPE, packKey: 'id:new' }, { storage })).not.toBeNull()
+    expect(data.size).toBe(2)
+
+    maxEntries = 1
+    writePracticeDraft({ ...SCOPE, packKey: 'id:newest' }, { picks: { 'item-1': ['C'] }, texts: {} }, { storage, now: () => 4 })
+    expect(readPracticeDraftState({ ...SCOPE, packKey: 'id:newest' }, { storage })).not.toBeNull()
+    expect(data.size).toBe(1)
+
+    maxEntries = 0
+    expect(
+      writePracticeDraft({ ...SCOPE, packKey: 'id:impossible' }, { picks: { 'item-1': ['D'] }, texts: {} }, { storage }),
+    ).toBe(false)
+  })
+
   it('清理只移除指定线程的草稿，不碰其他线程', () => {
     const storage = memoryStorage()
     writePracticeDraft(SCOPE, { picks: { 'item-1': ['A'] }, texts: {} }, { storage })

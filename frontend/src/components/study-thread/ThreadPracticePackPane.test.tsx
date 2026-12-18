@@ -1724,6 +1724,30 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
       'item-mc',
       expect.objectContaining({ selectedKeys: ['A'], hintUsed: true }),
     )
+    expect(await screen.findByText(/本组已展示提示，可以换一组再试。/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '下一题' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '换一组练习继续' })).toBeInTheDocument()
+  })
+
+  it('草稿本机写入失败时显示暂存失败提示', async () => {
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-draft-fail')))
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    try {
+      renderPane()
+      await screen.findByText('图 3 里哪些关系有原文依据？')
+      fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+      const notice = await screen.findByTestId('practice-draft-save-failed')
+      expect(notice).toHaveTextContent('草稿未能暂存到本机')
+      setItemSpy.mockRestore()
+      fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+      await waitFor(() =>
+        expect(screen.queryByTestId('practice-draft-save-failed')).not.toBeInTheDocument(),
+      )
+    } finally {
+      setItemSpy.mockRestore()
+    }
   })
 
   it('换组后迟到的旧提交结果被忽略，不写入新题包', async () => {
