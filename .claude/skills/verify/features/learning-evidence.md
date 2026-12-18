@@ -19,6 +19,7 @@ Linux 通过同一份双章资料验证首次作答、自主核对、重启后�
 - `F-05-goal-progress`：目标进度分列活动完成、任务完成、自报和证据结论。
 - `F-05-workspace-preview`：工作区复习 tab 只读预览，不支持提交。
 
+- `F-05-open-self-assessment`：开放成果/无资料演练可记录三档自评，与模型点评、正式判定分列回看；跳过与撤回本次复习不写正式 Evidence、不推进 FSRS 或排期（#863）。`NOT RUN`。
 ## How to get to it (user POV)
 
 - 资料卡片点击「学习历史」。

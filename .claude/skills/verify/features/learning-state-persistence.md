@@ -19,6 +19,9 @@
 - `F-03-page-drafts`：Recall、`/study`、`/review` 草稿的跨刷新恢复边界。
 - `F-03-restart-recovery`：同一隔离数据根上停掉并重启后端进程后，线程、草稿正文与 revision 从服务端恢复，不新增线程或 revision。
 
+- `F-03-practice-draft-persistence`：练习草稿按工作区/线程/题包隔离持久化选项、简答与 `hintExposed`，刷新恢复且换组前先确认（#943）。`NOT RUN`。
+- `F-03-source-version-recovery`：资料换版后回看保留旧段落出处并显式选择新版（#824）。`NOT RUN`。
+- `F-03-note-draft-help`：笔记草稿选区按空行步骤解析后只把选中步骤发给既有 Agent 会话；自述尝试作为 `user_report` 存入手动复习会话（#869）。`NOT RUN`。
 ## How to get to it (user POV)
 
 - 在线程页「我的作品草稿」输入内容，等待「已自动保存」或点击「立即保存」。

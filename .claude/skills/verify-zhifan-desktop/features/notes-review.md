@@ -9,6 +9,10 @@
 - `F-D05-review-card`：今日学习台的 `today-review-card`（复习会话 / 今日到期卡）；通过真实路径（能力目标错答 → FSRS-7 `Again` 到期）产生到期卡并进入 `/review/due/:cardId` 作答与反馈，越过 3 分钟 `REVIEW_WINDOW` 后推进 `review_count`、`counts_toward_daily_limit=1` 并清空今日队列（`VERIFIED`）。
 - `F-D05-review-schedule`：线程工作台设置「3 天后复查 / 明天复查」写入 `review_schedules`，重启后重读 `schedule.dueAt` 与会话记录一致（`VERIFIED`）。
 - `F-D05-cross-day-release`：跨 UTC 日自然到期并释放为 `released` —— `NOT RUN`（需要跨 UTC 日时间推进，单次隔离运行不伪造时间）。
+- `F-D05-thread-continuity`：线程疑问、返回主线与收尾保留下一步步 —— `NOT RUN`。
+- `F-D05-note-draft-help`：笔记草稿选区局部求助与自述尝试保存 —— `NOT RUN`。
+- `F-D05-source-version-recovery`：资料换版后回看保留旧出处并可显式选择新版 —— `NOT RUN`。
+- `F-D05-open-self-assessment`：开放成果三档自评与撤回本次复习 —— `NOT RUN`。
 - `F-D05-review-workspace-write`：学习地图单元「为这个单元开始复习」把 `resource_section` 复习会话开进中央工作区，打开即 `prepared → active`，保存一条回答写进 `review_session_responses` 并按 API 回读，草稿清空；结束这一轮后会话为 `completed` 且回答仍可见（`VERIFIED`，#120）。
 
 ## How to get to it (user POV)
