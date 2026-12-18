@@ -16,8 +16,10 @@ import {
 } from 'lucide-react'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
+import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { CoachReviewAction } from '@/components/study-thread/CoachReviewAction'
 import { Button } from '@/components/ui/button'
+import { Dialog } from '@/components/ui/dialog'
 import { Icon } from '@/components/ui/icon'
 import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import {
@@ -36,6 +38,7 @@ import {
   paneContentStore,
   practicePackKey,
   usePaneContent,
+  type PracticePaneState,
 } from '@/lib/study-thread/pane-content-state'
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
@@ -55,6 +58,10 @@ interface ThreadPracticePackPaneProps {
   }) => void
   onOpenExplainer?: () => void
   onRefreshThread?: () => Promise<void> | void
+  modelBlockedReason?: ModelUnavailableReason | null
+  modelCapabilityLoading?: boolean
+  hasMaterial?: boolean
+  onOpenSource?: () => void
 }
 
 /**
@@ -231,6 +238,23 @@ function kindLabelOf(kind: PracticePackItemKind): string | null {
   return KIND_LABELS[kind] ?? null
 }
 
+function hasUnsubmittedPracticeDraft(practice: PracticePaneState): boolean {
+  const pack = practice.pack
+  if (!pack) return false
+  return pack.items.some(
+    (item) =>
+      (practice.draftPicks[item.itemId]?.length ?? 0) > 0 ||
+      (practice.draftTexts[item.itemId] ?? '').length > 0,
+  )
+}
+
+type RegenerateConfirmState = {
+  hasDraft: boolean
+  hasAnsweredProgress: boolean
+  answeredCount: number
+  totalItems: number
+}
+
 export function ThreadPracticePackPane({
   threadId,
   threadRevision,
@@ -240,6 +264,10 @@ export function ThreadPracticePackPane({
   onSubmitted,
   onOpenExplainer,
   onRefreshThread,
+  modelBlockedReason = null,
+  modelCapabilityLoading = false,
+  hasMaterial = false,
+  onOpenSource,
 }: ThreadPracticePackPaneProps) {
   const operations = useOperationGate()
   const bridge = useThreadWorkbenchBridge()
@@ -260,6 +288,13 @@ export function ThreadPracticePackPane({
   const generating = pane.phase === 'generating'
   const failure = pane.failure
   const submitFailure = pane.submitFailure
+  const generateModelFailure = failure?.kind === 'model' ? failure : null
+  const modelBlockReason: ModelUnavailableReason | null =
+    generateModelFailure?.reason === 'no_credential' && modelBlockedReason === 'credential_unreadable'
+      ? 'credential_unreadable'
+      : generateModelFailure?.reason ?? modelBlockedReason ?? null
+  const modelBlocked = modelBlockReason !== null
+  const modelPending = modelCapabilityLoading && !modelBlocked
   // 展开与否是本地 UI 状态；「看过提示」记在 paneContentStore，收起与重挂载都不清。
   const [hintView, setHintView] = useState<{ packKey: string | null; shown: boolean }>({
     packKey: null,
@@ -269,12 +304,18 @@ export function ThreadPracticePackPane({
     packKey: null,
     itemId: null,
   })
-  const [submittingItemId, setSubmittingItemId] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState<{
+    packKey: string | null
+    itemId: string
+  } | null>(null)
+  const [regenerateConfirm, setRegenerateConfirm] = useState<RegenerateConfirmState | null>(null)
   const pickedKeys = pane.draftPicks
   const answerTexts = pane.draftTexts
   // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
   const activeItemRef = useRef<HTMLLIElement | null>(null)
   const packKey = practicePackKey(pack)
+  const submittingItemId =
+    submitting && submitting.packKey === packKey ? submitting.itemId : null
   const hintShown = hintView.packKey === packKey && hintView.shown
   const resultShowsHint = Object.values(results).some((result) =>
     result.hintState ? result.hintState.state === 'shown' : result.hintUsed,
@@ -303,24 +344,25 @@ export function ThreadPracticePackPane({
     (
       nextPack: PracticePack | null,
       submissions: Record<string, SubmitPracticePackItemResult>,
+      readToken: number,
     ) => {
-      paneContentStore.resolvePracticeRead(threadId, nextPack, submissions)
+      paneContentStore.resolvePracticeRead(threadId, nextPack, submissions, readToken)
     },
     [threadId],
   )
 
   useEffect(() => {
     const controller = new AbortController()
-    paneContentStore.beginPracticeRead(threadId)
+    const readToken = paneContentStore.beginPracticeRead(threadId)
     async function readCached() {
       try {
         const res = await getPracticePack(threadId, controller.signal)
         if (controller.signal.aborted) return
-        resolveCached(res?.status === 'ready' ? res.pack : null, res?.submissions ?? {})
+        resolveCached(res?.status === 'ready' ? res.pack : null, res?.submissions ?? {}, readToken)
       } catch {
         // 读不到（含主动取消）不是「生成失败」：没有题包就是「未生成」。
         if (controller.signal.aborted) return
-        resolveCached(null, {})
+        resolveCached(null, {}, readToken)
       }
     }
     const timer = window.setTimeout(() => {
@@ -332,12 +374,12 @@ export function ThreadPracticePackPane({
     }
   }, [threadId, resolveCached])
 
-  async function handleGenerate() {
+  async function performGenerate() {
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
     const current = paneContentStore.read(threadId).practice.pack
     const intent = JSON.stringify([threadId, practicePackKey(current)])
     return operations.run('practice-pack', intent, async (idempotencyKey) => {
-      paneContentStore.beginPracticeGeneration(threadId)
+      const generationToken = paneContentStore.beginPracticeGeneration(threadId)
       try {
         // 已经有题包时，「换一组 / 重试」要真的出一组新题：后端把
         // `regenerate=true` + 幂等键当作追加一个新版本（失败不覆盖旧题包）。
@@ -348,15 +390,51 @@ export function ThreadPracticePackPane({
             ? { regenerate: true, idempotencyKey }
             : {},
         )
-        paneContentStore.resolvePracticeGeneration(threadId, res.pack)
+        if (!paneContentStore.resolvePracticeGeneration(threadId, res.pack, generationToken)) {
+          return
+        }
         const nextPackKey = practicePackKey(res.pack)
         setHintView({ packKey: nextPackKey, shown: false })
         setActiveView({ packKey: nextPackKey, itemId: res.pack?.items[0]?.itemId ?? null })
       } catch (reason: unknown) {
         // 失败保留上一组题；重试按钮再发起一次同样的出题。
-        paneContentStore.failPractice(threadId, reason, 'generate')
+        paneContentStore.failPractice(threadId, reason, 'generate', generationToken)
       }
     })
+  }
+
+  function handleGenerateRequest() {
+    const current = paneContentStore.read(threadId).practice
+    const currentPack = current.pack
+    if (!currentPack) {
+      void performGenerate()
+      return
+    }
+    const totalItems = currentPack.items.length
+    const answeredCount = currentPack.items.filter((item) =>
+      Boolean(current.submissions[item.itemId]),
+    ).length
+    const hasDraft = hasUnsubmittedPracticeDraft(current)
+    const hasAnsweredProgress = totalItems > 0 && answeredCount > 0
+    if (hasDraft || hasAnsweredProgress) {
+      setRegenerateConfirm({
+        hasDraft,
+        hasAnsweredProgress,
+        answeredCount,
+        totalItems,
+      })
+      return
+    }
+    void performGenerate()
+  }
+
+  function closeRegenerateConfirm() {
+    setRegenerateConfirm(null)
+  }
+
+  function confirmRegenerate() {
+    setRegenerateConfirm(null)
+    void performGenerate()
   }
 
   async function handleSubmitAnswer(
@@ -364,10 +442,11 @@ export function ThreadPracticePackPane({
     answer: { selectedKeys?: string[]; text?: string },
   ) {
     if (submittingItemId || results[item.itemId]) return
-    const intent = JSON.stringify([threadId, packKey, item.itemId, answer, hintUsed])
+    const submittedPackKey = packKey
+    const intent = JSON.stringify([threadId, submittedPackKey, item.itemId, answer, hintUsed])
     return operations.run('practice-answer', intent, async (idempotencyKey) => {
-      setActiveView({ packKey, itemId: item.itemId })
-      setSubmittingItemId(item.itemId)
+      setActiveView({ packKey: submittedPackKey, itemId: item.itemId })
+      setSubmitting({ packKey: submittedPackKey, itemId: item.itemId })
       paneContentStore.clearPracticeSubmissionFailure(threadId)
       try {
         const res = await submitPracticePackItem(threadId, item.itemId, {
@@ -375,12 +454,26 @@ export function ThreadPracticePackPane({
           ...answer,
           hintUsed,
         })
-        paneContentStore.recordPracticeSubmission(threadId, item.itemId, res)
-        onSubmitted?.({ item, result: res })
+        if (
+          paneContentStore.recordPracticeSubmission(
+            threadId,
+            item.itemId,
+            res,
+            submittedPackKey,
+          )
+        ) {
+          onSubmitted?.({ item, result: res })
+        }
       } catch (reason: unknown) {
-        paneContentStore.failPracticeSubmission(threadId, reason)
+        paneContentStore.failPracticeSubmission(threadId, reason, submittedPackKey)
       } finally {
-        setSubmittingItemId(null)
+        setSubmitting((current) =>
+          current &&
+          current.packKey === submittedPackKey &&
+          current.itemId === item.itemId
+            ? null
+            : current,
+        )
       }
     })
   }
@@ -391,6 +484,44 @@ export function ThreadPracticePackPane({
 
   return (
     <div className="space-y-4">
+      <Dialog
+        open={regenerateConfirm !== null}
+        onOpenChange={(open) => {
+          if (!open) closeRegenerateConfirm()
+        }}
+        title="换一组练习？"
+        description="当前题组的未提交内容与作答进度会受影响"
+        data-testid="practice-regenerate-confirm"
+        footer={
+          <>
+            <Button type="button" variant="ghost" onClick={closeRegenerateConfirm}>
+              取消
+            </Button>
+            <Button type="button" variant="primary" onClick={confirmRegenerate}>
+              继续换组
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2 text-sm leading-relaxed text-[var(--ink)]">
+          {regenerateConfirm?.hasDraft && (
+            <p>
+              当前题组还有未提交的草稿。确认换组后，这些草稿会被清除，且无法恢复。
+            </p>
+          )}
+          {regenerateConfirm?.hasAnsweredProgress && (
+            <p>
+              当前题组已作答 {regenerateConfirm.answeredCount} / {regenerateConfirm.totalItems}{' '}
+              题。换组后，
+              {regenerateConfirm.answeredCount < regenerateConfirm.totalItems
+                ? '未完成题目的作答进度与草稿会清除；'
+                : '本组题目的作答判定与草稿会清除；'}
+              已提交的作答记录仍保留。
+            </p>
+          )}
+          <p className="text-xs text-[var(--secondary)]">取消不会发起新的出题请求。</p>
+        </div>
+      </Dialog>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
         <div className="flex items-center gap-2">
           <Icon icon={HelpCircle} className="h-5 w-5 text-[var(--primary)]" />
@@ -409,13 +540,13 @@ export function ThreadPracticePackPane({
               {hintShown ? '收起提示' : '查看提示'}
             </Button>
           )}
-          {pack && (
+          {pack && !modelBlocked && !modelPending && (
             <Button
               type="button"
               variant="secondary"
               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
               disabled={generating}
-              onClick={() => void handleGenerate()}
+              onClick={() => handleGenerateRequest()}
             >
               <Icon icon={RefreshCw} className="size-4" iconClassName="size-4" />
               换一组练习
@@ -432,25 +563,34 @@ export function ThreadPracticePackPane({
           className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
         >
           {failure.kind === 'model' ? (
-            <ModelGuidance reason={failure.reason} />
+            <ModelGuidance reason={modelBlockReason ?? failure.reason} />
           ) : (
             <p>{failure.message}</p>
           )}
           {/* 没有可保留的旧题包时，下面的空状态主按钮就是重试入口，不重复给第二个。 */}
-          {failure.retry && pack && (
+          {failure.kind !== 'model' && failure.retry && pack && !modelBlocked && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 variant="secondary"
                 className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
                 disabled={generating}
-                onClick={() => void handleGenerate()}
+                onClick={() => handleGenerateRequest()}
               >
                 <Icon icon={RefreshCw} className="h-5 w-5" />
                 重试出题
               </Button>
             </div>
           )}
+        </div>
+      )}
+
+      {!generateModelFailure && modelBlockReason && (
+        <div
+          data-testid="practice-model-blocked"
+          className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          <ModelGuidance reason={modelBlockReason} />
         </div>
       )}
 
@@ -479,16 +619,34 @@ export function ThreadPracticePackPane({
       ) : !pack || pack.items.length === 0 ? (
         <div className="space-y-3 py-2">
           <p className="text-sm text-[var(--secondary)]">尚未生成本节练习题。</p>
-          <Button
-            type="button"
-            variant="primary"
-            className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-            disabled={generating}
-            onClick={() => void handleGenerate()}
-          >
-            <Icon icon={Cpu} className="h-5 w-5" />
-            {generating ? '正在出题…' : '生成本节练习'}
-          </Button>
+          {!modelBlocked && !modelPending && (
+            <Button
+              type="button"
+              variant="primary"
+              className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+              disabled={generating}
+              onClick={() => handleGenerateRequest()}
+            >
+              <Icon icon={Cpu} className="h-5 w-5" />
+              {generating ? '正在出题…' : '生成本节练习'}
+            </Button>
+          )}
+          {modelPending && (
+            <p role="status" data-testid="practice-model-loading" className="text-xs text-[var(--secondary)]">
+              正在读取模型状态…
+            </p>
+          )}
+          {modelBlocked && hasMaterial && onOpenSource && (
+            <Button
+              type="button"
+              variant="primary"
+              className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+              onClick={onOpenSource}
+            >
+              <Icon icon={ArrowLeft} className="h-5 w-5" />
+              查看原文对照
+            </Button>
+          )}
           {generating && (
             <p
               role="status"
@@ -965,27 +1123,29 @@ export function ThreadPracticePackPane({
                                 回到 1. 讲解
                               </button>
                             )}
-                            <button
-                              type="button"
-                              data-testid="practice-ask-coach"
-                              onClick={() => {
-                                agentSession.setDraft(
-                                  `这道题我卡住了：「${activeItem.prompt}」。${
-                                    isPendingJudgement
-                                      ? '请帮我看看我的作答思路哪里需要补充。'
-                                      : `参考答案是「${verdict.correctLabel}」，请帮我点破可能的直觉盲区。`
-                                  }`,
-                                )
-                                openAgentAndFocus()
-                              }}
-                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--brand-blue-soft)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                            >
-                              <Icon icon={Cpu} className="h-4 w-4" />
-                              让教练点破盲区
-                            </button>
+                            {!modelBlocked && (
+                              <button
+                                type="button"
+                                data-testid="practice-ask-coach"
+                                onClick={() => {
+                                  agentSession.setDraft(
+                                    `这道题我卡住了：「${activeItem.prompt}」。${
+                                      isPendingJudgement
+                                        ? '请帮我看看我的作答思路哪里需要补充。'
+                                        : `参考答案是「${verdict.correctLabel}」，请帮我点破可能的直觉盲区。`
+                                    }`,
+                                  )
+                                  openAgentAndFocus()
+                                }}
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--brand-blue-soft)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                              >
+                                <Icon icon={Cpu} className="h-4 w-4" />
+                                让教练点破盲区
+                              </button>
+                            )}
                           </div>
                         )}
-                        {showCoachReview && typeof effectiveRevision === 'number' && (
+                        {showCoachReview && !modelBlocked && typeof effectiveRevision === 'number' && (
                           <CoachReviewAction
                             threadId={threadId}
                             threadRevision={effectiveRevision}
@@ -1014,11 +1174,15 @@ export function ThreadPracticePackPane({
                                 下一题
                                 <Icon icon={ArrowRight} className="size-4" iconClassName="size-4" />
                               </Button>
+                            ) : modelBlocked ? (
+                              <p className="text-[var(--secondary)]">配置模型后可换一组练习继续。</p>
+                            ) : modelPending ? (
+                              <p className="text-[var(--secondary)]">正在读取模型状态…</p>
                             ) : (
                               <button
                                 type="button"
                                 disabled={generating}
-                                onClick={() => void handleGenerate()}
+                                onClick={() => handleGenerateRequest()}
                                 className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                               >
                                 <Icon icon={RefreshCw} className="h-5 w-5" />

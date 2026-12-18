@@ -24,6 +24,7 @@ describe('ModelGuidance：一处引导，多处复用', () => {
     'no_profile',
     'no_active_provider',
     'no_credential',
+    'credential_unreadable',
     'ai_disabled',
     'runtime_loading',
     'no_runtime',
@@ -39,7 +40,7 @@ describe('ModelGuidance：一处引导，多处复用', () => {
     expect(block.textContent).not.toMatch(/出错|失败|异常/)
   })
 
-  it.each(['no_profile', 'no_active_provider', 'no_credential', 'ai_disabled', 'unknown'])(
+  it.each(['no_profile', 'no_active_provider', 'no_credential', 'credential_unreadable', 'ai_disabled', 'unknown'])(
     '%s 给出设置入口，动作就是用户能做的那一步',
     (reason) => {
       renderGuidance(reason)
@@ -72,6 +73,15 @@ describe('ModelGuidance：一处引导，多处复用', () => {
     for (const guidance of Object.values(MODEL_GUIDANCE)) {
       expect(guidance.stateLabel).not.toMatch(/凭证|运行时|routing|profile/i)
     }
+  })
+
+  it('密钥无法读取与尚未填写 Key 分开：文案和动作都指向重新填写', () => {
+    expect(modelGuidance('credential_unreadable').title).not.toBe(
+      modelGuidance('no_credential').title,
+    )
+    expect(modelGuidance('credential_unreadable').detail).toContain('重新填写')
+    expect(modelGuidance('credential_unreadable').action).toContain('重新填写')
+    expect(modelGuidance('no_credential').action).not.toContain('重新填写')
   })
 
   it('未知或缺失的 reason 归到同一句通用引导，不透传服务端原话', () => {

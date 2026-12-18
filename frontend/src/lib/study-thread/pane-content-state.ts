@@ -35,6 +35,15 @@ import {
 } from '@/lib/clients/study-threads'
 import type { StudyThreadDraftSnapshot } from '@/lib/study-thread/draft-persistence'
 import { normalizeModelReason, type ModelUnavailableReason } from '@/lib/model-guidance'
+import {
+  clearAllPracticeDrafts,
+  clearPracticeDraft,
+  clearPracticeDraftsForThread,
+  currentPracticeWorkspaceId,
+  readPracticeDraftState,
+  writePracticeDraft,
+  type PracticeDraftData,
+} from '@/lib/study-thread/practice-draft-persistence'
 
 /** 线程页的三个 pane 标识（桌面分栏与窄屏 tab 共用）。 */
 export type StudyThreadPaneId = 'explain' | 'note' | 'practice'
@@ -83,6 +92,7 @@ export type PracticePaneState = {
   hintExposedPackKey: string | null
   draftPicks: Record<string, string[]>
   draftTexts: Record<string, string>
+  draftWorkspaceId: string | null
   notedItems: Record<string, boolean>
   /** 出题/读题的失败。 */
   failure: PaneContentFailure | null
@@ -207,6 +217,7 @@ const EMPTY_PRACTICE: PracticePaneState = Object.freeze({
   hintExposedPackKey: null,
   draftPicks: Object.freeze({}) as Record<string, string[]>,
   draftTexts: Object.freeze({}) as Record<string, string>,
+  draftWorkspaceId: null,
   notedItems: Object.freeze({}) as Record<string, boolean>,
   failure: null,
   submitFailure: null,
@@ -235,6 +246,87 @@ export const EMPTY_THREAD_PANE_CONTENT: ThreadPaneContent = Object.freeze({
 
 const entries = new Map<string, ThreadPaneContent>()
 const listeners = new Map<string, Set<() => void>>()
+const practiceReadSeq = new Map<string, number>()
+const practiceGenerationSeq = new Map<string, number>()
+
+const EMPTY_PRACTICE_DRAFT: PracticeDraftData = Object.freeze({
+  picks: Object.freeze({}) as Record<string, string[]>,
+  texts: Object.freeze({}) as Record<string, string>,
+})
+
+function nextPracticeSeq(map: Map<string, number>, threadId: string): number {
+  const next = (map.get(threadId) ?? 0) + 1
+  map.set(threadId, next)
+  return next
+}
+
+function filterPracticeDraftForPack(
+  pack: PracticePack,
+  data: PracticeDraftData,
+  submissions: Record<string, SubmitPracticePackItemResult>,
+): PracticeDraftData {
+  const picks: Record<string, string[]> = {}
+  const texts: Record<string, string> = {}
+  for (const item of pack.items) {
+    if (submissions[item.itemId]) continue
+    const validKeys = new Set(item.options.map((option) => option.key))
+    const rawKeys = data.picks[item.itemId] ?? []
+    const keys = [...new Set(rawKeys.filter((key) => validKeys.has(key)))]
+    if (keys.length > 0) picks[item.itemId] = keys
+    const text = data.texts[item.itemId] ?? ''
+    if (text.length > 0) texts[item.itemId] = text
+  }
+  return { picks, texts }
+}
+
+function mergePracticeDraftForPack(
+  pack: PracticePack,
+  memory: PracticeDraftData,
+  persisted: PracticeDraftData | null,
+  submissions: Record<string, SubmitPracticePackItemResult>,
+): PracticeDraftData {
+  const picks: Record<string, string[]> = {}
+  const texts: Record<string, string> = {}
+  for (const item of pack.items) {
+    if (submissions[item.itemId]) continue
+    const validKeys = new Set(item.options.map((option) => option.key))
+    const hasMemoryPicks = Object.prototype.hasOwnProperty.call(memory.picks, item.itemId)
+    const rawKeys = hasMemoryPicks
+      ? memory.picks[item.itemId] ?? []
+      : persisted?.picks[item.itemId] ?? []
+    const keys = [...new Set(rawKeys.filter((key) => validKeys.has(key)))]
+    if (keys.length > 0) picks[item.itemId] = keys
+
+    const hasMemoryText = Object.prototype.hasOwnProperty.call(memory.texts, item.itemId)
+    const rawText = hasMemoryText
+      ? memory.texts[item.itemId] ?? ''
+      : persisted?.texts[item.itemId] ?? ''
+    if (rawText.length > 0) texts[item.itemId] = rawText
+  }
+  return { picks, texts }
+}
+
+function hasPracticeDraftData(data: PracticeDraftData): boolean {
+  return Object.keys(data.picks).length > 0 || Object.keys(data.texts).length > 0
+}
+
+function persistPracticeDraft(
+  threadId: string,
+  pack: PracticePack | null,
+  workspaceId: string,
+  drafts: PracticeDraftData,
+  hintExposed: boolean,
+): void {
+  const packKey = practicePackKey(pack)
+  if (!packKey) return
+  const filtered = pack ? filterPracticeDraftForPack(pack, drafts, {}) : drafts
+  const scope = { workspaceId, threadId, packKey }
+  if (!hasPracticeDraftData(filtered) && !hintExposed) {
+    clearPracticeDraft(scope)
+    return
+  }
+  writePracticeDraft(scope, filtered, { hintExposed })
+}
 
 function read(threadId: string): ThreadPaneContent {
   return entries.get(threadId) ?? EMPTY_THREAD_PANE_CONTENT
@@ -334,60 +426,133 @@ export const paneContentStore = {
     })
   },
 
-  beginPracticeRead(threadId: string): void {
+  beginPracticeRead(threadId: string): number {
+    const readToken = nextPracticeSeq(practiceReadSeq, threadId)
     const { phase, pack } = read(threadId).practice
-    if (pack) return
-    if (phase === 'loading') return
+    if (pack) return readToken
+    if (phase === 'loading') return readToken
     patchPractice(threadId, { phase: 'loading' })
+    return readToken
   },
 
   resolvePracticeRead(
     threadId: string,
     pack: PracticePack | null,
     submissions: Record<string, SubmitPracticePackItemResult> = {},
-  ): void {
+    readToken?: number,
+  ): boolean {
+    if (readToken !== undefined && readToken !== practiceReadSeq.get(threadId)) return false
     const current = read(threadId).practice
-    if (current.phase === 'generating') return
+    if (current.phase === 'generating') return false
     if (!pack) {
-      if (current.pack) return
-      if (current.phase === 'idle') return
+      if (current.pack) return false
+      if (current.phase === 'idle') return false
       patchPractice(threadId, { phase: 'idle' })
-      return
+      return true
     }
     const packKey = practicePackKey(pack)
-    const samePack = packKey === practicePackKey(current.pack)
+    const currentPackKey = practicePackKey(current.pack)
+    const samePack = packKey !== null && packKey === currentPackKey
+    const workspaceId = currentPracticeWorkspaceId()
+    const sameWorkspace =
+      current.draftWorkspaceId === null || current.draftWorkspaceId === workspaceId
+    const effectiveSubmissions = samePack
+      ? { ...submissions, ...current.submissions }
+      : { ...submissions }
+    const canCarryDraft = samePack && sameWorkspace
+    const memoryDrafts: PracticeDraftData = canCarryDraft
+      ? { picks: current.draftPicks, texts: current.draftTexts }
+      : EMPTY_PRACTICE_DRAFT
+    const persistedState = packKey
+      ? readPracticeDraftState(
+          { workspaceId, threadId, packKey },
+          { itemIds: new Set(pack.items.map((item) => item.itemId)) },
+        )
+      : null
+    const persisted = persistedState
+      ? { picks: persistedState.picks, texts: persistedState.texts }
+      : null
+    const drafts = mergePracticeDraftForPack(
+      pack,
+      memoryDrafts,
+      persisted,
+      effectiveSubmissions,
+    )
+    const hintExposed =
+      packKey !== null &&
+      ((samePack && current.hintExposedPackKey === packKey) ||
+        persistedState?.hintExposed === true)
     patchPractice(threadId, {
       phase: 'ready',
       pack,
       // 同题包重读不能抹掉本次已提交、但旧读取快照里还没有的判定。
-      submissions: samePack ? { ...submissions, ...current.submissions } : { ...submissions },
-      hintExposedPackKey: samePack ? current.hintExposedPackKey : null,
-      draftPicks: samePack ? current.draftPicks : {},
-      draftTexts: samePack ? current.draftTexts : {},
+      submissions: effectiveSubmissions,
+      hintExposedPackKey: hintExposed ? packKey : null,
+      draftPicks: drafts.picks,
+      draftTexts: drafts.texts,
+      draftWorkspaceId: packKey ? workspaceId : null,
       notedItems: samePack ? current.notedItems : {},
       failure: null,
     })
+    if (packKey && (persistedState || hasPracticeDraftData(drafts) || hintExposed)) {
+      const filtered = filterPracticeDraftForPack(pack, drafts, effectiveSubmissions)
+      persistPracticeDraft(threadId, pack, workspaceId, filtered, hintExposed)
+    }
+    return true
   },
 
-  beginPracticeGeneration(threadId: string): void {
+  beginPracticeGeneration(threadId: string): number {
+    const generationToken = nextPracticeSeq(practiceGenerationSeq, threadId)
+    nextPracticeSeq(practiceReadSeq, threadId)
     patchPractice(threadId, { phase: 'generating', failure: null })
+    return generationToken
   },
 
-  resolvePracticeGeneration(threadId: string, pack: PracticePack | null): void {
+  resolvePracticeGeneration(
+    threadId: string,
+    pack: PracticePack | null,
+    generationToken?: number,
+  ): boolean {
+    if (
+      generationToken !== undefined &&
+      generationToken !== practiceGenerationSeq.get(threadId)
+    ) {
+      return false
+    }
     const current = read(threadId).practice
     const packKey = practicePackKey(pack)
     const samePack = packKey !== null && packKey === practicePackKey(current.pack)
+    const workspaceId = currentPracticeWorkspaceId()
+    const sameWorkspace =
+      current.draftWorkspaceId === null || current.draftWorkspaceId === workspaceId
+    if (!samePack) {
+      clearPracticeDraftsForThread(workspaceId, threadId)
+    }
+    const memoryDrafts: PracticeDraftData =
+      samePack && sameWorkspace
+        ? { picks: current.draftPicks, texts: current.draftTexts }
+        : EMPTY_PRACTICE_DRAFT
+    const drafts = pack
+      ? mergePracticeDraftForPack(
+          pack,
+          memoryDrafts,
+          null,
+          samePack ? current.submissions : {},
+        )
+      : EMPTY_PRACTICE_DRAFT
     patchPractice(threadId, {
       phase: pack ? 'ready' : 'idle',
       pack,
       // 换了一组题，上一组的作答判定与提示暴露不再适用；同一组保留。
       submissions: samePack ? current.submissions : {},
       hintExposedPackKey: samePack ? current.hintExposedPackKey : null,
-      draftPicks: samePack ? current.draftPicks : {},
-      draftTexts: samePack ? current.draftTexts : {},
+      draftPicks: drafts.picks,
+      draftTexts: drafts.texts,
+      draftWorkspaceId: packKey ? workspaceId : null,
       notedItems: samePack ? current.notedItems : {},
       failure: null,
     })
+    return true
   },
 
   /** 组件只在用户真正展开提示时调用；同一题包重复调用不产生额外状态。 */
@@ -396,6 +561,14 @@ export const paneContentStore = {
     const packKey = practicePackKey(current.pack)
     if (!packKey || current.hintExposedPackKey === packKey) return
     patchPractice(threadId, { hintExposedPackKey: packKey })
+    if (!current.pack) return
+    const workspaceId = currentPracticeWorkspaceId()
+    const filtered = filterPracticeDraftForPack(
+      current.pack,
+      { picks: current.draftPicks, texts: current.draftTexts },
+      current.submissions,
+    )
+    persistPracticeDraft(threadId, current.pack, workspaceId, filtered, true)
   },
 
   togglePracticeDraftPick(threadId: string, itemId: string, key: string): void {
@@ -404,17 +577,39 @@ export const paneContentStore = {
     const nextKeys = keys.includes(key)
       ? keys.filter((value) => value !== key)
       : [...keys, key]
+    const nextPicks = { ...current.draftPicks, [itemId]: nextKeys }
     patchPractice(threadId, {
-      draftPicks: { ...current.draftPicks, [itemId]: nextKeys },
+      draftPicks: nextPicks,
     })
+    const packKey = practicePackKey(current.pack)
+    if (!packKey || !current.pack) return
+    const workspaceId = currentPracticeWorkspaceId()
+    const hintExposed = current.hintExposedPackKey === packKey
+    const filtered = filterPracticeDraftForPack(
+      current.pack,
+      { picks: nextPicks, texts: current.draftTexts },
+      current.submissions,
+    )
+    persistPracticeDraft(threadId, current.pack, workspaceId, filtered, hintExposed)
   },
 
   setPracticeDraftText(threadId: string, itemId: string, text: string): void {
     const current = read(threadId).practice
     if ((current.draftTexts[itemId] ?? '') === text) return
+    const nextTexts = { ...current.draftTexts, [itemId]: text }
     patchPractice(threadId, {
-      draftTexts: { ...current.draftTexts, [itemId]: text },
+      draftTexts: nextTexts,
     })
+    const packKey = practicePackKey(current.pack)
+    if (!packKey || !current.pack) return
+    const workspaceId = currentPracticeWorkspaceId()
+    const hintExposed = current.hintExposedPackKey === packKey
+    const filtered = filterPracticeDraftForPack(
+      current.pack,
+      { picks: current.draftPicks, texts: nextTexts },
+      current.submissions,
+    )
+    persistPracticeDraft(threadId, current.pack, workspaceId, filtered, hintExposed)
   },
 
   markPracticeItemNoted(threadId: string, itemId: string): void {
@@ -425,7 +620,18 @@ export const paneContentStore = {
     })
   },
 
-  failPractice(threadId: string, error: unknown, retry: PaneRetryAction | null = null): void {
+  failPractice(
+    threadId: string,
+    error: unknown,
+    retry: PaneRetryAction | null = null,
+    generationToken?: number,
+  ): void {
+    if (
+      generationToken !== undefined &&
+      generationToken !== practiceGenerationSeq.get(threadId)
+    ) {
+      return
+    }
     patchPractice(threadId, {
       phase: 'failed',
       failure: describePaneContentFailure(error, {
@@ -439,21 +645,58 @@ export const paneContentStore = {
     threadId: string,
     itemId: string,
     result: SubmitPracticePackItemResult,
-  ): void {
+    expectedPackKey?: string | null,
+  ): boolean {
     const current = read(threadId).practice
+    if (
+      expectedPackKey !== undefined &&
+      expectedPackKey !== practicePackKey(current.pack)
+    ) {
+      return false
+    }
+    const draftPicks = { ...current.draftPicks }
+    const draftTexts = { ...current.draftTexts }
+    delete draftPicks[itemId]
+    delete draftTexts[itemId]
+    const submissions = { ...current.submissions, [itemId]: result }
     patchPractice(threadId, {
-      submissions: { ...current.submissions, [itemId]: result },
+      submissions,
       submitFailure: null,
+      draftPicks,
+      draftTexts,
     })
+    const packKey = practicePackKey(current.pack)
+    if (!packKey || !current.pack) return true
+    const workspaceId = currentPracticeWorkspaceId()
+    const hintExposed = current.hintExposedPackKey === packKey
+    const filtered = filterPracticeDraftForPack(
+      current.pack,
+      { picks: draftPicks, texts: draftTexts },
+      submissions,
+    )
+    persistPracticeDraft(threadId, current.pack, workspaceId, filtered, hintExposed)
+    return true
   },
 
-  failPracticeSubmission(threadId: string, error: unknown): void {
+  failPracticeSubmission(
+    threadId: string,
+    error: unknown,
+    expectedPackKey?: string | null,
+  ): boolean {
+    const current = read(threadId).practice
+    if (
+      expectedPackKey !== undefined &&
+      expectedPackKey !== practicePackKey(current.pack)
+    ) {
+      return false
+    }
     patchPractice(threadId, {
       submitFailure: describePaneContentFailure(error, {
         fallback: '提交作答失败，请重试。',
         retry: null,
       }),
     })
+    return true
   },
 
   clearPracticeSubmissionFailure(threadId: string): void {
@@ -461,9 +704,45 @@ export const paneContentStore = {
     patchPractice(threadId, { submitFailure: null })
   },
 
+  /**
+   * A fresh capability read replaces an older MODEL_NOT_CONFIGURED result.
+   * Keep any content already on screen; only clear model-kind failures so the
+   * pane no longer hides actions (or shadows a different current blocker).
+   */
+  clearModelFailures(threadId: string): void {
+    const current = read(threadId)
+    const explainModel = current.explain.failure?.kind === 'model'
+    const practiceModel = current.practice.failure?.kind === 'model'
+    const submitModel = current.practice.submitFailure?.kind === 'model'
+    if (!explainModel && !practiceModel && !submitModel) return
+    const explain = explainModel
+      ? {
+          ...current.explain,
+          phase: current.explain.phase === 'failed'
+            ? (current.explain.explainer ? ('ready' as const) : ('idle' as const))
+            : current.explain.phase,
+          failure: null,
+        }
+      : current.explain
+    const practice = practiceModel || submitModel
+      ? {
+          ...current.practice,
+          phase: practiceModel && current.practice.phase === 'failed'
+            ? (current.practice.pack ? ('ready' as const) : ('idle' as const))
+            : current.practice.phase,
+          failure: practiceModel ? null : current.practice.failure,
+          submitFailure: submitModel ? null : current.practice.submitFailure,
+        }
+      : current.practice
+    set(threadId, { explain, practice })
+  },
+
   resetForTests(): void {
     entries.clear()
     listeners.clear()
+    practiceReadSeq.clear()
+    practiceGenerationSeq.clear()
+    clearAllPracticeDrafts()
   },
 }
 

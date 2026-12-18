@@ -24,6 +24,7 @@ import {
   getPracticePack,
   getStudyThreadBundle,
   listThreadPracticeQuestions,
+  submitPracticePackItem,
   type StudyThreadBundle,
 } from '@/lib/clients/study-threads'
 import { getConfigStatus } from '@/lib/desktop-config-api'
@@ -227,10 +228,11 @@ beforeEach(() => {
   workspaceStore.reset()
 
   vi.mocked(getAgentCapability).mockResolvedValue({
-    runtime_ready: false,
-    profile_ready: false,
-    credential_configured: false,
-    reason: 'no_active_provider',
+    runtime_ready: true,
+    profile_ready: true,
+    credential_configured: true,
+    reason: null,
+    selectionReady: true,
   })
   vi.mocked(getConfigStatus).mockResolvedValue({
     configured: false,
@@ -419,4 +421,69 @@ describe('无资料线程的练习入口（#782）', () => {
       expect(explain.explainer?.artifact.document.summaryMarkdown).toBe('新生成的讲解')
     })
   })
+  it('刷新页面后恢复练习未提交草稿，且不重放提交请求', async () => {
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: true }))
+    const practicePack = {
+      packId: 'pack-page-943',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-mc',
+          questionId: 'q-mc',
+          kind: 'multiple_choice' as const,
+          prompt: '页面级多选题干',
+          options: [
+            { key: 'A', label: '甲先于乙' },
+            { key: 'B', label: '乙影响甲' },
+          ],
+        },
+        {
+          itemId: 'item-sa',
+          questionId: 'q-sa',
+          kind: 'short_answer' as const,
+          prompt: '页面级简答题干',
+          options: [],
+        },
+      ],
+    }
+    getPackMock.mockResolvedValue({
+      threadId: THREAD_ID,
+      unitId: null,
+      status: 'ready',
+      pack: practicePack,
+      submissions: {},
+    })
+
+    const first = renderThread('challenge')
+    await screen.findByText('页面级多选题干')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    fireEvent.change(await screen.findByTestId('practice-answer-text-item-sa'), {
+      target: { value: '页面刷新前的简答草稿' },
+    })
+    const stored: Record<string, string> = {}
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      if (key && key.includes('practice-draft')) {
+        stored[key] = window.localStorage.getItem(key) ?? ''
+      }
+    }
+    expect(Object.keys(stored).length).toBeGreaterThan(0)
+
+    first.unmount()
+    paneContentStore.resetForTests()
+    for (const [key, value] of Object.entries(stored)) {
+      window.localStorage.setItem(key, value)
+    }
+
+    renderThread('challenge')
+    await screen.findByText('页面级多选题干')
+    expect(screen.getByRole('button', { name: /甲先于乙/ })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    expect(await screen.findByTestId('practice-answer-text-item-sa')).toHaveValue(
+      '页面刷新前的简答草稿',
+    )
+    expect(vi.mocked(submitPracticePackItem)).not.toHaveBeenCalled()
+  })
+
 })

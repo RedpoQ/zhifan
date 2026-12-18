@@ -26,6 +26,7 @@ import {
   type ThreadPracticeQuestion,
 } from '@/lib/clients/study-threads'
 import { captureChallengeSnapshot, isModelFeedback, matchesChallenge, visibleChallengeSnapshot, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
+import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { REVIEW_SELF_ASSESSMENT_TEXT } from '@/lib/review/review-labels'
 import type { CentralPracticeRequest } from '@/lib/study-thread/thread-workbench-bridge'
 
@@ -34,6 +35,8 @@ type ThreadChallengeSectionProps = {
   activeChallenge: StudyThreadChallenge | null
   schedule: StudyThreadScheduleProjection | null
   isPrimaryFocus?: boolean
+  modelBlockedReason?: ModelUnavailableReason | null
+  modelCapabilityLoading?: boolean
   onFlushDraftSave: () => Promise<number | null>
   onRefreshBundle: () => Promise<void>
   snapshot: ChallengeSnapshot | null
@@ -65,6 +68,8 @@ export function ThreadChallengeSection({
   activeChallenge,
   schedule,
   isPrimaryFocus = false,
+  modelBlockedReason = null,
+  modelCapabilityLoading = false,
   onFlushDraftSave,
   onRefreshBundle,
   snapshot,
@@ -74,6 +79,8 @@ export function ThreadChallengeSection({
   practiceRequest = null,
   onPracticeRequestHandled,
 }: ThreadChallengeSectionProps) {
+  const modelBlocked = modelBlockedReason !== null
+  const modelPending = modelCapabilityLoading && !modelBlocked
   const operations = useOperationGate()
   const [start, setStart] = useState<ActionPhase>({ status: 'idle' })
   const starting = start.status === 'pending'
@@ -217,7 +224,9 @@ export function ThreadChallengeSection({
           message:
             response.reason === 'thread_has_no_source_unit'
               ? '当前学习还没有绑定资料章节，暂时没有可绑定的标准题。'
-              : '本单元暂时没有可绑定的标准题，可继续手动或让 AI 出题。',
+              : modelBlocked
+                ? '本单元暂时没有可绑定的标准题，可继续手动出题。'
+                : '本单元暂时没有可绑定的标准题，可继续手动或让 AI 出题。',
         })
         return
       }
@@ -457,26 +466,39 @@ export function ThreadChallengeSection({
               </p>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={starting}
-                onClick={() => {
-                  void handleStart('model')
-                }}
-              >
-                {starting ? '生成题面中…' : 'AI 出题检验'}
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={starting}
-                onClick={() => {
-                  void handleStart('new_condition')
-                }}
-              >
-                换新情境出题
-              </Button>
+              {!modelBlocked && !modelPending && (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={starting}
+                    onClick={() => {
+                      void handleStart('model')
+                    }}
+                  >
+                    {starting ? '生成题面中…' : 'AI 出题检验'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={starting}
+                    onClick={() => {
+                      void handleStart('new_condition')
+                    }}
+                  >
+                    换新情境出题
+                  </Button>
+                </>
+              )}
+              {modelPending && (
+                <span
+                  role="status"
+                  data-testid="challenge-model-loading"
+                  className="self-center text-xs text-[var(--secondary)]"
+                >
+                  正在读取模型状态…
+                </span>
+              )}
               <Button
                 type="button"
                 variant="secondary"
@@ -598,19 +620,21 @@ export function ThreadChallengeSection({
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <span>{hints.length > 0 ? `已记录提示（${hints.length}）` : '尚未使用提示'}</span>
-              <Button
-                type="button"
-                variant="ghost"
-                data-testid="challenge-reroll-button"
-                className="h-7 min-h-0 px-2 text-xs text-[var(--secondary)] hover:text-[var(--ink)]"
-                disabled={starting || submitting || hintLoading}
-                onClick={() => {
-                  void handleStart(openChallenge.mode === 'new_condition' ? 'new_condition' : 'model')
-                }}
-              >
-                <Icon icon={RefreshCw} className="size-3.5" iconClassName="size-3.5" />
-                {starting ? '换题中…' : '换一题'}
-              </Button>
+              {!modelBlocked && !modelPending && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  data-testid="challenge-reroll-button"
+                  className="h-7 min-h-0 px-2 text-xs text-[var(--secondary)] hover:text-[var(--ink)]"
+                  disabled={starting || submitting || hintLoading}
+                  onClick={() => {
+                    void handleStart(openChallenge.mode === 'new_condition' ? 'new_condition' : 'model')
+                  }}
+                >
+                  <Icon icon={RefreshCw} className="size-3.5" iconClassName="size-3.5" />
+                  {starting ? '换题中…' : '换一题'}
+                </Button>
+              )}
             </div>
           </div>
 
@@ -796,7 +820,7 @@ export function ThreadChallengeSection({
             transferStarting={starting}
           />
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {!feedback && (
+            {!feedback && !modelBlocked && !modelPending && (
               <Button
                 type="button"
                 variant="secondary"

@@ -1,7 +1,11 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ThreadPitfallNotesPane } from '@/components/study-thread/ThreadPitfallNotesPane'
+import {
+  ThreadPitfallNotesPane,
+  type PitfallReviewAvailability,
+} from '@/components/study-thread/ThreadPitfallNotesPane'
 import type { ArtifactNoteState } from '@/lib/clients/study-threads'
 import type { StudyThreadDraftSnapshot } from '@/lib/study-thread/draft-persistence'
 import type { PitfallCandidate } from '@/lib/study-thread/pitfall-candidates'
@@ -30,6 +34,7 @@ function draftOf(body: string): StudyThreadDraftSnapshot {
 function renderPane(overrides: {
   body?: string
   candidates?: PitfallCandidate[]
+  reviewAvailability?: PitfallReviewAvailability
   handlers?: Partial<Parameters<typeof ThreadPitfallNotesPane>[0]>
 } = {}) {
   const body = overrides.body ?? ''
@@ -47,20 +52,24 @@ function renderPane(overrides: {
     onOpenAnchor: vi.fn(),
     onAddToReview: vi.fn(),
     onQuizMe: vi.fn(),
+    onOpenQuizForReview: vi.fn(),
     onRecoverNote: vi.fn(),
     ...overrides.handlers,
   }
   render(
-    <ThreadPitfallNotesPane
-      noteState={overrides.body === undefined && overrides.handlers ? noteState('') : noteState(body)}
-      draft={draftOf(body)}
-      candidates={overrides.candidates ?? []}
-      showEmptyHint={false}
-      reviewNotice={null}
-      recoveringNote={false}
-      recoverNoteError={null}
-      {...handlers}
-    />,
+    <MemoryRouter>
+      <ThreadPitfallNotesPane
+        noteState={overrides.body === undefined && overrides.handlers ? noteState('') : noteState(body)}
+        draft={draftOf(body)}
+        candidates={overrides.candidates ?? []}
+        showEmptyHint={false}
+        reviewNotice={null}
+        reviewAvailability={overrides.reviewAvailability ?? { status: 'available' }}
+        recoveringNote={false}
+        recoverNoteError={null}
+        {...handlers}
+      />
+    </MemoryRouter>,
   )
   return handlers
 }
@@ -163,5 +172,62 @@ describe('ThreadPitfallNotesPane（视图 3：坑点笔记）', () => {
     expect(screen.getByLabelText('坑点笔记正文')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('pitfall-quiz-me'))
     expect(handlers.onQuizMe).toHaveBeenCalled()
+  })
+
+  it('没有可用复查会话时先说明限制并禁用按钮，保留笔记', () => {
+    const handlers = renderPane({
+      body: '- 相关性不等于因果性',
+      reviewAvailability: {
+        status: 'unavailable',
+        reason: '这是自由课题，没有可加入的复习会话，笔记会保留。',
+      },
+    })
+
+    const button = screen.getByTestId('pitfall-add-review-0')
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-describedby', 'pitfall-review-restriction')
+    const restriction = screen.getByTestId('pitfall-review-restriction')
+    expect(restriction).toHaveAttribute('role', 'status')
+    expect(restriction).toHaveTextContent('这是自由课题，没有可加入的复习会话，笔记会保留。')
+    expect(screen.getByLabelText('坑点笔记正文')).toHaveValue('- 相关性不等于因果性')
+
+    fireEvent.click(button)
+    expect(handlers.onAddToReview).not.toHaveBeenCalled()
+  })
+
+  it('无会话时指引是切到线程内巩固测验的动作按钮，不是 /analysis 外链', () => {
+    const handlers = renderPane({
+      body: '- 相关性不等于因果性',
+      reviewAvailability: {
+        status: 'unavailable',
+        reason: '这次学习还没有关联复习会话，请切到「2. 巩固测验」开始一次挑战。',
+        guide: { target: 'quiz', label: '去「2. 巩固测验」开始一次挑战' },
+      },
+    })
+
+    const guide = screen.getByTestId('pitfall-review-guide')
+    expect(guide.tagName).toBe('BUTTON')
+    expect(guide).toHaveTextContent('去「2. 巩固测验」开始一次挑战')
+    expect(guide).not.toHaveAttribute('href')
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getByTestId('pitfall-add-review-0')).toBeDisabled()
+
+    fireEvent.click(guide)
+    expect(handlers.onOpenQuizForReview).toHaveBeenCalledTimes(1)
+  })
+
+  it('资料失效时只说明限制，没有任何引导入口', () => {
+    renderPane({
+      body: '- 相关性不等于因果性',
+      reviewAvailability: {
+        status: 'unavailable',
+        reason: '这次学习还没有关联复习会话，而且原资料已缺失，暂时不能从这里开始复习；笔记会保留。',
+      },
+    })
+
+    expect(screen.queryByTestId('pitfall-review-guide')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getByTestId('pitfall-review-restriction')).toHaveTextContent('笔记会保留')
+    expect(screen.getByTestId('pitfall-add-review-0')).toBeDisabled()
   })
 })
