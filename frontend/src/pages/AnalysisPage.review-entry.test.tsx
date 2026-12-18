@@ -230,3 +230,68 @@ describe('学习地图：为单元创建一次真实复习', () => {
     expect(await screen.findByTestId('workspace-path')).toHaveTextContent('/learning')
   })
 })
+
+
+describe('章节菜单与复习身份', () => {
+  const secondUnit: LearningUnitResponse = {
+    ...unitFixture,
+    id: 'lu-2',
+    title: '主题二 并发模型',
+    summary: '第二个单元的摘要。',
+  }
+
+  it('does not create a review on menu open and reviews the chapter selected by the menu', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getDocumentById).mockResolvedValue(documentFixture)
+    vi.mocked(api.getLearningUnits).mockResolvedValue({
+      documentId: documentFixture.id,
+      units: [unitFixture, secondUnit],
+      total: 2,
+    })
+    vi.mocked(api.getWeaknessItems).mockResolvedValue({
+      documentId: documentFixture.id,
+      items: [],
+      total: 0,
+    })
+    createReviewSessionMock.mockResolvedValue({
+      status: 'applied',
+      session: makeSession({
+        id: 's-second',
+        scope: { documentId: 'doc-1', unitId: 'lu-2', title: secondUnit.title },
+      }),
+    })
+    render(
+      <MemoryRouter initialEntries={['/analysis/doc-1']}>
+        <Routes>
+          <Route path="/analysis/:documentId" element={<AnalysisPage />} />
+          <Route path="/learning" element={<WorkspacePathProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await waitFor(() =>
+      expect(globalThis.document.querySelectorAll('article[data-unit-id]')).toHaveLength(2),
+    )
+    const secondTrigger = globalThis.document.querySelectorAll<HTMLElement>(
+      'article[data-unit-id] > div details > summary',
+    )[1]
+    await user.click(secondTrigger)
+
+    expect(createReviewSessionMock).not.toHaveBeenCalled()
+    expect(recordReviewPromptMock).not.toHaveBeenCalled()
+    const panel = globalThis.document.querySelector<HTMLElement>('[data-unit-detail-status="ready"]')!
+    expect(panel).toHaveAttribute('data-unit-id', 'lu-2')
+    expect(panel).toHaveTextContent(secondUnit.title)
+
+    await user.click(within(panel).getByRole('button', { name: '为这个单元开始复习' }))
+
+    await waitFor(() => expect(createReviewSessionMock).toHaveBeenCalledTimes(1))
+    expect(createReviewSessionMock.mock.calls[0][0].scope).toEqual({
+      documentId: 'doc-1',
+      unitId: 'lu-2',
+      title: secondUnit.title,
+    })
+    await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(1))
+    expect(recordReviewPromptMock.mock.calls[0][1].body).toContain(secondUnit.title)
+  })
+})

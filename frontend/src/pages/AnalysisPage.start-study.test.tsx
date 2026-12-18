@@ -6,9 +6,9 @@
  * 学习地图都不经过这个动作，所以都不会建线程。
  */
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
@@ -56,13 +56,35 @@ function LocationProbe() {
   return <p data-testid="path">{location.pathname}</p>
 }
 
+const UNIT_2: LearningUnitResponse = {
+  id: 'lu-2',
+  documentId: 'doc-1',
+  title: '二、传输层',
+  summary: '第二单元摘要',
+  keyPoints: [],
+  difficulties: [],
+  sourceRefs: [{ page: 2, excerpt: '第二段原文', chunkId: 'chunk-2' }],
+  status: 'active',
+}
+
+function ThreadWithReturn() {
+  const location = useLocation()
+  return (
+    <div>
+      <p data-testid="path">{location.pathname}</p>
+      <Link to="/analysis/doc-1">返回学习地图</Link>
+    </div>
+  )
+}
+
 function renderMap() {
   return render(
     <MemoryRouter initialEntries={['/analysis/doc-1']}>
       <Routes>
         <Route path="/analysis/:documentId" element={<AnalysisPage />} />
-        <Route path="/threads/:threadId" element={<LocationProbe />} />
+        <Route path="/threads/:threadId" element={<ThreadWithReturn />} />
         <Route path="/read/:documentId/:unitId" element={<LocationProbe />} />
+        <Route path="/recall/:documentId/:unitId" element={<LocationProbe />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -165,5 +187,126 @@ describe('starting a study thread from an organized unit', () => {
 
     expect(await screen.findByTestId('path')).toHaveTextContent('/read/doc-1/lu-1')
     expect(findOrCreateUnitThread).not.toHaveBeenCalled()
+  })
+})
+
+
+function twoUnitMap() {
+  vi.mocked(api.getLearningUnits).mockResolvedValue({
+    documentId: 'doc-1',
+    units: [UNIT, UNIT_2],
+    total: 2,
+  })
+}
+
+function rowTrigger(index: number): HTMLElement {
+  return globalThis.document.querySelectorAll<HTMLElement>('article[data-unit-id] > div details > summary')[index]
+}
+
+function detailPanel(): HTMLElement {
+  return globalThis.document.querySelector<HTMLElement>('[data-unit-detail-status="ready"]')!
+}
+
+describe('chapter menu keyboard and chapter identity', () => {
+  it('opens by keyboard, selects that chapter, and Escape closes to the trigger', async () => {
+    const user = userEvent.setup()
+    twoUnitMap()
+    renderMap()
+
+    await waitFor(() =>
+      expect(globalThis.document.querySelectorAll('article[data-unit-id]')).toHaveLength(2),
+    )
+    const trigger = rowTrigger(1)
+    trigger.focus()
+    await user.keyboard('{Enter}')
+
+    const details = trigger.closest('details')!
+    expect(details).toHaveAttribute('open')
+    expect(detailPanel()).toHaveAttribute('data-unit-id', UNIT_2.id)
+    expect(detailPanel()).toHaveTextContent(UNIT_2.title)
+    expect(findOrCreateUnitThread).not.toHaveBeenCalled()
+
+    await user.keyboard('{Escape}')
+
+    expect(details).not.toHaveAttribute('open')
+    expect(trigger).toHaveFocus()
+  })
+
+  it('selects a chapter action with the keyboard from the open menu', async () => {
+    const user = userEvent.setup()
+    twoUnitMap()
+    renderMap()
+
+    await waitFor(() =>
+      expect(globalThis.document.querySelectorAll('article[data-unit-id]')).toHaveLength(2),
+    )
+    const trigger = rowTrigger(1)
+    const rowMenu = trigger.closest('details')!
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    expect(rowMenu).toHaveAttribute('open')
+    const recall = within(rowMenu).getByRole('link', { name: '直接主动回忆' })
+    recall.focus()
+    expect(recall).toHaveFocus()
+    await user.keyboard('{Enter}')
+
+    expect(await screen.findByTestId('path')).toHaveTextContent('/recall/doc-1/lu-2')
+  })
+
+  it('closes when clicking outside the menu', async () => {
+    const user = userEvent.setup()
+    twoUnitMap()
+    renderMap()
+
+    await waitFor(() =>
+      expect(globalThis.document.querySelectorAll('article[data-unit-id]')).toHaveLength(2),
+    )
+    const trigger = rowTrigger(0)
+    await user.click(trigger)
+    const details = trigger.closest('details')!
+    expect(details).toHaveAttribute('open')
+
+    await user.click(screen.getByRole('heading', { name: '学习单元' }))
+
+    expect(details).not.toHaveAttribute('open')
+  })
+
+  it('runs the detail action for the chapter selected by opening its menu', async () => {
+    const user = userEvent.setup()
+    twoUnitMap()
+    renderMap()
+
+    await waitFor(() =>
+      expect(globalThis.document.querySelectorAll('article[data-unit-id]')).toHaveLength(2),
+    )
+    await user.click(rowTrigger(1))
+    const panel = detailPanel()
+    const panelActions = panel.querySelector('nav[aria-label="单元学习方式"]') as HTMLElement
+    expect(panelActions).toHaveAttribute('data-unit-id', UNIT_2.id)
+    await user.click(panelActions.querySelector('[data-testid="start-unit-study-panel"]')!)
+
+    expect(await screen.findByTestId('path')).toHaveTextContent('/threads/thread-9')
+    expect(findOrCreateUnitThread).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(findOrCreateUnitThread).mock.calls[0][0]).toMatchObject({
+      id: UNIT_2.id,
+      documentId: 'doc-1',
+      title: UNIT_2.title,
+    })
+  })
+
+  it('reopens the same thread when starting study again from the map', async () => {
+    const user = userEvent.setup()
+    twoUnitMap()
+    renderMap()
+
+    await user.click((await screen.findAllByRole('button', { name: '开始学习' }))[0])
+    expect(await screen.findByTestId('path')).toHaveTextContent('/threads/thread-9')
+
+    await user.click(screen.getByRole('link', { name: '返回学习地图' }))
+    await user.click((await screen.findAllByRole('button', { name: '开始学习' }))[0])
+
+    expect(await screen.findByTestId('path')).toHaveTextContent('/threads/thread-9')
+    expect(findOrCreateUnitThread).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(findOrCreateUnitThread).mock.calls[1][0]).toMatchObject({ id: UNIT.id })
   })
 })

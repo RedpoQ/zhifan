@@ -1,6 +1,7 @@
 import { useOperationGate } from '@/lib/single-flight'
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -71,6 +72,57 @@ type WeaknessReadState = 'loading' | 'ready' | 'error'
  * 上限只是防御：它不允许无限循环，也不会静默创建一个绕开幂等键的会话。
  */
 const MAX_REVIEW_ROUNDS_PER_CLICK = 20
+
+const CHAPTER_MENU_GAP = 6
+const CHAPTER_MENU_MARGIN = 8
+const CHAPTER_MENU_FALLBACK_WIDTH = 208
+const CHAPTER_MENU_FALLBACK_HEIGHT = 168
+
+type ChapterMenuPosition = {
+  top: number
+  left: number
+  placement: 'top' | 'bottom'
+  maxHeight: number
+}
+
+function computeChapterMenuPosition(
+  triggerRect: Pick<DOMRect, 'top' | 'bottom' | 'left'>,
+  menuRect: Pick<DOMRect, 'width' | 'height'>,
+  viewport: { width: number; height: number },
+): ChapterMenuPosition {
+  const width = menuRect.width || CHAPTER_MENU_FALLBACK_WIDTH
+  const measuredHeight = menuRect.height || CHAPTER_MENU_FALLBACK_HEIGHT
+  const maxHeight = Math.max(0, viewport.height - CHAPTER_MENU_MARGIN * 2)
+  const height = Math.min(measuredHeight, maxHeight)
+  const belowTop = triggerRect.bottom + CHAPTER_MENU_GAP
+  const aboveTop = triggerRect.top - CHAPTER_MENU_GAP - height
+  const spaceBelow = viewport.height - CHAPTER_MENU_MARGIN - belowTop
+  const spaceAbove = triggerRect.top - CHAPTER_MENU_GAP - CHAPTER_MENU_MARGIN
+  const placement: 'top' | 'bottom' =
+    spaceBelow >= height
+      ? 'bottom'
+      : spaceAbove >= height
+        ? 'top'
+        : spaceAbove >= spaceBelow
+          ? 'top'
+          : 'bottom'
+  const preferredTop = placement === 'bottom' ? belowTop : aboveTop
+  const top = Math.min(
+    Math.max(CHAPTER_MENU_MARGIN, preferredTop),
+    Math.max(CHAPTER_MENU_MARGIN, viewport.height - height - CHAPTER_MENU_MARGIN),
+  )
+  const maxLeft = Math.max(
+    CHAPTER_MENU_MARGIN,
+    viewport.width - width - CHAPTER_MENU_MARGIN,
+  )
+  const left = Math.min(Math.max(CHAPTER_MENU_MARGIN, triggerRect.left), maxLeft)
+  return {
+    top: Math.round(top),
+    left: Math.round(left),
+    placement,
+    maxHeight: Math.round(maxHeight),
+  }
+}
 
 const GENERIC_TITLE_PATTERNS = [
   /^学习单元\s*\d+/i,
@@ -310,6 +362,7 @@ export function AnalysisPage() {
   const [error, setError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState(0)
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null)
+  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null)
   const [isReprocessing, setIsReprocessing] = useState(false)
   const operations = useOperationGate()
   const currentDocument = useRef(documentId)
@@ -338,6 +391,7 @@ export function AnalysisPage() {
     setUnitsDocumentId(documentId)
     setUnits([])
     setSelectedUnitId(null)
+    setOpenMenuKey(null)
     setWeaknessItems([])
     setWeaknessReadState('loading')
     setLoading(true)
@@ -665,15 +719,23 @@ export function AnalysisPage() {
 
             {!loading && !error && !isReprocessing && displayUnits.length > 0 && (
               <div className="space-y-2" data-unit-list-status="ready">
-                {displayUnits.map((item, index) => (
-                  <PathUnitRow
-                    key={item.unit.id}
-                    item={item}
-                    index={index}
-                    selected={item.unit.id === selectedDisplayUnit?.unit.id}
-                    onSelect={() => setSelectedUnitId(item.unit.id)}
-                  />
-                ))}
+                {displayUnits.map((item, index) => {
+                  const menuKey = `row:${item.unit.id}`
+                  return (
+                    <PathUnitRow
+                      key={item.unit.id}
+                      item={item}
+                      index={index}
+                      selected={item.unit.id === selectedDisplayUnit?.unit.id}
+                      menuOpen={openMenuKey === menuKey}
+                      onSelect={() => setSelectedUnitId(item.unit.id)}
+                      onMenuOpenChange={(open) => {
+                        if (open) setSelectedUnitId(item.unit.id)
+                        setOpenMenuKey(open ? menuKey : null)
+                      }}
+                    />
+                  )
+                })}
               </div>
             )}
           </div>
@@ -689,6 +751,10 @@ export function AnalysisPage() {
                   (weakness) => weakness.learningUnitId === selectedDisplayUnit.unit.id,
                 )
               : []}
+            menuOpen={openMenuKey === `panel:${selectedDisplayUnit.unit.id}`}
+            onMenuOpenChange={(open) =>
+              setOpenMenuKey(open ? `panel:${selectedDisplayUnit.unit.id}` : null)
+            }
           />
         )}
       </div>}
@@ -830,12 +896,16 @@ function PathUnitRow({
   item,
   index,
   selected,
+  menuOpen,
   onSelect,
+  onMenuOpenChange,
 }: {
   item: DisplayUnit
   index: number
   selected: boolean
+  menuOpen: boolean
   onSelect: () => void
+  onMenuOpenChange: (open: boolean) => void
 }) {
   return (
     <article
@@ -911,7 +981,13 @@ function PathUnitRow({
       </button>
 
       <div className="col-span-2 border-t border-[var(--border-soft)] pt-3">
-        <UnitActions unit={item.unit} place="row" includeWorkspaceOpen />
+        <UnitActions
+          unit={item.unit}
+          place="row"
+          includeWorkspaceOpen
+          menuOpen={menuOpen}
+          onMenuOpenChange={onMenuOpenChange}
+        />
       </div>
       </Card>
     </article>
@@ -922,11 +998,79 @@ function UnitActions({
   unit,
   place,
   includeWorkspaceOpen = false,
+  menuOpen,
+  onMenuOpenChange,
 }: {
   unit: LearningUnitResponse
   place: UnitActionsPlace
   includeWorkspaceOpen?: boolean
+  menuOpen: boolean
+  onMenuOpenChange: (open: boolean) => void
 }) {
+  const detailsRef = useRef<HTMLDetailsElement>(null)
+  const triggerRef = useRef<HTMLElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const menuId = `unit-more-menu-${place}-${unit.id}`
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    if (!menu) return
+    if (!menuOpen) {
+      menu.style.position = ''
+      menu.style.top = ''
+      menu.style.left = ''
+      menu.style.maxHeight = ''
+      menu.dataset.placement = 'bottom'
+      return
+    }
+    function updatePosition() {
+      const trigger = triggerRef.current
+      if (!trigger || !menu) return
+      const next = computeChapterMenuPosition(
+        trigger.getBoundingClientRect(),
+        menu.getBoundingClientRect(),
+        { width: window.innerWidth, height: window.innerHeight },
+      )
+      menu.style.position = 'fixed'
+      menu.style.top = `${next.top}px`
+      menu.style.left = `${next.left}px`
+      menu.style.maxHeight = `${next.maxHeight}px`
+      menu.dataset.placement = next.placement
+    }
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [menuOpen])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    function closeOnOutsidePointer(event: MouseEvent) {
+      const root = detailsRef.current
+      if (!root) return
+      if (event.target instanceof Node && root.contains(event.target)) return
+      onMenuOpenChange(false)
+    }
+    document.addEventListener('mousedown', closeOnOutsidePointer, true)
+    return () => document.removeEventListener('mousedown', closeOnOutsidePointer, true)
+  }, [menuOpen, onMenuOpenChange])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      onMenuOpenChange(false)
+      triggerRef.current?.focus()
+    }
+    window.addEventListener('keydown', closeOnEscape, true)
+    return () => window.removeEventListener('keydown', closeOnEscape, true)
+  }, [menuOpen, onMenuOpenChange])
+
   return (
     <nav
       aria-label="单元学习方式"
@@ -941,22 +1085,40 @@ function UnitActions({
         <Link to={`/read/${unit.documentId}/${unit.id}`}>阅读完整正文</Link>
       </Button>
       <details
+        ref={detailsRef}
+        open={menuOpen}
         data-testid={`unit-more-actions-${place}`}
         className="group relative"
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && event.currentTarget.open) {
-            event.stopPropagation()
-            event.currentTarget.open = false
-          }
-        }}
       >
         <summary
+          ref={triggerRef}
+          role="button"
+          aria-haspopup="true"
+          aria-expanded={menuOpen}
+          aria-controls={menuId}
           className="inline-flex h-9 min-h-9 cursor-pointer list-none items-center gap-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 text-xs font-medium text-[var(--secondary)] select-none hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden"
+          onClick={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            onMenuOpenChange(!menuOpen)
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            event.stopPropagation()
+            onMenuOpenChange(!menuOpen)
+          }}
         >
           更多方式
           <ChevronDown className="h-3.5 w-3.5 transition-transform duration-[var(--duration-micro)] group-open:rotate-180" />
         </summary>
-        <div className="mt-2 flex flex-col items-start gap-2 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-2.5 shadow-card sm:absolute sm:left-0 sm:top-full sm:z-20 sm:mt-1.5 sm:min-w-52">
+        <div
+          ref={menuRef}
+          id={menuId}
+          data-unit-more-menu=""
+          data-placement="bottom"
+          className="motion-popover-enter z-[var(--z-popover)] flex max-w-[calc(100vw-1rem)] flex-col items-start gap-1.5 overflow-y-auto rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-2.5 shadow-panel sm:min-w-52"
+        >
           {includeWorkspaceOpen ? <OpenUnitInWorkspace unit={unit} /> : null}
           <StartUnitReview unit={unit} />
           <Button asChild variant="ghost" className="h-8 min-h-8 w-full justify-start px-2.5 text-xs">
@@ -1190,15 +1352,20 @@ function StartUnitReview({ unit }: { unit: LearningUnitResponse }) {
   )
 }
 
-function DetailPanel({  item,
+function DetailPanel({
+  item,
   index,
   weaknessState,
   weaknessItems,
+  menuOpen,
+  onMenuOpenChange,
 }: {
   item: DisplayUnit
   index: number
   weaknessState: WeaknessReadState
   weaknessItems: WeaknessItemResponse[]
+  menuOpen: boolean
+  onMenuOpenChange: (open: boolean) => void
 }) {
   return (
     <aside
@@ -1317,7 +1484,12 @@ function DetailPanel({  item,
             <p className="mt-2 whitespace-pre-wrap break-words leading-6 text-[var(--secondary)]">{item.unit.summary || '暂无摘要'}</p>
           </details>
           <Separator />
-          <UnitActions unit={item.unit} place="panel" />
+          <UnitActions
+            unit={item.unit}
+            place="panel"
+            menuOpen={menuOpen}
+            onMenuOpenChange={onMenuOpenChange}
+          />
         </CardContent>
       </Card>
     </aside>
