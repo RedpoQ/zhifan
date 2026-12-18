@@ -223,6 +223,7 @@ export function TodayDeskPage() {
     listReviewSessions({ states: TODAY_REVIEW_STATES, limit: REVIEW_FETCH_LIMIT })
       .then((sessions) => {
         if (cancelled) return
+        if (!Array.isArray(sessions)) throw new Error('读取复习安排失败')
         // 窗口原始长度交给统一队列契约判断是否到达上限；状态筛选也在那里做。
         setReviewState({ status: 'ready', items: sessions })
       })
