@@ -576,6 +576,16 @@ export function ThreadPracticePackPane({
         </div>
       </div>
 
+      {pane.draftSaveFailed && (
+        <p
+          role="status"
+          data-testid="practice-draft-save-failed"
+          className="rounded-control border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          草稿未能暂存到本机，当前进度在本次页面内仍然可用。
+        </p>
+      )}
+
       {failure && (
         <div
           role="alert"
