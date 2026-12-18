@@ -38,19 +38,10 @@ import {
   usePaneContent,
 } from '@/lib/study-thread/pane-content-state'
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
+import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
 import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { agentSession } from '@/lib/agent/session-store'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
-
-export type PracticeNoteSyncState = {
-  available: boolean
-  body: string
-  dirty: boolean
-  saving: boolean
-  saveError: string | null
-  hasConflict: boolean
-  onRetrySave?: () => void
-}
 
 interface ThreadPracticePackPaneProps {
   threadId: string
@@ -281,7 +272,6 @@ export function ThreadPracticePackPane({
   const [submittingItemId, setSubmittingItemId] = useState<string | null>(null)
   const pickedKeys = pane.draftPicks
   const answerTexts = pane.draftTexts
-  const notedItems = pane.notedItems
   // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
   const activeItemRef = useRef<HTMLLIElement | null>(null)
   const packKey = practicePackKey(pack)
@@ -549,7 +539,7 @@ export function ThreadPracticePackPane({
             const inNote = noteSync
               ? noteSync.available && hasPitfallEntry(noteSync.body, entryText)
               : false
-            const isNoted = noteSync ? inNote : Boolean(notedItems[activeItem.itemId])
+            const isNoted = inNote
             let entryState:
               | 'unavailable'
               | 'ready'
@@ -558,17 +548,13 @@ export function ThreadPracticePackPane({
               | 'failed'
               | 'conflict'
               | 'saved'
-            if (noteSync) {
-              if (!noteSync.available) entryState = 'unavailable'
-              else if (!inNote) entryState = 'ready'
-              else if (noteSync.saveError) {
-                entryState = noteSync.hasConflict ? 'conflict' : 'failed'
-              } else if (noteSync.saving) entryState = 'saving'
-              else if (noteSync.dirty) entryState = 'appended'
-              else entryState = 'saved'
-            } else {
-              entryState = isNoted ? 'saved' : 'ready'
-            }
+            if (!noteSync || !noteSync.available) entryState = 'unavailable'
+            else if (!inNote) entryState = 'ready'
+            else if (noteSync.saveError) {
+              entryState = noteSync.hasConflict ? 'conflict' : 'failed'
+            } else if (noteSync.saving) entryState = 'saving'
+            else if (noteSync.dirty) entryState = 'appended'
+            else entryState = 'saved'
             const entryLabel =
               entryState === 'failed'
                 ? '已追加 · 保存失败'
@@ -936,10 +922,7 @@ export function ThreadPracticePackPane({
                               }
                               onClick={() => {
                                 if (!canAppend) return
-                                const appended = onAppendToNote(entryText)
-                                if (appended !== false) {
-                                  paneContentStore.markPracticeItemNoted(threadId, activeItem.itemId)
-                                }
+                                onAppendToNote(entryText)
                               }}
                               className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:cursor-default ${
                                 isNoted

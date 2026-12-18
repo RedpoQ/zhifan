@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -30,6 +31,42 @@ const generatePackMock = vi.mocked(generatePracticePack)
 const submitItemMock = vi.mocked(submitPracticePackItem)
 
 const THREAD_ID = 'thread-practice-1'
+
+function PracticeNoteHarness({
+  onAppendToNote,
+  initialBody = '',
+}: {
+  onAppendToNote: (text: string) => boolean | void
+  initialBody?: string
+}) {
+  const [noteSync, setNoteSync] = useState({
+    available: true,
+    body: initialBody,
+    dirty: false,
+    saving: false,
+    saveError: null as string | null,
+    hasConflict: false,
+  })
+  return (
+    <MemoryRouter>
+      <ThreadPracticePackPane
+        threadId={THREAD_ID}
+        checkpoints={[]}
+        onAppendToNote={(text) => {
+          const result = onAppendToNote(text)
+          if (result !== false) {
+            setNoteSync((prev) => ({
+              ...prev,
+              body: prev.body.trim() ? `${prev.body.trimEnd()}\n\n${text.trim()}` : text.trim(),
+            }))
+          }
+          return result
+        }}
+        noteSync={noteSync}
+      />
+    </MemoryRouter>
+  )
+}
 
 function pack(prompt = '相关性能否直接推出因果？', packId = 'pack-1'): PracticePack {
   return {
@@ -1159,15 +1196,7 @@ describe('ThreadPracticePackPane 微反馈与草稿恢复（P0-2b / P2）', () =
     })
 
     const onAppendToNote = vi.fn().mockReturnValue(true)
-    const first = render(
-      <MemoryRouter>
-        <ThreadPracticePackPane
-          threadId={THREAD_ID}
-          checkpoints={[]}
-          onAppendToNote={onAppendToNote}
-        />
-      </MemoryRouter>,
-    )
+    const first = render(<PracticeNoteHarness onAppendToNote={onAppendToNote} />)
 
     fireEvent.click(await screen.findByRole('button', { name: '生成本节练习' }))
     expect(await screen.findByTestId('practice-generating')).toHaveTextContent(
@@ -1233,13 +1262,10 @@ describe('ThreadPracticePackPane 微反馈与草稿恢复（P0-2b / P2）', () =
     })
 
     render(
-      <MemoryRouter>
-        <ThreadPracticePackPane
-          threadId={THREAD_ID}
-          checkpoints={[]}
-          onAppendToNote={onAppendToNote}
-        />
-      </MemoryRouter>,
+      <PracticeNoteHarness
+        onAppendToNote={onAppendToNote}
+        initialBody={'【练习复盘】单选题干\n要点：记住单选要点'}
+      />,
     )
 
     // Restores directly to the first unanswered question (item-mc) with draft pick preserved.
@@ -1355,6 +1381,32 @@ describe('ThreadPracticePackPane 记入笔记状态（#939）', () => {
     expect(unavailable).toBeDisabled()
     expect(unavailable).toHaveAttribute('data-note-entry-state', 'unavailable')
     expect(unavailable).not.toHaveTextContent('已记入')
+  })
+
+  it('拿不到笔记状态时不走兼容路径误报成功', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack(PROMPT)))
+    submitItemMock.mockResolvedValue({
+      ...wrongItem1(),
+      noteTakeaway: TAKEAWAY,
+    })
+    const onAppendToNote = vi.fn()
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={onAppendToNote}
+        />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '能' }))
+    await screen.findByTestId('practice-verdict-banner')
+    const button = await screen.findByTestId('practice-append-note-item-1')
+    expect(button).toHaveAttribute('data-note-entry-state', 'unavailable')
+    expect(button).toBeDisabled()
+    expect(button).not.toHaveTextContent('已记入')
+    fireEvent.click(button)
+    expect(onAppendToNote).not.toHaveBeenCalled()
   })
 
   it('相似题干但不同要点的条目不会误判为已记入', async () => {
