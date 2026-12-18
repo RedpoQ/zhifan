@@ -3200,6 +3200,49 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
     expect((await openNoteEditor()).value).toBe('设置返回前的理解草稿')
   })
 
+  it('从设置返回能力就绪后清掉上一轮模型不可用失败并恢复生成入口，不自动生成', async () => {
+    getBundleMock.mockResolvedValue(materialBundle())
+    getExplanationMock.mockRejectedValue(new ModelNotConfiguredError('no_profile'))
+    getCapabilityMock
+      .mockResolvedValueOnce({
+        runtime_ready: true,
+        profile_ready: false,
+        credential_configured: false,
+        reason: 'no_profile',
+      })
+      .mockResolvedValue({
+        runtime_ready: true,
+        profile_ready: true,
+        credential_configured: true,
+        reason: null,
+        selectionReady: true,
+      })
+
+    renderThread()
+
+    const failure = await screen.findByTestId('explainer-failure')
+    expect(within(failure).getByTestId('model-guidance')).toHaveAttribute(
+      'data-model-reason',
+      'no_profile',
+    )
+    expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    await waitFor(() => expect(getCapabilityMock.mock.calls.length).toBeGreaterThanOrEqual(2))
+    expect(await screen.findByRole('button', { name: '生成本节讲解' })).toBeEnabled()
+    expect(screen.queryByTestId('model-guidance')).not.toBeInTheDocument()
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+
+    await openView('巩固测验')
+    const quizPane = await screen.findByRole('region', { name: '巩固测验' })
+    expect(await within(quizPane).findByRole('button', { name: '生成本节练习' })).toBeEnabled()
+    expect(within(quizPane).queryByTestId('practice-model-blocked')).not.toBeInTheDocument()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+  })
+
   it('能力读取失败视为未知，不禁用生成入口，也不冒充未配置模型', async () => {
     getBundleMock.mockResolvedValue(materialBundle())
     getCapabilityMock.mockRejectedValue(new Error('capability unavailable'))

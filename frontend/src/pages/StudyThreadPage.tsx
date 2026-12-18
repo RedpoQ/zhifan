@@ -51,6 +51,7 @@ import {
 import {
   deriveNotePanePhase,
   explainerReadFailureReason,
+  paneContentStore,
   panePhaseLabel,
   usePaneContent,
   type PaneContentPhase,
@@ -240,12 +241,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           capability,
           credentialFallback: config?.configured,
         })
+        paneContentStore.clearModelFailures(threadId)
       })
       .catch(() => {
         if (!mountedRef.current || seq !== capabilityRequestRef.current) return
         setCapabilityState({ status: 'error' })
       })
-  }, [])
+  }, [threadId])
 
   useEffect(() => {
     reloadCapability()

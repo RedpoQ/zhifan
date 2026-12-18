@@ -461,6 +461,39 @@ export const paneContentStore = {
     patchPractice(threadId, { submitFailure: null })
   },
 
+  /**
+   * A fresh capability read replaces an older MODEL_NOT_CONFIGURED result.
+   * Keep any content already on screen; only clear model-kind failures so the
+   * pane no longer hides actions (or shadows a different current blocker).
+   */
+  clearModelFailures(threadId: string): void {
+    const current = read(threadId)
+    const explainModel = current.explain.failure?.kind === 'model'
+    const practiceModel = current.practice.failure?.kind === 'model'
+    const submitModel = current.practice.submitFailure?.kind === 'model'
+    if (!explainModel && !practiceModel && !submitModel) return
+    const explain = explainModel
+      ? {
+          ...current.explain,
+          phase: current.explain.phase === 'failed'
+            ? (current.explain.explainer ? ('ready' as const) : ('idle' as const))
+            : current.explain.phase,
+          failure: null,
+        }
+      : current.explain
+    const practice = practiceModel || submitModel
+      ? {
+          ...current.practice,
+          phase: practiceModel && current.practice.phase === 'failed'
+            ? (current.practice.pack ? ('ready' as const) : ('idle' as const))
+            : current.practice.phase,
+          failure: practiceModel ? null : current.practice.failure,
+          submitFailure: submitModel ? null : current.practice.submitFailure,
+        }
+      : current.practice
+    set(threadId, { explain, practice })
+  },
+
   resetForTests(): void {
     entries.clear()
     listeners.clear()
