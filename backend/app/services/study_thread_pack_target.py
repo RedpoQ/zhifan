@@ -185,14 +185,62 @@ def _connection_db_path(conn: sqlite3.Connection) -> Path | None:
     return None
 
 
+def _latest_thread_explainer_artifact_id(
+    conn: sqlite3.Connection, thread_id: str
+) -> str | None:
+    """The newest live explainer artifact whose source identity names this thread."""
+
+    try:
+        rows = conn.execute(
+            "SELECT id, sources_json FROM artifacts "
+            "WHERE id NOT LIKE '%@%' AND kind = 'lesson' "
+            "AND renderer_kind = 'interactive_html' AND sources_json LIKE ? "
+            "ORDER BY updated_at DESC, rowid DESC;",
+            (f"%{thread_id}%",),
+        ).fetchall()
+    except sqlite3.Error:
+        return None
+    for row in rows:
+        sources = load_json(row["sources_json"], [])
+        if not isinstance(sources, list):
+            continue
+        if any(
+            isinstance(source, Mapping)
+            and source.get("kind") == "study_thread"
+            and str(source.get("id") or "") == thread_id
+            for source in sources
+        ):
+            return str(row["id"])
+    return None
+
+
+def _recovered_explainer_context_for_connection(
+    conn: sqlite3.Connection, thread_id: str
+) -> ExplainerContext | None:
+    """The thread's latest stored explanation when its draft fingerprint moved."""
+
+    db_path = _connection_db_path(conn)
+    artifact_id = _latest_thread_explainer_artifact_id(conn, thread_id)
+    if db_path is None or artifact_id is None:
+        return None
+    return read_explainer_artifact(artifact_id=artifact_id, db_path=db_path)
+
+
 def explainer_context_for_connection(
     conn: sqlite3.Connection, thread_id: str
 ) -> ExplainerContext | None:
-    """The explainer context for a read that only holds a connection."""
+    """The explainer context for a read that only holds a connection.
 
-    return read_explainer_context(
-        thread_id=thread_id, db_path=_connection_db_path(conn)
-    )
+    A note edit shifts the no-material draft fingerprint so the explainer owner's
+    draft-keyed read misses. The thread's latest stored artifact is then the
+    current explanation *version*, and only its own current revision counts.
+    """
+
+    db_path = _connection_db_path(conn)
+    context = read_explainer_context(thread_id=thread_id, db_path=db_path)
+    if context is not None:
+        return context
+    return _recovered_explainer_context_for_connection(conn, thread_id)
 
 
 @dataclass(frozen=True)
@@ -287,7 +335,7 @@ def pack_target(
 def committed_explainer_pack_receipt(
     conn: sqlite3.Connection, thread: sqlite3.Row
 ) -> tuple[PackTarget, dict[str, Any]] | None:
-    """Recover an already-committed explainer pack after a draft-hash shift."""
+    """Recover a committed explainer pack only at its artifact's current revision."""
 
     source = load_json(thread["source_json"], None)
     if source_kind(source) == SOURCE_KIND_DOCUMENT:
@@ -316,16 +364,19 @@ def committed_explainer_pack_receipt(
         revision = None
     explainer = read_explainer_artifact(
         artifact_id=artifact_id,
-        revision=revision if revision and revision > 0 else None,
         db_path=_connection_db_path(conn),
     )
-    resolved_revision = content_revision_id or (
-        "" if explainer is None else explainer.identity
-    )
+    if explainer is None:
+        return None
+    resolved_revision = content_revision_id or explainer.identity
+    if resolved_revision != explainer.identity:
+        return None
+    if revision is not None and (revision <= 0 or revision != explainer.revision):
+        return None
     target = PackTarget(
         unit_id=None,
         objective_version_id=None,
-        content_revision_id=resolved_revision,
+        content_revision_id=explainer.identity,
         explainer=explainer,
     )
     return target, pack
