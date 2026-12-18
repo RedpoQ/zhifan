@@ -62,11 +62,11 @@
 | ID | 功能 | 源码状态 | 默认验证状态 |
 | --- | --- | --- | --- |
 | [F-D01](./material-journey.md) | 资料陪学：导入 → 阅读 → 组织教学 → 开始学习 | `IMPLEMENTED` | `PARTIAL`：导入、大纲与单段正文由 `acceptance-nomodel-reading-available` 与 `business` 覆盖；页面级「组织教学 → 开始学习」`NOT RUN` |
-| [F-D02](./coach-boundary.md) | 教练讲解与无 Provider 边界 | `IMPLEMENTED`（本地壳）；模型回复 `BLOCKED`（无 Provider 凭据） | `PARTIAL`：两轮教练经过与上下文 `VERIFIED`；模型回复与「教练暂不可用」文案 `NOT RUN` |
-| [F-D03](./practice-feedback.md) | 练习、作答回执与反馈 | `PARTIAL` | `PARTIAL`：手动题面的判定与回执 `VERIFIED`；题包与 AI 点评 `NOT RUN`（需模型） |
+| [F-D02](./coach-boundary.md) | 教练讲解与无 Provider 边界 | `IMPLEMENTED`（本地壳）；模型回复 `BLOCKED`（无 Provider 凭据） | `PARTIAL`：两轮教练经过与上下文 `VERIFIED`；模型回复与「教练暂不可用」文案 `NOT RUN`；错题纠正/工件卡/Agent 动作状态/无模型入口 `NOT RUN` |
+| [F-D03](./practice-feedback.md) | 练习、作答回执与反馈 | `PARTIAL` | `PARTIAL`：手动题面的判定与回执 `VERIFIED`；题包与 AI 点评 `NOT RUN`（需模型）；定时自测与练习草稿 `NOT RUN` |
 | [F-D04](./mastery-evidence.md) | 掌握评估：能力目标 → 仪器 → 证据账本 | `IMPLEMENTED` | `PARTIAL`：自由学习线程的创建与回读由 `business` 覆盖；能力目标与证据账本 `NOT RUN` |
-| [F-D05](./notes-review.md) | 坑点笔记与今日复习 | `IMPLEMENTED` | `PARTIAL`：笔记建改读、时钟代理的跨天复习与重开后的今日队列 `VERIFIED`；页面级笔记编辑与 FSRS 到期卡 `NOT RUN` |
-| [F-D06](./resume-restart.md) | 断点恢复：重启后从两个入口续学 | `IMPLEMENTED` | `PARTIAL`：窗口几何、资料与线程、今日队列在重启后一致 `VERIFIED`；「从续学入口回到原线程」`NOT RUN` |
+| [F-D05](./notes-review.md) | 坑点笔记与今日复习 | `IMPLEMENTED` | `PARTIAL`：笔记建改读、时钟代理的跨天复习与重开后的今日队列 `VERIFIED`；页面级笔记编辑与 FSRS 到期卡 `NOT RUN`；线程疑问收尾/笔记草稿求助/换版回看/开放自评 `NOT RUN` |
+| [F-D06](./resume-restart.md) | 断点恢复：重启后从两个入口续学 | `IMPLEMENTED` | `PARTIAL`：窗口几何、资料与线程、今日队列在重启后一致 `VERIFIED`；「从续学入口回到原线程」与练习草稿恢复 `NOT RUN` |
 | [F-D07](./desktop-shell.md) | 桌面壳自身：窗口状态、诊断日志、设置页服务状态、图解预览、请求取消、后端生命周期 | `IMPLEMENTED` | `PARTIAL`：窗口/日志/预览/取消/退出检测 `VERIFIED`；worker 退出后的 `StartBackend` 恢复已修，回归判据见下文 |
 
 ## 已修缺陷（#660 轮，回归判据保留）

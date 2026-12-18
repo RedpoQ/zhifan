@@ -13,6 +13,8 @@
 - `F-D03-manual`：独立检验区的「手动出题继续」→ 记录提示（`review_session_hints`）→ 提交作答 → 服务端持久化 `review_session_responses (hint_used=1)` 与 `study_thread_checkpoints` → 重启后恢复（`VERIFIED`）。
 - `F-D03-receipt`：手动出题无冻结标准时显式呈现「作答已保存」「作答前查看了提示」「未自动判定（`no_frozen_rubric`）」；无 Provider 请求「生成 AI 点评」显式失败且 `provider_calls=0`（`VERIFIED`）。
 - `F-D03-no-source`：无来源线程不挂题包，只留能力目标区与 `practice-pack-needs-source` 说明（`NOT RUN`；自由探索入口由 `free-journey` 覆盖）。
+- `F-D03-timed-self-test`：练习页资料卡片的定时自测（服务端计时、标疑/跳过、幂等交卷）—— `NOT RUN`。
+- `F-D03-practice-draft`：刷新或重开后保留未提交的选择/简答草稿与提示状态，换组前先确认 —— `NOT RUN`。
 
 ## How to get to it (user POV)
 

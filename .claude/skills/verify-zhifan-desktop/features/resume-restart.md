@@ -11,6 +11,7 @@
 - `F-D06-objective`：无来源线程回到最后密封的能力目标版本与同一批 Attempt。
 - `F-D06-no-duplicate`：恢复过程不新增线程、不新增单元。
 - `F-D06-due-queue`（#442）：答错入队的 FSRS 卡跨关闭仍在今日到期队列里，`cardId` 与 `due_at` 与关闭前一致。
+- `F-D06-practice-draft`（#943）：重启/重开后恢复练习选项、简答草稿与已用提示事实 —— `NOT RUN`。
 - `F-D06-due-continue`（#442）：从今日学习台点到期卡 → 同一 objective 版本、原线程未新建、原作答记录可读；
   再答一次后 `review_count` +1、`due_at` 前移，重开后仍只有一份记录。
 
