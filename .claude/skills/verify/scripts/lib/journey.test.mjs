@@ -404,8 +404,17 @@ const primaryResult = (overrides = {}) => ({
   result: 'PASS',
   phase: 'primary',
   driver: 'ego',
+  unitId: 'unit-1',
   threadId: 'thread-1',
+  noteId: 'note-1',
+  noteRevision: 2,
+  second: { unitId: 'unit-2', threadId: 'thread-2', noteId: 'note-2', noteRevision: 2 },
   draftRestored: true,
+  explicitStart: true,
+  readingCreatesNoThread: true,
+  startIdempotent: true,
+  coachNowPlanRead: true,
+  coachNowStartReturnsThread: true,
   assertions: { passed: 40, failed: 0, skipped: 0 },
   evidenceGaps: [],
   ...overrides,
@@ -414,6 +423,35 @@ const primaryResult = (overrides = {}) => ({
 /** 一条断言全过、证据完整的 restart 结果。 */
 const restartResult = (overrides = {}) =>
   primaryResult({ phase: 'restart', threadListUnchanged: true, startStillIdempotent: true, ...overrides })
+
+describe('浏览器验收不能凭 PASS 字段放行', () => {
+  for (const flag of ['explicitStart', 'readingCreatesNoThread', 'startIdempotent', 'coachNowPlanRead', 'coachNowStartReturnsThread']) {
+    it(`primary 缺少 ${flag} 时拒绝`, () => {
+      assert.equal(checkBrowserResult('primary', primaryResult({ [flag]: undefined })).status, 1)
+    })
+  }
+  for (const [phase, make] of [['primary', primaryResult], ['restart', restartResult]]) {
+    for (const key of ['unitId', 'threadId', 'noteId']) {
+      it(`${phase} 两章共用 ${key} 时拒绝`, () => {
+        const result = make()
+        result.second[key] = result[key]
+        assert.equal(checkBrowserResult(phase, result).status, 1)
+      })
+    }
+    for (const [reason, patch] of [
+      ['缺少第二章', { second: undefined }],
+      ['阶段不符', { phase: 'other' }],
+      ['跳过断言', { assertions: { passed: 10, failed: 0, skipped: 1 } }],
+      ['断言失败', { assertions: { passed: 10, failed: 1, skipped: 0 } }],
+      ['没有执行断言', { assertions: { passed: 0, failed: 0, skipped: 0 } }],
+      ['证据有缺口', { evidenceGaps: [{ artifact: 'missing' }] }],
+    ]) {
+      it(`${phase} ${reason}时拒绝`, () => {
+        assert.equal(checkBrowserResult(phase, make(patch)).status, 1)
+      })
+    }
+  }
+})
 
 const gap = (artifact, stage, status, message) => ({
   artifact,

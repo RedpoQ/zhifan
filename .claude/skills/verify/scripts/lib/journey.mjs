@@ -161,6 +161,20 @@ async function threadNote(driver, threadId) {
   return note
 }
 
+async function openSecondChapter(driver, documentId, unitId) {
+  await driver.goto(`${driver.config.uiUrl}/analysis/${encodeURIComponent(documentId)}`)
+  await driver.click(TARGET.inside(`article[data-unit-id="${unitId}"]`, 'button', '开始学习'))
+  await driver.waitForUrl(/\/threads\/[^/]+$/, { timeout: 45_000 })
+  const threadId = new URL(await driver.url()).pathname.split('/').pop()
+  const bundle = await threadBundle(driver, threadId)
+  const source = bundle.sourceState?.source
+  await driver.assertEqual(
+    [source?.documentId, source?.learningUnitId], [documentId, unitId], '第二章的资料与单元',
+  )
+  await openPitfallView(driver)
+  return threadId
+}
+
 // --- Phase 1: the material journey ---------------------------------------
 
 async function runPrimary(driver) {
@@ -250,7 +264,7 @@ async function runPrimary(driver) {
   await driver.click(TARGET.inside('[data-unit-list-status="unorganized"]', 'button', '组织教学'))
   await driver.assertVisible(TARGET.css('[data-unit-list-status="ready"]'), { timeout: 45_000 })
   const units = (await driver.api(`/api/documents/${encodeURIComponent(documentId)}/learning-units`)).units ?? []
-  await driver.assertTrue(units.length > 0, '组织教学返回的学习单元数', { expected: '>= 1', actual: units.length })
+  await driver.assertTrue(units.length >= 2, '双章样本必须生成两个独立单元', { expected: '>= 2', actual: units.length })
   const unitId = units[0].id
   await driver.action('teaching-organized', { documentId, unitCount: units.length, unitId })
   await driver.proof('03-teaching-organized')
@@ -270,7 +284,7 @@ async function runPrimary(driver) {
   }
   const threadsAfterReading = await threadCount(driver)
   await driver.assertEqual(threadsAfterReading, 0, '阅读章节后新增的 study_threads 行数')
-  await driver.action('reading-creates-no-thread', { documentId, chaptersRead: Math.min(units.length, 2), threads: threadsAfterReading })
+  await driver.action('reading-creates-no-thread', { documentId, chaptersRead: 2, threads: threadsAfterReading })
   await driver.proof('04-reading-no-thread')
 
   // The explicit study action: an organized unit enters the shared workbench.
@@ -419,7 +433,26 @@ async function runPrimary(driver) {
   // same revision. A new revision after the restart would mean the recovery
   // rewrote the draft instead of reading it.
   const note = await threadNote(driver, threadId)
+  const secondId = await openSecondChapter(driver, documentId, units[1].id)
+  await driver.assertTrue(secondId !== threadId, '两章不能共用线程', { expected: '不同线程', actual: secondId })
+  const secondDraft = '第二章：把复习分散到不同日期。'
+  await driver.fill(TARGET.label('坑点笔记正文'), secondDraft)
+  await driver.assertText(TARGET.testId('draft-save-status'), '已自动保存', { timeout: 15_000 })
+  const secondNote = await threadNote(driver, secondId)
+  await driver.assertTrue(secondNote.id !== note.id, '两章不能共用笔记', { expected: '不同笔记', actual: secondNote.id })
+  await driver.assertEqual(secondNote.bodyMarkdown, secondDraft, '第二章保存的正文')
+  const firstNote = await threadNote(driver, threadId)
+  await driver.assertEqual(
+    [firstNote.id, firstNote.revision, firstNote.bodyMarkdown],
+    [note.id, note.revision, draftBody], '写第二章不改第一章笔记',
+  )
+  await driver.assertEqual(await threadCount(driver), 2, '两章各有一条线程')
+  await driver.proof('10b-second-chapter-saved')
   const state = {
+    second: {
+      unitId: units[1].id, threadId: secondId, noteId: secondNote.id,
+      noteRevision: secondNote.revision, draftBody: secondDraft,
+    },
     documentId,
     unitId,
     threadId,
@@ -427,7 +460,7 @@ async function runPrimary(driver) {
     draftBody,
     noteId: note.id,
     noteRevision: note.revision,
-    threads: await threadCount(driver),
+    threads: 2,
   }
   await driver.writeEvidence('drive-state.json', `${JSON.stringify(state, null, 2)}\n`)
   return {
@@ -503,7 +536,20 @@ async function runRestartRecovery(driver) {
   })
   await driver.proof('13-same-thread-after-restart')
 
+  const secondId = await openSecondChapter(driver, state.documentId, state.second.unitId)
+  await driver.assertEqual(secondId, state.second.threadId, '重启后第二章仍打开原线程')
+  await driver.assertValue(TARGET.label('坑点笔记正文'), state.second.draftBody)
+  const secondNote = await threadNote(driver, secondId)
+  await driver.assertEqual(
+    [secondNote.id, secondNote.revision, secondNote.bodyMarkdown],
+    [state.second.noteId, state.second.noteRevision, state.second.draftBody],
+    '重启后第二章笔记身份、版本和正文',
+  )
+  await driver.assertEqual(await threadCount(driver), state.threads, '重开第二章不创建线程')
+  await driver.proof('14-second-chapter-restored')
+
   return {
+    second: state.second,
     threadId: state.threadId,
     documentId: state.documentId,
     unitId: state.unitId,

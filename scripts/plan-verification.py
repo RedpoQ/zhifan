@@ -409,6 +409,8 @@ def _validation_tests(path: str) -> tuple[str, ...] | None:
     ``None`` means the path is not validation tooling and is classified by the
     rest of the planner. This is the only place the validation table is consulted.
     """
+    if path == "scripts/verify-backend-flow.sh" or path.startswith(".claude/skills/verify/scripts/"):
+        return (*BASELINE_VALIDATION_TESTS, "tests/test_browser_journey_contract.py")
     if path in VALIDATION_EXACT or path.startswith(VALIDATION_PREFIXES):
         return BASELINE_VALIDATION_TESTS
     for tool in VALIDATION_TOOLS:
