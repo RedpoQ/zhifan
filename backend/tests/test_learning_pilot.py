@@ -20,7 +20,6 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "learning_pilot.py"
 FROZEN = ROOT / "experiments" / "learning-pilot"
 
-PHASE_ITEMS = {"pre": 5, "post": 5, "d7": 5, "fork": 3}
 DEFAULT_UTC = {
     "pre": "2026-01-01T09:00:00+00:00",
     "post": "2026-01-01T10:00:00+00:00",
@@ -61,7 +60,7 @@ def _rows(
     durations = {"pre": "0", "post": "30", "d7": "0", "fork": "0", **(minutes or {})}
     rows = []
     for phase in phases:
-        for item in range(1, PHASE_ITEMS[phase] + 1):
+        for item in range(1, len(pilot.FORMS[phase]) + 1):
             rows.append(
                 {
                     "participant": participant,
@@ -274,14 +273,21 @@ def test_low_score_and_partial_migration_are_scored_separately(pilot):
     assert person["fork_reason"] == 0.0
 
 
-def test_ineligible_rows_are_counted_not_scored_as_zero(pilot):
+def test_ineligible_rows_are_counted_not_scored_as_zero(pilot, tmp_path):
+    marker = tmp_path / "participant-code-ran"
     rows = _rows(pilot)
     _replace(rows, "pre", 1, first="0")
     _replace(rows, "post", 1, unaided="0")
     _replace(rows, "d7", 1, unseen="0")
-    _replace(rows, "fork", 1, answer="__import__('os').system('echo pwned')")
+    _replace(
+        rows,
+        "fork",
+        1,
+        answer=f"__import__('pathlib').Path('{marker}').write_text('x')",
+    )
 
     result = pilot.analyze(rows)
+    assert not marker.exists()
     assert result["ineligible_rows"] == 4
     assert result["counts"]["ineligible_reasons"] == {
         "not_first": 1,

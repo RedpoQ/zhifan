@@ -22,9 +22,9 @@ import math
 import statistics
 import sys
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, Mapping
 
 SCHEMA_VERSION = "learning-pilot-1"
 SCORING_VERSION = "pilot-rubric-1"
@@ -105,7 +105,9 @@ class PilotInputError(ValueError):
 
 
 def _canonical_json(payload: object) -> str:
-    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
 
 
 def freeze_version() -> str:
@@ -198,7 +200,8 @@ def protocol_text() -> str:
         "迁移题分别评价解决方案和理由；分歧复核，无法判定留空而不填零。\n"
         "- 去标识 CSV 每人每题一行：participant 用化名，arm 为 A/B，"
         "phase 为 pre/post/d7/fork，utc 为带时区时间，minutes 仅 post 填有效学习分钟，"
-        "其他阶段填 0；first、unaided、unseen 仅在确认时填 1；answer、reason 填 0/1 或留空。\n"
+        "其他阶段填 0；first、unaided、unseen 仅在确认时填 1；"
+        "answer、reason 填 0/1 或留空。\n"
         "- 距后测至少 168 小时的延迟窗口才计入 d7/fork；缺失不填零，"
         "零有效分钟不计算每有效小时收益，少于 5 人不汇总中位数、不作因果结论。\n\n"
         "## 运行\n\n"
@@ -206,7 +209,8 @@ def protocol_text() -> str:
         "延迟边界与合成拒绝路径。\n"
         "2. `python scripts/learning_pilot.py freeze <dir>` 生成四套题、rubric、"
         "CSV 模板、协议与冻结 hash。\n"
-        "3. `python scripts/learning_pilot.py analyze <records.csv>` 输出逐人与分组统计 JSON。\n"
+        "3. `python scripts/learning_pilot.py analyze <records.csv>` "
+        "输出逐人与分组统计 JSON。\n"
     )
 
 
@@ -214,7 +218,8 @@ def freeze(output_dir: str | Path, *, force: bool = False) -> dict[str, object]:
     directory = Path(output_dir)
     if directory.exists() and any(directory.iterdir()) and not force:
         raise PilotInputError(
-            f"refusing to overwrite frozen artifacts in {directory}; pass --force only before recruitment"
+            f"refusing to overwrite frozen artifacts in {directory}; "
+            "pass --force only before recruitment"
         )
     directory.mkdir(parents=True, exist_ok=True)
     artifacts = {
@@ -223,7 +228,9 @@ def freeze(output_dir: str | Path, *, force: bool = False) -> dict[str, object]:
         "d7.txt": render_form("d7"),
         "fork.txt": render_form("fork"),
         "empty.csv": ",".join(FIELDS) + "\n",
-        "rubric.json": json.dumps(rubric(), ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        "rubric.json": (
+            json.dumps(rubric(), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        ),
         "protocol.md": protocol_text(),
     }
     hashes: dict[str, str] = {}
@@ -300,7 +307,9 @@ def analyze(rows: Iterable[Mapping[str, str]]) -> dict[str, object]:
 
     for row_number, row in enumerate(rows, 1):
         if set(row) != set(FIELDS):
-            raise PilotInputError(f"row {row_number} fields do not match the CSV template")
+            raise PilotInputError(
+                f"row {row_number} fields do not match the CSV template"
+            )
         total_rows += 1
         participant = (row["participant"] or "").strip()
         if not participant:
@@ -333,11 +342,13 @@ def analyze(rows: Iterable[Mapping[str, str]]) -> dict[str, object]:
             prior_stamp, prior_minutes = phase_meta[meta_key]
             if prior_stamp != stamp:
                 raise PilotInputError(
-                    f"one timestamp per participant phase required: {participant}/{phase}"
+                    f"one timestamp per participant phase required: "
+                    f"{participant}/{phase}"
                 )
             if prior_minutes != minutes:
                 raise PilotInputError(
-                    f"one duration per participant phase required: {participant}/{phase}"
+                    f"one duration per participant phase required: "
+                    f"{participant}/{phase}"
                 )
 
         reason = _ineligibility_reason(row)
@@ -453,7 +464,11 @@ def analyze(rows: Iterable[Mapping[str, str]]) -> dict[str, object]:
             "participants": len(members),
         }
         for metric in SUMMARY_METRICS:
-            values = [person[metric] for person in members if person[metric] is not None]
+            values = [
+                person[metric]
+                for person in members
+                if person[metric] is not None
+            ]
             n = len(values)
             if n >= MIN_REPORTABLE_N:
                 median: float | None = statistics.median(values)
@@ -526,6 +541,7 @@ def verify_fixed_outputs() -> int:
     checked = 0
     for phase in ("pre", "post", "d7"):
         for prompt, expected in FORMS[phase]:
+            # Only frozen FORMS constants run here; CSV values never reach exec.
             env: dict[str, object] = {"__builtins__": {"list": list}}
             exec(compile(prompt, f"<fixed-{phase}>", "exec"), env)
             actual = str(env["a"])
