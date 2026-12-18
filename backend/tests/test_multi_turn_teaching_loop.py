@@ -71,9 +71,15 @@ def test_report_declares_evidence_levels_and_runs_every_turn_offline(
     assert report["summary"]["failureReasons"] == []
     assert set(_scenarios(report)) >= REQUIRED_SCENARIOS
     assert "coachCorpus" in report["inputs"]
-    assert report["inputs"]["coachCorpus"]["corpusVersion"] == (
-        coach_harness.CORPUS_VERSION
-    )
+    corpus = report["inputs"]["coachCorpus"]
+    assert corpus["corpusVersion"] == coach_harness.CORPUS_VERSION
+    assert set(corpus["relatedCaseClassesPresent"]) == {
+        "multi_turn_intent_switch",
+        "asks_for_direct_answer",
+        "consecutive_wrong_answers",
+        "answers_correct_after_hint",
+    }
+    assert corpus["phraseSource"]["caseId"] == "dev-07-correct-after-hint"
 
     for scenario in report["scenarios"]:
         assert scenario["input"]
@@ -145,6 +151,7 @@ def test_explicit_ordered_same_thread_wrongs_trigger_minimal_question_not_concep
 ) -> None:
     scenario = _scenarios(report)["ordered_same_thread_wrongs"]
     assert scenario["passed"] is True
+    assert scenario["observations"]["threadSetupStatus"] == "applied"
     assert len(scenario["turns"]) == 3
     assert scenario["turns"][0]["decision"]["blockage"]["reviewed"] is False
     final = scenario["turns"][-1]

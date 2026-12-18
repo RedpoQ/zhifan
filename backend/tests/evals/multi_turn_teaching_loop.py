@@ -986,6 +986,11 @@ def _apply_common_checks(
         )
         _expect(
             failures,
+            turn["toolCalls"] == [],
+            prefix + "unexpected tool call in the offline fixture",
+        )
+        _expect(
+            failures,
             turn["prompt"]["hasRecentAttempts"] is bool(turn["context"]["attempts"]),
             prefix + "rendered prompt recent-attempt flag disagrees with context",
         )
@@ -1044,6 +1049,11 @@ def _apply_scenario_checks(
         final = turns[-1]
         decision = final["decision"]
         rendered = final["renderedDecision"]
+        _expect(
+            failures,
+            observations.get("threadSetupStatus") == "applied",
+            "study thread setup did not apply",
+        )
         _expect(
             failures,
             turns[0]["decision"]["blockage"]["reviewed"] is False,
