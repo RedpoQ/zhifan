@@ -77,6 +77,7 @@ flag themselves, so Tier 2 still contains the host stage there.
 | Verification-map checker (`scripts/check_verify_skill.py`) | Documentation checks and `tests/test_verify_skill_check.py`, with architecture gates once. |
 | Feature Map driver (`scripts/drive.py`, `scripts/drive`) | Documentation checks, `tests/test_drive_feature_entries.py`, and `tests/test_drive_preview_and_errors.py`, with architecture gates once. |
 | Documentation gate (`scripts/check_docs_links.py`) | Documentation checks and `tests/test_docs_links_check.py`, with architecture gates once. The tests cover the two citation checks (untracked paths, pinned dependency versions) and the retired-host check on a synthetic repository; the link, path and section checks stay covered by the gate itself. |
+| Drift checker (`scripts/check_doc_drift.py`) | Documentation checks and `tests/test_doc_drift_check.py`, with architecture gates once. The tests prove a clean fixture passes, the seeded `/coach/now` drift and each enumerated drift class fail, and a stale baseline entry fails. |
 | Python comment policy (`scripts/check_new_python_comments.py`) | Documentation checks and `tests/test_new_python_comments_check.py`, with architecture gates once. |
 | G11 baseline tightening (`scripts/tighten_g11_baseline.py`) | Documentation checks and `tests/test_architecture_gate_file_size.py`, with architecture gates once. |
 | Commit hook (`.githooks/pre-commit`) | Documentation checks, `tests/test_new_python_comments_check.py`, and `tests/test_pre_commit_hook.py`, with architecture gates once. |

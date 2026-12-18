@@ -1,7 +1,7 @@
 # 文档地图
 
 更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）；2026-11-30 补 §5 ADR 与 §7.1 裁决行（#277）；
-2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界；2026-12-15 补双视角教练 ADR 索引与 §7.1 裁决行；2026-12-17 补 A11 12 题实测与 B04 路线 ADR 索引及 §7.1 裁决行。本文件只回答「想知道 X 该读哪里」，
+2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界；2026-12-15 补双视角教练 ADR 索引与 §7.1 裁决行；2026-12-17 补 A11 12 题实测与 B04 路线 ADR 索引及 §7.1 裁决行；2026-12-18 补 §6 的 `scripts/check_doc_drift.py` 与 §8 功能清单/更新记录的唯一写法。本文件只回答「想知道 X 该读哪里」，
 每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实现事实以源码与
 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准；任务状态以 Git、GitHub 与 Herdr 为准。
 
@@ -121,6 +121,8 @@
   由 `scripts/verify.sh docs` 执行，CI 入口见 [TEST_GATE.md](TEST_GATE.md#ci-contract)。
   历史文档（`docs/reports/`、`docs/ux/`、`archive/`、`product/`、`AI_WORKLOG`、`CHANGELOG_DEV`）里的
   失效源码路径是历史，不要求修。
+- `python3 scripts/check_doc_drift.py`：只读检查可枚举事实的代码-文档漂移——前端路由 vs `CURRENT_PRODUCT_SCOPE.md` §3 路由清单、`frontend/src/pages` 是否被路由/壳引用、`backend/app/api/*.py` 带路由模块是否被 `router.py` 收录、当前状态文档引用的 `/api/...` 是否命中后端路由、`UI_DESIGN_SPEC.md` 引用的 token 与 `components/ui` 基础件是否存在。
+  输出人读摘要或 `--json` 机器报告；已接受的漂移记在 `scripts/doc_drift_baseline.json`，基线只许收缩（例外不再命中当前漂移时同样失败）。它是 `TEST_GATE` 的文档门禁，由 `scripts/verify.sh docs` 执行。
 - `python3 scripts/check_verify_skill.py`：只读检查两份验证地图——`.claude/skills/verify/`（浏览器）与
   `.claude/skills/verify-zhifan-desktop/`（桌面）。每份查三件事：反引号包裹的仓内路径是否存在、
   `scripts/*.mjs`（桌面还有 `scripts/drive/*.mjs`）驱动是否被 `SKILL.md` 引用、`.agents/skills/<name>/SKILL.md`
@@ -156,3 +158,9 @@
 | 背景复用授权、跨线程原文、压缩与长期整理 | [学习模型：长期适配](LEARNING_MODEL_V1.md#131-longitudinal-teaching-adaptation-product-semantics-2026-12-08) / [长期记忆专项草案](architecture/LONGTERM_MEMORY_CONTRACT.md) | 先用现有恢复与 M1；新增机制、范围及教学收益待验证。 |
 
 本表是职责索引，不新增放行标准。任务授权与风险边界只按 [GIT_WORKFLOW](GIT_WORKFLOW.md)；历史任务授权不能套用到新任务。
+
+## 8. 功能清单与更新记录的唯一写法
+
+- **功能清单**只写在 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md)：状态词用该文件 §5 定义的 `IMPLEMENTED` / `INTEGRATED` / `VERIFIED` / `NOT RUN` / `BLOCKED`；条目粒度是一个可列举的当前能力/切片一行 = 源码事实 + 入口或限制，不把同一清单复制到其他文档。
+- **更新记录**不新增手写 changelog：`AI_WORKLOG.md` / `CHANGELOG_DEV.md` 已 `ARCHIVED`，变更历史以 Git/PR 为准；产品裁决写 [DECISIONS.md](DECISIONS.md) 或 `docs/decisions/`，当前实现事实更新 `CURRENT_PRODUCT_SCOPE.md` 的对应行并在头部记核对日期与静态基线，真实运行证据写验证地图与各自证据目录。
+- 可枚举事实（路由、页面、API 模块、文档中的 API 路径、UI token/基础件）由 `scripts/check_doc_drift.py` 在 `scripts/verify.sh docs` 中拦截；已接受漂移记 `scripts/doc_drift_baseline.json`，基线只许收缩。

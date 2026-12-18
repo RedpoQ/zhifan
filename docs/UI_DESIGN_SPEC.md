@@ -1,6 +1,6 @@
 # 知返前端界面设计规范（学习者极简 Desktop 版）
 
-> 状态：**ACTIVE（目标视觉与桌面端界面设计规范）**。更新：2026-12-13（桌面工作台配色、字体和标题）。
+> 状态：**ACTIVE（目标视觉与桌面端界面设计规范）**。更新：2026-12-13（桌面工作台配色、字体和标题）；2026-12-18 补记 12-16~18 落地的 4px Gestalt 语义间距 token、基础 UI 件、教练对话/markdown 视觉、设置页与扁平阅读表面。
 >
 > 所有权与边界：视觉、排版、色彩、留白、图标与桌面端外壳规范以本文为准；产品交互原则与学习诚实边界仍以 [UX_BASELINE.md](UX_BASELINE.md) 与 [PRD.md](PRD.md) 为准；当前已实现事实以源码与 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) 为准（存量样式与前端测试按后续批次迁移，不把目标规范误当成现状）。
 
@@ -32,7 +32,7 @@
   - 正文：`16px`（长文阅读/讲解）或 `14px`（控件与工作台正文），字重取常规（`400`）或中等（`500`）；
   - Markdown 内容区层级：讲解与笔记长文内部允许 `22px / 18px / 16px` 区分文档章节标题；
   - 辅助元信息：`12px` 仅限时间戳、版本元数据与快捷键提示（如 `⌘K` / `Ctrl+K`）。
-- **严格 4px 间距栅格**：所有间距（外边距、内边距、元素间隙、行高增量）取 `4px` 的整数倍（`4 / 8 / 12 / 16 / 20 / 24 / 32 / 40px`），迁移后消除 `2px`、`6px`、`7px` 等例外。
+- **严格 4px 间距栅格与格式塔语义阶榨**：所有间距（外边距、内边距、元素间隙、行高增量）取 `4px` 的整数倍（`4 / 8 / 12 / 16 / 20 / 24 / 32 / 40px`）。`frontend/src/styles/tokens.css` 通过 Tailwind v4 暴露六档语义阶榨：`--spacing-tight` 4px（图标与文字、相邻按钮）/ `--spacing-inline` 8px（同组元素）/ `--spacing-stack` 12px（块内节奏、紧凑工作台内边距）/ `--spacing-region` 16px（共同区域、面板留白）/ `--spacing-group` 24px（同级区块、单栏阅读内边距）/ `--spacing-section` 32px（跨区大留白），内紧外松、嵌套递进；页面与组件只用语义类名。产品源码不得新增非 4px 半步类（`0.5/1.5/2.5/3.5`、`px`）或非 4px 任意像素间距，存量按逐文件计数棘轮只缩不增。
 - **桌面端实用圆角**：按控件尺寸与层级在 `8px–20px` 取值（小按钮/输入框 `8px`、分区容器与菜单浮层 `12px`、大弹窗/模态层 `16px–20px`；状态圆点/胶囊可取 `full`），避免桌面端出现过圆的营销弹层观感。
 - **图标体系**：
   - 统一尺寸规范：**图标本体 `18px`，线条粗细 `1.5px`，置于 `24px × 24px` 透明外框内**；
@@ -58,6 +58,15 @@
 - **动效标度与键盘焦点**：
   - 桌面端动效追求干脆克制：微交互 `120ms–150ms`，面板与浮层 `180ms–200ms`，统一 ease-out，禁止弹跳或夸张弹簧；所有动效必须遵守 `prefers-reduced-motion: reduce`；
   - 仅对键盘聚焦（`:focus-visible`）呈现清晰克制的 `2px` 强调色聚焦环，鼠标点击不显冗余外框；弹窗与命令面板开启时锁定焦点并在关闭后将焦点归还触发控件。
+
+### 4.1 已批准的基础件与界面风格（2026-12-16~18）
+
+- **基础件**：`frontend/src/components/ui/` 提供 `Spinner`、`Kbd`、`Collapse/Disclosure`、`Select`、`Checkbox`、`Dialog` 等统一件；`Collapse/Disclosure` 用于可折叠区块（疑问与收尾、自定义能力目标表单等），默认折叠、summary 显示关键状态，报错时自动展开。
+- **扁平阅读表面**：`frontend/src/components/ui/surface.ts` 的 `SURFACE_FLAT` 是扁平来源表面的唯一所有者（`SourceCard`/`SourcePanel` 等共用），禁止内联重复类名与嵌套边框/卡片；阅读嵌套框已按此扁平化。
+- **教练对话视觉**：自适应用户消息胶囊、助手无框正文、清晰轮次节奏、呼吸感思考态、一键复制、统一输入区；流式输出用 rAF 平滑缓冲，不抢阅读滚动。追问选项以轻量芯片呈现。
+- **Markdown 与代码**：支持引用、斜体、分隔线、标题间距，代码块带头部与一键复制，仍遵守既有无重边框与本地字体栈。
+- **设置页**：各标签统一 H1，控件用 `Disclosure` 行与 `Kbd` 快捷键标，主题选择用系统主题分裂缩略图。
+- **机检门禁**：`frontend/src/test/visual-tokens.test.ts` 固定 4px 间距阶榨与原始调色板清零；`frontend/src/test/ui-usage-gate.test.ts` 禁止 `transition-all`、`Sparkles` 图标、小于 `12px` 字号、`z-[N]`、裸 `outline-none` 与粉彩状态填充盒；新增样式不得回退。
 
 ## 5. Desktop 原生体验规范（MyGo / WebView2）
 
@@ -99,4 +108,4 @@
 ## 6. 渲染验收与迁移边界
 
 - **真实渲染验收**：所有前端界面改动必须以桌面应用窗口或 Playwright 真实渲染画面为准，逐项核查对齐、中文混排换行、留白呼吸感、遮挡/截断、浅/深色切换以及 `760px`、`1200px`、`1440px` 三档窗口尺寸表现，不能只看代码或 CSS 计算值。
-- **后续迁移范围**：本规范确定后，将通过独立的前端任务分支分批迁移 `frontend/src/styles/tokens.css`、`frontend/src/styles/globals.css`、`frontend/src/styles/themes.css`、`frontend/src/test/visual-tokens.test.ts` 与 `frontend/src/test/color-contrast.test.ts` 等文件；未完成迁移前，不改动后端接口与既定领域状态契约。
+- **迁移边界**：2026-12-16~17 已落地 4px 间距阶榨 token、`visual-tokens.test.ts` 间距棘轮、`ui-usage-gate.test.ts` 用法门禁与 `SURFACE_FLAT` 唯一所有者；后续在独立前端任务分支继续收敛存量例外，不改动后端接口与既定领域状态契约。
