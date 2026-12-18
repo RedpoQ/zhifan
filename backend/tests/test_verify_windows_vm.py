@@ -360,10 +360,26 @@ def test_journey_rejects_reusing_a_session_id(tmp_path, monkeypatch, capsys):
     assert calls["start"] == 0 and calls["stop"] == 0
 
 
-def test_journey_lock_conflict_returns_blocked_exit_code(tmp_path, monkeypatch, capsys):
+def write_share_sentinels(share: Path, run_id: str) -> list[Path]:
+    meta = share / "zhifan-verify"
+    paths = [
+        meta / "requests" / f"{run_id}.json",
+        meta / "stages" / f"{run_id}.zip",
+        meta / "results" / run_id / "result.json",
+    ]
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("sentinel", encoding="utf-8")
+    return paths
+
+
+def test_journey_lock_conflict_returns_blocked_exit_code_without_cleanup(tmp_path, monkeypatch, capsys):
     module = load_entry()
+    original_cleanup = module.cleanup_share
     share, calls, repo = prepare_execute(module, tmp_path, monkeypatch, "running", anchor_mounted=True)
+    monkeypatch.setattr(module, "cleanup_share", original_cleanup)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    sentinels = write_share_sentinels(share, "run-1")
     holder = module.with_lock(os.environ)
     try:
         args = module.parse_args(["--journey", "smoke", "--share", str(share), "--session", "run-1"])
@@ -373,6 +389,23 @@ def test_journey_lock_conflict_returns_blocked_exit_code(tmp_path, monkeypatch, 
     assert code == 3
     assert "BLOCKED" in capsys.readouterr().out
     assert calls["start"] == 0 and calls["stop"] == 0
+    assert all(path.is_file() for path in sentinels)
+
+
+def test_journey_reused_session_conflict_does_not_clean_active_run_files(tmp_path, monkeypatch, capsys):
+    module = load_entry()
+    original_cleanup = module.cleanup_share
+    share, calls, repo = prepare_execute(module, tmp_path, monkeypatch, "running", anchor_mounted=True)
+    monkeypatch.setattr(module, "cleanup_share", original_cleanup)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    module.claim_run_id(os.environ, "run-1")
+    sentinels = write_share_sentinels(share, "run-1")
+    args = module.parse_args(["--journey", "smoke", "--share", str(share), "--session", "run-1"])
+    code = module.execute_journey(args)
+    assert code == 3
+    assert "already used" in capsys.readouterr().out
+    assert calls["start"] == 0 and calls["stop"] == 0
+    assert all(path.is_file() for path in sentinels)
 
 
 def test_journey_blocks_running_vm_with_inactive_bind_mounts(tmp_path, monkeypatch, capsys):

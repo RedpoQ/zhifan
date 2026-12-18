@@ -573,12 +573,14 @@ def execute_journey(args):
         print_checks(blocked)
         return EXIT["BLOCKED"]
     handle = None
+    owns_run = False
     original_state = None
     started_by_us = False
     exit_code = EXIT["FAIL"]
     try:
         handle = with_lock(env)
         claim_run_id(env, run_id)
+        owns_run = True
         original_state = docker_state()
         if original_state not in ("running", "exited"):
             raise Blocked(f"unsupported VM state {original_state}; stop/start through omarchy-windows-vm before verification")
@@ -660,7 +662,7 @@ def execute_journey(args):
         print(f"BLOCKED: {error}")
         exit_code = EXIT["BLOCKED"]
     finally:
-        if run_id:
+        if owns_run:
             try:
                 cleanup_share(share, run_id)
             except Blocked as error:
