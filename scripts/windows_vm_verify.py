@@ -96,7 +96,7 @@ def kvm_exists() -> bool:
     return Path("/dev/kvm").exists()
 
 
-def launcher_status(share):
+def launcher_status(share, *, live=False, observe=3.0):
     marker = Path(share) / "zhifan-verify" / "launcher.ready"
     if not marker.is_file():
         return None
@@ -104,13 +104,44 @@ def launcher_status(share):
         data = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    stamp = data.get("heartbeatAt")
     try:
         age = time.time() - marker.stat().st_mtime
     except OSError:
         age = None
     data["_ageSeconds"] = age
     data["_fresh"] = age is not None and -120 <= age <= 30
+    data["_live"] = False
+    if live:
+        # VM wall-clock timezone can differ from the host, so a live launcher
+        # is proven by observing its heartbeat file change, not by clock skew.
+        data["_fresh"] = False
+        try:
+            first = (marker.stat().st_mtime_ns, marker.read_bytes())
+        except OSError:
+            return None
+        deadline = time.monotonic() + observe
+        second = first
+        while time.monotonic() < deadline:
+            time.sleep(0.25)
+            try:
+                second = (marker.stat().st_mtime_ns, marker.read_bytes())
+            except OSError:
+                return None
+            if second != first:
+                break
+        if second == first:
+            return data
+        try:
+            fresh = json.loads(second[1].decode("utf-8"))
+        except (OSError, ValueError):
+            return None
+        try:
+            fresh["_ageSeconds"] = time.time() - marker.stat().st_mtime
+        except OSError:
+            fresh["_ageSeconds"] = None
+        fresh["_fresh"] = True
+        fresh["_live"] = True
+        return fresh
     return data
 
 
@@ -184,14 +215,14 @@ def doctor_checks(env=None, share=None):
     else:
         add("credentials-file", STATUS_BLOCKED, f"missing {creds}")
 
-    launcher = launcher_status(share)
+    launcher = launcher_status(share, live=True)
     if launcher is None:
         add("windows-launcher", STATUS_BLOCKED, "no launcher heartbeat; run the one-time bootstrap in Windows")
     elif not launcher.get("_fresh"):
         add("windows-launcher", STATUS_BLOCKED,
             f"heartbeat stale (age={launcher.get('_ageSeconds')}s); Windows session logged in?")
     else:
-        detail = f"pid={launcher.get('pid')} age={launcher.get('_ageSeconds'):.0f}s"
+        detail = f"pid={launcher.get('pid')} live={launcher.get('_live')} age={launcher.get('_ageSeconds'):.0f}s"
         if not launcher.get("python"):
             add("windows-launcher", STATUS_BLOCKED, detail + " but python runtime not found on Windows")
         elif not launcher.get("webview2"):
@@ -412,8 +443,22 @@ def stage_candidate(root, share, run_id, sha, dirty, journey, nonce, timeout, re
 
 
 def wait_for_launcher(share, timeout=120):
+    marker = Path(share) / "zhifan-verify" / "launcher.ready"
     deadline = time.monotonic() + timeout
+    previous = None
     while time.monotonic() < deadline:
+        try:
+            signature = (marker.stat().st_mtime_ns, marker.read_bytes())
+        except OSError:
+            signature = None
+        if signature is not None and previous is not None and signature != previous:
+            status = launcher_status(share)
+            if status is not None:
+                status["_fresh"] = True
+                status["_live"] = True
+                return status
+        if signature is not None:
+            previous = signature
         status = launcher_status(share)
         if status and status.get("_fresh"):
             return status

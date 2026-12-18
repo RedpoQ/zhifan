@@ -171,6 +171,30 @@ def test_lock_blocks_a_second_heavy_run(tmp_path, monkeypatch):
     second.close()
 
 
+def test_launcher_live_probe_requires_a_changed_heartbeat(tmp_path):
+    module = load_entry()
+    marker = tmp_path / "zhifan-verify" / "launcher.ready"
+    marker.parent.mkdir(parents=True)
+    payload = json.dumps({"pid": 7, "heartbeatAt": "1999-01-01T00:00:00", "python": "py", "webview2": "1"})
+    marker.write_text(payload, encoding="utf-8")
+    stale = module.launcher_status(tmp_path, live=True, observe=0.4)
+    assert stale["_fresh"] is False
+    assert stale["_live"] is False
+
+    def writer():
+        import time as _time
+        _time.sleep(0.2)
+        marker.write_text(payload.replace("1999", "2000"), encoding="utf-8")
+
+    import threading
+    thread = threading.Thread(target=writer)
+    thread.start()
+    live = module.launcher_status(tmp_path, live=True, observe=1.5)
+    thread.join()
+    assert live["_fresh"] is True
+    assert live["_live"] is True
+
+
 def test_launcher_status_uses_linux_file_age_not_windows_clock(tmp_path):
     module = load_entry()
     share = tmp_path
