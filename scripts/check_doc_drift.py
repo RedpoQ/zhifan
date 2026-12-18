@@ -97,7 +97,7 @@ def _registered_routes(root: Path) -> list[str]:
     routes: list[str] = []
     if "index: true" in source:
         routes.append("/")
-    for raw in re.findall(r"path:\s*'([^']*)'", source):
+    for raw in re.findall(r"path:\s*['\"]([^'\"]*)['\"]", source):
         if raw == "*" or raw == "":
             continue
         routes.append(raw if raw.startswith("/") else "/" + raw)
@@ -180,9 +180,26 @@ def check_frontend_pages(root: Path) -> tuple[list[Drift], int]:
             f"page frontend/src/pages/{page}.tsx is not referenced by routes or AppShell",
         )
         for page in pages
-        if page not in wired
+        if re.search(rf"\b{re.escape(page)}\b", wired) is None
     ]
     return drift, len(pages)
+
+
+def _router_prefix(text: str) -> str:
+    start = text.find("APIRouter(")
+    if start < 0:
+        return ""
+    index = start + len("APIRouter(")
+    depth = 1
+    while index < len(text) and depth:
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            depth -= 1
+        index += 1
+    arguments = text[start + len("APIRouter(") : index - 1]
+    found = re.search(r'prefix\s*=\s*["\']([^"\']*)["\']', arguments)
+    return found.group(1) if found else ""
 
 
 def _backend_api_modules(root: Path) -> dict[str, list[str]]:
@@ -194,14 +211,7 @@ def _backend_api_modules(root: Path) -> dict[str, list[str]]:
         text = path.read_text(encoding="utf-8")
         if "@router." not in text:
             continue
-        prefix_match = re.search(r"APIRouter\(([^)]*)\)", text)
-        prefix = ""
-        if prefix_match:
-            found = re.search(
-                r'prefix\s*=\s*["\']([^"\']*)["\']', prefix_match.group(1)
-            )
-            if found:
-                prefix = found.group(1)
+        prefix = _router_prefix(text)
         paths = re.findall(
             r"@router\.(?:get|post|put|patch|delete)\(\s*[\"']([^\"']+)",
             text,
@@ -210,11 +220,25 @@ def _backend_api_modules(root: Path) -> dict[str, list[str]]:
     return modules
 
 
+def _wired_api_modules(router_text: str) -> set[str]:
+    imports = dict(re.findall(r"from app\.api\.(\w+) import router as (\w+)", router_text))
+    included: set[str] = set()
+    included.update(re.findall(r"include_router\(\s*(\w+)\s*\)", router_text))
+    for loop_var, names in re.findall(
+        r"for\s+(\w+)\s+in\s*\(([^)]*)\)\s*:[\s\S]{0,200}?include_router\(\s*\1\s*\)",
+        router_text,
+    ):
+        included.update(re.findall(r"\b\w+_router\b", names))
+    deferred_modules = set(re.findall(r'"app\.api\.(\w+)"', router_text))
+    wired = {module for module, alias in imports.items() if alias in included}
+    wired |= deferred_modules
+    return wired
+
+
 def check_api_wiring(root: Path) -> tuple[list[Drift], int]:
     modules = _backend_api_modules(root)
     router_text = _read(root, "backend/app/api/router.py")
-    wired = set(re.findall(r"from app\.api\.(\w+) import router as", router_text))
-    wired |= set(re.findall(r'"app\.api\.(\w+)"', router_text))
+    wired = _wired_api_modules(router_text)
     drift = [
         Drift(
             "api-wiring",
@@ -234,7 +258,7 @@ def _normalize_api_path(path: str) -> str:
 
 
 def _documented_api_mentions(scope_doc: str) -> list[str]:
-    return sorted(set(re.findall(r"`(/api/[^`]*)`", scope_doc)))
+    return sorted(set(re.findall(r"`(?:[A-Z]+\s+)?(/api/[^`\s]*)`", scope_doc)))
 
 
 def _api_mention_matches(mention: str, routes: list[str]) -> bool:

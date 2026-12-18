@@ -28,7 +28,7 @@ ROUTE_ROW = (
     "| 首页与导航 | 根路由 `/` 展示今天。一级入口为「今天」「资料」。"
     "旧路由按 [DECISIONS](DECISIONS.md) 处置：`/overview`、`/review` 这 6 条裸别名已删除。"
     "仍保留并渲染自己页面的：`/`、`/materials`、`/coach/now`、`/settings`。"
-    "接口见 `/api/documents/{document_id}/ask`。 |\n"
+    "接口见 `POST /api/documents/{document_id}/ask`。 |\n"
 )
 
 
@@ -150,6 +150,41 @@ def test_new_source_route_without_doc_entry_fails(tmp_path: Path) -> None:
     assert "/brand-new" in result.stdout
 
 
+def test_double_quoted_source_route_without_doc_entry_fails(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    routes = root / "frontend/src/routes/app-routes.tsx"
+    routes.write_text(
+        routes.read_text(encoding="utf-8").replace(
+            "{ path: 'settings', element: <SettingsPage /> },",
+            '{ path: "quoted-new", element: <div /> },\n      { path: \'settings\', element: <SettingsPage /> },',
+        ),
+        encoding="utf-8",
+    )
+    result = _run(root)
+    assert result.returncode == 1
+    assert "/quoted-new" in result.stdout
+
+
+def test_orphan_page_whose_name_is_a_suffix_of_another_page_fails(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _write(root, "frontend/src/pages/SectionReadingPage.tsx", "export function SectionReadingPage() { return null }\n")
+    _write(root, "frontend/src/pages/ReadingPage.tsx", "export function ReadingPage() { return null }\n")
+    lazy = root / "frontend/src/routes/lazy-pages.tsx"
+    lazy.write_text(
+        lazy.read_text(encoding="utf-8")
+        + "export { SectionReadingPage } from '@/pages/SectionReadingPage'\n",
+        encoding="utf-8",
+    )
+    result = _run(root)
+    assert result.returncode == 1
+    assert "ReadingPage" in result.stdout
+    report = json.loads(_run(root, "--json").stdout)
+    assert any(
+        item["check"] == "frontend-pages" and item["id"] == "ReadingPage"
+        for item in report["drift"]
+    )
+
+
 def test_stale_documented_route_fails(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     doc = root / "docs/CURRENT_PRODUCT_SCOPE.md"
@@ -180,14 +215,59 @@ def test_documented_api_path_without_route_fails(tmp_path: Path) -> None:
     doc = root / "docs/CURRENT_PRODUCT_SCOPE.md"
     doc.write_text(
         doc.read_text(encoding="utf-8").replace(
-            "`/api/documents/{document_id}/ask`",
-            "`/api/documents/{document_id}/ask`、`/api/ghost/endpoint`",
+            "`POST /api/documents/{document_id}/ask`",
+            "`POST /api/documents/{document_id}/ask`、`GET /api/ghost/endpoint`",
         ),
         encoding="utf-8",
     )
     result = _run(root)
     assert result.returncode == 1
     assert "/api/ghost/endpoint" in result.stdout
+
+
+def test_method_prefixed_api_mention_is_checked(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _write(root, "backend/app/api/documents.py", "router = APIRouter(tags=['documents'])\n")
+    result = _run(root)
+    assert result.returncode == 1
+    assert "/api/documents/{document_id}/ask" in result.stdout
+
+
+def test_api_import_without_inclusion_fails(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    router = root / "backend/app/api/router.py"
+    router.write_text(
+        router.read_text(encoding="utf-8").replace(
+            "for core_router in (documents_router,):",
+            "for core_router in ():",
+        ),
+        encoding="utf-8",
+    )
+    result = _run(root)
+    assert result.returncode == 1
+    assert "documents" in result.stdout
+
+
+def test_apirouter_prefix_after_nested_parentheses_is_read(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    documents = root / "backend/app/api/documents.py"
+    documents.write_text(
+        "router = APIRouter(dependencies=[Depends(auth)], prefix='/docs')\n"
+        "@router.get('/ask')\n"
+        "def ask():\n"
+        "    return {}\n",
+        encoding="utf-8",
+    )
+    doc = root / "docs/CURRENT_PRODUCT_SCOPE.md"
+    doc.write_text(
+        doc.read_text(encoding="utf-8").replace(
+            "POST /api/documents/{document_id}/ask",
+            "POST /api/docs/ask",
+        ),
+        encoding="utf-8",
+    )
+    result = _run(root)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_missing_ui_token_or_primitive_fails(tmp_path: Path) -> None:
