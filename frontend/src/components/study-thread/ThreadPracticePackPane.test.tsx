@@ -1937,6 +1937,379 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     }
   })
 
+  function deferredGeneration() {
+    let resolve!: (value: ReturnType<typeof generateResponse>) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<ReturnType<typeof generateResponse>>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  function newShortAnswerPack(packId = 'pack-race-new'): PracticePack {
+    return {
+      packId,
+      hint: null,
+      items: [
+        {
+          itemId: 'item-new',
+          questionId: 'q-new',
+          kind: 'short_answer',
+          prompt: '新题组题目',
+          options: [],
+        },
+      ],
+    }
+  }
+
+  it('换组生成期间冻结多选：不产生新草稿与提交请求，新题包返回后切换且无残留', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-mc')))
+    generatePackMock.mockReturnValueOnce(generation.promise)
+    submitItemMock.mockResolvedValue(mcReceipt())
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    expect(localDraftEntries()).toEqual({})
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+    const status = await screen.findByTestId('practice-regenerating')
+    expect.soft(status).toHaveTextContent(/只读/)
+
+    const option = screen.getByRole('button', { name: /甲先于乙/ })
+    fireEvent.click(option)
+    const submit = screen.getByRole('button', { name: '提交答案' })
+    fireEvent.click(submit)
+
+    expect(screen.getByText('图 3 里哪些关系有原文依据？')).toBeInTheDocument()
+    expect.soft(option).toBeDisabled()
+    expect.soft(submit).toBeDisabled()
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftPicks).toEqual({})
+    expect.soft(localDraftEntries()).toEqual({})
+    expect.soft(submitItemMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack()))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    const after = paneContentStore.read(THREAD_ID).practice
+    expect(after.phase).toBe('ready')
+    expect(after.pack?.packId).toBe('pack-race-new')
+    expect(after.draftPicks).toEqual({})
+    expect(after.draftTexts).toEqual({})
+    expect(localDraftEntries()).toEqual({})
+    expect(submitItemMock).not.toHaveBeenCalled()
+  })
+
+  it('换组生成期间冻结简答输入、提交按钮与 Ctrl/Meta+Enter', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-sa')))
+    generatePackMock.mockReturnValueOnce(generation.promise)
+    submitItemMock.mockResolvedValue(mcReceipt())
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    await screen.findByText('用自己的话说明因果链为什么不能颠倒。')
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa')
+    fireEvent.change(textarea, { target: { value: '生成中输入的简答' } })
+    const submit = screen.getByRole('button', { name: '提交答案' })
+    fireEvent.click(submit)
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+
+    expect.soft(textarea).toHaveAttribute('readonly')
+    expect.soft(submit).toBeDisabled()
+    expect.soft(textarea).toHaveValue('')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts).toEqual({})
+    expect.soft(localDraftEntries()).toEqual({})
+    expect.soft(submitItemMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-sa-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    expect(screen.queryByText('用自己的话说明因果链为什么不能颠倒。')).not.toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts).toEqual({})
+    expect(localDraftEntries()).toEqual({})
+  })
+
+  it('换组生成期间提示不可展开，不改变提示暴露持久化', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(
+      readResponse({ ...mixedDraftPack('pack-race-hint'), hint: '先想清楚因果方向' }),
+    )
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+
+    const hintButton = screen.getByRole('button', { name: '查看提示' })
+    fireEvent.click(hintButton)
+    expect.soft(hintButton).toBeDisabled()
+    expect.soft(screen.queryByText('提示：先想清楚因果方向')).not.toBeInTheDocument()
+    expect.soft(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBeNull()
+    expect.soft(localDraftEntries()).toEqual({})
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-hint-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBeNull()
+  })
+
+  it('已展开提示在生成期间保持可读且不可收起', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(
+      readResponse({ ...mixedDraftPack('pack-race-hint-open'), hint: '先想清楚因果方向' }),
+    )
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: '查看提示' }))
+    expect(screen.getByText('提示：先想清楚因果方向')).toBeInTheDocument()
+    const entriesBefore = localDraftEntries()
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+    const hintButton = screen.getByRole('button', { name: '收起提示' })
+    fireEvent.click(hintButton)
+    expect.soft(hintButton).toBeDisabled()
+    expect.soft(screen.getByText('提示：先想清楚因果方向')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBe(
+      'id:pack-race-hint-open',
+    )
+    expect.soft(localDraftEntries()).toEqual(entriesBefore)
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-hint-next')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    expect(screen.queryByText('提示：先想清楚因果方向')).not.toBeInTheDocument()
+  })
+
+  it('已有草稿与作答在生成期间只读保留，失败后恢复交互、草稿与作答并可重试', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-keep')))
+    submitItemMock.mockResolvedValue(mcReceipt())
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    await screen.findByTestId('practice-verdict-banner')
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa')
+    fireEvent.change(textarea, { target: { value: '确认前的简答草稿' } })
+    const entriesBefore = localDraftEntries()
+    expect(entriesBefore).not.toEqual({})
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+
+    expect(screen.getByText('用自己的话说明因果链为什么不能颠倒。')).toBeInTheDocument()
+    const frozenTextarea = screen.getByTestId('practice-answer-text-item-sa')
+    expect(frozenTextarea).toHaveValue('确认前的简答草稿')
+    fireEvent.change(frozenTextarea, { target: { value: '生成中覆盖' } })
+    fireEvent.keyDown(frozenTextarea, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(frozenTextarea, { key: 'Enter', metaKey: true })
+    expect.soft(frozenTextarea).toHaveAttribute('readonly')
+    expect.soft(frozenTextarea).toHaveValue('确认前的简答草稿')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa']).toBe(
+      '确认前的简答草稿',
+    )
+    expect.soft(localDraftEntries()).toEqual(entriesBefore)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      generation.reject(new Error('fetch failed'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-failure')).toHaveTextContent(
+      '生成练习失败，已有题目已保留，可重试。',
+    )
+    const afterFailure = paneContentStore.read(THREAD_ID).practice
+    expect(afterFailure.phase).toBe('failed')
+    expect(afterFailure.pack?.packId).toBe('pack-race-keep')
+    expect(afterFailure.submissions['item-mc']).toBeDefined()
+    expect(afterFailure.draftTexts['item-sa']).toBe('确认前的简答草稿')
+    expect(localDraftEntries()).toEqual(entriesBefore)
+
+    const recoveredTextarea = screen.getByTestId('practice-answer-text-item-sa')
+    expect(recoveredTextarea).not.toHaveAttribute('readonly')
+    fireEvent.change(recoveredTextarea, { target: { value: '失败后继续写' } })
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa']).toBe('失败后继续写')
+    expect(screen.getByRole('button', { name: '重试出题' })).toBeEnabled()
+  })
+
+  it('已有草稿确认换组后生成期间拦截新写入，成功才切换并清理已确认旧草稿', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-success')))
+    submitItemMock.mockResolvedValue(mcReceipt())
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+
+    const option = screen.getByRole('button', { name: /乙影响甲/ })
+    fireEvent.click(option)
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A'])
+    expect(submitItemMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-success-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    const after = paneContentStore.read(THREAD_ID).practice
+    expect(after.pack?.packId).toBe('pack-race-success-new')
+    expect(after.draftPicks).toEqual({})
+    expect(after.draftTexts).toEqual({})
+    expect(localDraftEntries()).toEqual({})
+  })
+
+  it('生成中卸载再挂载同一线程仍保持只读保护，旧生成完成后正确切换', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValueOnce(readResponse(mixedDraftPack('pack-race-remount')))
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    const first = renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+    first.unmount()
+
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-remount')))
+    renderPane()
+    expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating')
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    const option = screen.getByRole('button', { name: /甲先于乙/ })
+    expect(option).toBeDisabled()
+    fireEvent.click(option)
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks).toEqual({})
+    expect(localDraftEntries()).toEqual({})
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-remount-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.pack?.packId).toBe(
+      'pack-race-remount-new',
+    )
+    expect(localDraftEntries()).toEqual({})
+  })
+
+  it('生成期间冻结记入笔记、重试保存与让教练点破盲区等旧题写入入口', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(pack('相关性能否直接推出因果？', 'pack-race-note')))
+    submitItemMock.mockResolvedValue({ ...wrongItem1(), noteTakeaway: '记住要点' })
+    generatePackMock.mockReturnValueOnce(generation.promise)
+    const onAppendToNote = vi.fn().mockReturnValue(true)
+    const onRetrySave = vi.fn()
+    const tree = (noteSync: {
+      available: boolean
+      body: string
+      dirty: boolean
+      saving: boolean
+      saveError: string | null
+      hasConflict: boolean
+      onRetrySave?: () => void
+    }) => (
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={onAppendToNote}
+          noteSync={noteSync}
+        />
+      </MemoryRouter>
+    )
+    const baseSync = {
+      available: true,
+      body: '其它用户段落。',
+      dirty: false,
+      saving: false,
+      saveError: null as string | null,
+      hasConflict: false,
+    }
+    const view = render(tree(baseSync))
+
+    fireEvent.click(await screen.findByRole('button', { name: '能' }))
+    await screen.findByTestId('practice-verdict-banner')
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+
+    const appendNote = screen.getByTestId('practice-append-note-item-1')
+    const askCoach = screen.getByTestId('practice-ask-coach')
+    fireEvent.click(appendNote)
+    fireEvent.click(askCoach)
+    expect.soft(appendNote).toBeDisabled()
+    expect.soft(askCoach).toBeDisabled()
+    expect.soft(onAppendToNote).not.toHaveBeenCalled()
+
+    view.rerender(
+      tree({
+        ...baseSync,
+        body: '其它用户段落。\n\n【练习复盘】相关性能否直接推出因果？\n要点：记住要点',
+        dirty: true,
+        saveError: '网络异常（HTTP 503）',
+        onRetrySave,
+      }),
+    )
+    const retrySave = screen.getByTestId('practice-retry-note-save-item-1')
+    fireEvent.click(retrySave)
+    expect.soft(retrySave).toBeDisabled()
+    expect.soft(onRetrySave).not.toHaveBeenCalled()
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-note-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+  })
+
   it('无模型时即使留有未提交草稿也不展示换组入口，草稿仍保留（#943 + #946）', async () => {
     getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-blocked-draft')))
 

@@ -430,7 +430,7 @@ export const paneContentStore = {
     const readToken = nextPracticeSeq(practiceReadSeq, threadId)
     const { phase, pack } = read(threadId).practice
     if (pack) return readToken
-    if (phase === 'loading') return readToken
+    if (phase === 'loading' || phase === 'generating') return readToken
     patchPractice(threadId, { phase: 'loading' })
     return readToken
   },
@@ -551,6 +551,7 @@ export const paneContentStore = {
       draftWorkspaceId: packKey ? workspaceId : null,
       notedItems: samePack ? current.notedItems : {},
       failure: null,
+      submitFailure: samePack ? current.submitFailure : null,
     })
     return true
   },
@@ -558,6 +559,7 @@ export const paneContentStore = {
   /** 组件只在用户真正展开提示时调用；同一题包重复调用不产生额外状态。 */
   markPracticeHintExposed(threadId: string): void {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return
     const packKey = practicePackKey(current.pack)
     if (!packKey || current.hintExposedPackKey === packKey) return
     patchPractice(threadId, { hintExposedPackKey: packKey })
@@ -573,6 +575,7 @@ export const paneContentStore = {
 
   togglePracticeDraftPick(threadId: string, itemId: string, key: string): void {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return
     const keys = current.draftPicks[itemId] ?? []
     const nextKeys = keys.includes(key)
       ? keys.filter((value) => value !== key)
@@ -595,6 +598,7 @@ export const paneContentStore = {
 
   setPracticeDraftText(threadId: string, itemId: string, text: string): void {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return
     if ((current.draftTexts[itemId] ?? '') === text) return
     const nextTexts = { ...current.draftTexts, [itemId]: text }
     patchPractice(threadId, {
@@ -614,6 +618,7 @@ export const paneContentStore = {
 
   markPracticeItemNoted(threadId: string, itemId: string): void {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return
     if (current.notedItems[itemId]) return
     patchPractice(threadId, {
       notedItems: { ...current.notedItems, [itemId]: true },
@@ -648,6 +653,7 @@ export const paneContentStore = {
     expectedPackKey?: string | null,
   ): boolean {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return false
     if (
       expectedPackKey !== undefined &&
       expectedPackKey !== practicePackKey(current.pack)
@@ -684,6 +690,7 @@ export const paneContentStore = {
     expectedPackKey?: string | null,
   ): boolean {
     const current = read(threadId).practice
+    if (current.phase === 'generating') return false
     if (
       expectedPackKey !== undefined &&
       expectedPackKey !== practicePackKey(current.pack)
@@ -700,7 +707,9 @@ export const paneContentStore = {
   },
 
   clearPracticeSubmissionFailure(threadId: string): void {
-    if (!read(threadId).practice.submitFailure) return
+    const current = read(threadId).practice
+    if (current.phase === 'generating') return
+    if (!current.submitFailure) return
     patchPractice(threadId, { submitFailure: null })
   },
 

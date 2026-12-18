@@ -514,6 +514,162 @@ describe('paneContentStore：练习未提交草稿持久化（#943）', () => {
   })
 })
 
+describe('paneContentStore：换组生成期间冻结旧题写入（#943 P1 竞态）', () => {
+  it('生成中拒绝草稿、提示与提交状态写入，不改 store 不写 localStorage', () => {
+    workspaceStore.reset({ workspaceId: 'ws-race' })
+    const oldPack = mixedPracticePack('pack-race')
+    paneContentStore.resolvePracticeRead(THREAD_ID, oldPack, {})
+    const oldKey = 'id:pack-race'
+    const token = paneContentStore.beginPracticeGeneration(THREAD_ID)
+
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'A')
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', '生成中写入的简答')
+    paneContentStore.markPracticeHintExposed(THREAD_ID)
+    expect(
+      paneContentStore.recordPracticeSubmission(THREAD_ID, 'item-mc', verdict('item-mc'), oldKey),
+    ).toBe(false)
+    expect(
+      paneContentStore.failPracticeSubmission(THREAD_ID, new Error('network'), oldKey),
+    ).toBe(false)
+
+    const frozen = paneContentStore.read(THREAD_ID).practice
+    expect(frozen.phase).toBe('generating')
+    expect(frozen.draftPicks).toEqual({})
+    expect(frozen.draftTexts).toEqual({})
+    expect(frozen.hintExposedPackKey).toBeNull()
+    expect(frozen.submissions).toEqual({})
+    expect(frozen.submitFailure).toBeNull()
+    expect(practiceDraftStorageEntries()).toEqual({})
+
+    expect(
+      paneContentStore.resolvePracticeGeneration(
+        THREAD_ID,
+        mixedPracticePack('pack-race-next'),
+        token,
+      ),
+    ).toBe(true)
+    const switched = paneContentStore.read(THREAD_ID).practice
+    expect(switched.pack?.packId).toBe('pack-race-next')
+    expect(switched.draftPicks).toEqual({})
+    expect(switched.draftTexts).toEqual({})
+    expect(switched.hintExposedPackKey).toBeNull()
+    expect(practiceDraftStorageEntries()).toEqual({})
+  })
+
+  it('已有草稿与提示在生成期间保持原样，失败后恢复可写', () => {
+    workspaceStore.reset({ workspaceId: 'ws-race-keep' })
+    const oldPack = mixedPracticePack('pack-race-keep')
+    paneContentStore.resolvePracticeRead(THREAD_ID, oldPack, {})
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'A')
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', '确认前的简答草稿')
+    paneContentStore.markPracticeHintExposed(THREAD_ID)
+    const beforeStorage = practiceDraftStorageEntries()
+    expect(beforeStorage).not.toEqual({})
+    const token = paneContentStore.beginPracticeGeneration(THREAD_ID)
+
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'B')
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', '生成中覆盖')
+    const frozen = paneContentStore.read(THREAD_ID).practice
+    expect(frozen.draftPicks['item-mc']).toEqual(['A'])
+    expect(frozen.draftTexts['item-sa']).toBe('确认前的简答草稿')
+    expect(frozen.hintExposedPackKey).toBe('id:pack-race-keep')
+    expect(practiceDraftStorageEntries()).toEqual(beforeStorage)
+
+    paneContentStore.failPractice(THREAD_ID, new Error('network'), 'generate', token)
+    const failed = paneContentStore.read(THREAD_ID).practice
+    expect(failed.phase).toBe('failed')
+    expect(failed.pack?.packId).toBe('pack-race-keep')
+    expect(failed.draftPicks['item-mc']).toEqual(['A'])
+    expect(failed.draftTexts['item-sa']).toBe('确认前的简答草稿')
+    expect(failed.hintExposedPackKey).toBe('id:pack-race-keep')
+    expect(practiceDraftStorageEntries()).toEqual(beforeStorage)
+
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'B')
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', '失败后继续写')
+    const recovered = paneContentStore.read(THREAD_ID).practice
+    expect(recovered.draftPicks['item-mc']).toEqual(['A', 'B'])
+    expect(recovered.draftTexts['item-sa']).toBe('失败后继续写')
+    expect(practiceDraftStorageEntries()).not.toEqual(beforeStorage)
+  })
+
+  it('生成期间重挂载发起的缓存读不清掉生成态，迟到旧读不覆盖', () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, null, {})
+    const generationToken = paneContentStore.beginPracticeGeneration(THREAD_ID)
+    const readToken = paneContentStore.beginPracticeRead(THREAD_ID)
+    expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating')
+
+    expect(
+      paneContentStore.resolvePracticeRead(
+        THREAD_ID,
+        mixedPracticePack('pack-read-late'),
+        {},
+        readToken,
+      ),
+    ).toBe(false)
+    expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating')
+    expect(paneContentStore.read(THREAD_ID).practice.pack).toBeNull()
+
+    expect(
+      paneContentStore.resolvePracticeGeneration(
+        THREAD_ID,
+        mixedPracticePack('pack-race-next'),
+        generationToken,
+      ),
+    ).toBe(true)
+    expect(paneContentStore.read(THREAD_ID).practice.pack?.packId).toBe('pack-race-next')
+  })
+
+  it('迟到旧生成与旧失败被 generation token 忽略，不覆盖新生成结果', () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, mixedPracticePack('pack-old'), {})
+    const firstToken = paneContentStore.beginPracticeGeneration(THREAD_ID)
+    const secondToken = paneContentStore.beginPracticeGeneration(THREAD_ID)
+
+    expect(
+      paneContentStore.resolvePracticeGeneration(
+        THREAD_ID,
+        mixedPracticePack('pack-stale'),
+        firstToken,
+      ),
+    ).toBe(false)
+    paneContentStore.failPractice(THREAD_ID, new Error('stale failure'), 'generate', firstToken)
+    expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating')
+    expect(paneContentStore.read(THREAD_ID).practice.pack?.packId).toBe('pack-old')
+
+    expect(
+      paneContentStore.resolvePracticeGeneration(
+        THREAD_ID,
+        mixedPracticePack('pack-fresh'),
+        secondToken,
+      ),
+    ).toBe(true)
+    expect(paneContentStore.read(THREAD_ID).practice.pack?.packId).toBe('pack-fresh')
+  })
+
+  it('换组成功只清理本线程旧草稿，不误删其他线程的草稿', () => {
+    workspaceStore.reset({ workspaceId: 'ws-race-scope' })
+    const oldPack = mixedPracticePack('pack-race-old')
+    paneContentStore.resolvePracticeRead(THREAD_ID, oldPack, {})
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'A')
+    paneContentStore.resolvePracticeRead('thread-other', oldPack, {})
+    paneContentStore.togglePracticeDraftPick('thread-other', 'item-mc', 'C')
+    expect(Object.keys(practiceDraftStorageEntries()).length).toBe(2)
+
+    const token = paneContentStore.beginPracticeGeneration(THREAD_ID)
+    expect(
+      paneContentStore.resolvePracticeGeneration(
+        THREAD_ID,
+        mixedPracticePack('pack-race-new'),
+        token,
+      ),
+    ).toBe(true)
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks).toEqual({})
+    expect(Object.keys(practiceDraftStorageEntries()).length).toBe(1)
+
+    paneContentStore.resolvePracticeRead('thread-other', oldPack, {})
+    expect(paneContentStore.read('thread-other').practice.draftPicks['item-mc']).toEqual(['C'])
+  })
+})
+
 describe('describePaneContentFailure：失败归类', () => {
   it('模型未配置走 ModelGuidance 的分类，而不是当普通错误', () => {
     const failure = describePaneContentFailure(

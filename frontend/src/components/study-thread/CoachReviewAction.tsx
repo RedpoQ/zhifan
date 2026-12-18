@@ -13,6 +13,7 @@ export type CoachReviewActionProps = {
   threadRevision: number
   submissionRef: CoachReviewSubmissionRef
   pendingJudgement?: boolean
+  disabled?: boolean
   onRefreshThread?: () => Promise<void> | void
 }
 
@@ -82,6 +83,7 @@ export function CoachReviewAction({
   threadRevision,
   submissionRef,
   pendingJudgement = false,
+  disabled = false,
   onRefreshThread,
 }: CoachReviewActionProps) {
   const [submitting, setSubmitting] = useState(false)
@@ -94,7 +96,7 @@ export function CoachReviewAction({
   const activeStarted = started?.key === key ? started : null
 
   async function handleRequestReview() {
-    if (submitting) return
+    if (disabled || submitting) return
     setAgentOpen(true)
     setSubmitting(true)
     setInlineError(null)
@@ -138,7 +140,7 @@ export function CoachReviewAction({
           type="button"
           variant="secondary"
           data-testid="coach-review-trigger"
-          disabled={submitting}
+          disabled={disabled || submitting}
           onClick={() => void handleRequestReview()}
           className="h-8 min-h-0 px-3 text-xs"
         >
@@ -193,7 +195,7 @@ export function CoachReviewAction({
                 type="button"
                 variant="secondary"
                 data-testid="coach-review-retry"
-                disabled={submitting}
+                disabled={disabled || submitting}
                 onClick={() => void handleRequestReview()}
                 className="h-8 min-h-0 px-3 text-xs"
               >
