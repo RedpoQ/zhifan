@@ -38,6 +38,7 @@
 - `explainer-absence-refuses-by-name`：清空 provider 后 `POST /api/artifacts/explainers`（`learningUnitId` + `regenerate=true`）503、码为 `MODEL_NOT_CONFIGURED`，能力接口的 `reason` 在 `no_profile` / `no_active_provider` / `no_credential` 里，且拒绝体里的 `reason` 与能力接口报的**同一个**。
 - `explainer-refusal-writes-nothing`：被拒绝前后该 `artifactId` 的行数不变。
 
+- `explainer-b04-2d-samples`：受限 2D 模板样例（relation / vector / process / trace）与降级 reason 的自动化断言，以及既有修订/恢复链路（#911、#933）。真实模型 L3 与真实桌面/WebView2 仍未跑：`NOT RUN`。
 ## How to get to it (user POV)
 
 - 打开安装版（或挂了运行时的舞台），导入一份 Markdown 教材。

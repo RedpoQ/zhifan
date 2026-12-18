@@ -28,6 +28,8 @@ Linux 通过同一份双章资料验证首次作答、自主核对、重启后�
 - `F-04-openui-answer`：工作区已存 OpenUI 练习卡提交。
 - `F-04-legacy-task`：旧 ReviewTask 只读兼容与停止推进。
 
+- `F-04-timed-self-test`：练习页资料卡片「定时自测」创建 `?selfTest=<id>` 练习页内自测；服务端计时续答、草稿/标疑/跳过与幂等交卷，不写 Weakness/FSRS/Evidence（#872）。`NOT RUN`（只有组件/后端测试）。
+- `F-04-coach-correction`：题包/挑战答错后展示纠正与迁移练习提示，只读既有判定与提示，不新增正式判定或排期（#709）。`NOT RUN`。
 ## How to get to it (user POV)
 
 - 学习单元页点击「主动回忆」或直接访问 `/recall/:documentId/:unitId`。

@@ -219,6 +219,10 @@ def test_the_steps_decide_only_through_the_verdict_functions() -> None:
     assert "return coach_card_verdict(" in coach_card
     assert "return True, " not in coach_card
 
+    explainer = _step_source("step_explainer", "step_pack")
+    assert "ok, detail, payload = explainer_verdict(body=body)" in explainer
+    assert "return True, " not in explainer
+
     card_review = _step_source("step_card_review", "step_launch")
     assert "ok, detail, payload = card_review_verdict(" in card_review
     # The #680 form of the schedule check: any row for this question was enough.
@@ -235,6 +239,141 @@ def test_a_run_that_did_not_complete_is_not_searched_for_a_card() -> None:
 
 
 # -- what a pass looks like --------------------------------------------------
+
+
+def _explainer_body(
+    *,
+    html: str,
+    demo_shape: str = "process",
+    status: str = "generated",
+    provenance: str = "model",
+    artifact_id: str = "artifact-1",
+) -> dict:
+    return {
+        "status": status,
+        "provenance": provenance,
+        "demoShape": demo_shape,
+        "artifact": {
+            "artifactId": artifact_id,
+            "kind": "interactive_html",
+            "document": {"html": html, "demoShape": demo_shape},
+        },
+    }
+
+
+def _process_html(scene: dict) -> str:
+    data = {
+        "runtime": "zhifan-generic-explainer",
+        "runtimeVersion": 1,
+        "kind": "process",
+        "scene": scene,
+    }
+    if isinstance(scene.get("modes"), list):
+        ids = [
+            f"mode-{index}-msg-{position}"
+            for index, mode in enumerate(scene["modes"])
+            for position in range(1, len(mode.get("steps") or []) + 1)
+        ]
+    else:
+        ids = [f"msg-{position}" for position in range(1, len(scene.get("steps") or []) + 1)]
+    tags = "".join(f'<g id="{item}"></g>' for item in ids)
+    return (
+        '<script type="application/json" id="explainer-data">'
+        + json.dumps(data, ensure_ascii=False)
+        + "</script>"
+        + tags
+    )
+
+
+def test_explainer_verdict_accepts_generic_process_with_and_without_modes() -> None:
+    scene = {
+        "kind": "process",
+        "entities": [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}],
+        "steps": [
+            {"from": "a", "to": "b", "label": "one"},
+            {"from": "b", "to": "a", "label": "two"},
+            {"from": "a", "to": "b", "label": "three"},
+        ],
+    }
+    ok, detail, payload = _script().explainer_verdict(
+        body=_explainer_body(html=_process_html(scene))
+    )
+    assert ok, detail
+    assert "units=3" in detail
+    assert "renderedArrows=3" in detail
+    assert payload["expectedIds"] == ["msg-1", "msg-2", "msg-3"]
+
+    modes = {
+        "kind": "process",
+        "entities": [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}],
+        "modes": [
+            {
+                "label": "three-way",
+                "steps": [
+                    {"from": "a", "to": "b", "label": "syn"},
+                    {"from": "b", "to": "a", "label": "syn-ack"},
+                ],
+            },
+            {
+                "label": "four-way",
+                "steps": [{"from": "a", "to": "b", "label": "fin"}],
+            },
+        ],
+    }
+    ok, detail, payload = _script().explainer_verdict(
+        body=_explainer_body(html=_process_html(modes))
+    )
+    assert ok, detail
+    assert "units=3" in detail
+    assert payload["expectedIds"] == [
+        "mode-0-msg-1",
+        "mode-0-msg-2",
+        "mode-1-msg-1",
+    ]
+
+
+def test_explainer_verdict_still_accepts_the_legacy_mechanism_shape() -> None:
+    data = {
+        "demo": {
+            "messages": [
+                {"from": "a", "to": "b", "label": "syn"},
+                {"from": "b", "to": "a", "label": "syn-ack"},
+            ]
+        }
+    }
+    html = (
+        '<script type="application/json" id="explainer-data">'
+        + json.dumps(data, ensure_ascii=False)
+        + "</script>"
+        + '<g id="msg-1"></g><g id="msg-2"></g>'
+    )
+    ok, detail, _payload = _script().explainer_verdict(
+        body=_explainer_body(html=html, demo_shape="mechanism")
+    )
+    assert ok, detail
+    assert "units=2" in detail
+
+
+def test_explainer_verdict_rejects_missing_rendering_and_wrong_shape() -> None:
+    scene = {
+        "kind": "process",
+        "entities": [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}],
+        "steps": [
+            {"from": "a", "to": "b", "label": "one"},
+            {"from": "b", "to": "a", "label": "two"},
+        ],
+    }
+    html = _process_html(scene)
+    broken = html.replace('<g id="msg-2"></g>', "")
+    for body in (
+        _explainer_body(html=broken),
+        _explainer_body(html=html, demo_shape="mechanism"),
+        _explainer_body(html=html, demo_shape="steps"),
+        _explainer_body(html=html, provenance="fixture"),
+        _explainer_body(html=html, status="failed"),
+    ):
+        ok, _detail, _payload = _script().explainer_verdict(body=body)
+        assert ok is False
 
 
 def test_a_completed_run_that_created_its_question_passes() -> None:
