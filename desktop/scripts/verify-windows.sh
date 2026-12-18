@@ -3,18 +3,15 @@
 #
 # The Go module and the frontend live in WSL; the window has to be a Windows
 # WebView2 window driven by the Windows build of `mygo-automation`. This wrapper
-# finds PowerShell 7 on the Windows side and hands it this script's Windows path,
-# which the driver maps back to a WSL path for the build.
+# finds PowerShell on the Windows side and hands it this script's Windows path.
 #
 #   desktop/scripts/verify-windows.sh                       # every journey
 #   desktop/scripts/verify-windows.sh shell business        # named journeys, one stage
 #   desktop/scripts/verify-windows.sh acceptance            # #660 paths only
 #   desktop/scripts/verify-windows.sh all -ReuseBuild       # reuse the exes
 #
-# Several journeys in one call run inside one driver invocation, so they share a
-# stage, a data root and one app process: `business acceptance` imports material
-# and then answers questions on the same database. Anything after the journey
-# names is passed to the driver unchanged.
+# On a native Linux Omarchy host there is no pwsh.exe: use the Windows VM entry
+# `bash scripts/verify-windows-vm.sh --journey smoke|business` instead.
 #
 # `VERIFY_WINDOWS_DRYRUN=1` only prints the argv it would hand PowerShell; it
 # never starts one. That plan is platform-independent on purpose: the tests that
@@ -50,15 +47,24 @@ if [ "${VERIFY_WINDOWS_DRYRUN:-}" = "1" ]; then
   exit 0
 fi
 
+if ! command -v wslpath >/dev/null 2>&1; then
+  echo 'BLOCKED: verify-windows.sh is the WSL entry (no wslpath on this host); use bash scripts/verify-windows-vm.sh --journey smoke|business on native Linux' >&2
+  exit 3
+fi
+
 pwsh=""
-for candidate in "$HOME/.local/bin/pwsh.exe" "/mnt/c/Program Files/PowerShell/7/pwsh.exe"; do
-  if [ -x "$candidate" ]; then
-    pwsh="$candidate"
-    break
-  fi
-done
+if [ -n "${PWSH:-}" ] && [ -x "${PWSH}" ]; then
+  pwsh="${PWSH}"
+else
+  for candidate in "$HOME/.local/bin/pwsh.exe" "/mnt/c/Program Files/PowerShell/7/pwsh.exe"; do
+    if [ -x "$candidate" ]; then
+      pwsh="$candidate"
+      break
+    fi
+  done
+fi
 if [ -z "$pwsh" ]; then
-  echo "verify-windows: PowerShell 7 not found (install it, or set PWSH)" >&2
+  echo 'BLOCKED: PowerShell 7 not found in WSL (set PWSH, install pwsh.exe, or use bash scripts/verify-windows-vm.sh --journey smoke|business on native Linux)' >&2
   exit 1
 fi
 

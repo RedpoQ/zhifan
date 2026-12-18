@@ -310,7 +310,7 @@ def check_status_words(
 
 TICK = chr(96)
 FEATURE_METADATA = re.compile(
-    r"^\s*-\s*" + re.escape(TICK) + r"(entry_linux|entry_linux_reason|entry_wsl|entry_windows|verify_case)"
+    r"^\s*-\s*" + re.escape(TICK) + r"(entry_linux|entry_linux_reason|entry_wsl|entry_windows|verify_case|desktop_case)"
     + re.escape(TICK) + r":\s*" + re.escape(TICK) + r"([^\x60]+)"
     + re.escape(TICK) + r"\s*$"
 )
@@ -422,7 +422,7 @@ def check_feature_entries(root: Path, skill: SkillRoot, verbose: bool) -> tuple[
         entry_linux = fields["entry_linux"]
         desktop_fields = [key for key in ("entry_wsl", "entry_windows") if key in fields]
         if entry_linux != "none":
-            if desktop_fields:
+            if desktop_fields and not fields.get("desktop_case"):
                 problems.append(
                     f"{rel}: entry_linux is runnable, so entry_wsl/entry_windows must not duplicate a desktop entry"
                 )
@@ -449,26 +449,25 @@ def check_feature_entries(root: Path, skill: SkillRoot, verbose: bool) -> tuple[
                             problems.append(
                                 f"{rel}: verify_case source {source} does not match entry_linux driver ({', '.join(drivers) or 'none'})"
                             )
-        else:
-            if not fields.get("entry_linux_reason"):
-                problems.append(f"{rel}: entry_linux is none but entry_linux_reason is missing")
-            if desktop_fields:
-                for key in ("entry_wsl", "entry_windows"):
-                    if key not in fields:
-                        problems.append(f"{rel}: missing required Feature Map field {key}")
-                for key in desktop_fields:
-                    _validate_entry_command(root, rel, key, fields[key], problems)
-                case = fields.get("verify_case")
-                if not case:
-                    problems.append(f"{rel}: missing required Feature Map field verify_case")
+        elif not fields.get("entry_linux_reason"):
+            problems.append(f"{rel}: entry_linux is none but entry_linux_reason is missing")
+        if "desktop_case" in fields and (not desktop_fields or entry_linux == "none"):
+            problems.append(f"{rel}: desktop_case requires both Linux and desktop entries")
+        if desktop_fields:
+            for key in ("entry_wsl", "entry_windows"):
+                if key not in fields:
+                    problems.append(f"{rel}: missing required Feature Map field {key}")
                 else:
-                    source = _check_case(root, case, rel, problems)
-                    if source and not source.startswith("desktop/"):
-                        problems.append(
-                            f"{rel}: desktop verify_case source must be under desktop/ -> {source}"
-                        )
-            elif "verify_case" in fields:
-                _check_case(root, fields["verify_case"], rel, problems)
+                    _validate_entry_command(root, rel, key, fields[key], problems)
+            field = "verify_case" if entry_linux == "none" else "desktop_case"
+            if not fields.get(field):
+                problems.append(f"{rel}: missing required Feature Map field {field}")
+            else:
+                source = _check_case(root, fields[field], rel, problems)
+                if source and not source.startswith("desktop/"):
+                    problems.append(f"{rel}: desktop verify_case source must be under desktop/ -> {source}")
+        elif entry_linux == "none" and "verify_case" in fields:
+            _check_case(root, fields["verify_case"], rel, problems)
         if verbose:
             print(f"  {'✓' if not any(rel in problem for problem in problems) else '!'} {rel}")
     return problems, len(paths)

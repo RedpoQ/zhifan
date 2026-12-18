@@ -592,11 +592,20 @@ async function runPlaywrightDriver() {
   // 分类要读响应体，所以是异步的；`drainEvents` 会等完它们，汇总时不会「先记失败再改判」。
   const pendingApiFacts = []
   /** 记一条 API 事实：契约拒绝与故障分开；读不到体就只剩状态码，按失败记。 */
+  const explainerBodies = new WeakMap()
+  // A navigation can discard Chromium's response body before the listener reads it.
+  await page.route(url => url.href.startsWith(apiUrl) && url.pathname === '/api/artifacts/explainers' && url.searchParams.get('checkModel') === 'true', async route => {
+    const request = route.request()
+    if (request.method() !== 'GET') return route.continue()
+    const response = await route.fetch({ maxRedirects: 0 })
+    if (isRecordedApiStatus(response.status())) explainerBodies.set(request, await response.text())
+    await route.fulfill({ response })
+  })
   const recordApiFact = (response) => {
     const url = response.url()
     const status = response.status()
     const method = response.request().method()
-    const bodyText = response.text().catch(() => null)
+    const bodyText = response.text().catch(() => explainerBodies.get(response.request()) ?? null)
     return bodyText.then((text) => {
       const verdict = classifyApiResponse({ apiUrl, llmEnabled, method, url, status, bodyText: text })
       if (!verdict) return

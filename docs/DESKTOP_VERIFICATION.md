@@ -204,6 +204,24 @@ stage_order           gate@1 -> workbench@2 of 3 recorded states
 结论：日常最短闭环仍是前端 dev 与后端 pytest；桌面这一段从「打包 + 手动点」降到「一条命令 10–50 秒」，
 首次运行要付一次交叉编译。
 
+### 4.2 Omarchy Windows VM 验收（纯 Linux 主机）
+
+纯 Linux Omarchy 主机不安装 `pwsh.exe`，Windows WebView2 验收通过现有 Omarchy Windows 11 VM（Docker 容器 `omarchy-windows`，`dockurr/windows`，4G / 2 核 / 64G，镜像 `win11`）完成。
+
+| 项 | 事实与边界 |
+| --- | --- |
+| 生命周期 | 由 `/usr/bin/omarchy-windows-vm` 管理；数据在宿主 `~/.windows`、共享目录 `~/Windows`，经 root 拥有的挂载锚点绑定到容器 `/storage`、`/shared`。不要绕过脚本直接 `docker start`，否则数据会写进锚点并让官方脚本拒绝启动（本轮已修复并保留旧 `~/.windows` 备份） |
+| 通道 | Windows 内 `\\host.lan\Data`（即 `\\172.30.0.1\Data`）指向共享目录。`C:\zf\verify\launcher.ps1` 是固定用户级 launcher，只接受 `zhifan-verify/requests/<runId>.json` 中白名单 `journey` 与 SHA256 匹配的候选包，解压到 `C:\zf\verify\work\<runId>` 后只运行包内固定旅程脚本，不执行任意命令，不开放新端口，不需要管理员权限 |
+| 一次性安装 | 登录一次桌面后执行 `powershell -NoProfile -ExecutionPolicy Bypass -File \\host.lan\Data\zhifan-verify\bootstrap\bootstrap.ps1`（或 `\\172.30.0.1\Data\...`）；它把 launcher 放到 `C:\zf\verify` 并注册当前用户登录启动项。`launcher.ready` 是带 Python / WebView2 探测结果的心跳 |
+| 登录 | Windows 每次启动停在登录界面，没有修改登录策略或自动登录配置。`verify-windows-vm.sh` 仅在本次启动 VM 时调用本地 noVNC 控制台自动登录（凭据来自 `~/.config/windows/credentials`，不打印、不落日志）；用户已在操作运行中的 VM 时不抢占会话 |
+| 入口 | `bash scripts/verify-windows-vm.sh --doctor`（只读检查）、`--dry-run --journey smoke`（只打印计划）、`--journey smoke|business|acceptance`（真实执行） |
+| 安全与恢复 | 本地 flock 互斥；记录 VM 原始状态，验收后只停止本次启动的 VM；结果必须匹配同一 `runId`、候选 SHA、`journey` 与随机 `nonce`，旧 PASS 不会被复用；只清理本次请求与 stage 目录；`PASS` / `FAIL` / `BLOCKED` / `NOT RUN` 分开 |
+| 已覆盖 | `smoke`：release 构建真实 WebView2 窗口、workspace 可见、后端自动启动、**无自动化 socket**、精确停止；`business`：e2e 宿主 + `mygo-automation` 页面与桥、隔离数据目录、`import-batch` 导入 Markdown、笔记创建回读、只读 SQLite 核对、宿主重启后笔记与资料仍在、`provider_calls=0` |
+| 未覆盖 | `acceptance`（VM 固定驱动中返回 `BLOCKED`）；安装包/便携 Python/正式发布首次启动、DPI、输入法、原生文件选择器属 CUA/后续范围；不能用交叉编译成功或 Linux dev 窗口结果冒充 |
+| 证据 | `.logs/verify-windows-vm/<runId>/result.json`、`run-meta.json`、`windows/` 下的检查、日志与截图；`--doctor` 不修改 VM、容器或共享目录状态 |
+
+VM 内 Python 运行时当前来自 `C:\zf\app\python\python.exe`（可用 `ZHIFAN_WIN_PYTHON` 指定），WebView2 来自系统 EdgeWebView 运行时（本机实际检测到 159.0.4402.55）。
+
 ## 5. 隔离与生命周期
 
 一次运行一个舞台：`%TEMP%\zdv-<run-id>\pkg`（包、数据、profile、socket）+ `.logs/verify-desktop/<run-id>/evidence/`。
@@ -236,14 +254,15 @@ stage_order           gate@1 -> workbench@2 of 3 recorded states
 
 `provider_calls` 是分界线：前两类跑完必须为 0。不为 0 说明隔离失效，先修隔离再谈结论。
 
-## 7. 探索性通道：当前缺位
+## 7. 探索性通道与系统级 CUA 边界
 
 旧的探索性 REPL（`explore.mjs` + `explore-to-issue.mjs`，九个动词、障碍五分类、issue 草稿只打印不提交）
 随 WebDriver 通道一起删除：它每一步都建立在「有元素句柄 + 有元素树」上，而 page 窗口没有元素树。
 
-现在能给的替代只有 `eval`：既能读也能点，但没有「以首次使用者身份走一遍」的记录结构。这一档**当前不存在**，
-不要拿旅程的通过冒充探索。要在 `eval` 上重建它，需要的是一件独立的事（记录结构 + 五类障碍 + issue 草稿），
-不属本 Issue 范围。
+现在有两层可选补充，都不替代 `eval` 旅程的确定性断言：
+
+- **OpenCode Browse**：用于首次使用者视角的探索式体验任务。只读体检入口 `python3 scripts/check_browse.py --json`。2026-12-18 本机实测：`browse` CLI 未安装、Chrome 扩展 `mfnicocicmmlkpjnaffgihfjhdgjkdjg` 未安装、Magpie 未注册 `browse` MCP，结论 `BLOCKED`；探索式任务尚未执行。安装与接入只能走官方来源和 `magpie library mcp add browse ...`，且扩展只装在专用隔离 profile，人工完成配对，不读取日常 Chrome profile。
+- **CUA 系统级验收（cua-driver 0.73.7 实测）**：在 Hyprland Wayland 下需设置 `CUA_DRIVER_RS_ENABLE_WAYLAND=1` 才列出原生窗口；逐窗口截图返回 `surface_identity_unproven`，AT-SPI 退化，`bring_to_front` 返回 `foreground_unavailable`，桌面级键盘输入只能落到当前焦点且 `effect:"unverifiable"`。因此当前主机不能把 CUA 作为判定通道或无人值守驱动原生文件选择器；原生文件选择器场景 `NOT RUN`。Windows 侧 CUA 保留为未来可选层，不恢复 UIA/WebDriver 驱动，也不绕过 VM 固定 launcher 的安全边界。
 
 ## 8. 旅程与验收
 

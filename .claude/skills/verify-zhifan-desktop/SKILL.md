@@ -1,6 +1,6 @@
 ---
 name: verify-zhifan-desktop
-description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要证明「桌面用户路径真的可用」而代码测试不能证明时使用；用 mygo-automation 经 NDJSON socket 驱动未打包的发布态二进制，覆盖真实窗口、Go 外壳、Python IPC worker、隔离数据目录、截图与只读数据库取证。
+description: 知返桌面（Linux WebKitGTK 与 Windows WebView2）真实应用验证。需要证明「桌面用户路径真的可用」而代码测试不能证明时使用；用 mygo-automation 经 NDJSON socket 驱动未打包的发布态二进制，覆盖真实窗口、Go 外壳、Python IPC worker、隔离数据目录、截图与只读数据库取证。
 ---
 
 # 验证知返桌面应用
@@ -92,7 +92,22 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 
 ## 4. 入口与一次运行
 
-**纯 Linux 主机（非 WSL，无 `pwsh.exe`）边界**：`desktop/scripts/verify-windows.sh` 依赖 Windows 侧 PowerShell 7 与 WebView2，在纯 Linux 主机上不可执行。纯 Linux 下可做本机可证项：`cd desktop && go vet ./... && go build ./...`、`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build` 交叉编译、`scripts/verify.sh`，以及**本机原生 dev 窗口**（`cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev`；当前 Omarchy 已装 GTK 4.14+ 与 webkitgtk-6.0，真实窗口可用 `mygo-automation` 驱动，步骤与隔离见 §4.3）。需要 Windows WebView2 内核差异、DPAPI、原生对话框与打包安装器旅程时，明确报告需转交 Windows 环境（Win11 VM / 双系统 Windows / CI），**不要反复尝试调用 `pwsh.exe`**，也不要拿 Linux dev 窗口的结果冒充 Windows 发布路径。
+**纯 Linux 主机（非 WSL，无 `pwsh.exe`）边界**：`desktop/scripts/verify-windows.sh` 依赖 WSL 侧 `wslpath` 与 Windows 侧 PowerShell 7，在纯 Linux 主机上以退出码 3 `BLOCKED` 结束（不再静默尝试 `pwsh.exe`）。纯 Linux 本机可证项：`cd desktop && go vet ./... && go build ./...`、`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build` 交叉编译、`scripts/verify.sh`、`bash scripts/verify-linux.sh`（Chromium 旅程与可选 `--desktop` 的 Linux 原生 MyGo/WebKitGTK 窗口，只覆盖开发态页面与视觉回读）。
+
+需要真实 Windows WebView2 / 发布态时，使用已配置的 Omarchy Windows 11 VM：
+
+```bash
+bash scripts/verify-windows-vm.sh --doctor                 # 只检查环境，不修改状态
+bash scripts/verify-windows-vm.sh --dry-run --journey smoke
+bash scripts/verify-windows-vm.sh --journey smoke          # 发布态真实窗口 + 无自动化 socket
+bash scripts/verify-windows-vm.sh --journey business       # e2e 宿主 + WebView2 + IPC + 导入/笔记 + 重启恢复
+```
+
+- 入口通过 `~/Windows` 共享目录提交受限请求，Windows 侧固定 launcher 只接受白名单 journey 和 SHA/nonce 校验过的候选包；不开放新端口，不接受任意命令。
+- 证据绑定 `runId`、候选 SHA、nonce，写入 `.logs/verify-windows-vm/<runId>/`；`PASS` / `FAIL` / `BLOCKED` 不混报。
+- `acceptance` 旅程在 VM 固定驱动中尚未迁移，当前明确返回 `BLOCKED`，不冒充通过。
+- VM 只做未打包构建（e2e 与 release exe 来自同一候选）；安装包、便携 Python、正式发布首次启动仍属 `NOT RUN`。
+- 首次或 VM 重启后若停在登录界面，登录一次控制台即可；一次性 bootstrap 把固定 launcher 安装到 `C:\zf\verify` 并注册当前用户登录启动项（无需管理员权限）。**不要反复尝试调用 `pwsh.exe`**，也不要拿 Linux dev 窗口结果冒充 Windows 发布路径。
 
 从 WSL（模块与前端在 WSL，窗口在 Windows）：
 
@@ -109,8 +124,7 @@ pwsh -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1 -Journey s
 ```
 
 `-ExecutionPolicy Bypass` 不是可选项：脚本在 `\\wsl.localhost\…` 上，机器策略会拒绝未签名脚本。
-其余参数：`-RepoWsl`（默认由脚本位置推出）、`-Session`（默认时间戳 + pid）、`-Python`（默认
-`C:\Users\20634\zhifan-win-venv\Scripts\python.exe`）、`-KeepStage`（保留 `%TEMP%` 舞台）。
+其余参数：`-RepoWsl`（默认由脚本位置推出）、`-Session`（默认时间戳 + pid）、`-Python`（默认空：按 `ZHIFAN_WIN_PYTHON` → `C:\zf\app\python\python.exe` → `C:\zf\verify\python\python.exe` → `python.exe` 发现，找不到就明确报错，不写死个人用户名）、`-KeepStage`（保留 `%TEMP%` 舞台）。
 
 一次运行做了什么，逐条可核对：
 
@@ -151,31 +165,11 @@ pwsh -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1 -Journey s
 
 ### 4.3 Linux 原生 dev 自动化与截图
 
-`go tool mygo dev` 在 Linux 上启动的是真实 MyGo 宿主窗口 + 真实 WebKitGTK 页面，`desktop/automation_e2e.go`
-（`//go:build e2e`）挂的 socket 与 `/tmp/mygo-automation` 客户端同样可用。只用于**开发态 UI 与视觉证据**：
-不证明发布包、内嵌资源或 Windows WebView2 行为。
+在带图形会话、GTK4、WebKitGTK 6 和 Go 的 Linux 工作树根目录运行 `bash scripts/verify-linux.sh --desktop`。仅检查客户端可用性时执行 `cd desktop && go tool mygo-automation --help`。
 
-**隔离（不碰用户正在运行的窗口/端口/数据根）：**
+`desktop/scripts/verify-linux.py` 临时构建带 e2e 标签的宿主与客户端，隔离 HOME、XDG、IPC 数据目录及自动化 socket。窗口通过开发 HTTP 连接浏览器重启后的隔离后端。检查本轮证据目录中的 `linux-host.log`、`linux-windows.txt`、`linux-history.json` 和 `linux-history.png`。核对原答案、自评、未评价状态、参考可见性和 MyGo 桥。结束时清理临时宿主与目录。
 
-- Vite 用独立端口（例如 `18xxx`）与 `--strictPort`：`bash scripts/frontend-node.sh npm run dev -- --port 18xxx --strictPort`。
-  不占用默认 `5173`（`desktop/mygo.json` 的 `devUrl`）、后端 `8010` 或其它共享端口。
-- 宿主用 `ZHIFAN_HOST_MODE=dev`、`VITE_DEV_URL=http://127.0.0.1:18xxx`、
-  `GOFLAGS="-tags=e2e"`、独立 `MYGO_AUTOMATION=<任务目录>/automation.sock`、
-  独立 `ZHIFAN_IPC_DATA_DIR` 与 `XDG_CACHE_HOME`，并加 `-skip-dev-command -background` 避免再起第二个 Vite：
-  `go tool mygo dev -skip-dev-command -background`（`-skip-dev-command` 与 `VITE_DEV_URL` 见 `desktop/config.go`）。
-- 自动化 session 用独立名字（`MYGO_AUTOMATION_SESSION` 或 `--session`），日志、截图、数据根全部放任务自己的
-  `.logs/` 下；结束时关闭自己起的窗口与 Vite，保留截图与日志。
-
-**驱动与截图：**
-
-1. `windows` 确认只有一个自己起的窗口，记下 `bounds`/`contentBounds`；页面窗口的 `snapshot`/`input`/
-   `click x y` 都是 `unsupported`，一律用 `eval` 读 DOM、用 `.click()` 点控件（长脚本可从 stdin 传入）。
-2. 需要看未保存/隔离的静态 HTML 时，可在页面里 `eval` 临时建一个 `sandbox="allow-scripts"` 的 iframe，
-   把可信模板输出写进 `srcdoc`，或用隔离数据根里的副本数据；不改数据库、不用测试专用端点。
-3. `screenshot` 保存 PNG 到任务 `.logs/`，再用**能实际读图的模型** `read` 这张 PNG，写出观察（元素位置、
-   是否重叠/截断、可见文案）；只读 DOM 文本不算视觉验收。
-4. 自动操作不了的控件（例如只能靠指针拖动的滑块）如实标 `NOT RUN` 并写明未验证，不要声称已操作。
-5. 不新增自动化框架/脚本，不使用 `hyprctl`/`wtype`/`ydotool` 等 OS 输入注入。
+本项只证明 WebKitGTK 开发窗口的历史回读。发布态 IPC、Windows WebView2、安装器和系统对话框需要分别验收。
 
 ## 5. 证据
 
@@ -224,6 +218,16 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
   `diagnostic-log-clear-removes-it`；历史因果与实测在
   [`docs/DESKTOP_VERIFICATION.md`](../../../docs/DESKTOP_VERIFICATION.md) §13。不要再把这两条写成当前缺口，除非新证据显示回退。
 - **无 OS 输入**：见 §1 最后两条。输入法、Tab 顺序、真实拖拽（`wheel`/`pointer` 对 page 同样 `unsupported`）不在覆盖内。
+
+## 8. 系统级 CUA 验收边界（实测）
+
+`cua-driver 0.73.7` 在纯 Linux Omarchy（Hyprland Wayland）上的实测：
+
+- 设置 `CUA_DRIVER_RS_ENABLE_WAYLAND=1` 后 `list_windows` 能列出 Hyprland 原生窗口与 bounds；不设置时 `windows` 为空、桌面捕获覆盖仅 `x11_windows_only`。
+- 原生 Wayland 窗口 `get_window_state` 的逐窗口截图返回 `surface_identity_unproven`，AT-SPI 树退化为单个 window 节点（`x11_property_fallback_partial`），不能作为元素级断言依据。
+- `bring_to_front` 返回 `foreground_unavailable`（缺 Hyprland 输入插件）；桌面级键盘输入虽可经 portal 送出，但结果为 `effect:"unverifiable"` 且只能落到当前焦点，无法绑定到精确窗口。
+
+因此当前 Linux 主机不把 CUA 当作知返桌面的判定通道，也不能在无人值守下用桌面输入控制文件选择器等原生对话框；仍以 `mygo-automation` 的窗口/页面/绑定断言为主。原生文件选择器场景尚未执行，标 `NOT RUN`。Windows 侧 CUA 留作未来可选层，不恢复已退役的 UIA/WebDriver 驱动，也不改变 VM 固定 launcher 的安全边界。
 - **无 Provider**：模型讲解、教练回复、AI 出题不跑；`provider_calls` 必须为 0。
 - **打包产物**：安装器、便携 Python、`mygo build` 的内嵌资源不在本 Skill 范围。
 - **Linux 原生窗口边界**：当前 Omarchy（GTK4 + webkitgtk-6.0）可以真实运行 `go tool mygo dev` 并用
@@ -236,14 +240,17 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 | 文件 | 用途 |
 | --- | --- |
 | `desktop/scripts/verify-windows.ps1` | 唯一的桌面驱动：构建、舞台、启动、全部旅程（shell / business / acceptance / release / parallel / model）、证据、退出码 |
-| `desktop/scripts/verify-windows.sh` | 从 WSL 调 PowerShell 的包装（找 pwsh、转 Windows 路径、分流参数） |
+| `desktop/scripts/verify-windows.sh` | 从 WSL 调 PowerShell 的包装（找 pwsh、转 Windows 路径、分流参数）；纯 Linux 上明确 `BLOCKED` |
+| `scripts/verify-windows-vm.sh` + `scripts/windows_vm_verify.py` | Omarchy Windows VM 统一入口：`--doctor` / `--dry-run` / `--journey smoke\|business\|acceptance`，互斥锁、原始状态恢复、SHA+nonce 结果校验与证据归档 |
+| `desktop/scripts/verify-windows-vm-journey.ps1` | VM 内固定旅程驱动：smoke（真实 WebView2 发布态）与 business（e2e + IPC + 导入/笔记 + 重启恢复） |
+| `desktop/scripts/windows-vm/launcher.ps1` + `bootstrap.ps1` | Windows 侧受限固定 launcher 与一次性安装（用户级登录启动项，无需管理员） |
+| `scripts/windows_vm_console_login.mjs` | VM 启动后通过本地 noVNC 控制台自动登录（凭据只读凭证文件，不打印） |
 | `desktop/scripts/falsify-windows-assertions.ps1` | **改了 `verify-windows.ps1` 的判据（`Test-*`）就必须跑它**：按 AST 取出这些纯函数，喂诚实证据（必须 `true`）与变异证据（必须 `false`）；有判据翻不过来、或判据被改名/删除就 exit 1。不需要舞台、宿主与模型 |
 | `desktop/build/mygo-automation.exe` | 客户端本体（由 `go build github.com/egoist/mygo/plugins/automation/cmd/mygo-automation` 产出） |
 | [`features/driver-mapping.md`](features/driver-mapping.md) | 旧 WebDriver 断言到新 `eval`/绑定断言的逐条对照 |
 | `scripts/verify-desktop-cua.py` | 只打印「已替换」并以退出码 2 结束；保留卡片身份与今日队列两条判定函数（移植复习旅程时复用） |
 
-首次在新机器上跑：Windows 侧要有 PowerShell 7、Node（构建前端）、
-`C:\Users\20634\zhifan-win-venv`（或改 `-Python`）；WSL 侧要有 Go 工具链。缺任何一项都报错，不静默跳过。
+首次在新机器上跑：Windows 侧要有 PowerShell 7、Node（构建前端）、可用 Python（`ZHIFAN_WIN_PYTHON` 或 `-Python` 指定）；WSL 侧要有 Go 工具链。缺任何一项都报错，不静默跳过。纯 Linux Omarchy 主机直接用 `bash scripts/verify-windows-vm.sh --doctor` 检查 Windows VM 通道。
 
 ## 9. 三类测试：不要混着报
 

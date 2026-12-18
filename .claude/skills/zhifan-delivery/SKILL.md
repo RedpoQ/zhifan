@@ -30,23 +30,23 @@ scripts/agent-handoff.sh <terminal>          # 终端或 wsl/<terminal>
 
 ## 二、审：独立审查
 
-只按 `docs/REVIEW_POLICY.md` §2 触发。实现与测试由主代理自己做，只把**审查**交出去——它提供独立视角，
-不分担工作量。2026-11 之前的三段流水线（implementer/tester/reviewer）从未跑通，只有 reviewer 站得住。
+按 `docs/REVIEW_POLICY.md` §2 决定是否需要独立审查。常规自审由当前代理核对需求和代码规范。通用技能的两条检查线不增加审查人数。
 
-用官方模板启动只读审查。模板目录按平台不同（Linux/WSL `~/.config/herdr-core/templates`，Windows `%APPDATA%\herdr-core\templates`），装用 `bash scripts/hc-templates-bootstrap.sh`；core 每次调用都重读该目录，**不需要重启**：
+自动派发用本机 `zf-dispatch` 管理并发、模型白名单和 Issue 认领。下例在任务 worktree 执行，`ISSUE` 为编号，`TASK` 为包含证据路径的完整任务包。只读能力由 Pi 启动参数限制，不依赖角色文案。
 
 ```bash
-hc run --bg --json --name review-<n|短名> --cwd <repo> reviewer "<审查范围与契约>"
-hc read review-<n|短名>
+model=$(jq -er '[.layers.L1.models[] | select(.state=="available")][0].id' ~/.pi/agent/model-allowlist.json) || exit 1
+zf-dispatch --repo "$PWD" --issue "${ISSUE:?}" --kind review:1 --role review \
+  --model "$model" --effort high --name "review-$ISSUE-$$" -- \
+  pi --model "$model" --thinking high \
+  --tools read,grep,find,ls --no-extensions --no-mcp "${TASK:?}"
 ```
 
-`--name` 在 core 里全局唯一，不要固定写 `review`：两个仓库或两条分支同时派审查会撞名。
-
-只读由模板 `command` 里的 `--tools read,grep,find,ls --no-extensions --no-mcp` 强制（`docs/GIT_WORKFLOW.md` 说的「Tool-enforced」就是这一行），不靠角色文案。
+人工操作前用 `hc templates --json` 检查本机模板与工具限制。收取用 `hc read <terminal>`，复核实际输出与候选提交。
 
 **看不到它真的在审（只有回声、空屏、报错或压根没起来）就停，报 `BLOCKED`——不许自己单干却宣称审查已完成。**
 
-纯 Linux 主机下 Herdr 全在本机运行，直接用 `hc run` / `hc read` / `hc wait <terminal>`（无 `hc.exe` 或 `wsl/` 前缀）。
+纯 Linux 主机下 Herdr 全在本机运行，用 `hc read` / `hc wait <terminal>` 收取（无 `hc.exe` 或 `wsl/` 前缀）。
 WSL 调 Windows Core 时才用 `hc.exe --on wsl run ...`；`--on` 只属于 `run`/`exec`/`file`，
 `hc.exe --on wsl read` 是 usage error（另一个机器的终端用 `hc ls --all` 里的 `machine/t7` 地址）。
 
