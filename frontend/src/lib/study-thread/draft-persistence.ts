@@ -10,15 +10,20 @@ import {
   type UpdateNoteInput,
 } from '@/lib/clients/notes'
 import { nextIdempotencyKey } from '@/lib/clients/study-threads'
+import {
+  MAX_PERSISTED_LOCAL_DRAFTS,
+  collectLocalDraftKeys,
+  defaultLocalDraftStorage,
+  evictExcessLocalDrafts,
+  removeLocalDraftKey,
+  type LocalDraftStorageLike,
+} from '@/lib/study-thread/local-draft-storage'
 
 export const STUDY_THREAD_DRAFT_KEY_PREFIX = 'zhifan.study-thread.draft:v1:'
 export const DEFAULT_DRAFT_AUTOSAVE_MS = 900
-export const MAX_PERSISTED_DRAFTS = 50
+export const MAX_PERSISTED_DRAFTS = MAX_PERSISTED_LOCAL_DRAFTS
 
-export type DraftStorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & {
-  length?: number
-  key?: (index: number) => string | null
-}
+export type DraftStorageLike = LocalDraftStorageLike
 
 export type PersistedDraftEntry = {
   version: 1
@@ -115,16 +120,6 @@ function draftStorageKey(noteId: string): string {
   return `${STUDY_THREAD_DRAFT_KEY_PREFIX}${noteId}`
 }
 
-function defaultStorage(): DraftStorageLike | null {
-  try {
-    return typeof globalThis !== 'undefined' && 'localStorage' in globalThis
-      ? (globalThis.localStorage ?? null)
-      : null
-  } catch {
-    return null
-  }
-}
-
 function isPersistedDraftEntry(value: unknown, expectedNoteId: string): value is PersistedDraftEntry {
   if (!value || typeof value !== 'object') return false
   const record = value as Record<string, unknown>
@@ -145,36 +140,21 @@ function isPersistedDraftEntry(value: unknown, expectedNoteId: string): value is
   )
 }
 
+function persistedDraftUpdatedAt(key: string, raw: string): number {
+  const noteId = key.slice(STUDY_THREAD_DRAFT_KEY_PREFIX.length)
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (isPersistedDraftEntry(parsed, noteId)) {
+      return parsed.updatedAt
+    }
+  } catch {
+    // 损坏或非草稿 JSON 按 0 处理，优先驱逐。
+  }
+  return 0
+}
+
 function collectPersistedKeys(storage: DraftStorageLike): Array<{ key: string; updatedAt: number }> {
-  if (typeof storage.length !== 'number' || typeof storage.key !== 'function') {
-    return []
-  }
-  const items: Array<{ key: string; updatedAt: number }> = []
-  for (let index = 0; index < storage.length; index += 1) {
-    let key: string | null
-    try {
-      key = storage.key(index)
-    } catch {
-      continue
-    }
-    if (!key || !key.startsWith(STUDY_THREAD_DRAFT_KEY_PREFIX)) continue
-    const noteId = key.slice(STUDY_THREAD_DRAFT_KEY_PREFIX.length)
-    let updatedAt = 0
-    try {
-      const raw = storage.getItem(key)
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw)
-        if (isPersistedDraftEntry(parsed, noteId)) {
-          updatedAt = parsed.updatedAt
-        }
-      }
-    } catch {
-      updatedAt = 0
-    }
-    items.push({ key, updatedAt })
-  }
-  items.sort((a, b) => a.updatedAt - b.updatedAt)
-  return items
+  return collectLocalDraftKeys(storage, STUDY_THREAD_DRAFT_KEY_PREFIX, persistedDraftUpdatedAt)
 }
 
 function snapshotsEqual(a: StudyThreadDraftSnapshot, b: StudyThreadDraftSnapshot): boolean {
@@ -225,7 +205,7 @@ export function createStudyThreadDraftStore(deps: DraftPersistenceDeps = {}): St
   function resolveStorage(): DraftStorageLike | null {
     if (deps.storage === null) return null
     if (deps.storage !== undefined) return deps.storage
-    return defaultStorage()
+    return defaultLocalDraftStorage()
   }
 
   function clearTimer(entry: InternalDraftRecord): void {
@@ -259,11 +239,7 @@ export function createStudyThreadDraftStore(deps: DraftPersistenceDeps = {}): St
   function removeLocalDraft(noteId: string): void {
     const storage = resolveStorage()
     if (!storage) return
-    try {
-      storage.removeItem(draftStorageKey(noteId))
-    } catch {
-      // 禁用存储或隐私模式下清理失败不阻塞主流程。
-    }
+    removeLocalDraftKey(storage, draftStorageKey(noteId))
   }
 
   function readLocalDraft(noteId: string): PersistedDraftEntry | null {
@@ -290,17 +266,13 @@ export function createStudyThreadDraftStore(deps: DraftPersistenceDeps = {}): St
   }
 
   function evictExcessDrafts(storage: DraftStorageLike, excludeKey: string, maxKeep: number): void {
-    const existing = collectPersistedKeys(storage).filter((item) => item.key !== excludeKey)
-    let over = existing.length - maxKeep
-    for (const item of existing) {
-      if (over <= 0) break
-      try {
-        storage.removeItem(item.key)
-      } catch {
-        // 忽略清理异常，继续尝试后续条。
-      }
-      over -= 1
-    }
+    evictExcessLocalDrafts(
+      storage,
+      STUDY_THREAD_DRAFT_KEY_PREFIX,
+      excludeKey,
+      maxKeep,
+      persistedDraftUpdatedAt,
+    )
   }
 
   function persistLocalDraft(entry: InternalDraftRecord): void {
@@ -886,11 +858,7 @@ export function createStudyThreadDraftStore(deps: DraftPersistenceDeps = {}): St
       const storage = resolveStorage()
       if (storage) {
         for (const item of collectPersistedKeys(storage)) {
-          try {
-            storage.removeItem(item.key)
-          } catch {
-            // 忽略测试清理中的存储异常。
-          }
+          removeLocalDraftKey(storage, item.key)
         }
       }
     },

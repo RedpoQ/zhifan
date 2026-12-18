@@ -9,6 +9,7 @@ import {
   type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
 import { EMPTY_DRAFT_SNAPSHOT } from '@/lib/study-thread/draft-persistence'
+import { workspaceStore } from '@/lib/workspace/workspace-store'
 import {
   deriveNotePanePhase,
   describePaneContentFailure,
@@ -90,8 +91,59 @@ function verdict(itemId = 'item-1'): SubmitPracticePackItemResult {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
+  workspaceStore.reset()
   paneContentStore.resetForTests()
 })
+
+function mixedPracticePack(packId = 'pack-mixed'): PracticePack {
+  return {
+    packId,
+    hint: '先想清楚因果方向',
+    items: [
+      {
+        itemId: 'item-mc',
+        questionId: 'q-mc',
+        kind: 'multiple_choice',
+        prompt: '图 3 里哪些关系有原文依据？',
+        options: [
+          { key: 'A', label: '甲先于乙' },
+          { key: 'B', label: '乙影响甲' },
+          { key: 'C', label: '两者有因果关系' },
+        ],
+      },
+      {
+        itemId: 'item-sa',
+        questionId: 'q-sa',
+        kind: 'short_answer',
+        prompt: '用自己的话说明因果链为什么不能颠倒。',
+        options: [],
+      },
+    ],
+  }
+}
+
+function practiceDraftStorageEntries(): Record<string, string> {
+  const entries: Record<string, string> = {}
+  for (let index = 0; index < window.localStorage.length; index += 1) {
+    const key = window.localStorage.key(index)
+    if (!key || !key.includes('practice-draft')) continue
+    entries[key] = window.localStorage.getItem(key) ?? ''
+  }
+  return entries
+}
+
+function restoreStorageEntries(entries: Record<string, string>): void {
+  for (const [key, value] of Object.entries(entries)) {
+    window.localStorage.setItem(key, value)
+  }
+}
+
+function simulatePracticeDraftRefresh(): void {
+  const entries = practiceDraftStorageEntries()
+  paneContentStore.resetForTests()
+  restoreStorageEntries(entries)
+}
 
 describe('paneContentStore：讲解/练习内容相位唯一事实源', () => {
   it('未知线程的初始相位是读取中（两个 pane 挂载即读缓存）', () => {
@@ -255,6 +307,173 @@ describe('paneContentStore：讲解/练习内容相位唯一事实源', () => {
     unsubscribe()
     paneContentStore.beginExplainerGeneration(THREAD_ID)
     expect(listener).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('paneContentStore：练习未提交草稿持久化（#943）', () => {
+  it('刷新后按工作区、线程、题包和题目恢复多选勾选与简答文本', () => {
+    workspaceStore.reset({ workspaceId: 'ws-a' })
+    const initial = mixedPracticePack()
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'A')
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'C')
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', '切页前写了一半的简答')
+    expect(Object.keys(practiceDraftStorageEntries()).length).toBeGreaterThan(0)
+
+    simulatePracticeDraftRefresh()
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A', 'C'])
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa']).toBe(
+      '切页前写了一半的简答',
+    )
+  })
+
+  it('切到其他线程再返回保留本线程草稿，其他线程与工作区不套用', () => {
+    workspaceStore.reset({ workspaceId: 'ws-a' })
+    const initial = mixedPracticePack('pack-shared')
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'B')
+
+    paneContentStore.resolvePracticeRead('thread-other', initial, {})
+    expect(paneContentStore.read('thread-other').practice.draftPicks).toEqual({})
+
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['B'])
+
+    simulatePracticeDraftRefresh()
+    workspaceStore.reset({ workspaceId: 'ws-b' })
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks).toEqual({})
+  })
+
+  it('题目顺序变化时按选项真实 key 与题目身份恢复，不按索引恢复', () => {
+    const initial = mixedPracticePack('pack-order')
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'A')
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'C')
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', '按题目身份恢复')
+
+    simulatePracticeDraftRefresh()
+    const reordered: PracticePack = {
+      ...initial,
+      items: [
+        { ...initial.items[1]!, prompt: '简答题干顺序变了' },
+        {
+          ...initial.items[0]!,
+          options: [...initial.items[0]!.options].reverse(),
+        },
+      ],
+    }
+    paneContentStore.resolvePracticeRead(THREAD_ID, reordered, {})
+    const practice = paneContentStore.read(THREAD_ID).practice
+    expect(practice.draftPicks['item-mc']).toEqual(['A', 'C'])
+    expect(practice.draftTexts['item-sa']).toBe('按题目身份恢复')
+  })
+
+  it('新题组不套用旧草稿；提交成功或服务端已有判定清除对应草稿，提交失败保留', () => {
+    const initial = mixedPracticePack('pack-old')
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'A')
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa', '会被提交失败的草稿')
+
+    paneContentStore.failPracticeSubmission(THREAD_ID, new Error('network'))
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A'])
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa']).toBe(
+      '会被提交失败的草稿',
+    )
+
+    paneContentStore.recordPracticeSubmission(THREAD_ID, 'item-mc', verdict('item-mc'))
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toBeUndefined()
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa']).toBe(
+      '会被提交失败的草稿',
+    )
+
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {
+      'item-sa': verdict('item-sa'),
+    })
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa']).toBeUndefined()
+
+    paneContentStore.resolvePracticeGeneration(THREAD_ID, mixedPracticePack('pack-new'))
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks).toEqual({})
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts).toEqual({})
+
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks).toEqual({})
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts).toEqual({})
+  })
+
+  it('身份不明的旧包不恢复也不写入本地草稿，内存草稿不带入另一个身份不明包', () => {
+    const legacyUnknown: PracticePack = {
+      hint: null,
+      items: [
+        {
+          itemId: '',
+          questionId: '',
+          kind: 'short_answer',
+          prompt: '身份不明的题',
+          options: [],
+        },
+      ],
+    }
+    const anotherUnknown: PracticePack = {
+      ...legacyUnknown,
+      items: [{ ...legacyUnknown.items[0]!, prompt: '另一个身份不明的题' }],
+    }
+    paneContentStore.resolvePracticeRead(THREAD_ID, legacyUnknown, {})
+    paneContentStore.setPracticeDraftText(THREAD_ID, '', '不应持久化')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['']).toBe('不应持久化')
+    expect(practiceDraftStorageEntries()).toEqual({})
+
+    paneContentStore.resolvePracticeRead(THREAD_ID, anotherUnknown, {})
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts).toEqual({})
+    expect(practiceDraftStorageEntries()).toEqual({})
+  })
+
+  it('迟到的旧读请求不覆盖新题包', () => {
+    const oldPack = mixedPracticePack('pack-old')
+    const newPack = mixedPracticePack('pack-new')
+    paneContentStore.resolvePracticeRead(THREAD_ID, oldPack, {})
+    const readToken = paneContentStore.beginPracticeRead(THREAD_ID)
+    paneContentStore.beginPracticeGeneration(THREAD_ID)
+    paneContentStore.resolvePracticeGeneration(THREAD_ID, newPack)
+
+    paneContentStore.resolvePracticeRead(THREAD_ID, oldPack, {}, readToken)
+    expect(paneContentStore.read(THREAD_ID).practice.pack?.packId).toBe('pack-new')
+  })
+
+  it('同题包重读恢复草稿时不重放提交，也不清除已使用提示事实', () => {
+    const initial = mixedPracticePack('pack-hint')
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    paneContentStore.markPracticeHintExposed(THREAD_ID)
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'B')
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBe('id:pack-hint')
+
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    const practice = paneContentStore.read(THREAD_ID).practice
+    expect(practice.hintExposedPackKey).toBe('id:pack-hint')
+    expect(practice.draftPicks['item-mc']).toEqual(['B'])
+    expect(practice.submissions).toEqual({})
+  })
+
+  it('真实刷新后从本地恢复已使用提示事实，不串到其他线程或新题包', () => {
+    workspaceStore.reset({ workspaceId: 'ws-hint-refresh' })
+    const initial = mixedPracticePack('pack-hint-refresh')
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    paneContentStore.markPracticeHintExposed(THREAD_ID)
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'A')
+    expect(practiceDraftStorageEntries()).not.toEqual({})
+
+    simulatePracticeDraftRefresh()
+    paneContentStore.resolvePracticeRead(THREAD_ID, initial, {})
+    const restored = paneContentStore.read(THREAD_ID).practice
+    expect(restored.hintExposedPackKey).toBe('id:pack-hint-refresh')
+    expect(restored.draftPicks['item-mc']).toEqual(['A'])
+
+    paneContentStore.resolvePracticeRead('thread-hint-other', initial, {})
+    expect(paneContentStore.read('thread-hint-other').practice.hintExposedPackKey).toBeNull()
+
+    paneContentStore.resolvePracticeGeneration(THREAD_ID, mixedPracticePack('pack-hint-next'))
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBeNull()
   })
 })
 

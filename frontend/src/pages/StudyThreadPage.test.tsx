@@ -1132,6 +1132,10 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       pack,
     })
     fireEvent.click(within(reloadedPane).getByRole('button', { name: '换一组练习' }))
+    const regenerateConfirm = await screen.findByTestId('practice-regenerate-confirm')
+    expect(regenerateConfirm).toHaveTextContent(/已作答 1 \/ 1/)
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+    fireEvent.click(within(regenerateConfirm).getByRole('button', { name: '继续换组' }))
     await waitFor(() => expect(generatePracticePackMock).toHaveBeenCalled())
     expect(await within(reloadedPane).findByText('回答正确')).toBeInTheDocument()
     expect(within(reloadedPane).getByRole('button', { name: '正确' })).toBeDisabled()
