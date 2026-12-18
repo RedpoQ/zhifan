@@ -221,26 +221,92 @@ def _blockage_evidence(situation: TeachingSituation) -> BlockageEvidence:
     )
 
 
+def _attempt_order_key(attempt: AttemptFact) -> tuple[str, ...]:
+    return (
+        attempt.occurred_at or "",
+        attempt.question_id or "",
+        attempt.result,
+        attempt.hint_state,
+        attempt.user_answer or "",
+        attempt.stem or "",
+        attempt.unit_id or "",
+        attempt.thread_id or "",
+        attempt.concept_id or "",
+    )
+
+
 def _ordered_attempts(attempts: tuple[AttemptFact, ...]) -> list[AttemptFact]:
-    if any(attempt.occurred_at for attempt in attempts):
-        return sorted(
-            attempts,
-            key=lambda attempt: (
-                attempt.occurred_at or "",
-                attempt.attempt_id,
-            ),
-            reverse=True,
+    return sorted(attempts, key=_attempt_order_key, reverse=True)
+
+
+def _attempt_batches(
+    attempts: tuple[AttemptFact, ...],
+) -> list[tuple[str, list[AttemptFact]]]:
+    grouped: dict[str, list[AttemptFact]] = {}
+    for attempt in attempts:
+        key = attempt.occurred_at or ""
+        grouped.setdefault(key, []).append(attempt)
+    return [
+        (key, sorted(grouped[key], key=_attempt_order_key, reverse=True))
+        for key in sorted(grouped, reverse=True)
+    ]
+
+
+def _wrong_streak_bounds(
+    situation: TeachingSituation,
+) -> tuple[tuple[AttemptFact, ...], int, int | None]:
+    attempts = situation.attempts
+    batches = _attempt_batches(attempts)
+    if not batches:
+        if situation.attempts_window_truncated and situation.attempts_window_count:
+            maximum = (
+                situation.attempts_window_wrong
+                if situation.attempts_window_complete
+                else None
+            )
+            return (), 0, maximum
+        return (), 0, 0
+    definite: list[AttemptFact] = []
+    maximum = 0
+    stopped_index: int | None = None
+    for index, (_key, batch) in enumerate(batches):
+        wrong = [attempt for attempt in batch if attempt.result == "wrong"]
+        maximum += len(wrong)
+        if len(wrong) == len(batch):
+            definite.extend(wrong)
+            continue
+        stopped_index = index
+        break
+    minimum = len(definite)
+    if not situation.attempts_window_truncated:
+        return tuple(definite), minimum, maximum
+    window_count = situation.attempts_window_count
+    window_wrong = situation.attempts_window_wrong
+    all_window_wrong = (
+        window_count is not None
+        and window_count > 0
+        and window_wrong == window_count
+    )
+    if all_window_wrong:
+        visible_wrong = tuple(
+            attempt
+            for _key, batch in batches
+            for attempt in batch
+            if attempt.result == "wrong"
         )
-    return list(attempts)
-
-
-def _consecutive_wrong(ordered: list[AttemptFact]) -> list[AttemptFact]:
+        upper = window_count if situation.attempts_window_complete else None
+        return visible_wrong, window_count, upper
+    reaches_oldest = stopped_index is None or stopped_index == len(batches) - 1
+    if not reaches_oldest:
+        return tuple(definite), minimum, maximum
     prefix: list[AttemptFact] = []
-    for attempt in ordered:
-        if attempt.result != "wrong":
+    for _key, batch in batches[:-1]:
+        if any(attempt.result != "wrong" for attempt in batch):
             break
-        prefix.append(attempt)
-    return prefix
+        prefix.extend(batch)
+    lower = len(prefix)
+    upper = window_wrong if situation.attempts_window_complete else None
+    return tuple(prefix), lower, upper
 
 
 def _wrong_scope(wrong: list[AttemptFact]) -> str:
@@ -272,7 +338,12 @@ def decide_blockage(
     situation: TeachingSituation,
     evidence: BlockageEvidence,
     wrong: list[AttemptFact],
+    *,
+    minimum_wrong: int | None = None,
+    maximum_wrong: int | None = None,
 ) -> BlockageDecision:
+    proven_wrong = len(wrong) if minimum_wrong is None else minimum_wrong
+    upper_wrong = proven_wrong if maximum_wrong is None else maximum_wrong
     causes: list[BlockageCause] = []
     facts: list[str] = []
     if evidence.problem_statement_unclear:
@@ -294,7 +365,7 @@ def decide_blockage(
         or evidence.understanding_gap
         or evidence.execution_slip
     )
-    repeated = len(wrong) >= 2
+    repeated = proven_wrong >= 2
     reviewed = explicit_flags or repeated
     if not reviewed:
         return BlockageDecision(
@@ -312,7 +383,20 @@ def decide_blockage(
         causes.append(BlockageCause.PREREQUISITE_KNOWLEDGE)
         facts.append(f"前置知识未确认：{'、'.join(missing_prerequisites)}")
     if repeated:
-        facts.append(f"最近连续判错 {len(wrong)} 次（仅说明受阻，不归因为同概念错误）")
+        if upper_wrong is None:
+            facts.append(
+                f"最近连续判错至少 {proven_wrong} 次"
+                "（快照窗口截断，上限未知；仅说明受阻，不归因为同概念错误）"
+            )
+        elif upper_wrong > proven_wrong:
+            facts.append(
+                f"最近可确定连续判错 {proven_wrong} 次（上限 {upper_wrong} 次；"
+                "同一时间作答先后未知；仅说明受阻，不归因为同概念错误）"
+            )
+        else:
+            facts.append(
+                f"最近连续判错 {proven_wrong} 次（仅说明受阻，不归因为同概念错误）"
+            )
     if len(causes) == 1:
         cause = causes[0]
         action = {
@@ -364,11 +448,16 @@ def decide_performance(
     situation: TeachingSituation,
 ) -> PerformanceDecision:
     ordered = _ordered_attempts(situation.attempts)
-    wrong = _consecutive_wrong(ordered)
+    wrong_prefix, minimum_wrong, maximum_wrong = _wrong_streak_bounds(situation)
+    wrong = list(wrong_prefix)
     scope = _wrong_scope(wrong)
     concept, concept_reason = _concept_attribution(wrong, scope)
     blockage = decide_blockage(
-        situation, _blockage_evidence(situation), wrong
+        situation,
+        _blockage_evidence(situation),
+        wrong,
+        minimum_wrong=minimum_wrong,
+        maximum_wrong=maximum_wrong,
     )
     hint_states: list[str] = []
     for attempt in ordered:
@@ -389,7 +478,8 @@ def decide_performance(
         hint_limit = "no_attempt_record"
     revision = decide_revision(situation)
     return PerformanceDecision(
-        consecutive_wrong=len(wrong),
+        consecutive_wrong=minimum_wrong,
+        consecutive_wrong_max=maximum_wrong,
         wrong_scope=scope,
         concept_attribution=concept,
         concept_attribution_reason=concept_reason,

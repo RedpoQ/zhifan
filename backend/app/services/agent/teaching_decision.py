@@ -154,6 +154,10 @@ def situation_from_learning_context(
             if label and label not in practice:
                 practice.append(label)
     attempts: list[AttemptFact] = []
+    attempts_window_truncated = False
+    attempts_window_complete = True
+    attempts_window_count: int | None = None
+    attempts_window_wrong: int | None = None
     if observed is not None:
         recent = _mapping(observed, "recentAttempts")
         for index, item in enumerate(
@@ -161,6 +165,26 @@ def situation_from_learning_context(
         ):
             if isinstance(item, Mapping):
                 attempts.append(_attempt_fact(item, index))
+        if recent is not None:
+            complete = recent.get("countComplete")
+            if isinstance(complete, bool):
+                attempts_window_complete = complete
+            omitted = recent.get("omitted")
+            if (
+                isinstance(omitted, int)
+                and not isinstance(omitted, bool)
+                and omitted > 0
+            ):
+                attempts_window_truncated = True
+            if not attempts_window_complete:
+                attempts_window_truncated = True
+            count = recent.get("count")
+            if isinstance(count, int) and not isinstance(count, bool):
+                attempts_window_count = count
+            counts = _mapping(recent, "resultCounts")
+            wrong = None if counts is None else counts.get("wrong")
+            if isinstance(wrong, int) and not isinstance(wrong, bool):
+                attempts_window_wrong = wrong
     thread_task = None
     if thread is not None:
         thread_task = (
@@ -251,6 +275,10 @@ def situation_from_learning_context(
         history_clues=tuple(history_clues),
         lesson_topic=material_topic or (_text(thread.get("title")) if thread else None),
         mainline=thread_task or material_topic,
+        attempts_window_truncated=attempts_window_truncated,
+        attempts_window_complete=attempts_window_complete,
+        attempts_window_count=attempts_window_count,
+        attempts_window_wrong=attempts_window_wrong,
     )
 
 
@@ -272,6 +300,20 @@ _DEFERS_CHOICE_INTENTS = frozenset(
         ImmediateIntent.ADVICE_ONLY,
     }
 )
+
+
+def _consecutive_wrong_text(performance: PerformanceDecision) -> str:
+    minimum = performance.consecutive_wrong
+    maximum = performance.consecutive_wrong_max
+    if maximum is None:
+        return f"连续判错至少 {minimum} 次（快照窗口截断，上限未知）"
+    if maximum > minimum:
+        return (
+            f"连续判错 {minimum}–{maximum} 次"
+            f"（可确定下界 {minimum} 次、上限 {maximum} 次；"
+            "同一时间的作答先后未知，不按作答 ID 推断）"
+        )
+    return f"连续判错 {minimum} 次"
 
 
 def render_teaching_decision(decision: TeachingDecision) -> str:
@@ -357,7 +399,7 @@ def render_teaching_decision(decision: TeachingDecision) -> str:
         else f"；概念归因：{performance.concept_attribution}"
     )
     lines.append(
-        f"表现调整：连续判错 {performance.consecutive_wrong} 次"
+        f"表现调整：{_consecutive_wrong_text(performance)}"
         f"（范围：{performance.wrong_scope}{concept_reason}）；"
         "一次答对不等于掌握，不宣称掌握；"
         f"提示证据：{', '.join(performance.hint_states) or '无记录'}"
