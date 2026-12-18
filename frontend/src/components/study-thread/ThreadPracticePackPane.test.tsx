@@ -3489,3 +3489,122 @@ describe('ThreadPracticePackPane 完成后的小结与下一步（#948）', () =
     expect(screen.queryByText(/100%/)).toBeNull()
   })
 })
+
+
+describe('ThreadPracticePackPane 深链焦点与身份守卫（#949）', () => {
+  function deepLinkPack(): PracticePack {
+    return {
+      packId: 'pack-949-focus',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-1',
+          questionId: 'q-1',
+          kind: 'true_false',
+          prompt: '第 1 题：深链第一题',
+          options: [
+            { key: 'A', label: '能' },
+            { key: 'B', label: '不能' },
+          ],
+        },
+        {
+          itemId: 'item-2',
+          questionId: 'q-2',
+          kind: 'single_choice',
+          prompt: '第 2 题：深链第二题',
+          options: [
+            { key: 'A', label: '说法甲' },
+            { key: 'B', label: '说法乙' },
+          ],
+        },
+      ],
+    }
+  }
+
+  function deepLinkSubmission(itemId: string) {
+    return {
+      status: 'applied' as const,
+      itemId,
+      questionId: `q-${itemId}`,
+      unitId: null,
+      cardId: null,
+      result: 'correct' as const,
+      selectedKey: 'A',
+      selectedLabel: '说法甲',
+      selectedKeys: ['A'],
+      selectedLabels: ['说法甲'],
+      correctKey: 'A',
+      correctLabel: '说法甲',
+      correctKeys: ['A'],
+      correctLabels: ['说法甲'],
+      correctExplanation: '解释。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: false,
+      review: null,
+    }
+  }
+
+  it('题包响应身份与当前线程不符时忽略该题包，不展示串线程的进度', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(deepLinkPack()),
+      threadId: 'other-thread',
+      submissions: { 'item-1': deepLinkSubmission('item-1') },
+    })
+
+    renderPane()
+
+    expect(await screen.findByText('尚未生成本节练习题。')).toBeInTheDocument()
+    expect(screen.queryByText('第 1 题：深链第一题')).toBeNull()
+    expect(paneContentStore.read(THREAD_ID).practice.pack).toBeNull()
+  })
+
+  it('深链 itemId 落点题卡获得键盘焦点', async () => {
+    getPackMock.mockResolvedValue(readResponse(deepLinkPack()))
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 1, itemId: 'item-2', summary: false }}
+          onFocusRequestHandled={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    const active = await screen.findByTestId('practice-active-item')
+    await waitFor(() => expect(active).toHaveFocus())
+    expect(active).toHaveTextContent('第 2 题：深链第二题')
+  })
+
+  it('深链 summary 落点获得键盘焦点', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(deepLinkPack()),
+      submissions: {
+        'item-1': deepLinkSubmission('item-1'),
+        'item-2': deepLinkSubmission('item-2'),
+      },
+    })
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 2, itemId: null, summary: true }}
+          onFocusRequestHandled={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    const summary = await screen.findByTestId('practice-summary')
+    await waitFor(() => expect(summary).toHaveFocus())
+    expect(summary).toHaveTextContent('共 2 道')
+    expect(summary).not.toHaveTextContent(/掌握|100%/)
+  })
+})

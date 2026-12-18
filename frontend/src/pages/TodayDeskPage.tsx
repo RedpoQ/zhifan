@@ -39,7 +39,17 @@ import {
   TODAY_SESSION_FETCH_LIMIT,
   buildTodayReviewQueue,
 } from '@/lib/review/today-queue'
-import { WORKSPACE_PATH, dueReviewPath, studyThreadPath } from '@/lib/routes'
+import {
+  WORKSPACE_PATH,
+  dueReviewPath,
+  studyThreadPath,
+  studyThreadPracticeItemPath,
+  studyThreadPracticeSummaryPath,
+} from '@/lib/routes'
+import {
+  readPracticePackProgress,
+  type PracticePackProgress,
+} from '@/lib/study-thread/practice-pack-progress'
 import { openContent } from '@/lib/workspace/open-content'
 
 const MAX_TODAY_REVIEW_ITEMS = TODAY_REVIEW_PREVIEW_LIMIT
@@ -57,6 +67,10 @@ type TodayReviewState =
   | { status: 'loading' }
   | { status: 'ready'; reviews: TodayReviews }
   | { status: 'error'; message: string }
+
+type RecommendationProgressState =
+  | { threadId: string; status: 'loading' | 'fallback'; progress: null }
+  | { threadId: string; status: 'ready'; progress: PracticePackProgress }
 
 function describeError(reason: unknown, fallback: string): string {
   return reason instanceof Error && reason.message ? reason.message : fallback
@@ -209,6 +223,9 @@ export function TodayDeskPage() {
 
   const [threadState, setThreadState] = useState<AsyncListState<StudyThreadSummary>>({ status: 'loading' })
   const [threadReloadNonce, setThreadReloadNonce] = useState(0)
+  const [recommendationProgress, setRecommendationProgress] =
+    useState<RecommendationProgressState | null>(null)
+  const progressSeqRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
@@ -508,6 +525,66 @@ export function TodayDeskPage() {
     })
   }
   const suggestion = loading ? undefined : choices[choice] ?? choices[0]
+  // 只为主推荐线程按需只读一次已有题包；不逐条加载、不触发生成。
+  const recommendationThreadId = suggestion?.threadId ?? null
+  const recommendationThread = recommendationThreadId
+    ? threads.find((thread) => thread.id === recommendationThreadId)
+    : undefined
+  useEffect(() => {
+    if (!recommendationThread) {
+      const seq = ++progressSeqRef.current
+      void Promise.resolve().then(() => {
+        if (seq !== progressSeqRef.current) return
+        setRecommendationProgress(null)
+      })
+      return
+    }
+    const controller = new AbortController()
+    const seq = ++progressSeqRef.current
+    const thread = recommendationThread
+    void Promise.resolve().then(() => {
+      if (controller.signal.aborted || seq !== progressSeqRef.current) return
+      setRecommendationProgress({ threadId: thread.id, status: 'loading', progress: null })
+    })
+    readPracticePackProgress(thread, controller.signal)
+      .then((progress) => {
+        if (controller.signal.aborted || seq !== progressSeqRef.current) return
+        setRecommendationProgress(
+          progress
+            ? { threadId: thread.id, status: 'ready', progress }
+            : { threadId: thread.id, status: 'fallback', progress: null },
+        )
+      })
+      .catch(() => {
+        if (controller.signal.aborted || seq !== progressSeqRef.current) return
+        setRecommendationProgress({ threadId: thread.id, status: 'fallback', progress: null })
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [recommendationThread])
+  const resumeProgress =
+    recommendationThread &&
+    recommendationProgress?.threadId === recommendationThread.id &&
+    recommendationProgress.status === 'ready'
+      ? recommendationProgress.progress
+      : null
+  const progressLine = resumeProgress && recommendationThread
+    ? resumeProgress.completed
+      ? `已作答 ${resumeProgress.answeredCount} / ${resumeProgress.totalItems} 题 · 全部作答，可查看小结`
+      : `已作答 ${resumeProgress.answeredCount} / ${resumeProgress.totalItems} 题`
+    : null
+  const resumeTarget =
+    resumeProgress && recommendationThread
+      ? resumeProgress.completed
+        ? studyThreadPracticeSummaryPath(recommendationThread.id)
+        : resumeProgress.nextUnansweredItemId
+          ? studyThreadPracticeItemPath(
+              recommendationThread.id,
+              resumeProgress.nextUnansweredItemId,
+            )
+          : null
+      : null
   // 「现在先做」已经指向的线程不在「接着上次」里再列一遍。
   const continueThreads = threads.filter((thread) => thread.id !== suggestion?.threadId).slice(0, 3)
   const suggestedCard = due.find((item) => dueReviewPath(item.cardId) === suggestedActions[choice]?.to)
@@ -529,9 +606,25 @@ export function TodayDeskPage() {
           <div className="space-y-2">
             <h2 className="text-xl font-semibold" aria-live="polite">{suggestion.title}</h2>
             <p className="whitespace-pre-wrap text-sm leading-6 text-[var(--secondary)]">{suggestion.detail}</p>
+            {progressLine && (
+              <p data-testid="today-suggestion-progress" className="text-sm font-medium tabular-nums text-[var(--ink)]">
+                {progressLine}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium" disabled={isBusy} onClick={suggestion.start}>
+            <Button
+              variant="primary"
+              className="min-h-9 text-[length:var(--text-detail)] font-medium"
+              disabled={isBusy}
+              onClick={() => {
+                if (resumeTarget) {
+                  void navigate(resumeTarget)
+                  return
+                }
+                suggestion.start()
+              }}
+            >
               {suggestion.label}<Icon icon={ArrowRight} className="size-4" iconClassName="size-3.5" />
             </Button>
             {choices.length > 1 && (

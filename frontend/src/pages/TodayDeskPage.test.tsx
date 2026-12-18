@@ -9,9 +9,15 @@ import { getTodayReviews } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import {
   createStudyThread,
+  generatePracticePack,
+  getPracticePack,
   listStudyThreads,
   notifyStudyThreadsChanged,
   type CreateStudyThreadResult,
+  type PracticePack,
+  type PracticePackReadResponse,
+  type StudyThreadSummary,
+  type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 import { TodayDeskPage } from './TodayDeskPage'
@@ -42,6 +48,8 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
     ...actual,
     listStudyThreads: vi.fn(),
     createStudyThread: vi.fn(),
+    getPracticePack: vi.fn(),
+    generatePracticePack: vi.fn(),
   }
 })
 
@@ -52,10 +60,12 @@ const listReviewSessionsMock = vi.mocked(listReviewSessions)
 const listTodayChecksMock = vi.mocked(listTodayChecks)
 const listStudyThreadsMock = vi.mocked(listStudyThreads)
 const createStudyThreadMock = vi.mocked(createStudyThread)
+const getPracticePackMock = vi.mocked(getPracticePack)
+const generatePracticePackMock = vi.mocked(generatePracticePack)
 
 function LocationProbe() {
   const loc = useLocation()
-  return <output data-testid="route-probe">{loc.pathname}</output>
+  return <output data-testid="route-probe">{loc.pathname}{loc.search}</output>
 }
 
 function renderTodayDesk() {
@@ -150,6 +160,15 @@ describe('TodayDeskPage (S1 + S2)', () => {
       items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
     })
     listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
+    getPracticePackMock.mockReset()
+    getPracticePackMock.mockResolvedValue({
+      threadId: '',
+      unitId: null,
+      status: 'missing',
+      pack: null,
+      submissions: {},
+    })
+    generatePracticePackMock.mockReset()
     // 允许"立即拆章"的一侧：这些用例描述的是前端一步进入第 1 章的能力。
     // 开关在模块内缓存，先清缓存再给答案，否则同一文件里后面的用例会读到上一轮的值。
     resetUnitsPolicyCache()
@@ -1037,5 +1056,399 @@ describe('TodayDeskPage (S1 + S2)', () => {
     fireEvent.click(within(screen.getByTestId('today-review-error')).getByRole('button'))
     expect(await screen.findByTestId('today-review-list')).toHaveTextContent('复查项目 2')
     expect(screen.queryByTestId('today-review-error')).not.toBeInTheDocument()
+  })
+})
+
+
+function makeSummaryThread(
+  id: string,
+  overrides: Partial<StudyThreadSummary> = {},
+): StudyThreadSummary {
+  return {
+    id,
+    title: `线程 ${id}`,
+    problemStatement: `线程 ${id} 的核心问题`,
+    checkpointSummary: null,
+    nextAction: '继续下一步',
+    revision: 1,
+    sourceRef: null,
+    noteId: null,
+    conversationId: null,
+    reviewSessionId: null,
+    objectiveVersionId: null,
+    createdAt: '2026-12-18T00:00:00Z',
+    updatedAt: '2026-12-18T01:00:00Z',
+    schedule: null,
+    ...overrides,
+  }
+}
+
+function makeSubmitted(itemId: string, overrides: Partial<SubmitPracticePackItemResult> = {}): SubmitPracticePackItemResult {
+  return {
+    status: 'applied',
+    itemId,
+    questionId: `q-${itemId}`,
+    unitId: null,
+    cardId: null,
+    result: 'correct',
+    selectedKey: 'A',
+    selectedLabel: '选项甲',
+    selectedKeys: ['A'],
+    selectedLabels: ['选项甲'],
+    correctKey: 'A',
+    correctLabel: '选项甲',
+    correctKeys: ['A'],
+    correctLabels: ['选项甲'],
+    correctExplanation: '解释',
+    answerText: '',
+    expectedAnswer: '',
+    judged: true,
+    hintUsed: false,
+    wrongOrHint: false,
+    review: null,
+    ...overrides,
+  }
+}
+
+function makePack(items: string[]): PracticePack {
+  return {
+    packId: 'pack-home-949',
+    hint: null,
+    items: items.map((itemId, index) => ({
+      itemId,
+      questionId: `q-${itemId}`,
+      kind: 'single_choice' as const,
+      prompt: `第 ${index + 1} 题题干`,
+      options: [
+        { key: 'A', label: '选项甲' },
+        { key: 'B', label: '选项乙' },
+      ],
+    })),
+  }
+}
+
+function readyPackResponse(
+  threadId: string,
+  items: string[],
+  submissions: Record<string, SubmitPracticePackItemResult>,
+): PracticePackReadResponse {
+  return {
+    threadId,
+    unitId: null,
+    status: 'ready',
+    pack: makePack(items),
+    submissions,
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+describe('首页推荐线程续学进度与落点（#949）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    resetPaletteRecentCache()
+    listReviewSessionsMock.mockReset()
+    listTodayChecksMock.mockReset()
+    getTodayReviewsMock.mockReset()
+    listStudyThreadsMock.mockReset()
+    createStudyThreadMock.mockReset()
+    listReviewSessionsMock.mockResolvedValue([])
+    listTodayChecksMock.mockResolvedValue([])
+    getTodayReviewsMock.mockResolvedValue({
+      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+    })
+    listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
+    getPracticePackMock.mockReset()
+    getPracticePackMock.mockResolvedValue({
+      threadId: '',
+      unitId: null,
+      status: 'missing',
+      pack: null,
+      submissions: {},
+    })
+    generatePracticePackMock.mockReset()
+    resetUnitsPolicyCache()
+    vi.mocked(getUnitsPolicy).mockResolvedValue({ onDemand: false })
+  })
+
+  it('shows real answered progress for the hero thread and lands on the truly unanswered item (answered 1&3 -> item-2)', async () => {
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [makeSummaryThread('t-1')],
+      nextCursor: null,
+    })
+    getPracticePackMock.mockResolvedValue(
+      readyPackResponse('t-1', ['item-1', 'item-2', 'item-3', 'item-4'], {
+        'item-1': makeSubmitted('item-1'),
+        'item-3': makeSubmitted('item-3'),
+      }),
+    )
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    await waitFor(() => expect(within(hero).getByTestId('today-suggestion-progress')).toHaveTextContent('已作答 2 / 4 题'))
+    expect(hero.textContent).not.toMatch(/掌握|100%/)
+    expect(getPracticePackMock).toHaveBeenCalledTimes(1)
+    expect(getPracticePackMock).toHaveBeenCalledWith('t-1', expect.any(AbortSignal))
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+
+    fireEvent.click(within(hero).getByRole('button', { name: '继续学习' }))
+    expect(screen.getByTestId('route-probe')).toHaveTextContent(
+      '/threads/t-1?tab=challenge&item=item-2',
+    )
+  })
+
+  it('does not count unsubmitted drafts as completed and does not label hint assistance as mastery', async () => {
+    window.localStorage.setItem(
+      'zhifan.practice-draft:v1:local:thread:t-1:pack-home-949',
+      JSON.stringify({ version: 1, picks: { 'item-2': ['A'] }, texts: { 'item-4': '未提交草稿' } }),
+    )
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [makeSummaryThread('t-1')],
+      nextCursor: null,
+    })
+    getPracticePackMock.mockResolvedValue(
+      readyPackResponse('t-1', ['item-1', 'item-2', 'item-3', 'item-4'], {
+        'item-1': makeSubmitted('item-1', {
+          hintUsed: true,
+          hintState: {
+            state: 'shown',
+            source: 'practice_pack',
+            scope: { kind: 'practice_pack_group', groupScoped: true },
+          },
+        }),
+        'item-3': makeSubmitted('item-3', { result: 'wrong', wrongOrHint: true }),
+      }),
+    )
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    await waitFor(() => expect(within(hero).getByTestId('today-suggestion-progress')).toHaveTextContent('已作答 2 / 4 题'))
+    expect(hero.textContent).not.toMatch(/掌握|100%/)
+    expect(hero.textContent).not.toMatch(/全部作答/)
+    fireEvent.click(within(hero).getByRole('button', { name: '继续学习' }))
+    expect(screen.getByTestId('route-probe')).toHaveTextContent(
+      '/threads/t-1?tab=challenge&item=item-2',
+    )
+  })
+
+  it('offers the summary when every item is submitted instead of restarting at question 1', async () => {
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [makeSummaryThread('t-1')],
+      nextCursor: null,
+    })
+    getPracticePackMock.mockResolvedValue(
+      readyPackResponse('t-1', ['item-1', 'item-2', 'item-3', 'item-4'], {
+        'item-1': makeSubmitted('item-1'),
+        'item-2': makeSubmitted('item-2'),
+        'item-3': makeSubmitted('item-3'),
+        'item-4': makeSubmitted('item-4'),
+      }),
+    )
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    await waitFor(() =>
+      expect(within(hero).getByTestId('today-suggestion-progress')).toHaveTextContent('已作答 4 / 4 题'),
+    )
+    expect(within(hero).getByTestId('today-suggestion-progress')).toHaveTextContent(/小结/)
+    expect(hero.textContent).not.toMatch(/掌握|100%/)
+    fireEvent.click(within(hero).getByRole('button', { name: '继续学习' }))
+    expect(screen.getByTestId('route-probe')).toHaveTextContent(
+      '/threads/t-1?tab=challenge&summary=1',
+    )
+  })
+
+  const fallbackCases: Array<{ name: string; response: () => Promise<PracticePackReadResponse> }> = [
+    {
+      name: 'missing pack',
+      response: async () => ({
+        threadId: 't-1',
+        unitId: null,
+        status: 'missing',
+        pack: null,
+        reason: 'not_generated',
+        submissions: {},
+      }),
+    },
+    {
+      name: 'failed read',
+      response: async () => { throw new Error('读取题包失败') },
+    },
+    {
+      name: 'thread identity mismatch',
+      response: async () =>
+        readyPackResponse('other-thread', ['item-1', 'item-2'], {
+          'item-1': makeSubmitted('item-1'),
+        }),
+    },
+    {
+      name: 'target identity mismatch',
+      response: async () => ({
+        ...readyPackResponse('t-1', ['item-1', 'item-2'], { 'item-1': makeSubmitted('item-1') }),
+        unitId: 'unit-other',
+      }),
+    },
+  ]
+  it.each(fallbackCases)('keeps the plain study thread entry for $name without fabricating progress', async ({ response }) => {
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [
+        makeSummaryThread('t-1', {
+          sourceRef: { documentId: 'doc-1', learningUnitId: 'unit-1' },
+        }),
+      ],
+      nextCursor: null,
+    })
+    getPracticePackMock.mockImplementation(response)
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    await waitFor(() => expect(getPracticePackMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByTestId('today-suggestion-progress')).toBeNull())
+    expect(getPracticePackMock).toHaveBeenCalledWith('t-1', expect.any(AbortSignal))
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+
+    fireEvent.click(within(hero).getByRole('button', { name: '继续学习' }))
+    expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/t-1')
+    expect(screen.getByTestId('route-probe').textContent).toBe('/threads/t-1')
+  })
+
+  it('keeps the plain entry while loading, aborts stale reads, and never fabricates progress', async () => {
+    const pending = deferred<PracticePackReadResponse>()
+    let capturedSignal: AbortSignal | undefined
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [makeSummaryThread('t-1')],
+      nextCursor: null,
+    })
+    getPracticePackMock.mockImplementation((_threadId, signal) => {
+      capturedSignal = signal
+      return pending.promise
+    })
+
+    const first = renderTodayDesk()
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    await waitFor(() => expect(getPracticePackMock).toHaveBeenCalledTimes(1))
+    expect(screen.queryByTestId('today-suggestion-progress')).toBeNull()
+    fireEvent.click(within(hero).getByRole('button', { name: '继续学习' }))
+    expect(screen.getByTestId('route-probe').textContent).toBe('/threads/t-1')
+
+    first.unmount()
+    expect(capturedSignal?.aborted).toBe(true)
+  })
+
+  it('reads the pack only for the main recommended thread and never batches or generates', async () => {
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [
+        makeSummaryThread('t-1'),
+        makeSummaryThread('t-2'),
+        makeSummaryThread('t-3'),
+      ],
+      nextCursor: null,
+    })
+    getPracticePackMock.mockResolvedValue(
+      readyPackResponse('t-1', ['item-1', 'item-2'], {
+        'item-1': makeSubmitted('item-1'),
+      }),
+    )
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    await waitFor(() => expect(within(hero).getByTestId('today-suggestion-progress')).toHaveTextContent('已作答 1 / 2 题'))
+    expect(getPracticePackMock).toHaveBeenCalledTimes(1)
+    expect(getPracticePackMock.mock.calls[0]?.[0]).toBe('t-1')
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+  })
+
+  it('defers to an existing due review recommendation without reading any thread pack', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: [{
+        cardId: 'card-1',
+        targetKind: 'unit',
+        learningUnitId: 'lu-1',
+        objectiveVersionId: null,
+        unitTitle: '到期复查卡片',
+        dueAt: '2026-12-18T00:00:00Z',
+        coverage: null,
+        materialState: 'current',
+      }],
+      remainingToday: 1,
+      deferredReason: null,
+      recoverableItems: [],
+    })
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [makeSummaryThread('t-1')],
+      nextCursor: null,
+    })
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    expect(hero).toHaveTextContent('到期复查卡片')
+    await waitFor(() => expect(screen.getByTestId('today-due-list')).toBeInTheDocument())
+    expect(getPracticePackMock).not.toHaveBeenCalled()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+  })
+
+  it('ignores an out-of-order stale pack response after the recommended thread changes', async () => {
+    const slowA = deferred<PracticePackReadResponse>()
+    const fastB = deferred<PracticePackReadResponse>()
+    listStudyThreadsMock
+      .mockResolvedValueOnce({ threads: [makeSummaryThread('t-a')], nextCursor: null })
+      .mockResolvedValueOnce({ threads: [makeSummaryThread('t-b')], nextCursor: null })
+    getPracticePackMock.mockImplementation((threadId) =>
+      threadId === 't-a' ? slowA.promise : fastB.promise,
+    )
+
+    renderTodayDesk()
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    expect(hero).toHaveTextContent('线程 t-a')
+    await waitFor(() => expect(getPracticePackMock).toHaveBeenCalledWith('t-a', expect.any(AbortSignal)))
+
+    act(() => {
+      notifyStudyThreadsChanged()
+    })
+    await waitFor(() => expect(hero).toHaveTextContent('线程 t-b'))
+    await waitFor(() => expect(getPracticePackMock).toHaveBeenCalledWith('t-b', expect.any(AbortSignal)))
+
+    await act(async () => {
+      fastB.resolve(
+        readyPackResponse('t-b', ['item-b1', 'item-b2'], {
+          'item-b1': makeSubmitted('item-b1'),
+        }),
+      )
+      await Promise.resolve()
+    })
+    await waitFor(() =>
+      expect(within(hero).getByTestId('today-suggestion-progress')).toHaveTextContent('已作答 1 / 2 题'),
+    )
+
+    await act(async () => {
+      slowA.resolve(
+        readyPackResponse('t-a', ['item-a1', 'item-a2'], {
+          'item-a1': makeSubmitted('item-a1'),
+          'item-a2': makeSubmitted('item-a2'),
+        }),
+      )
+      await Promise.resolve()
+    })
+    expect(within(hero).getByTestId('today-suggestion-progress')).toHaveTextContent('已作答 1 / 2 题')
+    expect(within(hero).getByTestId('today-suggestion-progress')).not.toHaveTextContent(/全部作答/)
+    fireEvent.click(within(hero).getByRole('button', { name: '继续学习' }))
+    expect(screen.getByTestId('route-probe')).toHaveTextContent(
+      '/threads/t-b?tab=challenge&item=item-b2',
+    )
   })
 })

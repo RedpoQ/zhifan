@@ -18,6 +18,9 @@ import {
   goalIdFromPath,
   pageTitleForPath,
   primaryNavIdForPath,
+  studyThreadPracticeItemPath,
+  studyThreadPracticeSummaryPath,
+  studyThreadQuizPath,
 } from '@/lib/routes'
 
 vi.mock('@/lib/version', () => ({
@@ -142,5 +145,21 @@ describe('goal detail deep link /goals/:goalId (C2-GOALDETAIL-01)', () => {
     expect(pageTitleForPath('/upload')).toBe('资料库')
     expect(pageTitleForPath('/notes')).toBe('笔记')
     expect(pageTitleForPath('/goals/goal-1')).toBe('目标')
+  })
+})
+
+
+describe('study thread practice deep links (#949)', () => {
+  it('keeps ?tab=challenge as the view and carries only item/summary locators', () => {
+    expect(studyThreadQuizPath('t-1')).toBe('/threads/t-1?tab=challenge')
+    expect(studyThreadPracticeItemPath('t-1', 'item-2')).toBe(
+      '/threads/t-1?tab=challenge&item=item-2',
+    )
+    expect(studyThreadPracticeItemPath('t/1', 'item/a b')).toBe(
+      '/threads/t%2F1?tab=challenge&item=item%2Fa+b',
+    )
+    expect(studyThreadPracticeSummaryPath('t-1')).toBe(
+      '/threads/t-1?tab=challenge&summary=1',
+    )
   })
 })

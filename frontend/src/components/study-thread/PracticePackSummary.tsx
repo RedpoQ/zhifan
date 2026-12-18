@@ -11,10 +11,13 @@ import {
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import type { Ref } from 'react'
+
 import type {
   PracticePack,
   SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
+import { derivePracticePackProgress } from '@/lib/study-thread/practice-pack-progress'
 
 const OBJECTIVE_KINDS = new Set(['true_false', 'single_choice', 'multiple_choice'])
 
@@ -58,7 +61,7 @@ function derivePracticePackSummary(
   pack: PracticePack,
   results: Record<string, SubmitPracticePackItemResult>,
 ): PracticePackSummaryData {
-  let submittedCount = 0
+  const progress = derivePracticePackProgress(pack, results)
   let objectiveCorrect = 0
   let otherCorrect = 0
   let wrongCount = 0
@@ -73,7 +76,6 @@ function derivePracticePackSummary(
   for (const item of pack.items) {
     const verdict = results[item.itemId]
     if (!verdict) continue
-    submittedCount += 1
 
     if (isPendingVerdict(verdict)) {
       if (firstUnjudgedItemId === null) firstUnjudgedItemId = item.itemId
@@ -96,7 +98,8 @@ function derivePracticePackSummary(
     if (verdict.review?.scheduled === true) scheduledCount += 1
   }
 
-  const totalItems = pack.items.length
+  const totalItems = progress.totalItems
+  const submittedCount = progress.answeredCount
   const parts: string[] = []
   if (objectiveCorrect > 0) parts.push(`客观题答对 ${objectiveCorrect} 道`)
   if (otherCorrect > 0) parts.push(`答对 ${otherCorrect} 道`)
@@ -106,7 +109,7 @@ function derivePracticePackSummary(
   if (parts.length === 0 && submittedCount > 0) parts.push(`已作答 ${submittedCount} 道`)
 
   return {
-    completed: totalItems > 0 && submittedCount === totalItems,
+    completed: progress.completed,
     totalItems,
     submittedCount,
     objectiveCorrect,
@@ -134,6 +137,7 @@ export function PracticePackSummary({
   modelPending = false,
   generating = false,
   submitInFlight = false,
+  sectionRef,
 }: {
   pack: PracticePack
   results: Record<string, SubmitPracticePackItemResult>
@@ -145,6 +149,7 @@ export function PracticePackSummary({
   modelPending?: boolean
   generating?: boolean
   submitInFlight?: boolean
+  sectionRef?: Ref<HTMLElement>
 }) {
   const summary = derivePracticePackSummary(pack, results)
   if (!summary.completed) return null
@@ -159,6 +164,7 @@ export function PracticePackSummary({
       modelPending={modelPending}
       generating={generating}
       submitInFlight={submitInFlight}
+      sectionRef={sectionRef}
     />
   )
 }
@@ -173,6 +179,7 @@ function PracticePackSummaryPanel({
   modelPending = false,
   generating = false,
   submitInFlight = false,
+  sectionRef,
 }: {
   summary: PracticePackSummaryData
   onFocusItem: (itemId: string) => void
@@ -183,13 +190,16 @@ function PracticePackSummaryPanel({
   modelPending?: boolean
   generating?: boolean
   submitInFlight?: boolean
+  sectionRef?: Ref<HTMLElement>
 }) {
   const hasHintFacets = summary.hintAssistedCount > 0 || summary.hintUnknownCount > 0
   return (
     <section
+      ref={sectionRef}
+      tabIndex={-1}
       aria-label="本组练习小结"
       data-testid="practice-summary"
-      className="space-y-3 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-4"
+      className="space-y-3 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-4 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">

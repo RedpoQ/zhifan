@@ -41,6 +41,7 @@ import {
   usePaneContent,
   type PracticePaneState,
 } from '@/lib/study-thread/pane-content-state'
+import { packResponseMatchesThread } from '@/lib/study-thread/practice-pack-progress'
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
 import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
@@ -65,6 +66,8 @@ interface ThreadPracticePackPaneProps {
   modelCapabilityLoading?: boolean
   hasMaterial?: boolean
   onOpenSource?: () => void
+  focusRequest?: { id: number; itemId: string | null; summary: boolean } | null
+  onFocusRequestHandled?: (requestId: number) => void
 }
 
 /**
@@ -273,6 +276,8 @@ export function ThreadPracticePackPane({
   modelCapabilityLoading = false,
   hasMaterial = false,
   onOpenSource,
+  focusRequest = null,
+  onFocusRequestHandled,
 }: ThreadPracticePackPaneProps) {
   const operations = useOperationGate()
   const bridge = useThreadWorkbenchBridge()
@@ -314,6 +319,8 @@ export function ThreadPracticePackPane({
   const answerTexts = pane.draftTexts
   // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
   const activeItemRef = useRef<HTMLLIElement | null>(null)
+  const summarySectionRef = useRef<HTMLElement | null>(null)
+  const handledFocusRequestRef = useRef<number | null>(null)
   // IME 组合状态记在 ref 里：composition 事件与 keyDown 可能不同步，
   // 组合期间 Enter 不能绕过提交守卫。
   const composingRef = useRef(false)
@@ -332,7 +339,7 @@ export function ThreadPracticePackPane({
     pane.hintExposedPackKey === packKey || resultShowsHint
   )
 
-  function handleFocusItem(itemId: string) {
+  const handleFocusItem = useCallback((itemId: string) => {
     setActiveView({ packKey, itemId })
     const element = activeItemRef.current
     if (!element) return
@@ -340,7 +347,40 @@ export function ThreadPracticePackPane({
     if (typeof element.scrollIntoView === 'function') {
       element.scrollIntoView({ block: 'nearest' })
     }
-  }
+  }, [packKey])
+
+  useEffect(() => {
+    if (!focusRequest) return
+    if (handledFocusRequestRef.current === focusRequest.id) return
+    if (pane.phase === 'loading' || pane.phase === 'generating') return
+    const markHandled = () => {
+      handledFocusRequestRef.current = focusRequest.id
+      onFocusRequestHandled?.(focusRequest.id)
+    }
+    if (pane.phase === 'idle' || pane.phase === 'failed' || !pack) {
+      markHandled()
+      return
+    }
+    if (focusRequest.summary) {
+      const summary = summarySectionRef.current
+      if (summary) {
+        summary.focus({ preventScroll: true })
+        if (typeof summary.scrollIntoView === 'function') {
+          summary.scrollIntoView({ block: 'start' })
+        }
+      }
+      markHandled()
+      return
+    }
+    if (focusRequest.itemId) {
+      const target = pack.items.find((item) => item.itemId === focusRequest.itemId)
+      if (target) {
+        const targetId = target.itemId
+        void Promise.resolve().then(() => handleFocusItem(targetId))
+      }
+    }
+    markHandled()
+  }, [focusRequest, handleFocusItem, onFocusRequestHandled, pack, pane.phase])
 
   function handleToggleHint() {
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
@@ -367,6 +407,10 @@ export function ThreadPracticePackPane({
       try {
         const res = await getPracticePack(threadId, controller.signal)
         if (controller.signal.aborted) return
+        if (res && !packResponseMatchesThread({ id: threadId }, res)) {
+          resolveCached(null, {}, readToken)
+          return
+        }
         resolveCached(res?.status === 'ready' ? res.pack : null, res?.submissions ?? {}, readToken)
       } catch {
         // 读不到（含主动取消）不是「生成失败」：没有题包就是「未生成」。
@@ -757,6 +801,7 @@ export function ThreadPracticePackPane({
                 <PracticePackSummary
                   pack={pack}
                   results={results}
+                  sectionRef={summarySectionRef}
                   onFocusItem={handleFocusItem}
                   onOpenNote={onOpenNote}
                   onContinueLearning={onContinueLearning}
