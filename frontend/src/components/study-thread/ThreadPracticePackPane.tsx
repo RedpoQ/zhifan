@@ -321,6 +321,12 @@ export function ThreadPracticePackPane({
   const activeItemRef = useRef<HTMLLIElement | null>(null)
   const summarySectionRef = useRef<HTMLElement | null>(null)
   const handledFocusRequestRef = useRef<number | null>(null)
+  // 本轮读取的 token：内存旧缓存先渲染出题包时，服务端最新数据还没回来，
+  // 定位请求必须等这一轮读取落地再判定，否则会按旧缓存提前消费（#971）。
+  const ownPracticeReadTokenRef = useRef<number | null>(null)
+  // 用户在本轮读取完成前已手动跳题/聚焦别的题时，新数据到达不得抢回焦点。
+  const noticedFocusRequestRef = useRef<{ id: number; manualSeq: number } | null>(null)
+  const manualNavigationSeqRef = useRef(0)
   // IME 组合状态记在 ref 里：composition 事件与 keyDown 可能不同步，
   // 组合期间 Enter 不能绕过提交守卫。
   const composingRef = useRef(false)
@@ -349,15 +355,37 @@ export function ThreadPracticePackPane({
     }
   }, [packKey])
 
+  const handleManualFocusItem = useCallback((itemId: string) => {
+    manualNavigationSeqRef.current += 1
+    handleFocusItem(itemId)
+  }, [handleFocusItem])
+
   useEffect(() => {
     if (!focusRequest) return
     if (handledFocusRequestRef.current === focusRequest.id) return
-    if (pane.phase === 'loading' || pane.phase === 'generating') return
+    if (noticedFocusRequestRef.current?.id !== focusRequest.id) {
+      noticedFocusRequestRef.current = {
+        id: focusRequest.id,
+        manualSeq: manualNavigationSeqRef.current,
+      }
+    }
     const markHandled = () => {
+      noticedFocusRequestRef.current = null
       handledFocusRequestRef.current = focusRequest.id
       onFocusRequestHandled?.(focusRequest.id)
     }
-    if (pane.phase === 'idle' || pane.phase === 'failed' || !pack) {
+    // 用户已经手动跳题/聚焦别的题：放弃这次自动定位，不抢回焦点也不重复聚焦。
+    if (noticedFocusRequestRef.current?.manualSeq !== manualNavigationSeqRef.current) {
+      markHandled()
+      return
+    }
+    // 内存旧缓存渲染出来时本轮读取还没完成，等最新数据落地再决定落点。
+    const ownReadToken = ownPracticeReadTokenRef.current
+    const readSettled =
+      ownReadToken !== null && pane.practiceReadSettledToken >= ownReadToken
+    if (!readSettled) return
+    if (pane.phase === 'loading' || pane.phase === 'generating') return
+    if (pane.phase === 'idle' || pane.phase === 'failed' || !pack || pack.items.length === 0) {
       markHandled()
       return
     }
@@ -369,6 +397,7 @@ export function ThreadPracticePackPane({
           summary.scrollIntoView({ block: 'start' })
         }
       }
+      // 小结确实不存在（本组未完成）时同样终止：不等待、不重读、不重复聚焦。
       markHandled()
       return
     }
@@ -378,9 +407,19 @@ export function ThreadPracticePackPane({
         const targetId = target.itemId
         void Promise.resolve().then(() => handleFocusItem(targetId))
       }
+      // 目标 itemId 不在最新题包里（换组/失效）时终止，绝不落到别的题上。
+      markHandled()
+      return
     }
     markHandled()
-  }, [focusRequest, handleFocusItem, onFocusRequestHandled, pack, pane.phase])
+  }, [
+    focusRequest,
+    handleFocusItem,
+    onFocusRequestHandled,
+    pack,
+    pane.phase,
+    pane.practiceReadSettledToken,
+  ])
 
   function handleToggleHint() {
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
@@ -403,6 +442,7 @@ export function ThreadPracticePackPane({
   useEffect(() => {
     const controller = new AbortController()
     const readToken = paneContentStore.beginPracticeRead(threadId)
+    ownPracticeReadTokenRef.current = readToken
     async function readCached() {
       try {
         const res = await getPracticePack(threadId, controller.signal)
@@ -812,7 +852,7 @@ export function ThreadPracticePackPane({
                   pack={pack}
                   results={results}
                   sectionRef={summarySectionRef}
-                  onFocusItem={handleFocusItem}
+                  onFocusItem={handleManualFocusItem}
                   onOpenNote={onOpenNote}
                   onContinueLearning={onContinueLearning}
                   onRegenerate={() => handleGenerateRequest()}
@@ -874,7 +914,7 @@ export function ThreadPracticePackPane({
                           type="button"
                           aria-current={isCurrent ? 'step' : undefined}
                           aria-label={`跳到第 ${navIndex + 1} 题（${statusText}）`}
-                          onClick={() => handleFocusItem(entry.itemId)}
+                          onClick={() => handleManualFocusItem(entry.itemId)}
                           className={`inline-flex min-h-7 items-center gap-1 rounded-control border px-2 text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${chipClass} ${isCurrent ? 'ring-2 ring-[var(--ring)]' : ''}`}
                         >
                           <span>{navIndex + 1}</span>
@@ -1285,7 +1325,7 @@ export function ThreadPracticePackPane({
                                 type="button"
                                 variant="primary"
                                 className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-                                onClick={() => handleFocusItem(nextItem.itemId)}
+                                onClick={() => handleManualFocusItem(nextItem.itemId)}
                               >
                                 下一题
                                 <Icon icon={ArrowRight} className="size-4" iconClassName="size-4" />
@@ -1303,7 +1343,7 @@ export function ThreadPracticePackPane({
                                 type="button"
                                 variant="primary"
                                 className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-                                onClick={() => handleFocusItem(nextItem.itemId)}
+                                onClick={() => handleManualFocusItem(nextItem.itemId)}
                               >
                                 下一题
                                 <Icon icon={ArrowRight} className="size-4" iconClassName="size-4" />

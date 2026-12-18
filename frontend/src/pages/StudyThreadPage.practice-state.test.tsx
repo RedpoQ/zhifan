@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,6 +26,7 @@ import {
   listThreadPracticeQuestions,
   submitPracticePackItem,
   type StudyThreadBundle,
+  type PracticePackReadResponse,
 } from '@/lib/clients/study-threads'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 import { getDocuments, getLearningUnitReading, getLearningUnits } from '@/lib/api'
@@ -772,5 +773,70 @@ describe('首页直达下一题与小结深链（#949）', () => {
     expect(screen.getByTestId('workbench-view-quiz')).toHaveAttribute('aria-selected', 'true')
     expect(getBundleMock).toHaveBeenCalledTimes(1)
     expect(getBundleMock.mock.calls[0]?.[0]).toBe(THREAD_ID)
+  })
+
+  it('明确非 quiz 的 ?tab= 时 summary=1 不抢焦点也不进入测验视图', async () => {
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: false }))
+    getPackMock.mockResolvedValue({
+      threadId: THREAD_ID,
+      unitId: null,
+      status: 'ready',
+      pack: fourItemPack(),
+      submissions: {
+        'item-1': submissionOf('item-1'),
+        'item-2': submissionOf('item-2'),
+        'item-3': submissionOf('item-3'),
+        'item-4': submissionOf('item-4'),
+      },
+    })
+
+    renderThread('explainer', '&summary=1')
+
+    await waitFor(() =>
+      expect(screen.getByTestId('workbench-view-body')).toHaveAttribute('data-view', 'model'),
+    )
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+    expect(screen.queryByTestId('practice-active-item')).toBeNull()
+    expect(document.activeElement).not.toBe(screen.queryByTestId('practice-summary'))
+  })
+
+  it('读取完成前切到其它标签后，新数据到达与切回都不抢焦点', async () => {
+    let resolveRead!: (value: PracticePackReadResponse) => void
+    const pending = new Promise<PracticePackReadResponse>((resolve) => {
+      resolveRead = resolve
+    })
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: true }))
+    getPackMock.mockReturnValue(pending)
+
+    renderThread('challenge', '&summary=1')
+    await waitFor(() => expect(getPackMock).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByTestId('workbench-view-pitfall'))
+    await waitFor(() =>
+      expect(screen.getByTestId('workbench-view-body')).toHaveAttribute('data-view', 'pitfall'),
+    )
+
+    await act(async () => {
+      resolveRead({
+        threadId: THREAD_ID,
+        unitId: null,
+        status: 'ready',
+        pack: fourItemPack(),
+        submissions: {
+          'item-1': submissionOf('item-1'),
+          'item-2': submissionOf('item-2'),
+          'item-3': submissionOf('item-3'),
+          'item-4': submissionOf('item-4'),
+        },
+      })
+    })
+
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('workbench-view-quiz'))
+    const summary = await screen.findByTestId('practice-summary')
+    expect(summary).not.toHaveFocus()
+    expect(screen.getByTestId('practice-active-item')).not.toHaveFocus()
+    expect(getPackMock).toHaveBeenCalledTimes(2)
   })
 })

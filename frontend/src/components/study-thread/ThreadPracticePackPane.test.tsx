@@ -3635,4 +3635,348 @@ describe('ThreadPracticePackPane 深链焦点与身份守卫（#949）', () => {
     expect(summary).toHaveTextContent('共 2 道')
     expect(summary).not.toHaveTextContent(/掌握|100%/)
   })
+  it('warm-cache-summary', async () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, deepLinkPack(), {'item-1': deepLinkSubmission('item-1')})
+    getPackMock.mockResolvedValue({
+      ...readResponse(deepLinkPack()),
+      submissions: {
+        'item-1': deepLinkSubmission('item-1'),
+        'item-2': deepLinkSubmission('item-2'),
+      },
+    })
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 2, itemId: null, summary: true }}
+          onFocusRequestHandled={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    const summary = await screen.findByTestId('practice-summary')
+    await waitFor(() => expect(summary).toHaveFocus())
+    expect(summary).toHaveTextContent('共 2 道')
+    expect(summary).not.toHaveTextContent(/掌握|100%/)
+  })
+
+  function deferredRead() {
+    let resolve!: (value: PracticePackReadResponse) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<PracticePackReadResponse>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  function twoItemPackV2(): PracticePack {
+    return {
+      packId: 'pack-949-v2',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-a',
+          questionId: 'q-a',
+          kind: 'true_false',
+          prompt: '新包第 A 题',
+          options: [
+            { key: 'A', label: '甲' },
+            { key: 'B', label: '乙' },
+          ],
+        },
+        {
+          itemId: 'item-b',
+          questionId: 'q-b',
+          kind: 'single_choice',
+          prompt: '新包第 B 题',
+          options: [
+            { key: 'A', label: '丙' },
+            { key: 'B', label: '丁' },
+          ],
+        },
+      ],
+    }
+  }
+
+  it('旧缓存部分完成时服务端完成数据到达前不消费，到达后小结只聚焦一次', async () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, deepLinkPack(), {
+      'item-1': deepLinkSubmission('item-1'),
+    })
+    const read = deferredRead()
+    getPackMock.mockReturnValue(read.promise)
+    const handled = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 3, itemId: null, summary: true }}
+          onFocusRequestHandled={handled}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('第 2 题：深链第二题')).toBeInTheDocument()
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+    await waitFor(() => expect(getPackMock).toHaveBeenCalledTimes(1))
+    // 旧缓存还未等到服务端最新数据：不能把定位请求提前标记为已处理。
+    expect(handled).not.toHaveBeenCalled()
+
+    await act(async () => {
+      read.resolve({
+        ...readResponse(deepLinkPack()),
+        submissions: {
+          'item-1': deepLinkSubmission('item-1'),
+          'item-2': deepLinkSubmission('item-2'),
+        },
+      })
+    })
+
+    const summary = await screen.findByTestId('practice-summary')
+    await waitFor(() => expect(summary).toHaveFocus())
+    expect(handled).toHaveBeenCalledTimes(1)
+    expect(handled).toHaveBeenCalledWith(3)
+    expect(getPackMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('刷新后缓存已完成题包时 summary 深链仍聚焦小结且只消费一次', async () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, deepLinkPack(), {
+      'item-1': deepLinkSubmission('item-1'),
+      'item-2': deepLinkSubmission('item-2'),
+    })
+    getPackMock.mockResolvedValue({
+      ...readResponse(deepLinkPack()),
+      submissions: {
+        'item-1': deepLinkSubmission('item-1'),
+        'item-2': deepLinkSubmission('item-2'),
+      },
+    })
+    const handled = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 4, itemId: null, summary: true }}
+          onFocusRequestHandled={handled}
+        />
+      </MemoryRouter>,
+    )
+
+    const summary = await screen.findByTestId('practice-summary')
+    await waitFor(() => expect(summary).toHaveFocus())
+    expect(handled).toHaveBeenCalledTimes(1)
+  })
+
+  it('旧缓存显示完整小结但服务端已换组且未完成时，不提前消费也不聚焦旧小结', async () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, deepLinkPack(), {
+      'item-1': deepLinkSubmission('item-1'),
+      'item-2': deepLinkSubmission('item-2'),
+    })
+    const read = deferredRead()
+    getPackMock.mockReturnValue(read.promise)
+    const handled = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 5, itemId: null, summary: true }}
+          onFocusRequestHandled={handled}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByTestId('practice-summary')).toBeInTheDocument()
+    await waitFor(() => expect(getPackMock).toHaveBeenCalledTimes(1))
+    expect(handled).not.toHaveBeenCalled()
+
+    await act(async () => {
+      read.resolve({
+        ...readResponse(twoItemPackV2()),
+        submissions: {},
+      })
+    })
+
+    await waitFor(() => expect(screen.queryByTestId('practice-summary')).toBeNull())
+    expect(await screen.findByText('新包第 A 题')).toBeInTheDocument()
+    expect(handled).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('practice-active-item')).not.toHaveFocus()
+    expect(getPackMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('缓存旧题包换成新题包后按 itemId 定位到新包题目', async () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, deepLinkPack(), {
+      'item-1': deepLinkSubmission('item-1'),
+    })
+    const read = deferredRead()
+    getPackMock.mockReturnValue(read.promise)
+    const handled = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 6, itemId: 'item-b', summary: false }}
+          onFocusRequestHandled={handled}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('第 2 题：深链第二题')).toBeInTheDocument()
+    await waitFor(() => expect(getPackMock).toHaveBeenCalledTimes(1))
+    expect(handled).not.toHaveBeenCalled()
+
+    await act(async () => {
+      read.resolve({
+        ...readResponse(twoItemPackV2()),
+        submissions: { 'item-a': deepLinkSubmission('item-a') },
+      })
+    })
+
+    const active = await screen.findByTestId('practice-active-item')
+    await waitFor(() => expect(active).toHaveTextContent('新包第 B 题'))
+    await waitFor(() => expect(active).toHaveFocus())
+    expect(handled).toHaveBeenCalledTimes(1)
+    expect(handled).toHaveBeenCalledWith(6)
+    expect(getPackMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('换组后目标 itemId 不在新题包时终止定位且不落到别的题', async () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, deepLinkPack(), {
+      'item-1': deepLinkSubmission('item-1'),
+    })
+    const read = deferredRead()
+    getPackMock.mockReturnValue(read.promise)
+    const handled = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 7, itemId: 'item-2', summary: false }}
+          onFocusRequestHandled={handled}
+        />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(getPackMock).toHaveBeenCalledTimes(1))
+    expect(handled).not.toHaveBeenCalled()
+
+    await act(async () => {
+      read.resolve({
+        ...readResponse(twoItemPackV2()),
+        submissions: { 'item-a': deepLinkSubmission('item-a') },
+      })
+    })
+
+    expect(await screen.findByText('新包第 B 题')).toBeInTheDocument()
+    await waitFor(() => expect(handled).toHaveBeenCalledTimes(1))
+    expect(handled).toHaveBeenCalledWith(7)
+    expect(screen.getByTestId('practice-active-item')).not.toHaveFocus()
+    expect(getPackMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('读取失败时空题包定位请求明确终止，不重复读取也不聚焦', async () => {
+    getPackMock.mockRejectedValue(new Error('network'))
+    const handled = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 8, itemId: null, summary: true }}
+          onFocusRequestHandled={handled}
+        />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(handled).toHaveBeenCalledTimes(1))
+    expect(handled).toHaveBeenCalledWith(8)
+    expect(getPackMock).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+    expect(screen.queryByTestId('practice-active-item')).toBeNull()
+    expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('idle')
+  })
+
+  it('空题包（idle）时题包定位请求明确终止，不等待也不重复聚焦', async () => {
+    getPackMock.mockResolvedValue(readResponse(null))
+    const handled = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 9, itemId: 'item-2', summary: false }}
+          onFocusRequestHandled={handled}
+        />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(handled).toHaveBeenCalledTimes(1))
+    expect(handled).toHaveBeenCalledWith(9)
+    expect(getPackMock).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('practice-active-item')).toBeNull()
+  })
+
+  it('新数据到达前用户已手动跳题时不抢回焦点', async () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, deepLinkPack(), {
+      'item-1': deepLinkSubmission('item-1'),
+    })
+    const read = deferredRead()
+    getPackMock.mockReturnValue(read.promise)
+    const handled = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          focusRequest={{ id: 10, itemId: null, summary: true }}
+          onFocusRequestHandled={handled}
+        />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(getPackMock).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    const active = screen.getByTestId('practice-active-item')
+    expect(active).toHaveTextContent('第 2 题：深链第二题')
+    expect(active).toHaveFocus()
+
+    await act(async () => {
+      read.resolve({
+        ...readResponse(deepLinkPack()),
+        submissions: {
+          'item-1': deepLinkSubmission('item-1'),
+          'item-2': deepLinkSubmission('item-2'),
+        },
+      })
+    })
+
+    const summary = await screen.findByTestId('practice-summary')
+    await waitFor(() => expect(handled).toHaveBeenCalledTimes(1))
+    expect(summary).not.toHaveFocus()
+    expect(screen.getByTestId('practice-active-item')).toHaveFocus()
+    expect(getPackMock).toHaveBeenCalledTimes(1)
+  })
 })
