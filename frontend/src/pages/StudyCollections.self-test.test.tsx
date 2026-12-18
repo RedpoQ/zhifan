@@ -1,12 +1,20 @@
 import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useSearchParams } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getDocuments } from '@/lib/api'
+import { getDocuments, getLearningUnits } from '@/lib/api'
 import { publishReviewCount, resetPaletteRecentCache, useReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { getTodayReviews, type TodayReviews } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
-import { listStudyThreads, type StudyThreadSummary } from '@/lib/clients/study-threads'
+import {
+  getPracticePack,
+  listStudyThreads,
+  type PracticePack,
+  type PracticePackReadResponse,
+  type StudyThreadSummary,
+  type SubmitPracticePackItemResult,
+} from '@/lib/clients/study-threads'
 import {
   createSelfTest,
   getSelfTest,
@@ -18,7 +26,7 @@ import { PracticePage } from './StudyCollections'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
-  return { ...actual, getDocuments: vi.fn() }
+  return { ...actual, getDocuments: vi.fn(), getLearningUnits: vi.fn() }
 })
 
 vi.mock('@/lib/clients/release', async (importOriginal) => {
@@ -33,7 +41,7 @@ vi.mock('@/lib/clients/review', async (importOriginal) => {
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
-  return { ...actual, listStudyThreads: vi.fn() }
+  return { ...actual, listStudyThreads: vi.fn(), getPracticePack: vi.fn() }
 })
 
 const emptyToday: TodayReviews = {
@@ -107,6 +115,14 @@ describe('PracticePage timed self-test entry', () => {
     vi.mocked(listTodayChecks).mockResolvedValue([])
     vi.mocked(listReviewSessions).mockResolvedValue([])
     vi.mocked(listStudyThreads).mockResolvedValue({ threads: [], nextCursor: null })
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 } as unknown as Awaited<ReturnType<typeof getLearningUnits>>)
+    vi.mocked(getPracticePack).mockResolvedValue({
+      threadId: '',
+      unitId: null,
+      status: 'missing',
+      pack: null,
+      submissions: {},
+    })
   })
 
 
@@ -584,5 +600,427 @@ describe('PracticePage timed self-test entry', () => {
     expect(within(due).getByRole('status')).toHaveTextContent(/部分复习安排暂时无法读取/)
     expect(due.textContent).not.toMatch(/共 \d+ 项/)
     await waitFor(() => expect(result.current).toBeNull())
+  })
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function makeSummaryThread(id: string, overrides: Partial<StudyThreadSummary> = {}): StudyThreadSummary {
+  return {
+    id,
+    title: `线程 ${id}`,
+    problemStatement: `线程 ${id} 的问题`,
+    checkpointSummary: null,
+    nextAction: '继续下一步',
+    revision: 1,
+    sourceRef: null,
+    noteId: null,
+    conversationId: null,
+    reviewSessionId: null,
+    objectiveVersionId: null,
+    createdAt: '2026-12-18T00:00:00Z',
+    updatedAt: '2026-12-18T01:00:00Z',
+    schedule: null,
+    ...overrides,
+  }
+}
+
+function makeSubmitted(itemId: string): SubmitPracticePackItemResult {
+  return {
+    status: 'applied',
+    itemId,
+    questionId: `q-${itemId}`,
+    unitId: null,
+    cardId: null,
+    result: 'correct',
+    selectedKey: 'A',
+    selectedLabel: '选项甲',
+    selectedKeys: ['A'],
+    selectedLabels: ['选项甲'],
+    correctKey: 'A',
+    correctLabel: '选项甲',
+    correctKeys: ['A'],
+    correctLabels: ['选项甲'],
+    correctExplanation: '解释',
+    answerText: '',
+    expectedAnswer: '',
+    judged: true,
+    hintUsed: false,
+    wrongOrHint: false,
+    review: null,
+  }
+}
+
+function makePack(items: string[]): PracticePack {
+  return {
+    packId: 'pack-practice-950',
+    hint: null,
+    items: items.map((itemId, index) => ({
+      itemId,
+      questionId: `q-${itemId}`,
+      kind: 'single_choice' as const,
+      prompt: `第 ${index + 1} 题题干`,
+      options: [{ key: 'A', label: '选项甲' }, { key: 'B', label: '选项乙' }],
+    })),
+  }
+}
+
+function readyPackResponse(
+  threadId: string,
+  items: string[],
+  answers: string[],
+): PracticePackReadResponse {
+  return {
+    threadId,
+    unitId: null,
+    status: 'ready',
+    pack: makePack(items),
+    submissions: Object.fromEntries(answers.map((itemId) => [itemId, makeSubmitted(itemId)])),
+  }
+}
+
+describe('练习页优先级、进度文案与练习方式（#950）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetPaletteRecentCache()
+    vi.mocked(getDocuments).mockResolvedValue({ documents: [], total: 0 })
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 } as unknown as Awaited<ReturnType<typeof getLearningUnits>>)
+    vi.mocked(getTodayReviews).mockResolvedValue(emptyToday)
+    vi.mocked(listTodayChecks).mockResolvedValue([])
+    vi.mocked(listReviewSessions).mockResolvedValue([])
+    vi.mocked(listStudyThreads).mockResolvedValue({ threads: [], nextCursor: null })
+    vi.mocked(getPracticePack).mockResolvedValue({
+      threadId: '',
+      unitId: null,
+      status: 'missing',
+      pack: null,
+      submissions: {},
+    })
+  })
+
+  it('prioritizes a due action over continuation and keeps loaded rows while another due source fails', async () => {
+    const checks = deferred<TodayCheckItem[]>()
+    const sessions = deferred<ReviewSession[]>()
+    vi.mocked(getTodayReviews).mockResolvedValue({
+      ...emptyToday,
+      items: [{
+        cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null,
+        unitTitle: '到期卡 1', dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
+      }],
+      remainingToday: 1,
+    })
+    vi.mocked(listTodayChecks).mockReturnValue(checks.promise)
+    vi.mocked(listReviewSessions).mockReturnValue(sessions.promise)
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [makeSummaryThread('t-1')],
+      nextCursor: null,
+    })
+    vi.mocked(getDocuments).mockResolvedValue({
+      documents: [{ id: 'doc-1', title: '示例资料', fileName: 'example.md', status: 'ready' }],
+    } as Awaited<ReturnType<typeof getDocuments>>)
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    checks.reject(new Error('排期读取失败'))
+    sessions.resolve([])
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    const dueLink = within(due).getByRole('link', { name: /到期卡 1/ })
+    expect(dueLink).toHaveAttribute('href', '/review/due/card-1')
+    expect(dueLink).toHaveAttribute('data-primary', 'true')
+    expect(within(due).getByRole('status')).toHaveTextContent(/部分复习安排暂时无法读取/)
+    expect(within(due).queryByText('今天没有到期复习，可以做一次巩固测验或按资料练习。')).not.toBeInTheDocument()
+
+    const quiz = await screen.findByTestId('practice-quiz-threads')
+    expect(within(quiz).getByRole('link', { name: /线程 t-1/ })).not.toHaveAttribute('data-primary')
+    expect(getPracticePack).not.toHaveBeenCalled()
+
+    const material = await screen.findByRole('link', { name: '开始练习' })
+    expect(material).not.toHaveAttribute('data-primary')
+    expect(material.className).not.toContain('bg-[var(--primary)]')
+  })
+
+  it('highlights continuation when nothing is due and shows 继续第 2 题 for a 2/4 thread, reading only that thread pack', async () => {
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [
+        makeSummaryThread('t-1'),
+        makeSummaryThread('t-2', { sourceRef: { documentId: 'doc-1', learningUnitId: 'lu-1' } }),
+        makeSummaryThread('t-3'),
+      ],
+      nextCursor: null,
+    })
+    vi.mocked(getPracticePack).mockResolvedValue(
+      readyPackResponse('t-1', ['item-1', 'item-2', 'item-3', 'item-4'], ['item-1', 'item-3']),
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const quiz = await screen.findByTestId('practice-quiz-threads')
+    const top = await within(quiz).findByRole('link', { name: /线程 t-1/ })
+    expect(top).toHaveAttribute('href', '/threads/t-1?tab=challenge&item=item-2')
+    expect(top).toHaveTextContent('继续第 2 题')
+    expect(top).toHaveTextContent('已作答 2 / 4 题')
+    expect(top).toHaveAttribute('data-primary', 'true')
+
+    const others = within(quiz).getAllByRole('link')
+    expect(others).toHaveLength(3)
+    expect(others[1]).toHaveAttribute('href', '/threads/t-2?tab=challenge')
+    expect(others[1]).toHaveTextContent('做测验')
+    expect(others[1]).not.toHaveTextContent(/未完成测验|继续第 \d+ 题|查看小结/)
+    expect(others[2]).not.toHaveTextContent(/未完成测验|继续第 \d+ 题|查看小结/)
+
+    expect(getPracticePack).toHaveBeenCalledTimes(1)
+    expect(getPracticePack).toHaveBeenCalledWith('t-1', expect.any(AbortSignal))
+  })
+
+  it('offers 查看小结 when the top thread has answered every item', async () => {
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [makeSummaryThread('t-1')],
+      nextCursor: null,
+    })
+    vi.mocked(getPracticePack).mockResolvedValue(
+      readyPackResponse('t-1', ['item-1', 'item-2', 'item-3', 'item-4'], ['item-1', 'item-2', 'item-3', 'item-4']),
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const quiz = await screen.findByTestId('practice-quiz-threads')
+    const top = await within(quiz).findByRole('link', { name: /线程 t-1/ })
+    await waitFor(() => expect(top).toHaveTextContent('查看小结'))
+    expect(top).toHaveAttribute('href', '/threads/t-1?tab=challenge&summary=1')
+    expect(top).toHaveTextContent('已作答 4 / 4 题')
+    expect(top.textContent).not.toMatch(/未完成测验|继续第 \d+ 题/)
+  })
+
+  it('keeps a neutral action when progress is unknown or unreadable and never says 未完成测验', async () => {
+    const pending = deferred<PracticePackReadResponse>()
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [makeSummaryThread('t-1'), makeSummaryThread('t-2')],
+      nextCursor: null,
+    })
+    vi.mocked(getPracticePack).mockReturnValue(pending.promise)
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const quiz = await screen.findByTestId('practice-quiz-threads')
+    const top = within(quiz).getByRole('link', { name: /线程 t-1/ })
+    expect(top).toHaveAttribute('href', '/threads/t-1?tab=challenge')
+    expect(top).toHaveTextContent('做测验')
+    expect(top).not.toHaveTextContent(/未完成测验|继续第 \d+ 题|查看小结/)
+    await waitFor(() => expect(getPracticePack).toHaveBeenCalledTimes(1))
+
+    pending.reject(new Error('读取题包失败'))
+    await waitFor(() => expect(within(quiz).getByRole('link', { name: /线程 t-1/ })).toHaveTextContent('做测验'))
+    expect(quiz.textContent).not.toContain('未完成测验')
+  })
+
+  it('reaches both free and material thread quizzes while preserving material, recall, weakness, history and self-test routes', async () => {
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [
+        makeSummaryThread('free-1', { title: '自由课题：理解递归' }),
+        makeSummaryThread('material-1', {
+          title: '资料课题：二叉树遍历',
+          sourceRef: { documentId: 'doc-1', learningUnitId: 'lu-1' },
+        }),
+      ],
+      nextCursor: null,
+    })
+    vi.mocked(getDocuments).mockResolvedValue({
+      documents: [{ id: 'doc-1', title: '数据结构讲义', fileName: 'notes.md', status: 'ready' }],
+    } as Awaited<ReturnType<typeof getDocuments>>)
+    vi.mocked(getLearningUnits).mockResolvedValue({
+      documentId: 'doc-1', total: 1,
+      units: [{ id: 'unit-1', title: '第一章 树', status: 'ready' }],
+    } as unknown as Awaited<ReturnType<typeof getLearningUnits>>)
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const quiz = await screen.findByTestId('practice-quiz-threads')
+    await waitFor(() => expect(getPracticePack).toHaveBeenCalledTimes(1))
+    expect(within(quiz).getByRole('link', { name: /自由课题：理解递归/ }))
+      .toHaveAttribute('href', '/threads/free-1?tab=challenge')
+    expect(within(quiz).getByRole('link', { name: /资料课题：二叉树遍历/ }))
+      .toHaveAttribute('href', '/threads/material-1?tab=challenge')
+
+    expect(screen.getByText(/按资料练习：按章节作答已存题目，边练边对照资料。/)).toBeInTheDocument()
+    expect(screen.getByText(/闭卷回忆：合上资料先写出答案，再对照原文要点。/)).toBeInTheDocument()
+    expect(screen.getByText(/定时自测：限时完成一组题目，检查此刻独立答出的情况。/)).toBeInTheDocument()
+    expect(screen.getByText(/薄弱点：集中查看错题与薄弱点，补上还不稳的地方。/)).toBeInTheDocument()
+
+    expect(screen.getByRole('link', { name: '开始练习' })).toHaveAttribute('href', '/study/doc-1')
+    expect(screen.getByRole('link', { name: '薄弱点' })).toHaveAttribute('href', '/weakness')
+    const docLinks = screen.getAllByRole('link', { name: /数据结构讲义/ })
+    expect(docLinks.map((link) => link.getAttribute('href'))).toEqual(
+      expect.arrayContaining(['/study/doc-1', '/history/doc-1']),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '闭卷回忆' }))
+    expect(await screen.findByRole('link', { name: '第一章 树' }))
+      .toHaveAttribute('href', '/recall/doc-1/unit-1')
+
+    expect(screen.getByRole('button', { name: '为 数据结构讲义 开始定时自测' })).toBeInTheDocument()
+  })
+
+  it('keeps search, history and long Chinese titles usable with an empty search result', async () => {
+    const longTitle = '这是一份特别特别长的中文资料标题用于验证练习页在窄栏和长标题下不会出现横向溢出或裁切问题'
+    vi.mocked(getDocuments).mockResolvedValue({
+      documents: [{ id: 'doc-long', title: longTitle, fileName: 'long.md', status: 'ready' }],
+    } as Awaited<ReturnType<typeof getDocuments>>)
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [makeSummaryThread('t-long', { title: '长中文自由课题标题：' + longTitle })],
+      nextCursor: null,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    expect((await screen.findAllByText(longTitle)).length).toBeGreaterThan(0)
+    expect(screen.getByText('长中文自由课题标题：' + longTitle)).toBeInTheDocument()
+    const docLinks = screen.getAllByRole('link', { name: new RegExp(longTitle) })
+    expect(docLinks.some((link) => link.getAttribute('href') === '/history/doc-long')).toBe(true)
+
+    const search = screen.getByPlaceholderText('按资料搜索作答记录')
+    fireEvent.change(search, { target: { value: '没有这份资料' } })
+    expect(screen.getByText('没有匹配的结果')).toBeInTheDocument()
+    fireEvent.change(search, { target: { value: '' } })
+    expect(screen.queryByText('没有匹配的结果')).not.toBeInTheDocument()
+  })
+
+  it('covers empty account, only free thread, only material and mixed queue without cross-requesting packs', async () => {
+    const view = render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByTestId('practice-empty-guide')).toBeInTheDocument()
+    expect(screen.getByText('今天没有到期复习，可以做一次巩固测验或按资料练习。')).toBeInTheDocument()
+    expect(getPracticePack).not.toHaveBeenCalled()
+    view.unmount()
+
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [makeSummaryThread('free-only')],
+      nextCursor: null,
+    })
+    const freeView = render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+    const freeQuiz = await screen.findByTestId('practice-quiz-threads')
+    expect(within(freeQuiz).getByRole('link', { name: /线程 free-only/ }))
+      .toHaveAttribute('href', '/threads/free-only?tab=challenge')
+    await waitFor(() => expect(getPracticePack).toHaveBeenCalledTimes(1))
+    freeView.unmount()
+
+    vi.clearAllMocks()
+    vi.mocked(getTodayReviews).mockResolvedValue(emptyToday)
+    vi.mocked(listTodayChecks).mockResolvedValue([])
+    vi.mocked(listReviewSessions).mockResolvedValue([])
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 } as unknown as Awaited<ReturnType<typeof getLearningUnits>>)
+    vi.mocked(getPracticePack).mockResolvedValue({
+      threadId: '', unitId: null, status: 'missing', pack: null, submissions: {},
+    })
+    vi.mocked(listStudyThreads).mockResolvedValue({ threads: [], nextCursor: null })
+    vi.mocked(getDocuments).mockResolvedValue({
+      documents: [{ id: 'doc-only', title: '只有资料', fileName: 'only.md', status: 'ready' }],
+    } as Awaited<ReturnType<typeof getDocuments>>)
+    const materialView = render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('link', { name: '开始练习' })).toHaveAttribute('href', '/study/doc-only')
+    expect(screen.getByRole('link', { name: '开始练习' })).toHaveAttribute('data-primary', 'true')
+    expect(getPracticePack).not.toHaveBeenCalled()
+    materialView.unmount()
+
+    vi.mocked(getDocuments).mockResolvedValue({
+      documents: [{ id: 'doc-mixed', title: '混合资料', fileName: 'mixed.md', status: 'ready' }],
+    } as Awaited<ReturnType<typeof getDocuments>>)
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [makeSummaryThread('mixed-1'), makeSummaryThread('mixed-2')],
+      nextCursor: null,
+    })
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByTestId('practice-quiz-threads')).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: '开始练习' })).toBeInTheDocument()
+    await waitFor(() => expect(getPracticePack).toHaveBeenCalledTimes(1))
+  })
+
+  it('keeps keyboard tab order aligned with the visual reading order', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getTodayReviews).mockResolvedValue({
+      ...emptyToday,
+      items: [{
+        cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null,
+        unitTitle: '到期卡 1', dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
+      }],
+      remainingToday: 1,
+    })
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [makeSummaryThread('t-1')],
+      nextCursor: null,
+    })
+    vi.mocked(getDocuments).mockResolvedValue({
+      documents: [{ id: 'doc-1', title: '示例资料', fileName: 'example.md', status: 'ready' }],
+    } as Awaited<ReturnType<typeof getDocuments>>)
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    await screen.findByTestId('practice-quiz-threads')
+    await screen.findByRole('link', { name: '开始练习' })
+    const expectedOrder = Array.from(
+      document.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled])'),
+    )
+    expect(expectedOrder[0]).toBe(screen.getByRole('link', { name: /到期卡 1/ }))
+    for (const expected of expectedOrder) {
+      await user.tab()
+      expect(document.activeElement).toBe(expected)
+    }
+    expect(expectedOrder.indexOf(screen.getByRole('link', { name: /到期卡 1/ }))).toBeLessThan(
+      expectedOrder.indexOf(screen.getByRole('link', { name: /线程 t-1/ })),
+    )
+    expect(expectedOrder.indexOf(screen.getByRole('link', { name: /线程 t-1/ }))).toBeLessThan(
+      expectedOrder.indexOf(screen.getByRole('link', { name: '开始练习' })),
+    )
   })
 })

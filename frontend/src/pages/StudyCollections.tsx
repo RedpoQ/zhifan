@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, Search, Upload } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 
@@ -24,7 +24,7 @@ import {
   newSelfTestIdempotencyKey,
   startSelfTest,
 } from '@/lib/clients/self-tests'
-import { listStudyThreads } from '@/lib/clients/study-threads'
+import { listStudyThreads, type StudyThreadSummary } from '@/lib/clients/study-threads'
 import { scopeLabel } from '@/lib/review/review-facts'
 import { REVIEW_SESSION_STATE_LABELS } from '@/lib/review/review-labels'
 import {
@@ -42,8 +42,14 @@ import {
   dueReviewPath,
   goalDetailPath,
   studyThreadPath,
+  studyThreadPracticeItemPath,
+  studyThreadPracticeSummaryPath,
   studyThreadQuizPath,
 } from '@/lib/routes'
+import {
+  readPracticePackProgress,
+  type PracticePackProgress,
+} from '@/lib/study-thread/practice-pack-progress'
 import { openContent } from '@/lib/workspace/open-content'
 import { getFileTypeLabel } from '@/lib/utils'
 
@@ -51,10 +57,10 @@ const GROUP = `${SURFACE_GROUP} divide-y divide-[var(--border-soft)] overflow-hi
 const MORE = 'inline-flex min-h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-[var(--secondary)] hover:bg-[var(--state-hover)]'
 
 const ROW_CLASS =
-  'flex min-h-12 w-full items-center gap-3 px-4 py-3 text-left text-sm hover:bg-[var(--state-hover)] focus-visible:outline-offset-[-2px]'
+  'flex min-h-12 w-full min-w-0 items-center gap-3 px-4 py-3 text-left text-sm hover:bg-[var(--state-hover)] focus-visible:outline-offset-[-2px]'
 
-function CollectionRowContent({ title, detail, action }: {
-  title: string; detail?: string | null; action?: string
+function CollectionRowContent({ title, detail, action, primary = false }: {
+  title: string; detail?: string | null; action?: string; primary?: boolean
 }) {
   return (
     <>
@@ -62,28 +68,31 @@ function CollectionRowContent({ title, detail, action }: {
         <span className="block truncate font-medium">{title}</span>
         {detail && <span className="block truncate text-detail text-[var(--muted)]">{detail}</span>}
       </span>
-      {action ? <span className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs font-medium">{action}</span>
-        : <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3.5" />}
+      {action ? <span className={primary
+        ? 'shrink-0 whitespace-nowrap rounded-control bg-[var(--primary)] px-3 py-2 text-xs font-medium text-[var(--on-primary)]'
+        : 'shrink-0 whitespace-nowrap rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs font-medium'}
+      >{action}</span>
+        : <Icon icon={ChevronRight} className="size-4 shrink-0 text-[var(--muted)]" iconClassName="size-3.5" />}
     </>
   )
 }
 
-function CollectionRow({ to, title, detail, action, state }: {
-  to: string; title: string; detail?: string | null; action?: string; state?: unknown
+function CollectionRow({ to, title, detail, action, state, primary = false }: {
+  to: string; title: string; detail?: string | null; action?: string; state?: unknown; primary?: boolean
 }) {
   return (
-    <Link to={to} state={state} className={ROW_CLASS}>
-      <CollectionRowContent title={title} detail={detail} action={action} />
+    <Link to={to} state={state} data-primary={primary ? 'true' : undefined} className={ROW_CLASS}>
+      <CollectionRowContent title={title} detail={detail} action={action} primary={primary} />
     </Link>
   )
 }
 
-function CollectionActionRow({ title, detail, action, onClick }: {
-  title: string; detail?: string | null; action?: string; onClick: () => void
+function CollectionActionRow({ title, detail, action, onClick, primary = false }: {
+  title: string; detail?: string | null; action?: string; onClick: () => void; primary?: boolean
 }) {
   return (
-    <button type="button" onClick={onClick} className={ROW_CLASS}>
-      <CollectionRowContent title={title} detail={detail} action={action} />
+    <button type="button" onClick={onClick} data-primary={primary ? 'true' : undefined} className={ROW_CLASS}>
+      <CollectionRowContent title={title} detail={detail} action={action} primary={primary} />
     </button>
   )
 }
@@ -91,25 +100,29 @@ function CollectionActionRow({ title, detail, action, onClick }: {
 type Load<T> = { status: 'pending' } | { status: 'failed' } | { status: 'ready'; data: T }
 
 // 每个分组独立加载。部分资料不可读时仍可进入计划、学习记录或其他练习。
-function Collection<T>({ title, load, actions, children }: {
-  title: string; load: () => Promise<T>; actions?: ReactNode; children: (data: T) => ReactNode
+function Collection<T>({ title, load, actions, description, onLoaded, children }: {
+  title: string; load: () => Promise<T>; actions?: ReactNode; description?: ReactNode
+  onLoaded?: (data: T) => void; children: (data: T) => ReactNode
 }) {
   const [state, setState] = useState<Load<T>>({ status: 'pending' })
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     let current = true
     load().then((data) => {
-      if (current) setState({ status: 'ready', data })
+      if (!current) return
+      setState({ status: 'ready', data })
+      onLoaded?.(data)
     }).catch(() => {
       if (current) setState({ status: 'failed' })
     })
     return () => { current = false }
-  }, [load, retry])
+  }, [load, retry, onLoaded])
   return <section aria-label={title} className="space-y-2">
     <div className="flex min-h-6 flex-wrap items-center justify-between gap-1 pl-1">
       <h2 className="text-sm font-semibold text-[var(--secondary)]">{title}</h2>
       {actions}
     </div>
+    {description && <div className="px-1 text-detail text-[var(--muted)]">{description}</div>}
     {state.status === 'pending' && <p role="status" className="text-detail text-[var(--muted)]">正在读取…</p>}
     {state.status === 'failed' && <div role="alert" className="text-detail">暂时无法读取{title}
       <Button variant="ghost" onClick={() => { setState({ status: 'pending' }); setRetry(retry + 1) }}>重试</Button>
@@ -190,6 +203,30 @@ async function loadDueReviews(): Promise<PracticeDueReviewsData> {
 }
 function loadQuizThreads() { return listStudyThreads({ limit: PRACTICE_PREVIEW_LIMIT }) }
 
+type DuePresence = 'pending' | 'due' | 'failed' | 'none'
+
+type ContinuationProgressState =
+  | { threadId: string; status: 'loading' | 'fallback'; progress: null }
+  | { threadId: string; status: 'ready'; progress: PracticePackProgress }
+
+function practiceThreadTarget(
+  thread: StudyThreadSummary,
+  progress: PracticePackProgress | null,
+): { to: string; action: string } {
+  if (progress) {
+    if (progress.completed) {
+      return { to: studyThreadPracticeSummaryPath(thread.id), action: '查看小结' }
+    }
+    if (progress.nextUnansweredItemId && progress.nextUnansweredIndex !== null) {
+      return {
+        to: studyThreadPracticeItemPath(thread.id, progress.nextUnansweredItemId),
+        action: `继续第 ${progress.nextUnansweredIndex + 1} 题`,
+      }
+    }
+  }
+  return { to: studyThreadQuizPath(thread.id), action: '做测验' }
+}
+
 export function MaterialsPage() {
   const [query, setQuery] = useState('')
   const [importOpen, setImportOpen] = useState(false)
@@ -256,7 +293,59 @@ export function PracticePage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [creatingId, setCreatingId] = useState<string | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
+  const [duePresence, setDuePresence] = useState<DuePresence>('pending')
+  const [quizThreads, setQuizThreads] = useState<StudyThreadSummary[]>([])
+  const [continuationProgress, setContinuationProgress] =
+    useState<ContinuationProgressState | null>(null)
+  const progressSeqRef = useRef(0)
   const selfTestId = searchParams.get('selfTest')
+
+  const handleDueLoaded = useCallback((data: PracticeDueReviewsData) => {
+    if (data.queue.previewCount > 0) setDuePresence('due')
+    else if (data.dueCardsFailed || data.otherReviewsFailed) setDuePresence('failed')
+    else setDuePresence('none')
+  }, [])
+  const handleQuizThreadsLoaded = useCallback(
+    (data: Awaited<ReturnType<typeof loadQuizThreads>>) => setQuizThreads(data.threads),
+    [],
+  )
+  const continuationThread =
+    duePresence !== 'pending' && duePresence !== 'due' ? quizThreads[0] ?? null : null
+
+  // 最多只为主推荐线程按需只读一次已有题包；到期事项优先时不读取，不批量请求。
+  useEffect(() => {
+    if (!continuationThread) {
+      const seq = ++progressSeqRef.current
+      void Promise.resolve().then(() => {
+        if (seq !== progressSeqRef.current) return
+        setContinuationProgress(null)
+      })
+      return
+    }
+    const controller = new AbortController()
+    const seq = ++progressSeqRef.current
+    const thread = continuationThread
+    void Promise.resolve().then(() => {
+      if (controller.signal.aborted || seq !== progressSeqRef.current) return
+      setContinuationProgress({ threadId: thread.id, status: 'loading', progress: null })
+    })
+    readPracticePackProgress(thread, controller.signal)
+      .then((progress) => {
+        if (controller.signal.aborted || seq !== progressSeqRef.current) return
+        setContinuationProgress(
+          progress
+            ? { threadId: thread.id, status: 'ready', progress }
+            : { threadId: thread.id, status: 'fallback', progress: null },
+        )
+      })
+      .catch(() => {
+        if (controller.signal.aborted || seq !== progressSeqRef.current) return
+        setContinuationProgress({ threadId: thread.id, status: 'fallback', progress: null })
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [continuationThread])
 
   function openReviewSession(sessionId: string) {
     openContent({ kind: 'review', id: sessionId })
@@ -299,42 +388,50 @@ export function PracticePage() {
     <PageHeader title="练习" />
     {createError && <p role="alert" className="text-sm text-[var(--error-text)]">{createError}</p>}
     {selfTestId && <TimedSelfTestPanel key={selfTestId} selfTestId={selfTestId} onClose={closeSelfTest} />}
-    <Collection title="今日到期复习" load={loadDueReviews}>
+    <Collection title="今日到期复习" load={loadDueReviews} onLoaded={handleDueLoaded}>
       {({ queue, dueCardsFailed, otherReviewsFailed }) => {
         const { dueCards, dueChecks, unscheduledSessions, deferredReason } = queue
         const reviewStart = { reviewProgress: { current: 1, total: dueCards.length } }
         return <div className="space-y-2" data-testid="practice-due-reviews">
-          {queue.previewCount > 0 ? <div className={GROUP}>
-            {dueCards.map((item, index) => <CollectionRow key={item.cardId} to={dueReviewPath(item.cardId)} state={reviewStart}
-              title={item.unitTitle} detail="到期复查：先凭记忆回答，再核对要点"
-              action={index === 0 ? (queue.cardRoundCount !== null && queue.cardRoundCount > 1 ? `连续复习 ${queue.cardRoundCount} 张` : '开始复习') : undefined} />)}
-            {dueChecks.map((item) => item.threadId ? (
-              <CollectionRow
-                key={`check-${item.scheduleId}`}
-                to={studyThreadPath(item.threadId)}
-                title={scopeLabel(item)}
-                detail="你安排的复习已到期"
-                action="开始复习"
-              />
-            ) : item.sessionId ? (
-              <CollectionActionRow
-                key={`check-${item.scheduleId}`}
-                title={scopeLabel(item)}
-                detail="你安排的复习已到期"
-                action="开始复习"
-                onClick={() => openReviewSession(item.sessionId!)}
-              />
-            ) : null)}
-            {unscheduledSessions.map((session) => (
-              <CollectionActionRow
-                key={`session-${session.id}`}
-                title={scopeLabel(session)}
-                detail={REVIEW_SESSION_STATE_LABELS[session.state]}
-                action="继续复习"
-                onClick={() => openReviewSession(session.id)}
-              />
-            ))}
-          </div> : !dueCardsFailed && !otherReviewsFailed ? (
+          {queue.previewCount > 0 ? <>
+            <p data-testid="practice-due-priority-note" className="px-1 text-detail text-[var(--secondary)]">
+              先完成到期复习，再看下面的巩固测验与其他练习方式。
+            </p>
+            <div className={GROUP}>
+              {dueCards.map((item, index) => <CollectionRow key={item.cardId} to={dueReviewPath(item.cardId)} state={reviewStart}
+                title={item.unitTitle} detail="到期复查：先凭记忆回答，再核对要点" primary={index === 0}
+                action={index === 0 ? (queue.cardRoundCount !== null && queue.cardRoundCount > 1 ? `连续复习 ${queue.cardRoundCount} 张` : '开始复习') : undefined} />)}
+              {dueChecks.map((item, index) => item.threadId ? (
+                <CollectionRow
+                  key={`check-${item.scheduleId}`}
+                  to={studyThreadPath(item.threadId)}
+                  title={scopeLabel(item)}
+                  detail="你安排的复习已到期"
+                  action="开始复习"
+                  primary={dueCards.length === 0 && index === 0}
+                />
+              ) : item.sessionId ? (
+                <CollectionActionRow
+                  key={`check-${item.scheduleId}`}
+                  title={scopeLabel(item)}
+                  detail="你安排的复习已到期"
+                  action="开始复习"
+                  primary={dueCards.length === 0 && index === 0}
+                  onClick={() => openReviewSession(item.sessionId!)}
+                />
+              ) : null)}
+              {unscheduledSessions.map((session, index) => (
+                <CollectionActionRow
+                  key={`session-${session.id}`}
+                  title={scopeLabel(session)}
+                  detail={REVIEW_SESSION_STATE_LABELS[session.state]}
+                  action="继续复习"
+                  primary={dueCards.length === 0 && dueChecks.length === 0 && index === 0}
+                  onClick={() => openReviewSession(session.id)}
+                />
+              ))}
+            </div>
+          </> : !dueCardsFailed && !otherReviewsFailed ? (
             <Empty query="">今天没有到期复习，可以做一次巩固测验或按资料练习。</Empty>
           ) : (
             <p role="alert" className="px-1 text-detail text-[var(--muted)]">部分到期复习安排暂时无法读取。</p>
@@ -361,15 +458,39 @@ export function PracticePage() {
         </div>
       }}
     </Collection>
-    <Collection title="巩固测验" load={loadQuizThreads} actions={<Link to="/threads" className={MORE}>全部记录</Link>}>
+    <Collection
+      title="巩固测验"
+      load={loadQuizThreads}
+      onLoaded={handleQuizThreadsLoaded}
+      description={<span data-testid="practice-continuation-note">接着练：从最近的学习继续巩固。</span>}
+      actions={<Link to="/threads" className={MORE}>全部记录</Link>}
+    >
       {({ threads }) => threads.length ? <div className={GROUP} data-testid="practice-quiz-threads">
-        {threads.map((t) => <CollectionRow key={t.id} to={studyThreadQuizPath(t.id)} title={t.title || t.problemStatement}
-          detail={t.nextAction || t.checkpointSummary} action="做测验" />)}
+        {threads.map((t, index) => {
+          const progress = index === 0 && continuationProgress?.threadId === t.id &&
+            continuationProgress.status === 'ready' ? continuationProgress.progress : null
+          const target = practiceThreadTarget(t, progress)
+          const parts: string[] = []
+          if (progress) parts.push(`已作答 ${progress.answeredCount} / ${progress.totalItems} 题`)
+          const baseDetail = t.nextAction || t.checkpointSummary
+          if (baseDetail) parts.push(baseDetail)
+          return <CollectionRow key={t.id} to={target.to} title={t.title || t.problemStatement}
+            detail={parts.join(' · ') || null} action={target.action} primary={(duePresence === 'none' || duePresence === 'failed') && index === 0} />
+        })}
       </div> : <Empty query="">在「今天」输入问题开始学习后，这里会出现对应的巩固测验。</Empty>}
     </Collection>
     <Collection
       title="按资料练习"
       load={getDocuments}
+      description={
+        <div data-testid="practice-methods-guide" className="space-y-1">
+          <p className="font-medium text-[var(--secondary)]">其他练习方式</p>
+          <p>按资料练习：按章节作答已存题目，边练边对照资料。</p>
+          <p>闭卷回忆：合上资料先写出答案，再对照原文要点。</p>
+          <p>定时自测：限时完成一组题目，检查此刻独立答出的情况。</p>
+          <p>薄弱点：集中查看错题与薄弱点，补上还不稳的地方。</p>
+        </div>
+      }
       actions={
         <Link
           className="inline-flex min-h-8 items-center gap-1 rounded-control border border-[var(--border-soft)] bg-[var(--panel-bg)] px-3 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
@@ -383,10 +504,11 @@ export function PracticePage() {
         const ready = documents.filter((doc) => doc.status === 'ready')
         const history = documents.filter((doc) => (doc.title || doc.fileName).toLowerCase().includes(query))
         return <div className="space-y-6">
-          {ready.length ? <div className={GROUP}>{ready.map((doc) => (
-            <div key={doc.id} className="flex min-h-14 flex-wrap items-center gap-2 px-4 py-3">
-              <Link to={'/study/' + encodeURIComponent(doc.id)} className="min-w-[10rem] flex-1 truncate text-sm font-medium hover:underline">{doc.title || doc.fileName}</Link>
-              <div className="flex flex-wrap items-center gap-2">
+          {ready.length ? <div className={GROUP}>{ready.map((doc, index) => {
+            const primaryDoc = index === 0 && duePresence !== 'due' && (duePresence === 'none' || duePresence === 'failed') && quizThreads.length === 0
+            return <div key={doc.id} className="flex min-h-14 min-w-0 flex-wrap items-center gap-2 px-4 py-3">
+              <Link to={'/study/' + encodeURIComponent(doc.id)} className="min-w-0 flex-1 truncate text-sm font-medium hover:underline">{doc.title || doc.fileName}</Link>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <button
                   type="button"
                   className={`${MORE} border border-[var(--border-soft)]`}
@@ -405,14 +527,17 @@ export function PracticePage() {
                   {creatingId === doc.id ? '正在创建…' : '定时自测'}
                 </button>
                 <Link
-                  className="inline-flex min-h-8 items-center rounded-control bg-[var(--primary)] px-3 text-xs font-medium text-[var(--on-primary)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  data-primary={primaryDoc ? 'true' : undefined}
+                  className={primaryDoc
+                    ? 'inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-control bg-[var(--primary)] px-3 text-xs font-medium text-[var(--on-primary)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--ring)]'
+                    : 'inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-control border border-[var(--border-soft)] bg-[var(--panel-bg)] px-3 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]'}
                   to={'/study/' + encodeURIComponent(doc.id)}
                 >
                   开始练习
                 </Link>
               </div>
             </div>
-          ))}</div> : (
+          })}</div> : (
             <div className={GROUP} data-testid="practice-empty-guide">
               <CollectionRow
                 to="/materials"
