@@ -604,4 +604,65 @@ describe('DueReviewPage', () => {
     await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'feedback'))
     expect(screen.getByRole('progressbar', { name: '本轮复习进度' })).toHaveAttribute('aria-valuenow', '2')
   })
+
+  it('does not show an exact remaining count when the session window is full, then retries reads without resubmitting', async () => {
+    publishReviewCount(3, 2)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(5)
+    getQueueMock.mockResolvedValue({
+      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+    })
+    const checkS: TodayCheckItem = {
+      scheduleId: 'sch-s',
+      sessionId: 'session-s',
+      dueAt: '2026-12-18T00:00:00Z',
+      dueStatus: 'due',
+      state: 'scheduled',
+      revision: 1,
+      scopeKind: 'concept',
+      scope: { conceptId: 'concept-s', label: '排期 S' },
+      title: '排期 S',
+      sessionState: 'active',
+      sourceStatus: 'ready',
+      threadId: null,
+      mastery: null,
+      capabilityConclusion: null,
+    }
+    const sessions = (count: number, includeS: boolean): ReviewSession[] => [
+      ...(includeS ? [{
+        id: 'session-s', scopeKind: 'concept' as const, scope: { conceptId: 'concept-s', label: '排期 S' },
+        state: 'active' as const, revision: 1, activityId: null, title: '排期 S',
+        createdAt: '2026-12-18T00:00:00Z', updatedAt: '2026-12-18T00:00:00Z',
+        startedAt: null, endedAt: null, mastery: null, capabilityConclusion: null,
+      }] : []),
+      ...Array.from({ length: count - (includeS ? 1 : 0) }, (_, index) => ({
+        id: `session-${includeS ? index + 2 : index + 1}`,
+        scopeKind: 'concept' as const,
+        scope: { conceptId: `concept-${index + 1}`, label: `会话 ${index + 1}` },
+        state: 'prepared' as const, revision: 1, activityId: null, title: `会话 ${index + 1}`,
+        createdAt: '2026-12-18T00:00:00Z', updatedAt: '2026-12-18T00:00:00Z',
+        startedAt: null, endedAt: null, mastery: null, capabilityConclusion: null,
+      })),
+    ]
+    listTodayChecksMock.mockResolvedValue([checkS])
+    listReviewSessionsMock
+      .mockResolvedValueOnce(sessions(20, false))
+      .mockResolvedValueOnce(sessions(19, true))
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+
+    expect(await screen.findByText('本轮到期卡已完成')).toBeInTheDocument()
+    expect(screen.queryByTestId('due-review-remaining')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('due-review-remaining-arrangements')).not.toBeInTheDocument()
+    expect(screen.queryByText(/剩余 0 张卡|还有 \d+ 项/)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '回到今天' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('button', { name: '重试读取' })).toBeInTheDocument()
+    await waitFor(() => expect(result.current).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    expect(await screen.findByTestId('due-review-remaining-arrangements')).toHaveTextContent(/19 项/)
+    await waitFor(() => expect(result.current).toBe(19))
+    expect(submitMock).toHaveBeenCalledTimes(1)
+  })
 })

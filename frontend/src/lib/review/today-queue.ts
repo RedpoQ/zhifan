@@ -7,6 +7,13 @@ export const TODAY_REVIEW_PREVIEW_LIMIT = 5
 export const TODAY_CHECK_FETCH_LIMIT = 10
 export const TODAY_SESSION_FETCH_LIMIT = 20
 
+export type TodayQueueSourceFacts = {
+  /** 请求本身是否成功；失败时不能把空数组当成没有待办。 */
+  succeeded: boolean
+  /** 请求时交给服务端的窗口大小；返回条数到达上限时无法证明没有更多。 */
+  fetchLimit: number
+}
+
 export type TodayReviewQueue = {
   dueCards: TodayReviews['items']
   recoverableCards: TodayReviews['recoverableItems']
@@ -15,11 +22,19 @@ export type TodayReviewQueue = {
   dueChecks: TodayCheckItem[]
   otherChecks: TodayCheckItem[]
   unscheduledSessions: ReviewSession[]
-  cardRoundCount: number
-  otherCount: number
+  dueCardsComplete: boolean
+  checksComplete: boolean
+  sessionsComplete: boolean
+  complete: boolean
+  cardRoundCount: number | null
+  otherCount: number | null
   totalCount: number | null
   previewCount: number
   previewTruncated: boolean
+}
+
+function sourceComplete(source: TodayQueueSourceFacts, loadedCount: number): boolean {
+  return source.succeeded && source.fetchLimit > 0 && loadedCount < source.fetchLimit
 }
 
 /**
@@ -28,22 +43,27 @@ export type TodayReviewQueue = {
  * 规则：
  * - `dueChecks` 只计已到期且来源可用的手动排期，按 `sessionId` 与会话去重，不看标题或文案；
  * - `dueCards` 是服务端返回的本轮到期卡预览，`remainingToday` / `deferredReason` 保留服务端事实；
- * - `complete` 由调用方按三个来源是否都读取成功传入；不完整时 `totalCount` 为 `null`，
+ * - 每路来源分开看「请求成功」与「可证明全量」：请求失败，或返回条数到达传入的窗口上限，
+ *   都不能证明全量；任一路无法证明时 `totalCount` / `otherCount` 为 `null`，
  *   不把已加载的部分计数当成完整总数，`previewTruncated` 也不宣布截断总数；
  * - `previewCount` 是页面目前展开的行数，来源完整时 `previewTruncated` 说明它与总数不同；
  * - `totalCount = dueCards.length + dueChecks.length + 未结束且未排期的会话总数`（仅来源完整时）。
  */
 export function buildTodayReviewQueue({
   dueReviews,
+  dueSource,
   checks,
+  checkSource,
   sessions,
-  complete,
+  sessionSource,
   previewLimit = TODAY_REVIEW_PREVIEW_LIMIT,
 }: {
   dueReviews: TodayReviews
+  dueSource: TodayQueueSourceFacts
   checks: readonly TodayCheckItem[]
+  checkSource: TodayQueueSourceFacts
   sessions: readonly ReviewSession[]
-  complete: boolean
+  sessionSource: TodayQueueSourceFacts
   previewLimit?: number
 }): TodayReviewQueue {
   const dueCards = dueReviews.items
@@ -57,8 +77,13 @@ export function buildTodayReviewQueue({
       (item.state === 'prepared' || item.state === 'active') && !scheduledSessions.has(item.id),
   )
   const unscheduledSessions = openSessions.slice(0, previewLimit)
-  const otherCount = dueChecks.length + openSessions.length
-  const totalCount = complete ? dueCards.length + otherCount : null
+  const dueCardsComplete = sourceComplete(dueSource, dueCards.length)
+  const checksComplete = sourceComplete(checkSource, checks.length)
+  const sessionsComplete = sourceComplete(sessionSource, sessions.length)
+  const complete = dueCardsComplete && checksComplete && sessionsComplete
+  const loadedOtherCount = dueChecks.length + openSessions.length
+  const otherCount = complete ? loadedOtherCount : null
+  const totalCount = complete ? dueCards.length + loadedOtherCount : null
   const previewCount = dueCards.length + dueChecks.length + unscheduledSessions.length
 
   return {
@@ -69,7 +94,11 @@ export function buildTodayReviewQueue({
     dueChecks,
     otherChecks,
     unscheduledSessions,
-    cardRoundCount: dueCards.length,
+    dueCardsComplete,
+    checksComplete,
+    sessionsComplete,
+    complete,
+    cardRoundCount: dueCardsComplete ? dueCards.length : null,
     otherCount,
     totalCount,
     previewCount,

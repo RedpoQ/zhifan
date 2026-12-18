@@ -897,4 +897,90 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(within(row).queryByRole('link')).not.toBeInTheDocument()
     expect(within(row).getByTestId('today-recoverable-status')).toHaveTextContent('不可回看')
   })
+
+  it('keeps the 20-session window preview but hides the exact total (24 open sessions with due check S)', async () => {
+    publishReviewCount(10, 9)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(19)
+    listReviewSessionsMock.mockResolvedValue(
+      Array.from({ length: 20 }, (_, index) => makeReviewSession(index + 1, 'prepared')),
+    )
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(11, {
+        sessionId: 'rs-24',
+        title: '跨窗口排期 S',
+        scope: { noteId: 'n-s', title: '跨窗口排期 S' },
+        sessionState: 'active',
+      }),
+    ])
+    renderTodayDesk()
+
+    const checkList = await screen.findByTestId('today-check-list')
+    expect(within(checkList).getByText('跨窗口排期 S')).toBeInTheDocument()
+    expect(within(checkList).getAllByRole('listitem')).toHaveLength(1)
+    const list = await screen.findByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(screen.getByTestId('today-review-card')).getByRole('heading'))
+      .toHaveTextContent(/^今日复习$/)
+    expect(screen.queryByTestId('today-preview-note')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/共 \d+ 项/)
+    expect(screen.getByTestId('today-review-card').textContent)
+      .not.toMatch(/今日复习\s*·\s*\d+\s*项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('shows the exact mixed total below the windows with deduplicated S (19 sessions)', async () => {
+    const { result } = renderHook(useReviewCount)
+    listReviewSessionsMock.mockResolvedValue(
+      Array.from({ length: 19 }, (_, index) => makeReviewSession(index + 1, 'prepared')),
+    )
+    listTodayChecksMock.mockResolvedValue([makeCheck(1, { sessionState: 'prepared' })])
+    renderTodayDesk()
+
+    expect(await screen.findByRole('heading', { name: '今日复习 · 19 项' })).toBeInTheDocument()
+    const list = await screen.findByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(list).queryByText('复查项目 1')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('today-preview-note'))
+      .toHaveTextContent(/预览 6 项.*共 19 项/)
+    await waitFor(() => expect(result.current).toBe(19))
+  })
+
+  it('keeps all 10 loaded checks visible but hides the total at the check window limit', async () => {
+    publishReviewCount(5, 5)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(10)
+    listTodayChecksMock.mockResolvedValue(
+      Array.from({ length: 10 }, (_, index) =>
+        makeCheck(index + 1, { threadId: `t-${index + 1}` })),
+    )
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-check-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(10)
+    expect(within(screen.getByTestId('today-review-card')).getByRole('heading'))
+      .toHaveTextContent(/^今日复习$/)
+    expect(screen.queryByTestId('today-preview-note')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('keeps loaded preview and clears the total when a read fails while sessions fill the window', async () => {
+    publishReviewCount(5, 5)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(10)
+    listTodayChecksMock.mockRejectedValueOnce(new Error('排期暂不可用'))
+    listReviewSessionsMock.mockResolvedValue(
+      Array.from({ length: 20 }, (_, index) => makeReviewSession(index + 1, 'prepared')),
+    )
+    renderTodayDesk()
+
+    expect(await screen.findByTestId('today-check-error')).toHaveTextContent('排期暂不可用')
+    const list = await screen.findByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+    expect(list).toHaveTextContent('复查项目 1')
+    expect(screen.queryByTestId('today-preview-note')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
 })

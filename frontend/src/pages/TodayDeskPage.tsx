@@ -223,11 +223,8 @@ export function TodayDeskPage() {
     listReviewSessions({ states: TODAY_REVIEW_STATES, limit: REVIEW_FETCH_LIMIT })
       .then((sessions) => {
         if (cancelled) return
-        // 状态选择已在服务端完成；这里再筛一次只是不把混合状态的窗口渲染成待办，
-        // 不承担分页或「哪些算待办」的职责。
-        const pending = sessions
-          .filter((session) => session.state === 'prepared' || session.state === 'active')
-        setReviewState({ status: 'ready', items: pending })
+        // 窗口原始长度交给统一队列契约判断是否到达上限；状态筛选也在那里做。
+        setReviewState({ status: 'ready', items: sessions })
       })
       .catch((reason: unknown) => {
         if (cancelled) return
@@ -434,9 +431,11 @@ export function TodayDeskPage() {
       dueState.status === 'ready'
         ? dueState.reviews
         : { items: [], remainingToday: 0, deferredReason: null, recoverableItems: [] },
+    dueSource: { succeeded: dueState.status === 'ready', fetchLimit: MAX_TODAY_REVIEW_ITEMS },
     checks: checkState.status === 'ready' ? checkState.items : [],
+    checkSource: { succeeded: checkState.status === 'ready', fetchLimit: TODAY_CHECK_LIMIT },
     sessions: reviewState.status === 'ready' ? reviewState.items : [],
-    complete: [dueState, checkState, reviewState].every((state) => state.status === 'ready'),
+    sessionSource: { succeeded: reviewState.status === 'ready', fetchLimit: REVIEW_FETCH_LIMIT },
     previewLimit: MAX_TODAY_REVIEW_ITEMS,
   })
   const due = queue.dueCards
@@ -448,13 +447,17 @@ export function TodayDeskPage() {
   const reviewCount = queue.totalCount
   const reviewsReady = [dueState, reviewState, checkState].every((state) => state.status === 'ready')
   useEffect(() => {
-    publishReviewCount(reviewsReady ? queue.dueCards.length : null, reviewsReady ? queue.otherCount : null)
-  }, [reviewsReady, queue.dueCards.length, queue.otherCount])
+    if (queue.complete) {
+      publishReviewCount(queue.dueCards.length, queue.otherCount)
+    } else {
+      publishReviewCount(null, null)
+    }
+  }, [queue.complete, queue.dueCards.length, queue.otherCount])
 
   const loading = [dueState, reviewState, checkState, threadState].some((state) => state.status === 'loading')
   const deferred = dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit'
   const firstUse = reviewsReady && threadState.status === 'ready' && !threads.length &&
-    !reviewCount && !recoverable.length && !otherChecks.length && !deferred
+    reviewCount === 0 && !recoverable.length && !otherChecks.length && !deferred
 
   // 与「现在」共用优先级和时间估算。工作区会话必须经 openContent 打开。
   const plan = buildNowPlan({
@@ -642,15 +645,20 @@ export function TodayDeskPage() {
             <h2 id="today-review-heading" className={GROUP_TITLE}>
               今日复习{reviewsReady && reviewCount !== null && reviewCount > 0 ? ` · ${reviewCount} 项` : ''}
             </h2>
-            {due.length > 1 && (
+            {queue.cardRoundCount !== null && queue.cardRoundCount > 1 && (
               <Button asChild variant="ghost" className="min-h-8 gap-2 px-3 text-xs font-medium text-[var(--secondary)]">
-                <Link to={dueReviewPath(due[0].cardId)} state={reviewStart} data-testid="today-card-round">连续复习 {due.length} 张卡<Icon icon={ArrowRight} className="size-4" iconClassName="size-3.5" /></Link>
+                <Link to={dueReviewPath(due[0].cardId)} state={reviewStart} data-testid="today-card-round">连续复习 {queue.cardRoundCount} 张卡<Icon icon={ArrowRight} className="size-4" iconClassName="size-3.5" /></Link>
               </Button>
             )}
           </div>
           {queue.previewTruncated && queue.totalCount !== null && (
             <p data-testid="today-preview-note" className={META}>
               当前预览 {queue.previewCount} 项，共 {queue.totalCount} 项待办。
+            </p>
+          )}
+          {reviewsReady && !queue.complete && (
+            <p data-testid="today-window-note" className={META}>
+              部分待办可能超出当前读取窗口，总数未知。
             </p>
           )}
           {[dueState, checkState, reviewState].some((state) => state.status === 'loading') &&
@@ -743,7 +751,7 @@ export function TodayDeskPage() {
               本轮仅显示 {due.length} 张到期卡，其余延后到之后的复习安排。
             </p>
           )}
-          {reviewsReady && !reviewCount && !recoverable.length && !deferred && (
+          {reviewsReady && reviewCount === 0 && !recoverable.length && !deferred && (
             <p data-testid="today-review-empty" className={META}>今天暂时没有待复习项目。</p>
           )}
         </section>

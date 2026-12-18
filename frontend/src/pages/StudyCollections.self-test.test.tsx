@@ -363,4 +363,134 @@ describe('PracticePage timed self-test entry', () => {
     expect(screen.queryByText('今天没有到期复习，可以做一次巩固测验或按资料练习。')).not.toBeInTheDocument()
     await waitFor(() => expect(result.current).toBe(1))
   })
+
+  it('keeps the 20-session window preview but hides the exact total (24 open sessions with due check S)', async () => {
+    publishReviewCount(10, 9)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(19)
+    vi.mocked(listReviewSessions).mockResolvedValue(
+      Array.from({ length: 20 }, (_, index) => ({
+        id: `sess-${index + 1}`,
+        title: `会话 ${index + 1}`,
+        scopeKind: 'concept',
+        scope: { conceptId: `concept-${index + 1}`, label: `会话 ${index + 1}` },
+        state: 'prepared',
+        revision: 1,
+        createdAt: '2026-12-18T00:00:00Z',
+        updatedAt: '2026-12-18T00:00:00Z',
+      } as ReviewSession)),
+    )
+    vi.mocked(listTodayChecks).mockResolvedValue([{
+      scheduleId: 'sched-s', sessionId: 'sess-24', state: 'scheduled', revision: 1,
+      dueAt: '2026-12-18T00:00:00Z', dueStatus: 'due', sourceStatus: 'ready',
+      threadId: null, title: '跨窗口排期 S', scopeKind: 'concept',
+      scope: { conceptId: 'concept-s', label: '跨窗口排期 S' }, sessionState: 'active',
+      mastery: null, capabilityConclusion: null,
+    }])
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getByText('跨窗口排期 S')).toBeInTheDocument()
+    expect(within(due).getAllByRole('button')).toHaveLength(6)
+    expect(within(due).queryByTestId('practice-preview-note')).not.toBeInTheDocument()
+    expect(due.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('shows the exact session preview count below the 20-row window (19 sessions)', async () => {
+    const { result } = renderHook(useReviewCount)
+    vi.mocked(listReviewSessions).mockResolvedValue(
+      Array.from({ length: 19 }, (_, index) => ({
+        id: `sess-${index + 1}`,
+        title: `会话 ${index + 1}`,
+        scopeKind: 'concept',
+        scope: { conceptId: `concept-${index + 1}`, label: `会话 ${index + 1}` },
+        state: 'prepared',
+        revision: 1,
+        createdAt: '2026-12-18T00:00:00Z',
+        updatedAt: '2026-12-18T00:00:00Z',
+      } as ReviewSession)),
+    )
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getAllByRole('button')).toHaveLength(5)
+    expect(await within(due).findByTestId('practice-preview-note'))
+      .toHaveTextContent(/预览 5 项.*共 19 项/)
+    await waitFor(() => expect(result.current).toBe(19))
+  })
+
+  it('keeps 10 loaded checks visible but hides the total at the check window limit', async () => {
+    publishReviewCount(5, 5)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(10)
+    vi.mocked(listTodayChecks).mockResolvedValue(
+      Array.from({ length: 10 }, (_, index) => ({
+        scheduleId: `sched-${index + 1}`,
+        sessionId: `sess-${index + 1}`,
+        state: 'scheduled',
+        revision: 1,
+        dueAt: '2026-12-18T00:00:00Z',
+        dueStatus: 'due',
+        sourceStatus: 'ready',
+        threadId: `thread-${index + 1}`,
+        title: `排期 ${index + 1}`,
+        scopeKind: 'concept',
+        scope: { conceptId: `concept-${index + 1}`, label: `排期 ${index + 1}` },
+        sessionState: 'prepared',
+        mastery: null,
+        capabilityConclusion: null,
+      } as TodayCheckItem)),
+    )
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getAllByRole('link')).toHaveLength(10)
+    expect(within(due).queryByTestId('practice-preview-note')).not.toBeInTheDocument()
+    expect(due.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('keeps loaded preview and clears the total when a read fails while sessions fill the window', async () => {
+    publishReviewCount(5, 5)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(10)
+    vi.mocked(listTodayChecks).mockRejectedValue(new Error('排期读取失败'))
+    vi.mocked(listReviewSessions).mockResolvedValue(
+      Array.from({ length: 20 }, (_, index) => ({
+        id: `sess-${index + 1}`,
+        title: `会话 ${index + 1}`,
+        scopeKind: 'concept',
+        scope: { conceptId: `concept-${index + 1}`, label: `会话 ${index + 1}` },
+        state: 'prepared',
+        revision: 1,
+        createdAt: '2026-12-18T00:00:00Z',
+        updatedAt: '2026-12-18T00:00:00Z',
+      } as ReviewSession)),
+    )
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getByRole('status')).toHaveTextContent(/部分复习安排暂时无法读取/)
+    expect(within(due).getAllByRole('button')).toHaveLength(5)
+    expect(within(due).queryByTestId('practice-preview-note')).not.toBeInTheDocument()
+    expect(due.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
 })

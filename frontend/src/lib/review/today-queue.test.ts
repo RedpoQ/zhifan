@@ -4,6 +4,10 @@ import type { TodayReviews } from '@/lib/clients/release'
 import type { ReviewSession, TodayCheckItem } from '@/lib/clients/review'
 import { buildTodayReviewQueue } from './today-queue'
 
+const READY_DUE = { succeeded: true, fetchLimit: 5 }
+const READY_CHECK = { succeeded: true, fetchLimit: 10 }
+const READY_SESSION = { succeeded: true, fetchLimit: 20 }
+
 function card(index: number): TodayReviews['items'][number] {
   return {
     cardId: `card-${index}`,
@@ -72,7 +76,9 @@ function check(index: number, overrides: Partial<TodayCheckItem> = {}): TodayChe
 describe('buildTodayReviewQueue', () => {
   it('aggregates 3 cards, due check S and open session S once, plus unfinished session T', () => {
     const queue = buildTodayReviewQueue({
-      complete: true,
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
       dueReviews: reviews([card(1), card(2), card(3)]),
       checks: [check(1)],
       sessions: [session(1), session(2)],
@@ -88,7 +94,9 @@ describe('buildTodayReviewQueue', () => {
 
   it('deduplicates by session id, not by title or label', () => {
     const queue = buildTodayReviewQueue({
-      complete: true,
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
       dueReviews: reviews([]),
       checks: [check(1, { title: '同名复习', scope: { conceptId: 'c-1', label: '同名复习' } })],
       sessions: [
@@ -104,7 +112,9 @@ describe('buildTodayReviewQueue', () => {
 
   it('keeps future, undated and missing-source checks out of due todo rows', () => {
     const queue = buildTodayReviewQueue({
-      complete: true,
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
       dueReviews: reviews([]),
       checks: [
         check(1),
@@ -126,7 +136,9 @@ describe('buildTodayReviewQueue', () => {
 
   it('excludes completed and abandoned sessions', () => {
     const queue = buildTodayReviewQueue({
-      complete: true,
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
       dueReviews: reviews([]),
       checks: [],
       sessions: [
@@ -146,7 +158,9 @@ describe('buildTodayReviewQueue', () => {
 
   it('keeps preview rows separate from the full loaded todo count when sessions are truncated', () => {
     const queue = buildTodayReviewQueue({
-      complete: true,
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
       dueReviews: reviews([card(1)]),
       checks: [],
       sessions: [1, 2, 3, 4, 5, 6, 7].map((index) => session(index)),
@@ -162,7 +176,9 @@ describe('buildTodayReviewQueue', () => {
 
   it('carries server remainingToday and daily-limit deferral instead of inventing a total', () => {
     const queue = buildTodayReviewQueue({
-      complete: true,
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
       dueReviews: reviews([card(1), card(2)], {
         remainingToday: 2,
         deferredReason: 'daily_limit',
@@ -180,11 +196,13 @@ describe('buildTodayReviewQueue', () => {
 
   it('does not expose a complete total or preview truncation when a source is incomplete', () => {
     const queue = buildTodayReviewQueue({
+      dueSource: READY_DUE,
+      checkSource: { succeeded: false, fetchLimit: 10 },
+      sessionSource: READY_SESSION,
       dueReviews: reviews([card(1)]),
       checks: [],
       sessions: [1, 2, 3, 4, 5, 6, 7].map((index) => session(index)),
       previewLimit: 5,
-      complete: false,
     })
 
     expect(queue.dueCards).toHaveLength(1)
@@ -194,9 +212,162 @@ describe('buildTodayReviewQueue', () => {
     expect(queue.previewTruncated).toBe(false)
   })
 
+  it('proves the session total only below the 20-row window (19 loaded)', () => {
+    const queue = buildTodayReviewQueue({
+      dueReviews: reviews([]),
+      dueSource: { succeeded: true, fetchLimit: 5 },
+      checks: [],
+      checkSource: { succeeded: true, fetchLimit: 10 },
+      sessions: Array.from({ length: 19 }, (_, index) => session(index + 1)),
+      sessionSource: { succeeded: true, fetchLimit: 20 },
+      previewLimit: 5,
+    })
+
+    expect(queue.sessionsComplete).toBe(true)
+    expect(queue.complete).toBe(true)
+    expect(queue.unscheduledSessions).toHaveLength(5)
+    expect(queue.previewCount).toBe(5)
+    expect(queue.totalCount).toBe(19)
+    expect(queue.otherCount).toBe(19)
+    expect(queue.previewTruncated).toBe(true)
+  })
+
+  it.each([20, 21, 24])('keeps the session total unknown at or beyond the 20-row window (%i loaded)', (count) => {
+    const queue = buildTodayReviewQueue({
+      dueReviews: reviews([]),
+      dueSource: { succeeded: true, fetchLimit: 5 },
+      checks: [],
+      checkSource: { succeeded: true, fetchLimit: 10 },
+      sessions: Array.from({ length: count }, (_, index) => session(index + 1)),
+      sessionSource: { succeeded: true, fetchLimit: 20 },
+      previewLimit: 5,
+    })
+
+    expect(queue.sessionsComplete).toBe(false)
+    expect(queue.complete).toBe(false)
+    expect(queue.unscheduledSessions).toHaveLength(5)
+    expect(queue.previewCount).toBe(5)
+    expect(queue.totalCount).toBeNull()
+    expect(queue.otherCount).toBeNull()
+    expect(queue.previewTruncated).toBe(false)
+  })
+
+  it.each([
+    [9, 9, true],
+    [10, null, false],
+    [11, null, false],
+  ])('proves the check total only below the 10-row window (%i loaded)', (count, expectedTotal, complete) => {
+    const queue = buildTodayReviewQueue({
+      dueReviews: reviews([]),
+      dueSource: { succeeded: true, fetchLimit: 5 },
+      checks: Array.from({ length: count }, (_, index) => check(index + 1)),
+      checkSource: { succeeded: true, fetchLimit: 10 },
+      sessions: [],
+      sessionSource: { succeeded: true, fetchLimit: 20 },
+      previewLimit: 5,
+    })
+
+    expect(queue.checksComplete).toBe(complete)
+    expect(queue.complete).toBe(complete)
+    expect(queue.dueChecks).toHaveLength(count)
+    expect(queue.previewCount).toBe(count)
+    expect(queue.totalCount).toBe(expectedTotal)
+    expect(queue.otherCount).toBe(expectedTotal)
+    expect(queue.previewTruncated).toBe(false)
+  })
+
+  it('deduplicates a due schedule sessionId across the check and session windows', () => {
+    const queue = buildTodayReviewQueue({
+      dueReviews: reviews([]),
+      dueSource: { succeeded: true, fetchLimit: 5 },
+      checks: Array.from({ length: 9 }, (_, index) => check(index + 1)),
+      checkSource: { succeeded: true, fetchLimit: 10 },
+      sessions: Array.from({ length: 19 }, (_, index) => session(index + 1)),
+      sessionSource: { succeeded: true, fetchLimit: 20 },
+      previewLimit: 5,
+    })
+
+    expect(queue.complete).toBe(true)
+    expect(queue.dueChecks.map((item) => item.sessionId)).toEqual([
+      'session-1', 'session-2', 'session-3', 'session-4', 'session-5',
+      'session-6', 'session-7', 'session-8', 'session-9',
+    ])
+    expect(queue.unscheduledSessions.map((item) => item.id)).toEqual([
+      'session-10', 'session-11', 'session-12', 'session-13', 'session-14',
+    ])
+    expect(queue.previewCount).toBe(14)
+    expect(queue.otherCount).toBe(19)
+    expect(queue.totalCount).toBe(19)
+    expect(queue.previewTruncated).toBe(true)
+  })
+
+  it('keeps loaded rows deduplicated but the total unknown when either window is full', () => {
+    const checksFull = buildTodayReviewQueue({
+      dueReviews: reviews([]),
+      dueSource: { succeeded: true, fetchLimit: 5 },
+      checks: Array.from({ length: 10 }, (_, index) => check(index + 1)),
+      checkSource: { succeeded: true, fetchLimit: 10 },
+      sessions: Array.from({ length: 19 }, (_, index) => session(index + 1)),
+      sessionSource: { succeeded: true, fetchLimit: 20 },
+      previewLimit: 5,
+    })
+    expect(checksFull.complete).toBe(false)
+    expect(checksFull.totalCount).toBeNull()
+    expect(checksFull.otherCount).toBeNull()
+    expect(checksFull.dueChecks).toHaveLength(10)
+    expect(checksFull.unscheduledSessions.map((item) => item.id)).toEqual([
+      'session-11', 'session-12', 'session-13', 'session-14', 'session-15',
+    ])
+    expect(checksFull.previewCount).toBe(15)
+    expect(checksFull.previewTruncated).toBe(false)
+
+    const sessionsFull = buildTodayReviewQueue({
+      dueReviews: reviews([]),
+      dueSource: { succeeded: true, fetchLimit: 5 },
+      checks: Array.from({ length: 9 }, (_, index) => check(index + 1)),
+      checkSource: { succeeded: true, fetchLimit: 10 },
+      sessions: Array.from({ length: 20 }, (_, index) => session(index + 1)),
+      sessionSource: { succeeded: true, fetchLimit: 20 },
+      previewLimit: 5,
+    })
+    expect(sessionsFull.complete).toBe(false)
+    expect(sessionsFull.totalCount).toBeNull()
+    expect(sessionsFull.dueChecks).toHaveLength(9)
+    expect(sessionsFull.unscheduledSessions.map((item) => item.id)).toEqual([
+      'session-10', 'session-11', 'session-12', 'session-13', 'session-14',
+    ])
+  })
+
+  it('keeps loaded rows visible but the total unknown when a source failed and another window is full', () => {
+    const queue = buildTodayReviewQueue({
+      dueReviews: reviews([], { remainingToday: 1 }),
+      dueSource: { succeeded: false, fetchLimit: 5 },
+      checks: Array.from({ length: 9 }, (_, index) => check(index + 1)),
+      checkSource: { succeeded: true, fetchLimit: 10 },
+      sessions: Array.from({ length: 20 }, (_, index) => session(index + 1)),
+      sessionSource: { succeeded: true, fetchLimit: 20 },
+      previewLimit: 5,
+    })
+
+    expect(queue.complete).toBe(false)
+    expect(queue.dueCardsComplete).toBe(false)
+    expect(queue.checksComplete).toBe(true)
+    expect(queue.sessionsComplete).toBe(false)
+    expect(queue.totalCount).toBeNull()
+    expect(queue.otherCount).toBeNull()
+    expect(queue.dueChecks).toHaveLength(9)
+    expect(queue.unscheduledSessions.map((item) => item.id)).toEqual([
+      'session-10', 'session-11', 'session-12', 'session-13', 'session-14',
+    ])
+    expect(queue.previewCount).toBe(14)
+    expect(queue.previewTruncated).toBe(false)
+  })
+
   it('counts recoverable cards separately from open todos', () => {
     const queue = buildTodayReviewQueue({
-      complete: true,
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
       dueReviews: reviews([], {
         recoverableItems: [{
           cardId: 'old-card',

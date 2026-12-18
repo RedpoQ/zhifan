@@ -163,18 +163,16 @@ async function loadDueReviews(): Promise<PracticeDueReviewsData> {
   const dueReviews = dueRes.status === 'fulfilled' ? dueRes.value : EMPTY_TODAY_REVIEWS
   const checks: TodayCheckItem[] = checkRes.status === 'fulfilled' ? checkRes.value : []
   const sessions: ReviewSession[] = sessionRes.status === 'fulfilled' ? sessionRes.value : []
-  const allReady =
-    dueRes.status === 'fulfilled' &&
-    checkRes.status === 'fulfilled' &&
-    sessionRes.status === 'fulfilled'
   const queue = buildTodayReviewQueue({
     dueReviews,
+    dueSource: { succeeded: dueRes.status === 'fulfilled', fetchLimit: PRACTICE_PREVIEW_LIMIT },
     checks,
+    checkSource: { succeeded: checkRes.status === 'fulfilled', fetchLimit: TODAY_CHECK_FETCH_LIMIT },
     sessions,
-    complete: allReady,
+    sessionSource: { succeeded: sessionRes.status === 'fulfilled', fetchLimit: TODAY_SESSION_FETCH_LIMIT },
     previewLimit: PRACTICE_PREVIEW_LIMIT,
   })
-  if (allReady) {
+  if (queue.complete) {
     publishReviewCount(queue.dueCards.length, queue.otherCount)
   } else {
     publishReviewCount(null, null)
@@ -304,7 +302,7 @@ export function PracticePage() {
           {queue.previewCount > 0 ? <div className={GROUP}>
             {dueCards.map((item, index) => <CollectionRow key={item.cardId} to={dueReviewPath(item.cardId)} state={reviewStart}
               title={item.unitTitle} detail="到期复查：先凭记忆回答，再核对要点"
-              action={index === 0 ? (dueCards.length > 1 ? `连续复习 ${dueCards.length} 张` : '开始复习') : undefined} />)}
+              action={index === 0 ? (queue.cardRoundCount !== null && queue.cardRoundCount > 1 ? `连续复习 ${queue.cardRoundCount} 张` : '开始复习') : undefined} />)}
             {dueChecks.map((item) => item.threadId ? (
               <CollectionRow
                 key={`check-${item.scheduleId}`}
@@ -342,6 +340,11 @@ export function PracticePage() {
           {queue.previewTruncated && queue.totalCount !== null && (
             <p data-testid="practice-preview-note" className="px-1 text-detail text-[var(--muted)]">
               当前预览 {queue.previewCount} 项，共 {queue.totalCount} 项待办。
+            </p>
+          )}
+          {!queue.complete && !dueCardsFailed && !otherReviewsFailed && (
+            <p data-testid="practice-window-note" className="px-1 text-detail text-[var(--muted)]">
+              部分待办可能超出当前读取窗口，总数未知。
             </p>
           )}
           {deferredReason === 'daily_limit' && <p className="px-1 text-detail text-[var(--muted)]">受每日复习上限限制，部分项目已延后。</p>}

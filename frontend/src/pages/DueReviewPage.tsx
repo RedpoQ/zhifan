@@ -120,7 +120,7 @@ type QueueState =
       queue: TodayReviewQueue
       remainingToday: number
       deferredReason: 'daily_limit' | null
-      complete: boolean
+      sourcesSucceeded: boolean
     }
   | { status: 'error' }
 
@@ -149,18 +149,27 @@ function ReviewContinuation({ cardId, current }: { cardId: string; current: numb
       const dueReviews = dueResult.value
       const checks = checkResult.status === 'fulfilled' ? checkResult.value : []
       const sessions = sessionResult.status === 'fulfilled' ? sessionResult.value : []
-      const complete =
+      const sourcesSucceeded =
         checkResult.status === 'fulfilled' && sessionResult.status === 'fulfilled'
       const queue = buildTodayReviewQueue({
         dueReviews,
+        dueSource: { succeeded: true, fetchLimit: TODAY_REVIEW_LIMIT },
         checks,
+        checkSource: {
+          succeeded: checkResult.status === 'fulfilled',
+          fetchLimit: TODAY_CHECK_FETCH_LIMIT,
+        },
         sessions,
-        complete,
+        sessionSource: {
+          succeeded: sessionResult.status === 'fulfilled',
+          fetchLimit: TODAY_SESSION_FETCH_LIMIT,
+        },
         previewLimit: TODAY_REVIEW_LIMIT,
       })
-      if (complete) {
-        if (queue.otherCount > 0 || hasPublishedOtherReviewCount()) {
-          publishReviewCount(dueReviews.remainingToday, queue.otherCount)
+      if (queue.complete) {
+        const otherCount = queue.otherCount ?? 0
+        if (otherCount > 0 || hasPublishedOtherReviewCount()) {
+          publishReviewCount(dueReviews.remainingToday, otherCount)
         } else {
           publishReviewCount(dueReviews.remainingToday)
         }
@@ -172,7 +181,7 @@ function ReviewContinuation({ cardId, current }: { cardId: string; current: numb
         queue,
         remainingToday: dueReviews.remainingToday,
         deferredReason: dueReviews.deferredReason,
-        complete,
+        sourcesSucceeded,
       })
     })
     return () => controller.abort()
@@ -194,44 +203,48 @@ function ReviewContinuation({ cardId, current }: { cardId: string; current: numb
     )
   }
 
-  const { queue, remainingToday, deferredReason, complete } = state
+  const { queue, remainingToday, deferredReason, sourcesSucceeded } = state
+  const totalKnown = queue.complete
   const items = queue.dueCards
   const next = items.find((item) => item.cardId !== cardId)
   const finishedTitle = deferredReason === 'daily_limit' ? '已达到今日复习上限' : '本轮到期卡已完成'
   const remainingCards = items.filter((item) => item.cardId !== cardId).length
-  const remainingArrangements = remainingCards + queue.otherCount
+  const remainingArrangements = totalKnown
+    ? remainingCards + (queue.otherCount ?? 0)
+    : null
   const heading = next
     ? `接下来 · ${next.unitTitle}`
     : remainingToday > 0
       ? '这张卡仍在复习队列中'
       : finishedTitle
-  const showRoundRemaining = complete || next !== undefined || remainingToday > 0
 
   return (
     <div className="space-y-3 border-t border-[var(--border-soft)] pt-4" aria-live="polite">
       <h3 className={CARD_TITLE}>{heading}</h3>
-      {showRoundRemaining && (
+      {totalKnown && (
         <p data-testid="due-review-remaining" className="text-sm tabular-nums text-[var(--secondary)]">
           本轮剩余 {remainingToday} 张卡
           {deferredReason === 'daily_limit' && ' · 受每日复习上限限制，部分项目已延后。'}
         </p>
       )}
-      {!complete && (
+      {!totalKnown && (
         <div className="flex flex-wrap items-center gap-3">
           <p data-testid="due-review-partial-error" role="status" className="text-sm text-[var(--secondary)]">
-            作答已保存，但部分复习安排暂时无法读取，剩余安排数量未知。
+            {sourcesSucceeded
+              ? '作答已保存，但当前队列未包含全部复习安排，剩余安排数量未知。'
+              : '作答已保存，但部分复习安排暂时无法读取，剩余安排数量未知。'}
           </p>
           <Button onClick={() => { setState({ status: 'loading' }); setRetry((n) => n + 1) }}>
             <Icon icon={RotateCw} />重试读取
           </Button>
         </div>
       )}
-      {complete && !next && remainingToday === 0 && remainingArrangements > 0 && (
+      {totalKnown && !next && remainingToday === 0 && remainingArrangements !== null && remainingArrangements > 0 && (
         <p data-testid="due-review-remaining-arrangements" className="text-sm tabular-nums text-[var(--secondary)]">
           还有 {remainingArrangements} 项其他复习安排
         </p>
       )}
-      {complete && !next && remainingToday === 0 && remainingArrangements > 0 && (
+      {totalKnown && !next && remainingToday === 0 && remainingArrangements !== null && remainingArrangements > 0 && (
         <Button variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium" asChild>
           <Link to="/" replace>返回剩余安排<Icon icon={ArrowRight} /></Link>
         </Button>
@@ -244,7 +257,7 @@ function ReviewContinuation({ cardId, current }: { cardId: string; current: numb
           </Link>
         </Button>
       )}
-      {(!next && (remainingToday > 0 || !complete || remainingArrangements === 0)) && (
+      {(!totalKnown || (!next && (remainingToday > 0 || remainingArrangements === 0))) && (
         <Button variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium" asChild>
           <Link to="/" replace>回到今天</Link>
         </Button>
