@@ -5,7 +5,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { buttonVariants } from '@/components/ui/button-variants'
 import * as api from '@/lib/api'
-import type { DocumentDetailResponse, LearningUnitResponse } from '@/lib/api-types'
+import type {
+  DocumentDetailResponse,
+  LearningUnitResponse,
+  TeachingOutlineResponse,
+} from '@/lib/api-types'
+import { resetUnitsPolicyCache } from '@/lib/units-policy'
 import { AnalysisPage } from '@/pages/AnalysisPage'
 
 /** 学习地图上的 `role="status"` 文案：加载中、重新解析回执共用这个角色。 */
@@ -17,6 +22,7 @@ vi.mock('@/lib/api', () => ({
   generateLearningUnits: vi.fn(),
   getDocumentById: vi.fn(),
   getLearningUnits: vi.fn(),
+  getTeachingOutline: vi.fn(),
   getUnitsPolicy: vi.fn(async () => ({ onDemand: false })),
   getWeaknessItems: vi.fn(),
   reprocessDocument: vi.fn(),
@@ -81,8 +87,18 @@ function NavigationTarget() {
   return <p data-testid="navigation-target">{JSON.stringify(location)}</p>
 }
 
+const EMPTY_OUTLINE: TeachingOutlineResponse = {
+  documentId: documentFixture.id,
+  organizedRanges: [],
+  unorganizedRanges: [],
+  organizedChunkCount: 0,
+  totalChunkCount: 0,
+  sections: [],
+}
+
 function renderLearningMap(unit: LearningUnitResponse, weaknessUnavailable = false, status = 'ready') {
   vi.mocked(api.getDocumentById).mockResolvedValue({ ...documentFixture, status })
+  vi.mocked(api.getTeachingOutline).mockResolvedValue(EMPTY_OUTLINE)
   vi.mocked(api.getLearningUnits).mockResolvedValue({
     documentId: documentFixture.id,
     units: [unit],
@@ -485,6 +501,93 @@ describe('Learning Map content truthfulness', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
     expect(api.reprocessDocument).not.toHaveBeenCalled()
+  })
+
+  it('keeps ungenerated unit statistics unknown instead of showing a computed zero, and keeps a confirmed zero real', async () => {
+    vi.mocked(api.getUnitsPolicy).mockResolvedValue({ onDemand: true })
+    resetUnitsPolicyCache()
+    vi.mocked(api.getDocumentById).mockResolvedValue(documentFixture)
+    vi.mocked(api.getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 })
+    vi.mocked(api.getTeachingOutline).mockResolvedValue(EMPTY_OUTLINE)
+    vi.mocked(api.getWeaknessItems).mockResolvedValue({ documentId: 'doc-1', items: [], total: 0 })
+    vi.mocked(api.generateLearningUnits).mockResolvedValue({
+      documentId: 'doc-1',
+      generated: 0,
+      units: [],
+    })
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter initialEntries={['/analysis/doc-1']}>
+        <Routes>
+          <Route path="/analysis/:documentId" element={<AnalysisPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await screen.findByText('已导入，可以阅读')
+    expect(countsLine()).toHaveAttribute('data-unit-counts-status', 'not-generated')
+    expect(countsLine()).not.toHaveAttribute('data-unit-count')
+    expect(globalThis.document.querySelector('[data-unit-counts-status]')).not.toHaveTextContent(
+      /0 个学习单元/,
+    )
+
+    await user.click(screen.getByRole('button', { name: '组织教学' }))
+    await waitFor(() => expect(countsLine()).toHaveAttribute('data-unit-counts-status', 'ready'))
+    expect(countsLine()).toHaveAttribute('data-unit-count', '0')
+    expect(countsLine()).toHaveAttribute('data-keypoint-count', '0')
+    expect(globalThis.document.querySelector('[data-unit-list-status="empty"]')).not.toBeNull()
+  })
+
+  it('reports an empty body distinctly instead of offering reading entries', async () => {
+    vi.mocked(api.getUnitsPolicy).mockResolvedValue({ onDemand: true })
+    resetUnitsPolicyCache()
+    vi.mocked(api.getDocumentById).mockResolvedValue({ ...documentFixture, chunkCount: 0 })
+    vi.mocked(api.getTeachingOutline).mockResolvedValue(EMPTY_OUTLINE)
+    vi.mocked(api.getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 })
+    vi.mocked(api.getWeaknessItems).mockResolvedValue({ documentId: 'doc-1', items: [], total: 0 })
+    render(
+      <MemoryRouter initialEntries={['/analysis/doc-1']}>
+        <Routes>
+          <Route path="/analysis/:documentId" element={<AnalysisPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: '这份资料没有可读正文' }),
+    ).toBeInTheDocument()
+    expect(globalThis.document.querySelector('[data-unit-list-status="empty-body"]')).not.toBeNull()
+    expect(screen.queryByText('已导入，可以阅读')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '直接阅读原文' })).not.toBeInTheDocument()
+    expect(api.generateLearningUnits).not.toHaveBeenCalled()
+  })
+
+  it('marks a parse failure with its own feedback and never loads or creates units', async () => {
+    vi.mocked(api.getUnitsPolicy).mockResolvedValue({ onDemand: true })
+    resetUnitsPolicyCache()
+    vi.mocked(api.getDocumentById).mockResolvedValue({ ...documentFixture, status: 'failed' })
+    vi.mocked(api.getTeachingOutline).mockResolvedValue(EMPTY_OUTLINE)
+    vi.mocked(api.getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 })
+    vi.mocked(api.getWeaknessItems).mockResolvedValue({ documentId: 'doc-1', items: [], total: 0 })
+    render(
+      <MemoryRouter initialEntries={['/analysis/doc-1']}>
+        <Routes>
+          <Route path="/analysis/:documentId" element={<AnalysisPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: '资料解析失败，暂时无法阅读或学习' }),
+    ).toBeInTheDocument()
+    expect(
+      globalThis.document.querySelector('[data-document-feedback="parse-failed"]'),
+    ).not.toBeNull()
+    expect(screen.queryByRole('link', { name: '直接阅读原文' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '组织教学' })).not.toBeInTheDocument()
+    expect(api.getLearningUnits).not.toHaveBeenCalled()
+    expect(api.generateLearningUnits).not.toHaveBeenCalled()
+    expect(api.getTeachingOutline).not.toHaveBeenCalled()
   })
 
   it('offers document fetch retry without loading or creating units on failure', async () => {
