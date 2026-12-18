@@ -12,6 +12,7 @@ import {
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
+import { useModelReadiness } from '@/lib/use-model-readiness'
 import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 
 export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
@@ -22,6 +23,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
+  const { blockedReason: modelBlockedReason, loading: modelCapabilityLoading } = useModelReadiness()
   useExplainerCache(!loading && !error ? bundle?.thread.id : undefined)
 
   const loadBundle = useCallback(async () => {
@@ -107,6 +109,8 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
         onExplainExcerpt={handleExplainExcerpt}
         sourceOpen={sourceOpen}
         onSourceOpenChange={setSourceOpen}
+        modelBlockedReason={modelBlockedReason}
+        modelCapabilityLoading={modelCapabilityLoading}
       />
     </div>
   )

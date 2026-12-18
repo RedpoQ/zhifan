@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LessonTabContent } from './LessonTabContent'
 import { getUnitExplanation } from '@/lib/clients/artifacts'
-import { listConversationArtifacts } from '@/lib/clients/agent'
+import { getAgentCapability, listConversationArtifacts } from '@/lib/clients/agent'
 import { getStudyThreadBundle, type StudyThreadBundle } from '@/lib/clients/study-threads'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
@@ -21,12 +21,18 @@ vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
 
 vi.mock('@/lib/clients/agent', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/agent')>()
-  return { ...actual, listConversationArtifacts: vi.fn() }
+  return { ...actual, listConversationArtifacts: vi.fn(), getAgentCapability: vi.fn() }
+})
+
+vi.mock('@/lib/desktop-config-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/desktop-config-api')>()
+  return { ...actual, getConfigStatus: vi.fn().mockResolvedValue(null) }
 })
 
 const getBundleMock = vi.mocked(getStudyThreadBundle)
 const getExplanationMock = vi.mocked(getUnitExplanation)
 const listArtifactsMock = vi.mocked(listConversationArtifacts)
+const getCapabilityMock = vi.mocked(getAgentCapability)
 
 function makeBundle(noteReady: boolean): StudyThreadBundle {
   return {
@@ -111,8 +117,16 @@ beforeEach(() => {
   getBundleMock.mockReset()
   getExplanationMock.mockReset()
   listArtifactsMock.mockReset()
+  getCapabilityMock.mockReset()
   listArtifactsMock.mockResolvedValue([])
   getExplanationMock.mockResolvedValue(INTERACTIVE_EXPLAINER as never)
+  getCapabilityMock.mockResolvedValue({
+    runtime_ready: true,
+    profile_ready: true,
+    credential_configured: true,
+    reason: null,
+    selectionReady: true,
+  } as never)
 })
 
 describe('LessonTabContent 快照写入结果诚实反馈（#884 WARNING 2）', () => {
@@ -206,5 +220,38 @@ describe('LessonTabContent 快照写入结果诚实反馈（#884 WARNING 2）', 
     const notice = screen.getByTestId('explainer-snapshot-notice')
     expect(notice).toHaveAttribute('data-snapshot-state', 'saved')
     expect(studyThreadDraftStore.getSnapshot('note-tab-1')?.body).toContain('## 二次函数')
+  })
+})
+
+describe('LessonTabContent 无模型时展示真实阻塞状态', () => {
+  it('能力无可用模型时展示阻塞说明并隐藏生成入口', async () => {
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: false,
+      reason: 'no_credential',
+      selectionReady: false,
+    } as never)
+    getBundleMock.mockResolvedValue(makeBundle(true))
+
+    render(
+      <MemoryRouter>
+        <LessonTabContent
+          content={{ kind: 'lesson', id: 'thread-lesson-tab-1' }}
+          paneId="pane-1"
+          tabId="tab-1"
+          active
+          adapter={null}
+          reportTitle={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    const blocked = await screen.findByTestId('explainer-model-blocked')
+    expect(within(blocked).getByTestId('model-guidance')).toHaveAttribute(
+      'data-model-reason',
+      'no_credential',
+    )
+    expect(screen.queryByRole('button', { name: /生成本节讲解/ })).not.toBeInTheDocument()
   })
 })
