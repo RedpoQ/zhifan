@@ -66,8 +66,8 @@ param(
   [int]$BackendPort = 8010,
   # The Windows interpreter the release run's worker is started with. A release
   # host pulls the worker up itself; `desktop/backend.go` takes the interpreter
-  # from `ZHIFAN_PYTHON` because this machine's Python is not on PATH.
-  [string]$Python = 'C:\Users\20634\zhifan-win-venv\Scripts\python.exe',
+  # from `ZHIFAN_PYTHON` because Windows Python is usually not on PATH.
+  [string]$Python = '',
   # Empty makes one up from the clock and this process, so two runs at once never
   # share a session file. Letters, digits, `.`, `_` and `-` are what
   # mygo-automation accepts.
@@ -82,6 +82,19 @@ $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
 
+if ($Python -eq '') {
+  foreach ($candidate in @($env:ZHIFAN_WIN_PYTHON, 'C:\zf\app\python\python.exe', 'C:\zf\verify\python\python.exe')) {
+    if ($candidate -and (Test-Path $candidate)) { $Python = $candidate; break }
+  }
+  if ($Python -eq '') {
+    $found = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($found) { $Python = $found.Source }
+  }
+  if ($Python -eq '') {
+    throw 'Windows Python runtime not found; pass -Python <path> or set ZHIFAN_WIN_PYTHON'
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Paths: this script lives in the WSL file system, the window runs on Windows.
 # ---------------------------------------------------------------------------
@@ -89,7 +102,7 @@ $env:WSL_UTF8 = '1'
 $scriptDir = $PSScriptRoot
 $unc = [regex]::Match($scriptDir, '^\\\\wsl(?:\.localhost|\$)\\(?<distro>[^\\]+)(?<rest>\\.*)$')
 if (-not $unc.Success) {
-  throw "run this script from WSL (pwsh.exe -File <repo>/desktop/scripts/smoke-windows.ps1): $scriptDir is not a WSL path"
+  throw "this WSL-driven script needs a WSL UNC script path: $scriptDir; on pure Linux use bash scripts/verify-windows-vm.sh --journey smoke|business"
 }
 $distro = $unc.Groups['distro'].Value
 $wslScripts = $unc.Groups['rest'].Value.Replace('\', '/')

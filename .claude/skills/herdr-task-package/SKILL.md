@@ -1,20 +1,13 @@
 ---
 name: herdr-task-package
-description: 派工给子代理时写派发消息用。角色配方在 Herdr 官方模板（hc run <template> <task>），本 skill 只补 Issue 装不下、模板也装不下的四类东西：已测事实、本次可写路径、共享资源占用、要跑哪条验证与怎么报。
+description: 派工前编写任务包，补齐已测事实、可写路径、共享资源和验证要求。
 ---
 
 # 派工任务包
 
 派工由两半组成：**角色**（用哪个模型、只读还是可写、工具名单）和**这一件事**（做什么、别碰什么、怎么算完）。
 
-角色是官方机制，写在 Herdr 模板里，仓库内版本见 `herdr/templates/`，装到 core 用
-`bash scripts/hc-templates-bootstrap.sh`，之后一条命令起活：
-
-```bash
-hc run --bg --name review --cwd <repo> reviewer "<契约>"
-```
-
-正文是角色指令，`<task>` 拼在第一条消息末尾。写者任务仍走 `zf-dispatch`（槽位 + Issue 认领 + 模型白名单在那里）。
+自动派工统一走 `zf-dispatch`，由它校验模型、管理槽位和认领 Issue。只读审查的触发条件见 `docs/REVIEW_POLICY.md`，启动参数见 `.claude/skills/zhifan-delivery/SKILL.md`。人工操作时用 `hc templates --json` 核实本机模板。
 
 合同（目标、范围、验收、依赖、授权、预算）在 GitHub Issue，执行状态在 Herdr 板（`docs/GIT_WORKFLOW.md`）。
 任务包只补四类东西。功能执行顺序见 `zhifan-feature-development`，验证与报告见 `zhifan-change-verification`，

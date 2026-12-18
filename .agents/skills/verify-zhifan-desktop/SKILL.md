@@ -1,6 +1,6 @@
 ---
 name: verify-zhifan-desktop
-description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要证明桌面用户路径可用时使用；正文、场景与功能地图在 .claude/skills/verify-zhifan-desktop/。
+description: 知返桌面（Linux WebKitGTK 与 Windows WebView2）真实应用验证。需要证明桌面用户路径可用时使用；正文、场景与功能地图在 .claude/skills/verify-zhifan-desktop/。
 ---
 
 # verify-zhifan-desktop

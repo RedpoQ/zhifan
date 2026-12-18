@@ -66,7 +66,7 @@ param(
   # Letters, digits, `.`, `_` and `-`. Empty makes one up from the clock and this
   # process, so two runs at once never share a session file.
   [string]$Session = '',
-  [string]$Python = 'C:\Users\20634\zhifan-win-venv\Scripts\python.exe',
+  [string]$Python = '',
   # Reuse the executables the run before built. Two runs in parallel need it:
   # they would otherwise compile into the same desktop/build at the same time.
   [switch]$ReuseBuild,
@@ -105,6 +105,19 @@ $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
 
+if ($Python -eq '') {
+  foreach ($candidate in @($env:ZHIFAN_WIN_PYTHON, 'C:\zf\app\python\python.exe', 'C:\zf\verify\python\python.exe')) {
+    if ($candidate -and (Test-Path $candidate)) { $Python = $candidate; break }
+  }
+  if ($Python -eq '') {
+    $found = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($found) { $Python = $found.Source }
+  }
+  if ($Python -eq '') {
+    throw 'Windows Python runtime not found; pass -Python <path> or set ZHIFAN_WIN_PYTHON'
+  }
+}
+
 # `-File` hands PowerShell a literal argv, so `-Journey business,acceptance` arrives
 # as one string. Splitting it here (instead of `ValidateSet`) is what lets one run
 # take several journeys; a typo is still rejected, by name, before anything builds.
@@ -138,7 +151,7 @@ if ($unc.Success) {
   $wslScripts = $unc.Groups['rest'].Value.Replace('\', '/')
   if ($RepoWsl -eq '') { $RepoWsl = $wslScripts -replace '/desktop/scripts$', '' }
 } else {
-  throw "run this script from WSL (pwsh.exe -File <repo>/desktop/scripts/verify-windows.ps1): $scriptDir is not a WSL path"
+  throw "this WSL-driven script needs a WSL UNC script path: $scriptDir. On a native Windows checkout pass a staged entry, or on pure Linux use bash scripts/verify-windows-vm.sh --journey smoke|business"
 }
 $wslDesktop = "$RepoWsl/desktop"
 $wslRepo = $RepoWsl

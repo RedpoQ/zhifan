@@ -21,7 +21,7 @@ PLACEHOLDER_SOCKET = "<MYGO_AUTOMATION>"
 PLACEHOLDER_FFMPEG = "<ffmpeg>"
 FEATURE_METADATA = re.compile(
     r"^\s*-\s*" + re.escape(TICK)
-    + r"(entry_linux|entry_linux_reason|entry_wsl|entry_windows|verify_case)"
+    + r"(entry_linux|entry_linux_reason|entry_wsl|entry_windows|verify_case|desktop_case)"
     + re.escape(TICK) + r":\s*" + re.escape(TICK) + r"([^\x60]+)"
     + re.escape(TICK) + r"\s*$"
 )
@@ -31,6 +31,7 @@ FEATURE_FIELDS = (
     "entry_wsl",
     "entry_windows",
     "verify_case",
+    "desktop_case",
 )
 ENTRY_FIELDS = ("entry_linux", "entry_wsl", "entry_windows")
 SCRIPT_SUFFIXES = frozenset({".mjs", ".py", ".sh", ".ps1"})
@@ -100,11 +101,15 @@ def load_features() -> list[dict[str, Any]]:
         if fields["entry_linux"] == "none":
             if not fields.get("entry_linux_reason"):
                 raise ValueError(f"{path.name}: entry_linux is none but entry_linux_reason is missing")
-            if desktop and len(desktop) != 2:
-                raise ValueError(f"{path.name}: entry_wsl and entry_windows must be declared together")
-        else:
-            if desktop:
-                raise ValueError(f"{path.name}: entry_linux is runnable, so entry_wsl/entry_windows must not duplicate it")
+        if desktop and len(desktop) != 2:
+            raise ValueError(f"{path.name}: entry_wsl and entry_windows must be declared together")
+        dual = bool(desktop) and fields["entry_linux"] != "none"
+        if dual != bool(fields.get("desktop_case")):
+            raise ValueError(f"{path.name}: desktop_case is required only for dual-platform maps")
+        if dual:
+            _validate_case(path, fields["desktop_case"])
+            if not fields["desktop_case"].startswith("desktop/"):
+                raise ValueError(f"{path.name}: desktop_case must point to desktop/")
         if (fields["entry_linux"] != "none" or desktop) and not fields.get("verify_case"):
             raise ValueError(f"{path.name}: missing required Feature Map field verify_case")
         for key in ENTRY_FIELDS:
@@ -210,7 +215,7 @@ def windows_path(path: Path) -> str:
         return str(path.resolve())
     result = subprocess.run(["wslpath", "-w", str(path.resolve())], capture_output=True, text=True, check=False)
     if result.returncode:
-        raise ValueError(f"cannot translate path for Windows: {path}")
+        raise ValueError(f"cannot translate path for Windows: {path}; this host has no wslpath (native Linux: use scripts/verify-windows-vm.sh --journey smoke|business for Windows VM acceptance)")
     return result.stdout.strip()
 
 
@@ -444,6 +449,9 @@ def main() -> int:
                 raise ValueError(f"unknown feature {args.feature!r}; run drive features to list journeys")
             platform = platform_kind()
             entry = select_entry(match, platform)
+            case = match.get("verify_case")
+            if platform != "linux" and match.get("desktop_case"):
+                case = match["desktop_case"]
             command, unset = expand_command(entry)
             if unset:
                 raise ValueError(
@@ -456,7 +464,7 @@ def main() -> int:
                         "feature": args.feature,
                         "platform": platform,
                         "entry": entry,
-                        "verify_case": match.get("verify_case"),
+                        "verify_case": case,
                         "command": command,
                     },
                     args.json,
@@ -472,7 +480,7 @@ def main() -> int:
                 {
                     "feature": args.feature,
                     "platform": platform,
-                    "verify_case": match.get("verify_case"),
+                    "verify_case": case,
                     "exit_code": result.returncode,
                     "stdout_tail": result.stdout[-4000:],
                     "stderr_tail": result.stderr[-2000:],

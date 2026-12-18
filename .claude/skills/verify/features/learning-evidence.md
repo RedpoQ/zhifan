@@ -2,8 +2,10 @@
 
 ## Drive entry
 
-- `entry_linux`: `none`
-- `entry_linux_reason`: `尚无覆盖学习历史/证据投影的已提交 Linux 浏览器驱动；默认浏览器旅程只覆盖导入、线程、草稿与教练/现在，本表全部场景仍为 NOT RUN。`
+- `entry_linux`: `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`
+- `verify_case`: `.claude/skills/verify/scripts/lib/journey.mjs#10d-history-restored`
+
+Linux 通过同一份双章资料验证首次作答、自主核对、重启后历史回读和沿用冻结快照再次回忆。检查 `10c-recall-self-checked.png`、`10d-history-restored.png`、`10e-frozen-review-skip.png` 与两阶段 JSON。明确跳过保留为未评价。该路径不请求模型。
 
 用户回看已保存答案、冻结参考、自检与薄弱点，并在目标进度中区分活动、任务、自报和证据结论。
 
@@ -50,4 +52,4 @@ Preconditions:
 - 工作区复习 tab 明确只读，不能在那里提交或安排下次检查。
 - 目标进度四类必须分开；活动/任务完成、自报、证据结论不能合成一个百分比。
 - 独立 evidence ledger/claim profile 浏览器路由当前未注册；只有目标进度消费投影服务。
-- 本文件所有场景尚未实跑，状态为 `NOT RUN`。F-01 的空数据库不能作为这些功能的验收证据。
+- 已验证历史列表、详情、原答案和自评回读。薄弱点、目标进度、复习证据及工作区预览仍为 `NOT RUN`。
