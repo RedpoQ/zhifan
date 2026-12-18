@@ -28,6 +28,7 @@ func (TreeSpawner) Spawn(spec Spec) (*Process, error) {
 	cmd := exec.Command(spec.Python, "-u", "-m", workerModule)
 	cmd.Dir = spec.Backend
 	cmd.Env = spec.Environment()
+	configureWindowlessChild(cmd)
 	if spec.Stderr != nil {
 		cmd.Stderr = spec.Stderr
 	}
