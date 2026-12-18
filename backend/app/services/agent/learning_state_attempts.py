@@ -85,6 +85,11 @@ def _attempt_group(
     items.sort(
         key=lambda item: (
             str(item.get("occurredAt") or ""),
+            str(item.get("questionId") or ""),
+            str(item.get("result") or ""),
+            str(item.get("userAnswer") or ""),
+            str(item.get("stem") or ""),
+            str(item.get("threadId") or ""),
             str(item.get("attemptId") or ""),
         ),
         reverse=True,

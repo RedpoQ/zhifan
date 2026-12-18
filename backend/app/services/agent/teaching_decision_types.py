@@ -195,6 +195,10 @@ class TeachingSituation:
     desired_depth: str = DepthLevel.TARGETED.value
     advanced_topics: tuple[str, ...] = ()
     mainline: str | None = None
+    attempts_window_truncated: bool = False
+    attempts_window_complete: bool = True
+    attempts_window_count: int | None = None
+    attempts_window_wrong: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +292,7 @@ class RevisionDecision:
 @dataclass(frozen=True, slots=True)
 class PerformanceDecision:
     consecutive_wrong: int
+    consecutive_wrong_max: int | None
     wrong_scope: str
     concept_attribution: str
     concept_attribution_reason: str | None
