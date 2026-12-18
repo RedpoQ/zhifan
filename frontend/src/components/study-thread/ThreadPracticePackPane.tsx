@@ -18,6 +18,7 @@ import {
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { CoachReviewAction } from '@/components/study-thread/CoachReviewAction'
+import { PracticePackSummary } from '@/components/study-thread/PracticePackSummary'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Icon } from '@/components/ui/icon'
@@ -57,6 +58,8 @@ interface ThreadPracticePackPaneProps {
     result: SubmitPracticePackItemResult
   }) => void
   onOpenExplainer?: () => void
+  onOpenNote?: () => void
+  onContinueLearning?: () => void
   onRefreshThread?: () => Promise<void> | void
   modelBlockedReason?: ModelUnavailableReason | null
   modelCapabilityLoading?: boolean
@@ -263,6 +266,8 @@ export function ThreadPracticePackPane({
   noteSync,
   onSubmitted,
   onOpenExplainer,
+  onOpenNote,
+  onContinueLearning,
   onRefreshThread,
   modelBlockedReason = null,
   modelCapabilityLoading = false,
@@ -759,6 +764,18 @@ export function ThreadPracticePackPane({
             const canAppend = entryState === 'ready'
             return (
               <>
+                <PracticePackSummary
+                  pack={pack}
+                  results={results}
+                  onFocusItem={handleFocusItem}
+                  onOpenNote={onOpenNote}
+                  onContinueLearning={onContinueLearning}
+                  onRegenerate={() => handleGenerateRequest()}
+                  modelBlocked={modelBlocked}
+                  modelPending={modelPending}
+                  generating={generating}
+                  submitInFlight={submitInFlight}
+                />
                 <div
                   data-testid="practice-progress-bar"
                   className="space-y-2 rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2"
@@ -1212,13 +1229,13 @@ export function ThreadPracticePackPane({
                           <div data-testid="practice-next-step" className="space-y-2">
                             <p className="leading-relaxed">
                               {verdictHintStatusText(verdict)}
-                              {hintUsed
-                                ? '本组已展示提示，可以换一组再试。'
-                                : nextItem
-                                  ? '上面的解释可以对照着看。本组还有题目没作答，接着判断。'
-                                  : '本组题目已全部作答。换一组练习继续。'}
+                              {nextItem
+                                ? hintUsed
+                                  ? '本组已展示提示，也可以直接接着做下一题。'
+                                  : '上面的解释可以对照着看。本组还有题目没作答，接着判断。'
+                                : '本组题目已全部作答。'}
                             </p>
-                            {!hintUsed && nextItem ? (
+                            {nextItem ? (
                               <Button
                                 type="button"
                                 variant="primary"
@@ -1232,17 +1249,7 @@ export function ThreadPracticePackPane({
                               <p className="text-[var(--secondary)]">配置模型后可换一组练习继续。</p>
                             ) : modelPending ? (
                               <p className="text-[var(--secondary)]">正在读取模型状态…</p>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={generating || submitInFlight}
-                                onClick={() => handleGenerateRequest()}
-                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                              >
-                                <Icon icon={RefreshCw} className="h-5 w-5" />
-                                换一组练习继续
-                              </button>
-                            )}
+                            ) : null}
                           </div>
                         ) : (
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

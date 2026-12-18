@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -486,4 +486,101 @@ describe('无资料线程的练习入口（#782）', () => {
     expect(vi.mocked(submitPracticePackItem)).not.toHaveBeenCalled()
   })
 
+})
+
+
+describe('已完成题包小结与视图接线（#948）', () => {
+  function completedPack() {
+    return {
+      packId: 'pack-page-summary',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-1',
+          questionId: 'q-1',
+          kind: 'true_false' as const,
+          prompt: '页面小结第 1 题',
+          options: [
+            { key: 'A', label: '能' },
+            { key: 'B', label: '不能' },
+          ],
+        },
+        {
+          itemId: 'item-2',
+          questionId: 'q-2',
+          kind: 'single_choice' as const,
+          prompt: '页面小结第 2 题',
+          options: [
+            { key: 'A', label: '说法甲' },
+            { key: 'B', label: '说法乙' },
+          ],
+        },
+      ],
+    }
+  }
+
+  function completedSubmission(itemId: string, questionId: string) {
+    return {
+      status: 'applied',
+      itemId,
+      questionId,
+      unitId: null,
+      cardId: null,
+      result: 'correct',
+      selectedKey: 'B',
+      selectedLabel: '不能',
+      selectedKeys: ['B'],
+      selectedLabels: ['不能'],
+      correctKey: 'B',
+      correctLabel: '不能',
+      correctKeys: ['B'],
+      correctLabels: ['不能'],
+      correctExplanation: '相关不等于因果。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: false,
+      review: null,
+    }
+  }
+
+  function completedResponse() {
+    return {
+      threadId: THREAD_ID,
+      unitId: null,
+      status: 'ready',
+      pack: completedPack(),
+      submissions: {
+        'item-1': completedSubmission('item-1', 'q-1'),
+        'item-2': completedSubmission('item-2', 'q-2'),
+      },
+    }
+  }
+
+  it('刷新已完成题包仍直接显示小结，查看笔记与继续学习接到现有视图切换', async () => {
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: true }))
+    getPackMock.mockResolvedValue(completedResponse())
+
+    const first = renderThread('challenge')
+    const summary = await screen.findByTestId('practice-summary')
+    expect(summary).toHaveTextContent('客观题答对 2 道')
+    expect(summary).toHaveTextContent('共 2 道')
+    expect(summary).not.toHaveTextContent(/100%/)
+
+    fireEvent.click(within(summary).getByRole('button', { name: '查看笔记' }))
+    expect(screen.getByTestId('workbench-view-pitfall')).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.click(screen.getByTestId('workbench-view-quiz'))
+    const summaryAgain = await screen.findByTestId('practice-summary')
+    fireEvent.click(within(summaryAgain).getByRole('button', { name: '继续学习' }))
+    expect(screen.getByTestId('workbench-view-model')).toHaveAttribute('aria-selected', 'true')
+
+    first.unmount()
+    paneContentStore.resetForTests()
+    renderThread('challenge')
+    expect(await screen.findByTestId('practice-summary')).toHaveTextContent(
+      '客观题答对 2 道',
+    )
+  })
 })
