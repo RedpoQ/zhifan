@@ -1223,6 +1223,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                     )
                   }}
                   onOpenExplainer={() => selectView('model')}
+                  onOpenNote={() => selectView('pitfall')}
+                  onContinueLearning={() => selectView('model')}
                   onRefreshThread={loadBundle}
                 />
               ) : (
