@@ -255,50 +255,60 @@ Set-Location $InstallRoot
 Write-Heartbeat
 while ($true) {
   try {
-    $requests = @()
+    # A unique create/delete through SMB breaks cached SMB3 directory leases,
+    # so requests written on the Linux side appear without a multi-minute wait.
     try {
-      $requests = @(Get-ChildItem -Path $requestsDir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime)
+      $touchPath = Join-Path $requestsDir ('.touch-' + $PID + '-' + [DateTime]::UtcNow.Ticks)
+      [IO.File]::WriteAllText($touchPath, [DateTime]::UtcNow.ToString('o'), [Text.UTF8Encoding]::new($false))
+      [IO.File]::Delete($touchPath)
     } catch { $null = $_ }
-    foreach ($file in $requests) {
-      $runId = [IO.Path]::GetFileNameWithoutExtension($file.Name)
-      if ($runId -notmatch '^[A-Za-z0-9_-]{1,64}$') { continue }
-      if (-not (Test-Path -LiteralPath $file.FullName)) { continue }
-      $request = $null
-      try { $request = Get-Content -Path $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $request = $null }
-      if (-not $request) {
-        if (-not (Test-Path -LiteralPath $file.FullName)) { continue }
-        $item = Get-Item -LiteralPath $file.FullName -ErrorAction SilentlyContinue
-        if (-not $item) { continue }
-        $stamp = [string]$item.LastWriteTimeUtc.Ticks
-        $doneMarker = Join-Path $handledRoot $runId
-        if ((Test-Path $doneMarker) -and ([string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() -eq ('invalid:' + $stamp))) {
-          $existingInvalid = Join-Path $resultsDir (Join-Path $runId 'result.json')
-          if (Test-Path $existingInvalid) { continue }
-        }
-        [IO.File]::WriteAllText($doneMarker, ('invalid:' + $stamp), [Text.UTF8Encoding]::new($false))
-        Blocked-Result ([pscustomobject]@{ runId = $runId; sha = ''; journey = ''; nonce = '' }) 'request is not valid JSON'
-        continue
-      }
-      $signature = [string]$request.nonce + ':' + [string]$request.payloadSha256
-      $doneMarker = Join-Path $handledRoot $runId
-      if (Test-Path $doneMarker) {
-        $prior = ''
-        try { $prior = [string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() } catch { $prior = '' }
-        if ($prior -eq $signature) { continue }
-        Remove-Item -Path $doneMarker -Force -ErrorAction SilentlyContinue
-      }
-      $already = Join-Path $resultsDir (Join-Path $runId 'result.json')
-      if (Test-Path $already) {
-        $existing = $null
-        try { $existing = Get-Content -Path $already -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $existing = $null }
-        if ($existing -and [string]$existing.nonce -eq [string]$request.nonce) {
-          [IO.File]::WriteAllText($doneMarker, $signature, [Text.UTF8Encoding]::new($false))
+    $paths = @()
+    try {
+      $paths = @([IO.Directory]::GetFiles($requestsDir, '*.json') | Sort-Object)
+    } catch { $null = $_ }
+    foreach ($path in $paths) {
+      try {
+        $runId = [IO.Path]::GetFileNameWithoutExtension($path)
+        if ($runId -notmatch '^[A-Za-z0-9_-]{1,64}$') { continue }
+        if (-not [IO.File]::Exists($path)) { continue }
+        $request = $null
+        try { $request = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) | ConvertFrom-Json } catch { $request = $null }
+        if (-not $request) {
+          if (-not [IO.File]::Exists($path)) { continue }
+          $stamp = [string][IO.File]::GetLastWriteTimeUtc($path).Ticks
+          $doneMarker = Join-Path $handledRoot $runId
+          if ((Test-Path $doneMarker) -and ([string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() -eq ('invalid:' + $stamp))) {
+            $existingInvalid = Join-Path $resultsDir (Join-Path $runId 'result.json')
+            if (Test-Path $existingInvalid) { continue }
+          }
+          [IO.File]::WriteAllText($doneMarker, ('invalid:' + $stamp), [Text.UTF8Encoding]::new($false))
+          Blocked-Result ([pscustomobject]@{ runId = $runId; sha = ''; journey = ''; nonce = '' }) 'request is not valid JSON'
           continue
         }
-        Remove-Item -Path (Join-Path $resultsDir $runId) -Recurse -Force -ErrorAction SilentlyContinue
+        $signature = [string]$request.nonce + ':' + [string]$request.payloadSha256
+        $doneMarker = Join-Path $handledRoot $runId
+        if (Test-Path $doneMarker) {
+          $prior = ''
+          try { $prior = [string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() } catch { $prior = '' }
+          if ($prior -eq $signature) { continue }
+          Remove-Item -Path $doneMarker -Force -ErrorAction SilentlyContinue
+        }
+        $already = Join-Path $resultsDir (Join-Path $runId 'result.json')
+        if (Test-Path $already) {
+          $existing = $null
+          try { $existing = Get-Content -Path $already -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $existing = $null }
+          if ($existing -and [string]$existing.nonce -eq [string]$request.nonce) {
+            [IO.File]::WriteAllText($doneMarker, $signature, [Text.UTF8Encoding]::new($false))
+            continue
+          }
+          Remove-Item -Path (Join-Path $resultsDir $runId) -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        [IO.File]::WriteAllText($doneMarker, $signature, [Text.UTF8Encoding]::new($false))
+        Invoke-Request $path $request
+      } catch {
+        try { Add-Content -Path (Join-Path $resultsDir 'launcher.log') -Value ("request-error " + $runId + " " + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss') + " " + $_.Exception.Message) -Encoding UTF8 -ErrorAction SilentlyContinue } catch { $null = $_ }
+        continue
       }
-      [IO.File]::WriteAllText($doneMarker, $signature, [Text.UTF8Encoding]::new($false))
-      Invoke-Request $file.FullName $request
     }
   } catch {
     try { Add-Content -Path (Join-Path $resultsDir 'launcher.log') -Value ("loop-error " + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss') + " " + $_.Exception.Message) -Encoding UTF8 -ErrorAction SilentlyContinue } catch { $null = $_ }
