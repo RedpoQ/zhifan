@@ -54,7 +54,7 @@
 `acceptance` 的逐条判据与实测值、以及十一条路径 × L1/L2/L3/W/P 的覆盖表，只在
 [`docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §8.1 与 §15 维护。
 
-最近一次 Windows VM 实跑（2026-12-18，候选 `8af9d67c`，`dirty=false`）：`smoke` 7/7、`business` 15/15、`acceptance` 18/18 PASS，运行 ID `20261218-215434-2528900` / `20261218-215501-2529636` / `20261218-215144-2521781`，证据目录 `.logs/verify-windows-vm/`；边界与逐项说明见
+最近一次 Windows VM 实跑（2026-12-18，候选 `d9db22b9`，`dirty=false`）：`smoke` 7/7、`business` 15/15、`acceptance` 18/18 PASS，运行 ID `20261218-222042-2644390` / `20261218-222104-2645250` / `20261218-220252-2580610`，证据目录 `.logs/verify-windows-vm/`；边界与逐项说明见
 [`docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §4.2.1。此前 MyGo beta.11 升级候选（基于 `5e53c1fa`）在 2026-12-11 跑满五条旅程 **45/45**（运行目录 `20261211-210709-32260`，`provider_calls=0`），历史记录见 §16。
 
 ## 功能索引
