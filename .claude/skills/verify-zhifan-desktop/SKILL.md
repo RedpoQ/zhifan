@@ -107,7 +107,7 @@ bash scripts/verify-windows-vm.sh --journey business       # e2e 宿主 + WebVie
 - 证据绑定 `runId`、候选 SHA、nonce，写入 `.logs/verify-windows-vm/<runId>/`；`PASS` / `FAIL` / `BLOCKED` 不混报。
 - `acceptance` 旅程在 VM 固定驱动中尚未迁移，当前明确返回 `BLOCKED`，不冒充通过。
 - VM 只做未打包构建（e2e 与 release exe 来自同一候选）；安装包、便携 Python、正式发布首次启动仍属 `NOT RUN`。
-- 首次或 VM 重启后若停在登录界面，登录一次控制台即可；一次性 bootstrap 把固定 launcher 安装到 `C:\zf\verify` 并注册当前用户登录启动项（无需管理员权限）。**不要反复尝试调用 `pwsh.exe`**，也不要拿 Linux dev 窗口结果冒充 Windows 发布路径。
+- 首次或 VM 重启后若停在登录界面，登录一次控制台即可；先执行 `bash scripts/prepare-windows-vm-bootstrap.sh` 把 `bootstrap.ps1`、`launcher.ps1`、`verify-windows-vm-journey.ps1` 放入共享目录，再在 Windows 执行 `\\host.lan\Data\zhifan-verify\bootstrap\bootstrap.ps1`：一次性 bootstrap 把 launcher 与固定旅程脚本安装到 `C:\zf\verify` 并注册当前用户登录启动项（无需管理员权限）。更新这两个脚本后需要重跑 bootstrap。**不要反复尝试调用 `pwsh.exe`**，也不要拿 Linux dev 窗口结果冒充 Windows 发布路径。
 
 从 WSL（模块与前端在 WSL，窗口在 Windows）：
 
@@ -219,7 +219,14 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
   [`docs/DESKTOP_VERIFICATION.md`](../../../docs/DESKTOP_VERIFICATION.md) §13。不要再把这两条写成当前缺口，除非新证据显示回退。
 - **无 OS 输入**：见 §1 最后两条。输入法、Tab 顺序、真实拖拽（`wheel`/`pointer` 对 page 同样 `unsupported`）不在覆盖内。
 
-## 8. 系统级 CUA 验收边界（实测）
+- **无 Provider**：模型讲解、教练回复、AI 出题不跑；`provider_calls` 必须为 0。
+- **打包产物**：安装器、便携 Python、`mygo build` 的内嵌资源不在本 Skill 范围。
+- **Linux 原生窗口边界**：当前 Omarchy（GTK4 + webkitgtk-6.0）可以真实运行 `go tool mygo dev` 并用
+  `mygo-automation` 做 `eval`/`screenshot`（§4.3）；它只覆盖开发态页面与视觉观察，不覆盖 Windows
+  WebView2、发布路径或 OS 级输入。缺少 GTK4/webkitgtk-6.0 或没有显示服务时报 `BLOCKED`，不降级成浏览器验证冒充桌面。
+- **导入格式**：只验证 Markdown；PDF/DOCX/PPTX `NOT RUN`。
+
+### 7.1 系统级 CUA 验收边界（实测）
 
 `cua-driver 0.73.7` 在纯 Linux Omarchy（Hyprland Wayland）上的实测：
 
@@ -228,12 +235,6 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 - `bring_to_front` 返回 `foreground_unavailable`（缺 Hyprland 输入插件）；桌面级键盘输入虽可经 portal 送出，但结果为 `effect:"unverifiable"` 且只能落到当前焦点，无法绑定到精确窗口。
 
 因此当前 Linux 主机不把 CUA 当作知返桌面的判定通道，也不能在无人值守下用桌面输入控制文件选择器等原生对话框；仍以 `mygo-automation` 的窗口/页面/绑定断言为主。原生文件选择器场景尚未执行，标 `NOT RUN`。Windows 侧 CUA 留作未来可选层，不恢复已退役的 UIA/WebDriver 驱动，也不改变 VM 固定 launcher 的安全边界。
-- **无 Provider**：模型讲解、教练回复、AI 出题不跑；`provider_calls` 必须为 0。
-- **打包产物**：安装器、便携 Python、`mygo build` 的内嵌资源不在本 Skill 范围。
-- **Linux 原生窗口边界**：当前 Omarchy（GTK4 + webkitgtk-6.0）可以真实运行 `go tool mygo dev` 并用
-  `mygo-automation` 做 `eval`/`screenshot`（§4.3）；它只覆盖开发态页面与视觉观察，不覆盖 Windows
-  WebView2、发布路径或 OS 级输入。缺少 GTK4/webkitgtk-6.0 或没有显示服务时报 `BLOCKED`，不降级成浏览器验证冒充桌面。
-- **导入格式**：只验证 Markdown；PDF/DOCX/PPTX `NOT RUN`。
 
 ## 8. Helpers
 
@@ -243,7 +244,7 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 | `desktop/scripts/verify-windows.sh` | 从 WSL 调 PowerShell 的包装（找 pwsh、转 Windows 路径、分流参数）；纯 Linux 上明确 `BLOCKED` |
 | `scripts/verify-windows-vm.sh` + `scripts/windows_vm_verify.py` | Omarchy Windows VM 统一入口：`--doctor` / `--dry-run` / `--journey smoke\|business\|acceptance`，互斥锁、原始状态恢复、SHA+nonce 结果校验与证据归档 |
 | `desktop/scripts/verify-windows-vm-journey.ps1` | VM 内固定旅程驱动：smoke（真实 WebView2 发布态）与 business（e2e + IPC + 导入/笔记 + 重启恢复） |
-| `desktop/scripts/windows-vm/launcher.ps1` + `bootstrap.ps1` | Windows 侧受限固定 launcher 与一次性安装（用户级登录启动项，无需管理员） |
+| `desktop/scripts/windows-vm/launcher.ps1` + `bootstrap.ps1` + `scripts/prepare-windows-vm-bootstrap.sh` | 把固定的 launcher 与旅程脚本放入共享目录、在 Windows 安装到 `C:\zf\verify`（用户级登录启动项，无需管理员）；请求只运行本地固定旅程脚本，manifest/nonce/timeout 均校验 |
 | `scripts/windows_vm_console_login.mjs` | VM 启动后通过本地 noVNC 控制台自动登录（凭据只读凭证文件，不打印） |
 | `desktop/scripts/falsify-windows-assertions.ps1` | **改了 `verify-windows.ps1` 的判据（`Test-*`）就必须跑它**：按 AST 取出这些纯函数，喂诚实证据（必须 `true`）与变异证据（必须 `false`）；有判据翻不过来、或判据被改名/删除就 exit 1。不需要舞台、宿主与模型 |
 | `desktop/build/mygo-automation.exe` | 客户端本体（由 `go build github.com/egoist/mygo/plugins/automation/cmd/mygo-automation` 产出） |

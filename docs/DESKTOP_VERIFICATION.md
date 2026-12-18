@@ -211,14 +211,14 @@ stage_order           gate@1 -> workbench@2 of 3 recorded states
 | 项 | 事实与边界 |
 | --- | --- |
 | 生命周期 | 由 `/usr/bin/omarchy-windows-vm` 管理；数据在宿主 `~/.windows`、共享目录 `~/Windows`，经 root 拥有的挂载锚点绑定到容器 `/storage`、`/shared`。不要绕过脚本直接 `docker start`，否则数据会写进锚点并让官方脚本拒绝启动（本轮已修复并保留旧 `~/.windows` 备份） |
-| 通道 | Windows 内 `\\host.lan\Data`（即 `\\172.30.0.1\Data`）指向共享目录。`C:\zf\verify\launcher.ps1` 是固定用户级 launcher，只接受 `zhifan-verify/requests/<runId>.json` 中白名单 `journey` 与 SHA256 匹配的候选包，解压到 `C:\zf\verify\work\<runId>` 后只运行包内固定旅程脚本，不执行任意命令，不开放新端口，不需要管理员权限 |
-| 一次性安装 | 登录一次桌面后执行 `powershell -NoProfile -ExecutionPolicy Bypass -File \\host.lan\Data\zhifan-verify\bootstrap\bootstrap.ps1`（或 `\\172.30.0.1\Data\...`）；它把 launcher 放到 `C:\zf\verify` 并注册当前用户登录启动项。`launcher.ready` 是带 Python / WebView2 探测结果的心跳 |
+| 通道 | Windows 内 `\\host.lan\Data`（即 `\\172.30.0.1\Data`）指向共享目录。`C:\zf\verify\launcher.ps1` 是固定用户级 launcher，只接受 `zhifan-verify/requests/<runId>.json` 中白名单 `journey`、合法 timeoutSeconds、manifest 与请求一致的 nonce，以及 SHA256 匹配的候选包；解压到 `C:\zf\verify\work\<runId>` 后只运行 `C:\zf\verify\verify-windows-vm-journey.ps1`（由 bootstrap 从仓库固定安装，共享包里的同名脚本不会被执行），不执行请求携带的命令行或脚本，不开放新端口，不需要管理员权限。共享目录本身仍属于宿主当前用户信任边界，不用于防御同用户恶意写入 |
+| 一次性安装 | 先在 Linux 仓库根执行 `bash scripts/prepare-windows-vm-bootstrap.sh`，把 `bootstrap.ps1`、`launcher.ps1`、`verify-windows-vm-journey.ps1` 复制到共享目录的 `zhifan-verify/bootstrap/`；再登录一次 Windows 桌面执行 `powershell -NoProfile -ExecutionPolicy Bypass -File \\host.lan\Data\zhifan-verify\bootstrap\bootstrap.ps1`（或 `\\172.30.0.1\Data\...`）；它把 launcher 与固定旅程脚本放到 `C:\zf\verify` 并注册当前用户登录启动项。更新 launcher 或旅程脚本后重新执行 bootstrap。`launcher.ready` 是带 Python / WebView2 探测结果的心跳 |
 | 登录 | Windows 每次启动停在登录界面，没有修改登录策略或自动登录配置。`verify-windows-vm.sh` 仅在本次启动 VM 时调用本地 noVNC 控制台自动登录（凭据来自 `~/.config/windows/credentials`，不打印、不落日志）；用户已在操作运行中的 VM 时不抢占会话 |
 | 入口 | `bash scripts/verify-windows-vm.sh --doctor`（只读检查）、`--dry-run --journey smoke`（只打印计划）、`--journey smoke|business|acceptance`（真实执行） |
-| 安全与恢复 | 本地 flock 互斥；记录 VM 原始状态，验收后只停止本次启动的 VM；结果必须匹配同一 `runId`、候选 SHA、`journey` 与随机 `nonce`，旧 PASS 不会被复用；只清理本次请求与 stage 目录；`PASS` / `FAIL` / `BLOCKED` / `NOT RUN` 分开 |
+| 安全与恢复 | 本地 flock 互斥；仅支持 originally `running` 或 `exited`，其他状态在 preflight 以 `BLOCKED` 结束；运行中但 bind mounts 失效同样 `BLOCKED`；本次启动的 VM 在失败路径也会尝试停止并核对回到 `exited`，原本 running 时不抢占；`--session` 与 `--timeout` 在进入路径/清理前校验；结果必须匹配同一 `runId`、候选 SHA、`journey` 与随机 `nonce`，旧 PASS 不会被复用；只清理本次请求与 stage 目录；`PASS` / `FAIL` / `BLOCKED` / `NOT RUN` 分开 |
 | 已覆盖 | `smoke`：release 构建真实 WebView2 窗口、workspace 可见、后端自动启动、**无自动化 socket**、精确停止；`business`：e2e 宿主 + `mygo-automation` 页面与桥、隔离数据目录、`import-batch` 导入 Markdown、笔记创建回读、只读 SQLite 核对、宿主重启后笔记与资料仍在、`provider_calls=0` |
 | 未覆盖 | `acceptance`（VM 固定驱动中返回 `BLOCKED`）；安装包/便携 Python/正式发布首次启动、DPI、输入法、原生文件选择器属 CUA/后续范围；不能用交叉编译成功或 Linux dev 窗口结果冒充 |
-| 证据 | `.logs/verify-windows-vm/<runId>/result.json`、`run-meta.json`、`windows/` 下的检查、日志与截图；`--doctor` 不修改 VM、容器或共享目录状态 |
+| 证据 | `.logs/verify-windows-vm/<runId>/result.json`、`run-meta.json`、`windows/` 下的检查、日志与截图；`--doctor` 不修改 VM、容器或共享目录状态。结果中的 `exitCode` 由固定旅程脚本写入，launcher 不再覆盖为进程退出码空值 |
 
 VM 内 Python 运行时当前来自 `C:\zf\app\python\python.exe`（可用 `ZHIFAN_WIN_PYTHON` 指定），WebView2 来自系统 EdgeWebView 运行时（本机实际检测到 159.0.4402.55）。
 

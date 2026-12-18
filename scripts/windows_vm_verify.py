@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTAINER = "omarchy-windows"
 HELPER = Path("/usr/bin/omarchy-windows-vm")
 JOURNEYS = ("smoke", "business", "acceptance")
+RUN_ID_RE = r"[A-Za-z0-9_-]{1,64}"
+TIMEOUT_MIN = 30
+TIMEOUT_MAX = 3600
 STATUS_PASS = "PASS"
 STATUS_FAIL = "FAIL"
 STATUS_BLOCKED = "BLOCKED"
@@ -216,15 +219,31 @@ def print_checks(checks):
         print(f"{check['status']:8} {check['name']}: {check['detail']}")
 
 
+def parse_timeout(value):
+    try:
+        seconds = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("timeout must be an integer number of seconds") from error
+    if not TIMEOUT_MIN <= seconds <= TIMEOUT_MAX:
+        raise argparse.ArgumentTypeError(f"timeout must be between {TIMEOUT_MIN} and {TIMEOUT_MAX} seconds")
+    return seconds
+
+
+def parse_session(value):
+    if not re.fullmatch(RUN_ID_RE, value):
+        raise argparse.ArgumentTypeError("session must match [A-Za-z0-9_-]{1,64}")
+    return value
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="verify-windows-vm.sh", description="Windows VM acceptance entry")
     parser.add_argument("--doctor", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--journey", choices=JOURNEYS)
     parser.add_argument("--reuse-build", action="store_true")
-    parser.add_argument("--timeout", type=int, default=420)
+    parser.add_argument("--timeout", type=parse_timeout, default=420)
     parser.add_argument("--share", default=None)
-    parser.add_argument("--session", default=None)
+    parser.add_argument("--session", type=parse_session, default=None)
     args = parser.parse_args(argv)
     if args.doctor and (args.dry_run or args.journey or args.reuse_build or args.session):
         parser.error("--doctor only inspects the environment")
@@ -276,7 +295,7 @@ def validate_request(req):
         return "request is not an object"
     if req.get("version") != 1:
         return "unsupported request version"
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(req.get("runId", ""))):
+    if not re.fullmatch(RUN_ID_RE, str(req.get("runId", ""))):
         return "invalid runId"
     if not re.fullmatch(r"[0-9a-f]{40}", str(req.get("sha", ""))):
         return "invalid sha"
@@ -288,6 +307,9 @@ def validate_request(req):
         return "payload path must equal stages/<runId>.zip"
     if not re.fullmatch(r"[0-9a-f]{64}", str(req.get("payloadSha256", ""))):
         return "invalid payload hash"
+    timeout = req.get("timeoutSeconds")
+    if type(timeout) is not int or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX:
+        return f"timeoutSeconds must be an integer between {TIMEOUT_MIN} and {TIMEOUT_MAX}"
     return ""
 
 
@@ -307,6 +329,8 @@ def validate_result(result, run_id, sha, journey, nonce):
     checks = result.get("checks")
     if not isinstance(checks, list) or not checks:
         return "no checks recorded"
+    if any(not isinstance(c, dict) for c in checks):
+        return "invalid check entry"
     if any(c.get("status") not in (STATUS_PASS, STATUS_FAIL, STATUS_BLOCKED) for c in checks):
         return "invalid check status"
     if result["status"] == STATUS_PASS and any(c["status"] != STATUS_PASS for c in checks):
@@ -350,7 +374,6 @@ def stage_candidate(root, share, run_id, sha, dirty, journey, nonce, timeout, re
         if proc.returncode != 0:
             raise Blocked(f"artifact build failed: {(proc.stderr or proc.stdout)[-800:]}")
         for source, target in (
-            (Path(root) / "desktop" / "scripts" / "verify-windows-vm-journey.ps1", work / "desktop" / "scripts" / "verify-windows-vm-journey.ps1"),
             (Path(root) / "VERSION.json", work / "repo" / "VERSION.json"),
             (Path(root) / "backend" / "pyproject.toml", work / "repo" / "backend" / "pyproject.toml"),
         ):
@@ -367,6 +390,8 @@ def stage_candidate(root, share, run_id, sha, dirty, journey, nonce, timeout, re
             "createdAt": now(),
         }
         (work / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        if not re.fullmatch(RUN_ID_RE, str(run_id)):
+            raise Blocked("invalid runId")
         stages = Path(share) / "zhifan-verify" / "stages"
         stages.mkdir(parents=True, exist_ok=True)
         zip_path = stages / f"{run_id}.zip"
@@ -378,8 +403,9 @@ def stage_candidate(root, share, run_id, sha, dirty, journey, nonce, timeout, re
         os.replace(tmp_zip, zip_path)
         payload_sha = sha256_file(zip_path)
         request = request_shape(run_id, sha, journey, nonce, payload_sha, timeout)
-        if validate_request(request):
-            raise ValueError(validate_request(request))
+        reason = validate_request(request)
+        if reason:
+            raise Blocked(f"invalid request: {reason}")
         return zip_path, payload_sha, request
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -411,9 +437,14 @@ def start_vm(env):
 
 
 def stop_vm():
+    # Keep the existing exited container (and its bind-mount data); compose down
+    # would remove it, which is not the stopped state this run observed.
     proc = run(["docker", "stop", CONTAINER], timeout=160)
     if proc.returncode != 0:
         return False, (proc.stderr or proc.stdout).strip()
+    state = docker_state()
+    if state != "exited":
+        return False, f"container state after stop is {state}"
     return True, ""
 
 
@@ -453,6 +484,8 @@ def collect_evidence(share, run_id, destination):
 
 
 def cleanup_share(share, run_id):
+    if not re.fullmatch(RUN_ID_RE, str(run_id)):
+        raise Blocked("refusing cleanup for invalid runId")
     share_meta = Path(share) / "zhifan-verify"
     targets = [
         share_meta / "requests" / f"{run_id}.json",
@@ -472,32 +505,37 @@ def cleanup_share(share, run_id):
 def execute_journey(args):
     env = os.environ
     share = Path(args.share) if args.share else share_dir(env)
+    run_id = args.session or f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    if not re.fullmatch(RUN_ID_RE, run_id):
+        print("BLOCKED: session must match [A-Za-z0-9_-]{1,64}")
+        return EXIT["BLOCKED"]
     checks = doctor_checks(env, share)
     preflight = [c for c in checks if c["name"] in {"platform", "kvm", "omarchy-vm-helper", "vm-container", "vm-disk", "share-dir", "credentials-file"}]
     blocked = [c for c in preflight if c["status"] == STATUS_BLOCKED]
     if blocked:
         print_checks(blocked)
         return EXIT["BLOCKED"]
-    handle = with_lock(env)
-    original_state = docker_state()
+    handle = None
+    original_state = None
     started_by_us = False
-    run_id = None
     exit_code = EXIT["FAIL"]
     try:
+        handle = with_lock(env)
+        original_state = docker_state()
+        if original_state not in ("running", "exited"):
+            raise Blocked(f"unsupported VM state {original_state}; stop/start through omarchy-windows-vm before verification")
         anchors = anchor_state()
-        if not all(item["mounted"] for item in anchors.values()):
-            if original_state == "running":
-                pass
-            else:
-                print("starting Windows VM through omarchy-windows-vm ...")
-                start_vm(env)
-                started_by_us = True
-        elif original_state != "running":
+        mounts_ok = all(item["mounted"] for item in anchors.values())
+        if original_state == "running":
+            if not mounts_ok:
+                raise Blocked("VM container is running but bind mounts are inactive; stop it and start through omarchy-windows-vm")
+        else:
             print("starting Windows VM through omarchy-windows-vm ...")
-            start_vm(env)
             started_by_us = True
+            start_vm(env)
+            if not all(item["mounted"] for item in anchor_state().values()):
+                raise Blocked("bind mounts are still inactive after starting the Windows VM")
         sha, dirty = git_identity()
-        run_id = args.session or f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
         nonce = hashlib.sha256(f"{run_id}:{sha}:{time.time_ns()}".encode()).hexdigest()[:32]
         launcher = launcher_status(share)
         if started_by_us and (launcher is None or not launcher.get("_fresh")):
@@ -526,12 +564,10 @@ def execute_journey(args):
                     time.sleep(1)
                     continue
                 error = validate_result(candidate, run_id, sha, args.journey, nonce)
-                if not error:
-                    result = candidate
+                if error:
                     break
-                if candidate.get("runId") != run_id:
-                    error = "stale result from another run"
-                    break
+                result = candidate
+                break
             time.sleep(2)
         evidence = Path(ROOT) / ".logs" / "verify-windows-vm" / run_id
         collect_evidence(share, run_id, evidence)
@@ -567,14 +603,19 @@ def execute_journey(args):
         exit_code = EXIT["BLOCKED"]
     finally:
         if run_id:
-            cleanup_share(share, run_id)
-        if started_by_us and original_state != "running":
+            try:
+                cleanup_share(share, run_id)
+            except Blocked as error:
+                print(f"BLOCKED: {error}")
+                if exit_code == EXIT["PASS"]:
+                    exit_code = EXIT["BLOCKED"]
+        if started_by_us and original_state not in ("running", None):
             stopped, detail = stop_vm()
             if not stopped:
                 print(f"WARN: could not restore VM stopped state: {detail}")
-        handle.close()
+        if handle is not None:
+            handle.close()
     return exit_code
-
 
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)

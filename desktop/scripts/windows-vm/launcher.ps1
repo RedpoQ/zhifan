@@ -36,8 +36,7 @@ function Find-Python {
   if ($env:ZHIFAN_WIN_PYTHON) { $candidates += $env:ZHIFAN_WIN_PYTHON }
   $candidates += @(
     'C:\zf\verify\python\python.exe',
-    'C:\zf\app\python\python.exe',
-    'C:\zf\app934\python\python.exe'
+    'C:\zf\app\python\python.exe'
   )
   foreach ($candidate in $candidates) {
     if ($candidate -and (Test-Path $candidate)) { return $candidate }
@@ -146,6 +145,9 @@ function Test-Request($Request, [string]$Name) {
   if ([string]$Request.nonce -notmatch '^[0-9a-f]{16,64}$') { return 'invalid nonce' }
   if ([string]$Request.payload -ne ('stages/' + $Request.runId + '.zip')) { return 'payload must be stages/<runId>.zip' }
   if ([string]$Request.payloadSha256 -notmatch '^[0-9a-f]{64}$') { return 'invalid payload hash' }
+  $timeout = 0
+  if (-not [int]::TryParse([string]$Request.timeoutSeconds, [ref]$timeout)) { return 'invalid timeoutSeconds' }
+  if ($timeout -lt 30 -or $timeout -gt 3600) { return 'timeoutSeconds must be between 30 and 3600' }
   return ''
 }
 
@@ -183,21 +185,24 @@ function Invoke-Request([string]$RequestFile, $Request) {
     $manifestPath = Join-Path $work 'manifest.json'
     if (-not (Test-Path $manifestPath)) { Blocked-Result $Request 'manifest.json missing'; return }
     $manifest = Get-Content -Path $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$manifest.runId -ne $runId -or [string]$manifest.sha -ne [string]$Request.sha -or [string]$manifest.journey -ne [string]$Request.journey) {
+    if ([string]$manifest.version -ne '1' -or [string]$manifest.runId -ne $runId -or [string]$manifest.sha -ne [string]$Request.sha -or [string]$manifest.journey -ne [string]$Request.journey -or [string]$manifest.nonce -ne [string]$Request.nonce) {
       Blocked-Result $Request 'manifest does not match request'
       return
     }
-    $script = Join-Path $work 'desktop\scripts\verify-windows-vm-journey.ps1'
-    if (-not (Test-Path $script)) { Blocked-Result $Request 'journey script missing'; return }
+    # The journey script is installed locally by bootstrap; packages in the
+    # shared folder never choose which script runs.
+    $script = Join-Path $InstallRoot 'verify-windows-vm-journey.ps1'
+    if (-not (Test-Path $script)) { Blocked-Result $Request 'fixed journey script missing from C:\zf\verify'; return }
     $stageDir = $work
     $start = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss')
     $startedAt = Get-Date
     Add-Content -Path (Join-Path $resultsDir 'launcher.log') -Value ("start " + $runId + " " + $start) -Encoding UTF8 -ErrorAction SilentlyContinue
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Journey', [string]$Request.journey, '-StageDir', $stageDir, '-WorkDir', (Join-Path $work 'run'), '-ResultPath', $resultLocal)
+    $timeoutSeconds = [int]$Request.timeoutSeconds
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Journey', [string]$Request.journey, '-StageDir', $stageDir, '-WorkDir', (Join-Path $work 'run'), '-ResultPath', $resultLocal, '-Nonce', [string]$Request.nonce)
     $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $logOut -RedirectStandardError $logErr
-    if (-not $proc.WaitForExit(600000)) {
+    if (-not $proc.WaitForExit($timeoutSeconds * 1000)) {
       Stop-Tree $proc.Id
-      Blocked-Result $Request 'journey timed out after 600s'
+      Blocked-Result $Request ('journey timed out after ' + $timeoutSeconds + 's')
       return
     }
     $exitCode = $proc.ExitCode
@@ -208,14 +213,16 @@ function Invoke-Request([string]$RequestFile, $Request) {
       return
     }
     $result = Get-Content -Path $resultLocal -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([string]$result.nonce -ne [string]$Request.nonce) { Blocked-Result $Request 'result nonce mismatch'; return }
+    if ([string]$result.journey -ne [string]$Request.journey) { Blocked-Result $Request 'result journey mismatch'; return }
     $result | Add-Member -NotePropertyName runId -NotePropertyValue $runId -Force
     $result | Add-Member -NotePropertyName sha -NotePropertyValue ([string]$Request.sha) -Force
-    $result | Add-Member -NotePropertyName journey -NotePropertyValue ([string]$Request.journey) -Force
-    $result | Add-Member -NotePropertyName nonce -NotePropertyValue ([string]$Request.nonce) -Force
     $result | Add-Member -NotePropertyName host -NotePropertyValue $env:COMPUTERNAME -Force
     $result | Add-Member -NotePropertyName user -NotePropertyValue ([Environment]::UserName) -Force
     $result | Add-Member -NotePropertyName launcherPid -NotePropertyValue $PID -Force
-    $result | Add-Member -NotePropertyName exitCode -NotePropertyValue $exitCode -Force
+    if (-not ($result.PSObject.Properties.Name -contains 'exitCode')) {
+      $result | Add-Member -NotePropertyName exitCode -NotePropertyValue $exitCode -Force
+    }
     $resultJson = $result | ConvertTo-Json -Depth 10
     $resultDir = Join-Path $resultsDir $runId
     New-Item -ItemType Directory -Force -Path $resultDir | Out-Null
@@ -254,14 +261,35 @@ while ($true) {
   foreach ($file in $requests) {
     $runId = [IO.Path]::GetFileNameWithoutExtension($file.Name)
     if ($runId -notmatch '^[A-Za-z0-9_-]{1,64}$') { continue }
-    $doneMarker = Join-Path $handledRoot $runId
-    if (Test-Path $doneMarker) { continue }
-    $already = Join-Path $resultsDir (Join-Path $runId 'result.json')
-    if (Test-Path $already) { New-Item -ItemType File -Path $doneMarker -Force | Out-Null; continue }
-    New-Item -ItemType File -Path $doneMarker -Force | Out-Null
     $request = $null
     try { $request = Get-Content -Path $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $request = $null }
-    if (-not $request) { Blocked-Result $null 'request is not valid JSON'; continue }
+    if (-not $request) {
+      $stamp = (Get-Item -Path $file.FullName -ErrorAction SilentlyContinue).LastWriteTimeUtc.Ticks
+      $doneMarker = Join-Path $handledRoot $runId
+      if ((Test-Path $doneMarker) -and ([string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() -eq ('invalid:' + $stamp))) { continue }
+      [IO.File]::WriteAllText($doneMarker, ('invalid:' + $stamp), [Text.UTF8Encoding]::new($false))
+      Blocked-Result $null 'request is not valid JSON'
+      continue
+    }
+    $signature = [string]$request.nonce + ':' + [string]$request.payloadSha256
+    $doneMarker = Join-Path $handledRoot $runId
+    if (Test-Path $doneMarker) {
+      $prior = ''
+      try { $prior = [string](Get-Content -Path $doneMarker -Raw -ErrorAction SilentlyContinue).Trim() } catch { $prior = '' }
+      if ($prior -eq $signature) { continue }
+      Remove-Item -Path $doneMarker -Force -ErrorAction SilentlyContinue
+    }
+    $already = Join-Path $resultsDir (Join-Path $runId 'result.json')
+    if (Test-Path $already) {
+      $existing = $null
+      try { $existing = Get-Content -Path $already -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $existing = $null }
+      if ($existing -and [string]$existing.nonce -eq [string]$request.nonce) {
+        [IO.File]::WriteAllText($doneMarker, $signature, [Text.UTF8Encoding]::new($false))
+        continue
+      }
+      Remove-Item -Path (Join-Path $resultsDir $runId) -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    [IO.File]::WriteAllText($doneMarker, $signature, [Text.UTF8Encoding]::new($false))
     Invoke-Request $file.FullName $request
   }
   Write-Heartbeat

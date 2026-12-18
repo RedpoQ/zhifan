@@ -68,7 +68,10 @@ def drive(evidence: Path, url: str, work: Path) -> None:
                 bridge: typeof window.mygo?.call === 'function'
             })"""
             def restored() -> bool:
-                result = json.loads(run("eval", probe))
+                try:
+                    result = json.loads(run("eval", probe))
+                except Exception:
+                    return False
                 (evidence / "linux-history.json").write_text(json.dumps(result, ensure_ascii=False))
                 return result == {
                     "path": history,

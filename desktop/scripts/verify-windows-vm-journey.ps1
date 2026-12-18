@@ -4,11 +4,22 @@ param(
   [Parameter(Mandatory)][ValidateSet('smoke', 'business', 'acceptance')][string]$Journey,
   [Parameter(Mandatory)][string]$StageDir,
   [Parameter(Mandatory)][string]$WorkDir,
-  [Parameter(Mandatory)][string]$ResultPath
+  [Parameter(Mandatory)][string]$ResultPath,
+  [string]$Nonce = ''
 )
 
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
+
+$script:configuredPython = $env:ZHIFAN_WIN_PYTHON
+function Clear-SensitiveEnv {
+  foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
+    if ($name -match '(?i)(^ZHIFAN_|^VITE_|^MYGO_|KEY|TOKEN|PASSWORD|SECRET)') {
+      try { Remove-Item -LiteralPath ("Env:" + $name) -ErrorAction SilentlyContinue } catch { $null = $_ }
+    }
+  }
+}
+Clear-SensitiveEnv
 
 $checks = New-Object System.Collections.ArrayList
 $evidence = Join-Path $WorkDir 'evidence'
@@ -40,6 +51,7 @@ function Write-Result {
   $payload = [ordered]@{
     version    = 1
     journey    = $Journey
+    nonce      = $Nonce
     status     = $status
     exitCode   = $exitCode
     startedAt  = $startedAt
@@ -54,12 +66,11 @@ function Write-Result {
 
 function Find-Python {
   $candidates = @()
-  if ($env:ZHIFAN_WIN_PYTHON) { $candidates += $env:ZHIFAN_WIN_PYTHON }
+  if ($script:configuredPython) { $candidates += $script:configuredPython }
   $candidates += @(
     (Join-Path $StageDir 'python\python.exe'),
     'C:\zf\verify\python\python.exe',
-    'C:\zf\app\python\python.exe',
-    'C:\zf\app934\python\python.exe'
+    'C:\zf\app\python\python.exe'
   )
   foreach ($candidate in $candidates) {
     if ($candidate -and (Test-Path $candidate)) { return $candidate }
@@ -312,7 +323,7 @@ function Invoke-Smoke {
   Save-Json 'smoke-stderr.txt' $stderr | Out-Null
   Add-Check 'release-starts' $(if ($alive) { 'PASS' } else { 'FAIL' }) "exited=$($hostProc.Process.HasExited) pid=$($hostProc.Pid)"
   Add-Check 'webview-window-created' $(if ($logText -match 'setup\.window\.created') { 'PASS' } else { 'FAIL' }) "log=$log created=$($logText -match 'setup\.window\.created')"
-  Add-Check 'workspace-visible' $(if ($logText -match 'frontend\.workspace_visible' -and $logText -match 'frontend\.settled') { 'PASS' } else { 'FAIL' }) "visible=$($logText -match 'frontend\.workspace_visible') settled=$($logText -match 'frontend\.settled')"
+  Add-Check 'workspace-visible' $(if ($logText -match 'frontend\.workspace_visible' -and $logText -match 'frontend\.settled\s+ok=true') { 'PASS' } else { 'FAIL' }) "visible=$($logText -match 'frontend\.workspace_visible') settledOk=$($logText -match 'frontend\.settled\s+ok=true')"
   Add-Check 'release-mode-log' $(if ($stderr -match 'mode=release' -or $stdout -match 'mode=release') { 'PASS' } else { 'FAIL' }) "ready_line=$((($stderr + $stdout) -split "`r?`n" | Where-Object { $_ -match 'ready mode=' } | Select-Object -First 1))"
   Add-Check 'backend-started' $(if ($backendOk) { 'PASS' } else { 'FAIL' }) "dbExists=$(Test-Path $db)"
   Add-Check 'release-no-automation-socket' $(if (-not (Test-Path $socket)) { 'PASS' } else { 'FAIL' }) "socketExists=$(Test-Path $socket)"
@@ -343,7 +354,12 @@ function Invoke-Business {
   $windows = ''
   try { $windows = Invoke-Cli -Arguments @('windows', '--json') -TimeoutMs 30000 -Cli $cli -Root $root } catch { $windows = '' }
   Save-Json 'business-windows.json' $windows | Out-Null
-  Add-Check 'window-present' $(if ($windows -match 'window') { 'PASS' } else { 'FAIL' }) "windows=$($windows.Substring(0, [Math]::Min(180, $windows.Length)))"
+  $windowCount = 0
+  try {
+    $parsedWindows = $windows | ConvertFrom-Json
+    if ($parsedWindows -and $parsedWindows.windows) { $windowCount = @($parsedWindows.windows).Count }
+  } catch { $windowCount = 0 }
+  Add-Check 'window-present' $(if ($windowCount -gt 0) { 'PASS' } else { 'FAIL' }) "windows=$windowCount raw=$($windows.Substring(0, [Math]::Min(180, $windows.Length)))"
   $frameScript = @'
 return await (async () => {
   const q = s => document.querySelector(s);

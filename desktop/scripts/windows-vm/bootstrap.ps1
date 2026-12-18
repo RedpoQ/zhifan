@@ -8,12 +8,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $logPath = Join-Path $SourceDir 'bootstrap.log'
 try {
-if (-not (Test-Path (Join-Path $SourceDir 'launcher.ps1'))) {
+if (-not (Test-Path (Join-Path $SourceDir 'launcher.ps1')) -or -not (Test-Path (Join-Path $SourceDir 'verify-windows-vm-journey.ps1'))) {
   $fallback = '\\172.30.0.1\Data\zhifan-verify\bootstrap'
-  if (Test-Path (Join-Path $fallback 'launcher.ps1')) { $SourceDir = $fallback; $logPath = Join-Path $SourceDir 'bootstrap.log' }
+  if ((Test-Path (Join-Path $fallback 'launcher.ps1')) -and (Test-Path (Join-Path $fallback 'verify-windows-vm-journey.ps1'))) { $SourceDir = $fallback; $logPath = Join-Path $SourceDir 'bootstrap.log' }
 }
 New-Item -ItemType Directory -Force -Path $InstallRoot | Out-Null
 Copy-Item -Path (Join-Path $SourceDir 'launcher.ps1') -Destination (Join-Path $InstallRoot 'launcher.ps1') -Force
+Copy-Item -Path (Join-Path $SourceDir 'verify-windows-vm-journey.ps1') -Destination (Join-Path $InstallRoot 'verify-windows-vm-journey.ps1') -Force
 
 $startup = [Environment]::GetFolderPath('Startup')
 $shortcut = Join-Path $startup 'Zhifan Verify Launcher.lnk'

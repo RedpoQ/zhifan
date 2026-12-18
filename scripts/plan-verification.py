@@ -251,6 +251,8 @@ BACKEND_TESTS_PINNED_TO_DOCS = {
 }
 BACKEND_TESTS_PINNED_TO_DESKTOP_SCRIPTS = (
     ("desktop/scripts/*.ps1", ("tests/test_verify_windows_page_probe.py",)),
+    ("desktop/scripts/verify-windows-vm-journey.ps1", ("tests/test_verify_windows_vm.py",)),
+    ("desktop/scripts/windows-vm/*.ps1", ("tests/test_verify_windows_vm.py",)),
     ("desktop/scripts/page-probe-criteria.js", ("tests/test_verify_windows_page_probe.py",)),
     ("desktop/scripts/verify-windows.sh", ("tests/test_verify_windows_journey_args.py",)),
 )

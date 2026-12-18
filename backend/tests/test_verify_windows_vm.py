@@ -130,6 +130,14 @@ def test_validate_request_rejects_unlisted_or_escaping_values():
     assert "version" in module.validate_request(valid_request(module, version=2))
     assert "runId" in module.validate_request(valid_request(module, runId="run/../x"))
     assert "sha" in module.validate_request(valid_request(module, sha="ABC"))
+    assert "timeoutSeconds" in module.validate_request(valid_request(module, timeoutSeconds=-1))
+    assert "timeoutSeconds" in module.validate_request(valid_request(module, timeoutSeconds=9999))
+    with pytest.raises(SystemExit) as session_error:
+        module.parse_args(["--journey", "smoke", "--session", "../../victim"])
+    assert session_error.value.code == 2
+    with pytest.raises(SystemExit) as timeout_error:
+        module.parse_args(["--journey", "smoke", "--timeout", "0"])
+    assert timeout_error.value.code == 2
 
 
 def test_validate_result_rejects_stale_and_inconsistent_results():
@@ -141,6 +149,7 @@ def test_validate_result_rejects_stale_and_inconsistent_results():
     assert "journey" in module.validate_result(valid_result(module, journey="business"), "run-1", SHA, "smoke", nonce)
     assert "runId" in module.validate_result(valid_result(module, runId="run-2"), "run-1", SHA, "smoke", nonce)
     assert "no checks" in module.validate_result(valid_result(module, checks=[]), "run-1", SHA, "smoke", nonce)
+    assert "invalid check entry" in module.validate_result(valid_result(module, checks=["x"]), "run-1", SHA, "smoke", nonce)
     bad_pass = valid_result(module, checks=[{"name": "x", "status": "FAIL", "detail": ""}])
     assert "non-passing" in module.validate_result(bad_pass, "run-1", SHA, "smoke", nonce)
     bad_fail = valid_result(module, status="FAIL")
@@ -189,6 +198,12 @@ def test_cleanup_removes_only_this_run_files(tmp_path):
         (meta / "requests" / f"{run_id}.json").write_text("{}", encoding="utf-8")
         (meta / "stages" / f"{run_id}.zip").write_bytes(b"zip")
         (meta / "results" / run_id / "result.json").write_text("{}", encoding="utf-8")
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(module.Blocked):
+        module.cleanup_share(share, "../../../victim")
+    assert (victim / "keep.txt").read_text(encoding="utf-8") == "keep"
     module.cleanup_share(share, "run-a")
     assert not (meta / "requests" / "run-a.json").exists()
     assert not (meta / "stages" / "run-a.zip").exists()
@@ -215,19 +230,18 @@ def prepare_execute(module: ModuleType, tmp_path: Path, monkeypatch, state: str,
     )
     container_state = {"value": state}
     calls = {"start": 0, "stop": 0, "login": 0}
+    anchors = {
+        "storage": {"path": "s", "mounted": anchor_mounted, "exists": True},
+        "shared": {"path": "x", "mounted": anchor_mounted, "exists": True},
+    }
     monkeypatch.setattr(module, "docker_state", lambda container=None: container_state["value"])
-    monkeypatch.setattr(
-        module,
-        "anchor_state",
-        lambda: {
-            "storage": {"path": "s", "mounted": anchor_mounted, "exists": True},
-            "shared": {"path": "x", "mounted": anchor_mounted, "exists": True},
-        },
-    )
+    monkeypatch.setattr(module, "anchor_state", lambda: anchors)
 
     def start_vm(env):
         calls["start"] += 1
         container_state["value"] = "running"
+        anchors["storage"]["mounted"] = True
+        anchors["shared"]["mounted"] = True
         return True
 
     def stop_vm():
@@ -302,20 +316,104 @@ def test_journey_rejects_a_stale_result_from_another_nonce(tmp_path, monkeypatch
         return Path("/tmp/fake.zip"), "b" * 64, request
 
     monkeypatch.setattr(module, "stage_candidate", tampered_stage)
-    clock = {"now": 0.0}
-
-    def monotonic():
-        clock["now"] += 1000.0
-        return clock["now"]
-
-    monkeypatch.setattr(module.time, "monotonic", monotonic)
-    monkeypatch.setattr(module.time, "sleep", lambda seconds: None)
     args = module.parse_args(["--journey", "smoke", "--share", str(share), "--session", "run-1"])
     code = module.execute_journey(args)
     assert code == 1
     meta = json.loads((repo / ".logs" / "verify-windows-vm" / "run-1" / "run-meta.json").read_text(encoding="utf-8"))
     assert meta["status"] == "FAIL"
-    assert "nonce" in meta["error"] or "timeout" in meta["error"]
+    assert "nonce" in meta["error"]
+
+
+def test_journey_lock_conflict_returns_blocked_exit_code(tmp_path, monkeypatch, capsys):
+    module = load_entry()
+    share, calls, repo = prepare_execute(module, tmp_path, monkeypatch, "running", anchor_mounted=True)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    holder = module.with_lock(os.environ)
+    try:
+        args = module.parse_args(["--journey", "smoke", "--share", str(share), "--session", "run-1"])
+        code = module.execute_journey(args)
+    finally:
+        holder.close()
+    assert code == 3
+    assert "BLOCKED" in capsys.readouterr().out
+    assert calls["start"] == 0 and calls["stop"] == 0
+
+
+def test_journey_blocks_running_vm_with_inactive_bind_mounts(tmp_path, monkeypatch, capsys):
+    module = load_entry()
+    share, calls, repo = prepare_execute(module, tmp_path, monkeypatch, "running", anchor_mounted=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    args = module.parse_args(["--journey", "smoke", "--share", str(share), "--session", "run-1"])
+    code = module.execute_journey(args)
+    assert code == 3
+    assert "BLOCKED" in capsys.readouterr().out
+    assert calls["start"] == 0 and calls["stop"] == 0
+
+
+def test_journey_blocks_unsupported_vm_state(tmp_path, monkeypatch):
+    module = load_entry()
+    share, calls, repo = prepare_execute(module, tmp_path, monkeypatch, "paused", anchor_mounted=True)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    args = module.parse_args(["--journey", "smoke", "--share", str(share), "--session", "run-1"])
+    assert module.execute_journey(args) == 3
+    assert calls["start"] == 0 and calls["stop"] == 0
+
+
+def test_journey_stops_vm_if_start_fails_after_launch(tmp_path, monkeypatch):
+    module = load_entry()
+    share, calls, repo = prepare_execute(module, tmp_path, monkeypatch, "exited", anchor_mounted=False)
+
+    def failing_start(env):
+        calls["start"] += 1
+        # The helper may have launched the container before its wait times out.
+        container_state = "running"
+        module.docker_state = lambda container=None: container_state
+        raise module.Blocked("start timeout")
+
+    monkeypatch.setattr(module, "start_vm", failing_start)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    args = module.parse_args(["--journey", "smoke", "--share", str(share), "--session", "run-1"])
+    assert module.execute_journey(args) == 3
+    assert calls["stop"] == 1
+
+
+def test_prepare_bootstrap_script_copies_fixed_files(tmp_path):
+    share = tmp_path / "Windows"
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "prepare-windows-vm-bootstrap.sh")],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "ZHIFAN_WINDOWS_VM_SHARE": str(share)},
+    )
+    assert result.returncode == 0, result.stderr
+    bootstrap = share / "zhifan-verify" / "bootstrap"
+    assert sorted(path.name for path in bootstrap.iterdir()) == [
+        "bootstrap.ps1",
+        "launcher.ps1",
+        "verify-windows-vm-journey.ps1",
+    ]
+    for name in ("requests", "results", "stages"):
+        assert (share / "zhifan-verify" / name).is_dir()
+
+
+def test_launcher_bootstrap_and_journey_security_bounds_are_locked():
+    launcher = LAUNCHER_PS1.read_text(encoding="utf-8")
+    bootstrap = BOOTSTRAP_PS1.read_text(encoding="utf-8")
+    journey = JOURNEY_PS1.read_text(encoding="utf-8")
+    assert "[string]$manifest.nonce -ne [string]$Request.nonce" in launcher
+    assert "Join-Path $InstallRoot 'verify-windows-vm-journey.ps1'" in launcher
+    assert r"desktop\scripts\verify-windows-vm-journey.ps1" not in launcher
+    assert "$Request.timeoutSeconds" in launcher
+    assert "WaitForExit($timeoutSeconds * 1000)" in launcher
+    assert "$result.nonce -ne [string]$Request.nonce" in launcher
+    assert "$signature = [string]$request.nonce" in launcher
+    assert "Copy-Item -Path (Join-Path $SourceDir 'verify-windows-vm-journey.ps1')" in bootstrap
+    assert "[string]$Nonce = ''" in journey
+    assert "Clear-SensitiveEnv" in journey
+    assert r"frontend\.settled\s+ok=true" in journey
+    assert "windowCount = @($parsedWindows.windows).Count" in journey
+    assert "app934" not in launcher and "app934" not in journey
 
 
 def test_journey_names_are_identical_across_entry_whitelist_and_driver():
@@ -343,6 +441,9 @@ def test_no_machine_specific_windows_python_paths_remain():
         ROOT / "desktop" / "scripts" / "verify-windows.ps1",
         ROOT / "desktop" / "scripts" / "verify-windows.sh",
         ROOT / "desktop" / "scripts" / "smoke-windows.ps1",
+        ROOT / "desktop" / "scripts" / "verify-windows-vm-journey.ps1",
+        ROOT / "desktop" / "scripts" / "windows-vm" / "launcher.ps1",
+        ROOT / "desktop" / "scripts" / "windows-vm" / "bootstrap.ps1",
         ROOT / "scripts" / "drive.py",
         ROOT / "docs" / "DESKTOP_VERIFICATION.md",
         *sorted((ROOT / ".claude" / "skills").rglob("*.md")),
