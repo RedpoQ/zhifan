@@ -36,8 +36,14 @@ from app.services.agent.teaching_decision_types import (
 GOAL_NAME_KEY = re.compile(r"[^a-z0-9\u4e00-\u9fff]+")
 _STEP_BY_STEP = re.compile(r"一步一步|一步步|分步带我|带我一步步|step by step", re.I)
 _SELF_ATTEMPT_FIRST = re.compile(
-    r"(?:先)?让我自己(?:试|尝试|做|想)|我先(?:自己)?(?:试|尝试)|"
-    r"我自己(?:来|试)|let me try",
+    r"(?<![不别])(?<!不要)(?<!不用)(?<!不想)"
+    r"(?:(?:先)?让我自己(?:试|尝试|做|想|来)|"
+    r"我先(?:自己)?(?:试|尝试)|"
+    r"我自己(?:来|试)|"
+    r"我想(?:先)?自己(?:先)?(?:试|尝试|来)|"
+    r"我想(?:先)?自己(?:先)?做"
+    r"(?=$|[，。！？,!?；;\s]|吧|啊|呢|这|那|题|练习|一下|看)|"
+    r"let me try)",
     re.I,
 )
 _NO_HINTS = re.compile(
