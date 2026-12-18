@@ -28,6 +28,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import {
   generateLearningUnits,
   getLearningUnits,
+  getTeachingOutline,
   getWeaknessItems,
   reprocessDocument,
 } from '@/lib/api'
@@ -48,10 +49,11 @@ import {
   formatSourceRefs,
   isTextCorrupted,
 } from '@/lib/utils'
-import { WORKSPACE_PATH, studyThreadPath } from '@/lib/routes'
+import { WORKSPACE_PATH, documentSectionReadingPath, studyThreadPath } from '@/lib/routes'
 import { openContent } from '@/lib/workspace/open-content'
 import type {
   LearningUnitResponse,
+  TeachingCoverageSection,
   WeaknessItemResponse,
 } from '@/lib/api-types'
 
@@ -360,6 +362,11 @@ export function AnalysisPage() {
   // 教学组织是否为按需的显式动作。默认按「关闭」渲染，读不到开关时保持旧行为。
   const [onDemand, setOnDemand] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [organizeError, setOrganizeError] = useState<string | null>(null)
+  const [unitsConfirmed, setUnitsConfirmed] = useState(false)
+  const [outlineSections, setOutlineSections] = useState<TeachingCoverageSection[]>([])
+  const [outlineReadState, setOutlineReadState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [outlineRetryCount, setOutlineRetryCount] = useState(0)
   const [retryCount, setRetryCount] = useState(0)
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null)
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null)
@@ -395,6 +402,11 @@ export function AnalysisPage() {
     setWeaknessItems([])
     setWeaknessReadState('loading')
     setLoading(true)
+    setOrganizeError(null)
+    setUnitsConfirmed(false)
+    setOutlineSections([])
+    setOutlineReadState('loading')
+    setOutlineRetryCount(0)
   }
 
   useEffect(() => {
@@ -405,6 +417,8 @@ export function AnalysisPage() {
       setLoading(true)
       setGenerating(false)
       setError(null)
+      setOrganizeError(null)
+      setUnitsConfirmed(false)
       try {
         // 开关先读：打开时「打开学习地图」不是教学组织动作，绝不隐式写库。
         const policy = await readUnitsPolicy()
@@ -415,17 +429,20 @@ export function AnalysisPage() {
         if (cancelled) return
         if (data.units.length > 0) {
           setUnits(data.units)
+          setUnitsConfirmed(true)
           setSelectedUnitId((prev) => prev ?? data.units[0].id)
         } else if (!policy.onDemand) {
           setGenerating(true)
           const generated = await generateLearningUnits(documentId)
           if (cancelled) return
           setUnits(generated.units)
+          setUnitsConfirmed(true)
           if (generated.units.length > 0) {
             setSelectedUnitId((prev) => prev ?? generated.units[0].id)
           }
         } else {
           setUnits([])
+          setUnitsConfirmed(false)
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : '加载学习单元失败')
@@ -440,6 +457,25 @@ export function AnalysisPage() {
     }
   }, [document, documentId])
 
+  useEffect(() => {
+    if (!document || document.id !== documentId || document.status !== 'ready') return
+    let cancelled = false
+    getTeachingOutline(documentId)
+      .then((outline) => {
+        if (cancelled) return
+        setOutlineSections(outline.sections ?? [])
+        setOutlineReadState('ready')
+      })
+      .catch(() => {
+        if (cancelled) return
+        setOutlineSections([])
+        setOutlineReadState('error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [document, documentId, retryCount, outlineRetryCount])
+
   /**
    * 显式组织教学（P2 的入口）。用户点按钮才写库；完成后按返回的覆盖报告刷新列表。
    */
@@ -448,16 +484,18 @@ export function AnalysisPage() {
     return operations.run('organize-teaching', documentId, async () => {
       setGenerating(true)
       setError(null)
+      setOrganizeError(null)
       try {
         const organized = await generateLearningUnits(documentId)
         if (currentDocument.current !== documentId) return
         setUnits(organized.units)
+        setUnitsConfirmed(true)
         if (organized.units.length > 0) {
           setSelectedUnitId((prev) => prev ?? organized.units[0].id)
         }
       } catch (err) {
         if (currentDocument.current !== documentId) return
-        setError(err instanceof Error ? err.message : '组织教学失败')
+        setOrganizeError(err instanceof Error ? err.message : '组织教学失败')
       } finally {
         operations.retire('organize-teaching', documentId)
         if (currentDocument.current === documentId) setGenerating(false)
@@ -514,6 +552,19 @@ export function AnalysisPage() {
       : 0,
     [weaknessItems, weaknessReadState],
   )
+  const unitsCountStatus: 'pending' | 'ready' | 'not-generated' =
+    loading || isReprocessing || error || generating
+      ? 'pending'
+      : unitsConfirmed
+        ? 'ready'
+        : 'not-generated'
+  const outlineHasNoText = outlineReadState === 'ready'
+    && outlineSections.length > 0
+    && outlineSections.every((section) => section.charCount === 0)
+  const hasReadableBody = (document?.chunkCount ?? 0) > 0 && !outlineHasNoText
+  const primaryReadingSection = outlineSections[0] ?? null
+  const hasChapterDirectory = outlineSections.length > 1
+    || (outlineSections.length === 1 && outlineSections[0].section.trim() !== '')
 
   async function executeReprocess() {
     if (isReprocessing) return
@@ -527,6 +578,8 @@ export function AnalysisPage() {
         if (currentDocument.current !== documentId) return
         setSelectedUnitId(null)
         setUnits([])
+        setOutlineSections([])
+        setOutlineReadState('loading')
         setLoading(true)
         clearCurrentLearningUnit(documentId)
         setRetryCount((count) => count + 1)
@@ -633,8 +686,8 @@ export function AnalysisPage() {
                 : 'unknown'
             }
           >
-            <Metric value={loading || error || isReprocessing || document.status !== 'ready' ? '—' : units.length} label="学习单元" />
-            <Metric value={loading || error || isReprocessing || document.status !== 'ready' ? '—' : totalKeyPoints} label="核心要点" />
+            <Metric value={unitsCountStatus === 'ready' ? units.length : '—'} label="学习单元" />
+            <Metric value={unitsCountStatus === 'ready' ? totalKeyPoints : '—'} label="核心要点" />
             <Metric
               value={!isReprocessing && document.status === 'ready' && weaknessReadState === 'ready' ? activeWeaknessCount : '—'}
               label="待复习点"
@@ -651,13 +704,25 @@ export function AnalysisPage() {
       </header>
 
       {document.status !== 'ready' && (
-        <Alert role="status" variant={document.status === 'failed' ? 'destructive' : 'default'}>
-          <p className="mb-1 font-medium">当前资料尚不可开始学习</p>
-          <AlertDescription>仅在确认解析完成后加载或创建学习单元；已有历史记录仍可访问。</AlertDescription>
+        <Alert
+          role="status"
+          variant={document.status === 'failed' ? 'destructive' : 'default'}
+          data-document-feedback={document.status === 'failed' ? 'parse-failed' : 'parsing'}
+        >
+          <h2 className="mb-1 font-medium">
+            {document.status === 'failed'
+              ? '资料解析失败，暂时无法阅读或学习'
+              : '资料仍在解析中'}
+          </h2>
+          <AlertDescription>
+            {document.status === 'failed'
+              ? '解析失败时没有可读正文，也不会加载或创建学习单元。可重新解析资料或返回资料库；已有历史记录仍可访问。'
+              : '确认解析完成后才会显示可阅读原文与按章节学习入口；已有历史记录仍可访问。'}
+          </AlertDescription>
           <Button variant="secondary" className="mt-3" onClick={() => setRetryCount((count) => count + 1)}>刷新解析状态</Button>
         </Alert>
       )}
-      {document.status === 'ready' && <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+      {document.status === 'ready' && <div className={`grid items-start gap-6 ${selectedDisplayUnit && !loading && !error && !isReprocessing ? 'xl:grid-cols-[minmax(0,1fr)_340px]' : ''}`}>
         {/* 壳只留一个 `main` landmark（UX 审计 F6）：这里只是页面内的一块内容。 */}
         <section aria-labelledby="units-heading" className="min-w-0">
           <div className="w-full min-w-0">
@@ -665,11 +730,15 @@ export function AnalysisPage() {
               <div>
                 <p
                   className="text-xs text-[var(--muted)]"
-                  data-unit-counts-status={loading || error || isReprocessing ? 'pending' : 'ready'}
-                  data-unit-count={units.length}
-                  data-keypoint-count={totalKeyPoints}
+                  data-unit-counts-status={unitsCountStatus}
+                  data-unit-count={unitsCountStatus === 'ready' ? units.length : undefined}
+                  data-keypoint-count={unitsCountStatus === 'ready' ? totalKeyPoints : undefined}
                 >
-                  {loading || error || isReprocessing ? '单元与要点数量尚未确认' : `${units.length} 个学习单元 · ${totalKeyPoints} 个核心要点`}
+                  {unitsCountStatus === 'pending'
+                    ? '单元与要点数量尚未确认'
+                    : unitsCountStatus === 'not-generated'
+                      ? '尚未生成单元统计'
+                      : `${units.length} 个学习单元 · ${totalKeyPoints} 个核心要点`}
                 </p>
                 <h2 id="units-heading" className="mt-1 text-xl font-semibold text-[var(--ink)]">学习单元</h2>
               </div>
@@ -693,28 +762,121 @@ export function AnalysisPage() {
               </Alert>
             )}
 
-            {!loading && !error && !isReprocessing && displayUnits.length === 0 && onDemand && (
-              <Card><CardContent className="p-8 text-center" data-unit-list-status="unorganized">
-                <h3 className="font-semibold">资料已可阅读，尚未组织教学</h3>
-                <p className="mt-2 text-sm text-[var(--secondary)]">
-                  导入只产生可读资料。按什么顺序、按哪些章节学习由你决定，组织教学只在你说开始时发生。
-                </p>
-                {/* 这句话必须可执行：大纲节点就是正文入口，组织教学不是阅读的前提（#387）。 */}
-                <p className="mt-1 text-xs text-[var(--muted)]">
-                  现在就能从资料大纲点开任意一段正文；阅读不创建章节、不建线程，也不调用模型。
-                </p>
-                <Button variant="primary" className="mt-4" disabled={generating} onClick={() => void handleOrganizeTeaching()}>
-                  {generating ? '正在组织教学…' : '组织教学'}
-                </Button>
-              </CardContent></Card>
-            )}
+            {!loading && !error && !isReprocessing && displayUnits.length === 0 && (
+              !hasReadableBody ? (
+                <Card><CardContent className="p-8 text-center" data-unit-list-status="empty-body">
+                  <h3 className="font-semibold">这份资料没有可读正文</h3>
+                  <p className="mt-2 text-sm text-[var(--secondary)]">
+                    这次导入没有产生可阅读的正文，所以暂时不能直接阅读原文，也不能按章节学习。
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    可以重新解析资料，或返回资料库检查原文件；已有历史记录仍可访问。
+                  </p>
+                </CardContent></Card>
+              ) : onDemand && !unitsConfirmed ? (
+                <Card><CardContent className="p-4 text-center sm:p-6" data-unit-list-status="unorganized" data-import-reading-status="ready">
+                  <h3 className="font-semibold">资料已可阅读，尚未组织教学</h3>
+                  <p className="mt-2 text-sm font-medium text-[var(--ink)]">已导入，可以阅读</p>
+                  <p className="mt-2 text-sm text-[var(--secondary)]">
+                    导入只产生可读资料。直接阅读原文不会创建学习单元；按章节学习只在你点「组织教学」时发生。
+                  </p>
 
-            {!loading && !error && !isReprocessing && displayUnits.length === 0 && !onDemand && (
-              <Card><CardContent className="p-8 text-center" data-unit-list-status="empty">
-                <h3 className="font-semibold">暂无学习单元</h3>
-                <p className="mt-2 text-sm text-[var(--secondary)]">本次创建未返回学习单元，不表示资料已经学完。可检查原文件或重新解析。</p>
-                <Button variant="secondary" className="mt-4" onClick={() => setRetryCount((count) => count + 1)}>重试</Button>
-              </CardContent></Card>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                    {outlineReadState === 'ready' && primaryReadingSection && (
+                      <Button variant="primary" asChild>
+                        <Link to={documentSectionReadingPath(documentId, primaryReadingSection.key)}>直接阅读原文</Link>
+                      </Button>
+                    )}
+                    <Button variant="secondary" disabled={generating} onClick={() => void handleOrganizeTeaching()}>
+                      {generating ? '正在组织教学…' : '组织教学'}
+                    </Button>
+                  </div>
+
+                  {/* 这句话必须可执行：大纲节点就是正文入口，组织教学不是阅读的前提（#387）。 */}
+                  <p className="mt-2 text-xs text-[var(--muted)]">
+                    现在就能从资料大纲点开任意一段正文；阅读不创建章节、不建线程，也不调用模型。
+                  </p>
+
+                  <section aria-labelledby="direct-reading-heading" className="mt-3 rounded-lg bg-[var(--surface-soft)] p-4 text-left">
+                    <h4 id="direct-reading-heading" className="text-sm font-semibold text-[var(--ink)]">直接阅读原文</h4>
+                    {outlineReadState === 'ready' && primaryReadingSection && (
+                      <p className="mt-1 text-xs text-[var(--secondary)]">
+                        {hasChapterDirectory
+                          ? '从第一段开始读，也可以在下面的目录里选一章。'
+                          : '这份资料没有章节目录，可以直接阅读全文。'}
+                      </p>
+                    )}
+                    {outlineReadState === 'loading' && (
+                      <p role="status" className="mt-2 flex items-center gap-2 text-sm text-[var(--secondary)]">
+                        <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />正在读取资料目录…
+                      </p>
+                    )}
+                    {outlineReadState === 'error' && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <p className="text-sm text-[var(--secondary)]">资料目录暂不可用，暂时无法直接打开原文。</p>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => {
+                            setOutlineReadState('loading')
+                            setOutlineRetryCount((count) => count + 1)
+                          }}
+                        >
+                          重新读取目录
+                        </Button>
+                      </div>
+                    )}
+                    {outlineReadState === 'ready' && primaryReadingSection && hasChapterDirectory && (
+                      <nav aria-label="资料目录" className="mt-3 min-w-0 space-y-2">
+                        <p className="text-xs font-medium text-[var(--muted)]">目录选章</p>
+                        <ul className="flex min-w-0 flex-wrap gap-2">
+                          {outlineSections.map((section) => (
+                            <li key={section.key} className="min-w-0 max-w-full">
+                              <Button variant="secondary" asChild className="max-w-full min-w-0 justify-between">
+                                <Link
+                                  aria-label={section.title}
+                                  title={section.title}
+                                  to={documentSectionReadingPath(documentId, section.key)}
+                                >
+                                  <span className="min-w-0 truncate text-left">{section.title}</span>
+                                  <span className="shrink-0 text-xs text-[var(--muted)]">{section.charCount} 字</span>
+                                </Link>
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      </nav>
+                    )}
+                    {outlineReadState === 'ready' && !primaryReadingSection && (
+                      <p className="mt-2 text-sm text-[var(--secondary)]">资料结构里还没有可读章节，暂时无法直接打开原文。</p>
+                    )}
+                  </section>
+
+                  <section aria-labelledby="chapter-study-heading" className="mt-3 rounded-lg bg-[var(--surface-soft)] p-4 text-left">
+                    <h4 id="chapter-study-heading" className="text-sm font-semibold text-[var(--ink)]">按章节学习</h4>
+                    <p className="mt-1 text-xs text-[var(--secondary)]">
+                      按章节学习会把资料整理成学习单元，之后可以逐章开始学习。只有你点上面的「组织教学」才会创建，阅读不需要它。
+                    </p>
+                    {organizeError && (
+                      <Alert variant="destructive" className="mt-3">
+                        <p className="mb-1 font-medium">组织教学失败</p>
+                        <AlertDescription>
+                          {organizeError}。你仍然可以直接阅读原文，也可以再试一次。
+                        </AlertDescription>
+                        <Button type="button" variant="secondary" className="mt-3" disabled={generating} onClick={() => void handleOrganizeTeaching()}>
+                          重试
+                        </Button>
+                      </Alert>
+                    )}
+                  </section>
+                </CardContent></Card>
+              ) : (
+                <Card><CardContent className="p-8 text-center" data-unit-list-status="empty">
+                  <h3 className="font-semibold">暂无学习单元</h3>
+                  <p className="mt-2 text-sm text-[var(--secondary)]">本次创建未返回学习单元，不表示资料已经学完。可检查原文件或重新解析。</p>
+                  <Button variant="secondary" className="mt-4" onClick={() => setRetryCount((count) => count + 1)}>重试</Button>
+                </CardContent></Card>
+              )
             )}
 
             {!loading && !error && !isReprocessing && displayUnits.length > 0 && (
