@@ -7,7 +7,10 @@ import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
 
 import { ReleaseBadge } from '@/components/study-thread/ReleaseBadge'
 import { SelectionToolbar } from '@/components/study-thread/SelectionToolbar'
-import { ThreadPitfallNotesPane } from '@/components/study-thread/ThreadPitfallNotesPane'
+import {
+  ThreadPitfallNotesPane,
+  type PitfallReviewAvailability,
+} from '@/components/study-thread/ThreadPitfallNotesPane'
 import { ThreadChallengeSection } from '@/components/study-thread/ThreadChallengeSection'
 import { ThreadContinuitySection } from '@/components/study-thread/ThreadContinuitySection'
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
@@ -71,6 +74,7 @@ import {
   practiceNoteSyncFromDraft,
 } from '@/lib/study-thread/practice-note-sync'
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
+import { useOperationGate } from '@/lib/single-flight'
 import type { PitfallAnchor } from '@/lib/study-thread/selection'
 import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 import {
@@ -106,6 +110,49 @@ function sourceSummaryLabel(bundle: StudyThreadBundle): string | null {
   const src = bundle.sourceState.source
   if (!src) return null
   return src.chunkId ? `已定位段落` : '已绑定资料'
+}
+
+/**
+ * 「加入复查」在这一份 bundle 下能不能直接执行。
+ *
+ * 只有三种事实：既有复查会话（直接可写）、仍有效的资料单元（去学习地图走
+ * 「为这个单元开始复习」的既可达入口）、以及既无会话也无有效资料（只能把限制
+ * 在点击前说清楚，并保留笔记）。资料失效时不给出链接，避免死链。
+ */
+function pitfallReviewAvailabilityOf(bundle: StudyThreadBundle): PitfallReviewAvailability {
+  if (bundle.thread.reviewSessionId) return { status: 'available' }
+  const { sourceState } = bundle
+  const source = sourceState.source
+  if (
+    sourceState.status === 'ready' &&
+    source &&
+    source.documentId &&
+    source.learningUnitId
+  ) {
+    return {
+      status: 'unavailable',
+      reason:
+        '这次学习还没有关联复习会话。请打开这份资料的学习地图，为它绑定的学习单元点击「为这个单元开始复习」，再回来加入这条坑点；笔记会保留。',
+      guide: {
+        to: `/analysis/${encodeURIComponent(source.documentId)}`,
+        label: '打开这份资料的学习地图',
+      },
+    }
+  }
+  if (sourceState.status === 'missing' || sourceState.status === 'unlocatable') {
+    return {
+      status: 'unavailable',
+      reason:
+        sourceState.status === 'missing'
+          ? '这次学习还没有关联复习会话，而且原资料已缺失，暂时不能从这里开始复习；笔记会保留。'
+          : '这次学习还没有关联复习会话，而且原文段落定位已失效，暂时不能从这里开始复习；笔记会保留。',
+    }
+  }
+  return {
+    status: 'unavailable',
+    reason:
+      '这是自由课题，没有对应的资料章节和复习会话，所以暂时不能把坑点加入复查；笔记会保留，不会自动创建会话或排期。',
+  }
 }
 
 /**
@@ -241,6 +288,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const [sourceJump, setSourceJump] = useState<(SourceJump & { threadId: string }) | undefined>()
   const [summaryExpanded, setSummaryExpanded] = useState(false)
   const pitfallCandidates = usePitfallCandidates(threadId)
+  const reviewOperations = useOperationGate()
 
   const selectView = useCallback(
     (next: WorkbenchViewId) => {
@@ -622,26 +670,46 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   /**
    * 「加入复查」= 在既有复查会话里记一条 recall prompt（后端唯一写入口
-   * `POST /api/review-sessions/{id}/prompts`）。没有会话时如实说明，不假装成功。
+   * `POST /api/review-sessions/{id}/prompts`）。没有会话时不写入，限制与可达入口
+   * 由面板在点击前呈现；在飞请求与失败重试共用 single-flight 的幂等键。
    */
   async function handleAddPitfallToReview(text: string) {
     if (!bundle) return
     const sessionId = bundle.thread.reviewSessionId
     if (!sessionId) {
+      const availability = pitfallReviewAvailabilityOf(bundle)
       setReviewNotice(
-        '当前学习还没有关联复习会话：请先在对应资料章节点击「为这个单元开始复习」，再回来把坑点加进去。',
+        availability.status === 'unavailable'
+          ? availability.reason
+          : '当前学习还没有关联复习会话，暂时不能加入复查。',
       )
       return
     }
+    setReviewNotice('正在加入复查…')
     try {
-      await recordReviewPrompt(sessionId, {
-        interaction: 'recall',
-        body: text,
-        origin: 'user',
-        dedupeKey: `pitfall:${text.trim().slice(0, 80)}`,
-      })
-      setReviewNotice('已加入复查：下次复查会问到这条坑点。')
+      const receipt = await reviewOperations.run(
+        'pitfall-review',
+        JSON.stringify([sessionId, text.trim()]),
+        (dedupeKey) =>
+          recordReviewPrompt(sessionId, {
+            interaction: 'recall',
+            body: text,
+            origin: 'user',
+            dedupeKey,
+          }),
+      )
+      if (!mountedRef.current) return
+      const status = String(receipt.status)
+      if (status !== 'applied' && status !== 'already_applied') {
+        throw new Error('服务端没有确认这条复查记录')
+      }
+      setReviewNotice(
+        status === 'already_applied'
+          ? '已加入复查（服务端已有这条记录）：下次复查会问到这条坑点。'
+          : '已加入复查：下次复查会问到这条坑点。',
+      )
     } catch (reason: unknown) {
+      if (!mountedRef.current) return
       setReviewNotice(
         `加入复查失败：${reason instanceof Error && reason.message ? reason.message : '未知错误'}`,
       )
@@ -1120,6 +1188,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               candidates={pitfallCandidates}
               showEmptyHint={showEmptyDraftCoachHint}
               reviewNotice={reviewNotice}
+              reviewAvailability={pitfallReviewAvailabilityOf(bundle)}
               onBodyChange={(body) => handleDraftChange({ body })}
               onTitleChange={(title) => handleDraftChange({ title })}
               onFlush={() => {

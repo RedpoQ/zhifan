@@ -1,7 +1,11 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ThreadPitfallNotesPane } from '@/components/study-thread/ThreadPitfallNotesPane'
+import {
+  ThreadPitfallNotesPane,
+  type PitfallReviewAvailability,
+} from '@/components/study-thread/ThreadPitfallNotesPane'
 import type { ArtifactNoteState } from '@/lib/clients/study-threads'
 import type { StudyThreadDraftSnapshot } from '@/lib/study-thread/draft-persistence'
 import type { PitfallCandidate } from '@/lib/study-thread/pitfall-candidates'
@@ -30,6 +34,7 @@ function draftOf(body: string): StudyThreadDraftSnapshot {
 function renderPane(overrides: {
   body?: string
   candidates?: PitfallCandidate[]
+  reviewAvailability?: PitfallReviewAvailability
   handlers?: Partial<Parameters<typeof ThreadPitfallNotesPane>[0]>
 } = {}) {
   const body = overrides.body ?? ''
@@ -51,16 +56,19 @@ function renderPane(overrides: {
     ...overrides.handlers,
   }
   render(
-    <ThreadPitfallNotesPane
-      noteState={overrides.body === undefined && overrides.handlers ? noteState('') : noteState(body)}
-      draft={draftOf(body)}
-      candidates={overrides.candidates ?? []}
-      showEmptyHint={false}
-      reviewNotice={null}
-      recoveringNote={false}
-      recoverNoteError={null}
-      {...handlers}
-    />,
+    <MemoryRouter>
+      <ThreadPitfallNotesPane
+        noteState={overrides.body === undefined && overrides.handlers ? noteState('') : noteState(body)}
+        draft={draftOf(body)}
+        candidates={overrides.candidates ?? []}
+        showEmptyHint={false}
+        reviewNotice={null}
+        reviewAvailability={overrides.reviewAvailability ?? { status: 'available' }}
+        recoveringNote={false}
+        recoverNoteError={null}
+        {...handlers}
+      />
+    </MemoryRouter>,
   )
   return handlers
 }
@@ -163,5 +171,42 @@ describe('ThreadPitfallNotesPane（视图 3：坑点笔记）', () => {
     expect(screen.getByLabelText('坑点笔记正文')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('pitfall-quiz-me'))
     expect(handlers.onQuizMe).toHaveBeenCalled()
+  })
+
+  it('没有可用复查会话时先说明限制并禁用按钮，保留笔记', () => {
+    const handlers = renderPane({
+      body: '- 相关性不等于因果性',
+      reviewAvailability: {
+        status: 'unavailable',
+        reason: '这是自由课题，没有可加入的复习会话，笔记会保留。',
+      },
+    })
+
+    const button = screen.getByTestId('pitfall-add-review-0')
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-describedby', 'pitfall-review-restriction')
+    const restriction = screen.getByTestId('pitfall-review-restriction')
+    expect(restriction).toHaveAttribute('role', 'status')
+    expect(restriction).toHaveTextContent('这是自由课题，没有可加入的复习会话，笔记会保留。')
+    expect(screen.getByLabelText('坑点笔记正文')).toHaveValue('- 相关性不等于因果性')
+
+    fireEvent.click(button)
+    expect(handlers.onAddToReview).not.toHaveBeenCalled()
+  })
+
+  it('资料课题无会话时给出指向正确资料的实际入口', () => {
+    renderPane({
+      body: '- 相关性不等于因果性',
+      reviewAvailability: {
+        status: 'unavailable',
+        reason: '这次学习还没有关联复习会话，请先去学习地图为对应单元开始复习。',
+        guide: { to: '/analysis/doc-1', label: '打开这份资料的学习地图' },
+      },
+    })
+
+    const guide = screen.getByTestId('pitfall-review-guide')
+    expect(guide).toHaveTextContent('打开这份资料的学习地图')
+    expect(guide).toHaveAttribute('href', '/analysis/doc-1')
+    expect(screen.getByTestId('pitfall-add-review-0')).toBeDisabled()
   })
 })

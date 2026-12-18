@@ -2106,7 +2106,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(document.getElementById('chunk-chunk-1')).toBeNull()
   })
 
-  it('「加入复查」在既有复查会话里记一条 recall prompt，并在没有会话时如实说明 (#216 P4)', async () => {
+  it('「加入复查」在既有复查会话里记一条 recall prompt，并以服务端确认提示成功 (#216 P4, #942)', async () => {
     const bundle = fixtureBundle()
     bundle.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
     getBundleMock.mockResolvedValue(bundle)
@@ -2127,28 +2127,214 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
         interaction: 'recall',
         body: '相关性不等于因果性',
         origin: 'user',
+        dedupeKey: expect.any(String),
       }),
     )
     expect(await screen.findByTestId('pitfall-review-notice')).toHaveTextContent('已加入复查')
+  })
 
-    // 没有复查会话的线程：说清楚，不假装成功
+  it('自由课题无复查会话时在点击前说明限制、禁用加入复查并保留笔记 (#942)', async () => {
     recordReviewPromptMock.mockClear()
+    const bundle = fixtureBundle()
+    bundle.thread = { ...bundle.thread, reviewSessionId: null }
+    bundle.sourceState = { status: 'none', source: null, detail: null }
+    bundle.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
+    getBundleMock.mockResolvedValue(bundle)
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+
+    const add = await screen.findByTestId('pitfall-add-review-0')
+    expect(add).toBeDisabled()
+    expect(add).toHaveAttribute('aria-describedby', 'pitfall-review-restriction')
+    const restriction = screen.getByTestId('pitfall-review-restriction')
+    expect(restriction).toHaveTextContent('自由课题')
+    expect(restriction).toHaveTextContent('笔记会保留')
+    expect(restriction).not.toHaveTextContent('对应资料章节')
+    expect(screen.queryByTestId('pitfall-review-guide')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('坑点笔记正文')).toHaveValue('- 相关性不等于因果性')
+    expect(recordReviewPromptMock).not.toHaveBeenCalled()
+  })
+
+  it('资料课题无复查会话时给出指向对应资料学习地图的可执行入口 (#942)', async () => {
     const noSession = fixtureBundle()
     noSession.thread = { ...noSession.thread, reviewSessionId: null }
+    noSession.sourceState = {
+      status: 'ready',
+      source: {
+        documentId: 'doc-1',
+        learningUnitId: 'lu-1',
+        chunkId: null,
+        contentRevisionId: 'rev-1',
+      },
+      detail: null,
+    }
     noSession.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
     getBundleMock.mockResolvedValue(noSession)
-    const second = renderThread()
-    await waitFor(() =>
-      expect(screen.getAllByTestId('pitfall-add-review-0').length).toBeGreaterThan(0),
-    )
-    fireEvent.click(screen.getAllByTestId('pitfall-add-review-0').at(-1)!)
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+
+    expect(await screen.findByTestId('pitfall-add-review-0')).toBeDisabled()
+    const restriction = screen.getByTestId('pitfall-review-restriction')
+    expect(restriction).toHaveTextContent('还没有关联复习会话')
+    expect(restriction).toHaveTextContent('为这个单元开始复习')
+    const guide = screen.getByTestId('pitfall-review-guide')
+    expect(guide).toHaveTextContent('学习地图')
+    expect(guide).toHaveAttribute('href', '/analysis/doc-1')
+    expect(recordReviewPromptMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['missing', 'unlocatable'] as const)(
+    '资料课题资料已失效（%s）时不产生死链 (#942)',
+    async (status) => {
+      const noSession = fixtureBundle()
+      noSession.thread = { ...noSession.thread, reviewSessionId: null }
+      noSession.sourceState = {
+        status,
+        source: {
+          documentId: 'doc-1',
+          learningUnitId: 'lu-1',
+          chunkId: null,
+          contentRevisionId: 'rev-1',
+        },
+        detail: status === 'missing' ? 'document_missing' : 'chunk_unlocatable',
+      }
+      noSession.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
+      getBundleMock.mockResolvedValue(noSession)
+
+      renderThread()
+      await screen.findByRole('heading', { name: '周五实验报告汇报' })
+      await openView('坑点笔记')
+
+      expect(await screen.findByTestId('pitfall-add-review-0')).toBeDisabled()
+      const restriction = screen.getByTestId('pitfall-review-restriction')
+      expect(restriction).toHaveTextContent('笔记会保留')
+      expect(screen.queryByTestId('pitfall-review-guide')).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: /学习地图/ })).not.toBeInTheDocument()
+      expect(recordReviewPromptMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('加入复查请求失败后可重试，并复用同一个 dedupeKey (#942)', async () => {
+    const bundle = fixtureBundle()
+    bundle.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
+    getBundleMock.mockResolvedValue(bundle)
+    recordReviewPromptMock
+      .mockRejectedValueOnce(new Error('网络断开'))
+      .mockResolvedValueOnce({
+        status: 'applied',
+        prompt: { id: 'prompt-1' },
+      } as unknown as Awaited<ReturnType<typeof recordReviewPrompt>>)
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+    const add = await screen.findByTestId('pitfall-add-review-0')
+
+    fireEvent.click(add)
     await waitFor(() => {
-      expect(screen.getAllByTestId('pitfall-review-notice').at(-1)).toHaveTextContent(
-        '还没有关联复习会话',
+      expect(screen.getByTestId('pitfall-review-notice')).toHaveTextContent(
+        '加入复查失败：网络断开',
       )
     })
-    expect(recordReviewPromptMock).not.toHaveBeenCalled()
-    second.unmount()
+    fireEvent.click(add)
+    await waitFor(() => {
+      expect(screen.getByTestId('pitfall-review-notice')).toHaveTextContent('已加入复查')
+    })
+
+    expect(recordReviewPromptMock).toHaveBeenCalledTimes(2)
+    const firstKey = (
+      recordReviewPromptMock.mock.calls[0]?.[1] as { dedupeKey?: string } | undefined
+    )?.dedupeKey
+    const secondKey = (
+      recordReviewPromptMock.mock.calls[1]?.[1] as { dedupeKey?: string } | undefined
+    )?.dedupeKey
+    expect(firstKey).toBeTruthy()
+    expect(secondKey).toBe(firstKey)
+  })
+
+  it('合法会话下连点加入复查只发一次写请求，成功以服务端确认为准 (#942)', async () => {
+    const bundle = fixtureBundle()
+    bundle.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
+    getBundleMock.mockResolvedValue(bundle)
+    let resolvePrompt!: (value: unknown) => void
+    const pending = new Promise((resolve) => {
+      resolvePrompt = resolve
+    })
+    recordReviewPromptMock.mockReturnValue(
+      pending as unknown as ReturnType<typeof recordReviewPrompt>,
+    )
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+    const add = await screen.findByTestId('pitfall-add-review-0')
+
+    fireEvent.click(add)
+    fireEvent.click(add)
+    await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(1))
+    expect(screen.getByTestId('pitfall-review-notice')).not.toHaveTextContent('已加入复查')
+
+    await act(async () => {
+      resolvePrompt({ status: 'applied', prompt: { id: 'prompt-1' } })
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('pitfall-review-notice')).toHaveTextContent('已加入复查')
+    })
+    expect(recordReviewPromptMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('切换线程清空上一个线程的复查提示 (#942)', async () => {
+    const first = fixtureBundle()
+    first.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
+    const second = fixtureBundle()
+    second.thread = {
+      ...second.thread,
+      id: 'thread-switch-other',
+      title: '另一个课题',
+      noteId: 'note-switch-other',
+      reviewSessionId: 'review-session-other',
+    }
+    second.artifactNoteState = {
+      status: 'ready',
+      note: {
+        ...second.artifactNoteState.note!,
+        id: 'note-switch-other',
+        title: '另一个课题',
+        bodyMarkdown: '- 另一个线程的坑点',
+      },
+    }
+    getBundleMock.mockImplementation(async (id: string) =>
+      id === second.thread.id ? second : first,
+    )
+    recordReviewPromptMock.mockResolvedValue({
+      status: 'applied',
+      prompt: { id: 'prompt-1' },
+    } as unknown as Awaited<ReturnType<typeof recordReviewPrompt>>)
+
+    render(
+      <MemoryRouter initialEntries={[`/threads/${first.thread.id}`]}>
+        <Link to={`/threads/${second.thread.id}`}>切换到另一个线程</Link>
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+    fireEvent.click(await screen.findByTestId('pitfall-add-review-0'))
+    await waitFor(() => {
+      expect(screen.getByTestId('pitfall-review-notice')).toHaveTextContent('已加入复查')
+    })
+
+    fireEvent.click(screen.getByRole('link', { name: '切换到另一个线程' }))
+    await screen.findByRole('heading', { name: '另一个课题' })
+    await openView('坑点笔记')
+    expect(await screen.findByTestId('pitfall-add-review-0')).toBeInTheDocument()
+    expect(screen.queryByTestId('pitfall-review-notice')).not.toBeInTheDocument()
   })
 
   it('「按我的笔记考我」把笔记正文交给教练；无模型配置时只打开面板 (#216 P4)', async () => {
