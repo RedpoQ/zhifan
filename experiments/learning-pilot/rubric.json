@@ -1,0 +1,158 @@
+{
+  "delay_window_hours": 168,
+  "eligibility": {
+    "delay": "d7 与 fork 距 post 至少 168 小时才计入",
+    "first": "首次作答必须为 1",
+    "missing": "缺失不填零；阶段题项不完整时该阶段分数为空",
+    "unaided": "无辅助独立作答必须为 1",
+    "unseen": "题目未在训练中曝光必须为 1",
+    "zero_minutes": "有效学习分钟为 0 时不计算每有效小时收益"
+  },
+  "forms": {
+    "d7": {
+      "item_count": 5,
+      "items": [
+        {
+          "criterion": "答案/解决方案参考：[[8]]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[[8]]",
+          "item": 1,
+          "prompt": "a=[[8]]; b=a[:]; b[0]=[9]"
+        },
+        {
+          "criterion": "答案/解决方案参考：[]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[]",
+          "item": 2,
+          "prompt": "a=[8]; b=a; b.clear()"
+        },
+        {
+          "criterion": "答案/解决方案参考：[[]]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[[]]",
+          "item": 3,
+          "prompt": "a=[[8]]; b=a[:]; b[0].clear()"
+        },
+        {
+          "criterion": "答案/解决方案参考：[8]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[8]",
+          "item": 4,
+          "prompt": "a=[8]; b=a[:]; b[0]=9"
+        },
+        {
+          "criterion": "答案/解决方案参考：[8]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[8]",
+          "item": 5,
+          "prompt": "a=[8]; b=a; b=[9]"
+        }
+      ],
+      "max_score": 100
+    },
+    "fork": {
+      "item_count": 3,
+      "items": [
+        {
+          "criterion": "答案/解决方案参考：共享可变子对象；独立复制标签；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "共享可变子对象；独立复制标签",
+          "item": 1,
+          "prompt": "编辑器保留旧项目，编辑副本时给内部标签列表加标签，旧项目也变了。解释并修复。"
+        },
+        {
+          "criterion": "答案/解决方案参考：复制外层即可；新增只修改外层；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "复制外层即可；新增只修改外层",
+          "item": 2,
+          "prompt": "购物车快照只需支持向外层增加商品，已有商品不可变。怎样防止快照跟着变化，为什么？"
+        },
+        {
+          "criterion": "答案/解决方案参考：同一行被重复引用；每行分别构造；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "同一行被重复引用；每行分别构造",
+          "item": 3,
+          "prompt": "表格由 [[0]*3]*2 建立，修改一格后两行都变化。怎样修复并解释？"
+        }
+      ],
+      "max_score": 100
+    },
+    "post": {
+      "item_count": 5,
+      "items": [
+        {
+          "criterion": "答案/解决方案参考：[[3, 4]]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[[3, 4]]",
+          "item": 1,
+          "prompt": "a=[[3]]; b=list(a); b[0]+=[4]"
+        },
+        {
+          "criterion": "答案/解决方案参考：[4]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[4]",
+          "item": 2,
+          "prompt": "a=[3]; b=a; b[0]=4"
+        },
+        {
+          "criterion": "答案/解决方案参考：[[3]]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[[3]]",
+          "item": 3,
+          "prompt": "a=[[3]]; b=list(a); b.clear()"
+        },
+        {
+          "criterion": "答案/解决方案参考：[[3]]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[[3]]",
+          "item": 4,
+          "prompt": "a=[[3]]; b=a; b=[]"
+        },
+        {
+          "criterion": "答案/解决方案参考：[[3]]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[[3]]",
+          "item": 5,
+          "prompt": "a=[[3]]; b=list(a); b[0]=[]"
+        }
+      ],
+      "max_score": 100
+    },
+    "pre": {
+      "item_count": 5,
+      "items": [
+        {
+          "criterion": "答案/解决方案参考：[1, 2]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[1, 2]",
+          "item": 1,
+          "prompt": "a=[1]; b=a; b.append(2)"
+        },
+        {
+          "criterion": "答案/解决方案参考：[1]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[1]",
+          "item": 2,
+          "prompt": "a=[1]; b=a.copy(); b.append(2)"
+        },
+        {
+          "criterion": "答案/解决方案参考：[[1, 2]]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[[1, 2]]",
+          "item": 3,
+          "prompt": "a=[[1]]; b=a.copy(); b[0].append(2)"
+        },
+        {
+          "criterion": "答案/解决方案参考：[[1]]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[[1]]",
+          "item": 4,
+          "prompt": "a=[[1]]; b=a.copy(); b[0]=[2]"
+        },
+        {
+          "criterion": "答案/解决方案参考：[[1]]；answer 与 reason 各 0/1，理由须说明外层重绑定、共享内层或原地修改等机制",
+          "expected": "[[1]]",
+          "item": 5,
+          "prompt": "a=[[1]]; b=a; b=[[2]]"
+        }
+      ],
+      "max_score": 100
+    }
+  },
+  "freeze_version": "70a6730b517fd931ee93c4bc3bd48db8cd8927b63e60883deae1e29db16f4039",
+  "independent_review_note": "正式招募前须由未参与出题的独立审题者逐题审题并做小样难度检查；审核前不得发卷或冻结招募样本。",
+  "independent_review_required": true,
+  "min_reportable_n": 5,
+  "real_learning_effect": "NOT RUN",
+  "schema_version": "learning-pilot-1",
+  "scoring": {
+    "answer": "0/1 或留空；留空为无效记录，不按 0 分处理",
+    "fork_note": "迁移题 answer 评价解决方案，reason 评价机制理由，分别计 0/1",
+    "phase_score": "sum(answer + reason) / (2 * item_count) * 100",
+    "reason": "0/1 或留空；留空为无效记录，不按 0 分处理"
+  },
+  "scoring_version": "pilot-rubric-1"
+}
