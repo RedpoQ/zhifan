@@ -26,12 +26,27 @@ import {
 import { parsePitfallEntries } from '@/lib/study-thread/pitfall-notes'
 import { anchorLabel, type PitfallAnchor } from '@/lib/study-thread/selection'
 
+export type PitfallReviewGuide = {
+  /** 当前只有线程内「巩固测验」能创建并绑定复查会话，因此 guide 是动作而不是外链。 */
+  target: 'quiz'
+  label: string
+}
+
+export type PitfallReviewAvailability =
+  | { status: 'available' }
+  | {
+      status: 'unavailable'
+      reason: string
+      guide?: PitfallReviewGuide | null
+    }
+
 export type ThreadPitfallNotesPaneProps = {
   noteState: ArtifactNoteState
   draft: StudyThreadDraftSnapshot
   candidates: PitfallCandidate[]
   showEmptyHint: boolean
   reviewNotice: string | null
+  reviewAvailability: PitfallReviewAvailability
   onBodyChange: (body: string) => void
   onTitleChange?: (title: string) => void
   onFlush: () => void
@@ -45,6 +60,7 @@ export type ThreadPitfallNotesPaneProps = {
   onOpenAnchor: (anchor: PitfallAnchor) => void
   onAddToReview: (entryText: string) => void
   onQuizMe: () => void
+  onOpenQuizForReview: () => void
   recoveringNote: boolean
   recoverNoteError: string | null
   onRecoverNote: () => void
@@ -168,6 +184,7 @@ export function ThreadPitfallNotesPane({
   candidates,
   showEmptyHint,
   reviewNotice,
+  reviewAvailability,
   onBodyChange,
   onFlush,
   onRetrySave,
@@ -180,12 +197,14 @@ export function ThreadPitfallNotesPane({
   onOpenAnchor,
   onAddToReview,
   onQuizMe,
+  onOpenQuizForReview,
   recoveringNote,
   recoverNoteError,
   onRecoverNote,
 }: ThreadPitfallNotesPaneProps) {
   const ready = noteState.status === 'ready'
   const entries = ready ? parsePitfallEntries(draft.body) : []
+  const reviewUnavailable = reviewAvailability.status === 'unavailable'
 
   return (
     <section className="flex min-h-full flex-1 flex-col gap-3" aria-label="坑点笔记内容">
@@ -230,16 +249,6 @@ export function ThreadPitfallNotesPane({
           className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
         >
           笔记正文还是空的：先写下一条坑点或你的理解，再让教练按它考你。
-        </p>
-      )}
-
-      {reviewNotice && (
-        <p
-          role="status"
-          data-testid="pitfall-review-notice"
-          className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--secondary)]"
-        >
-          {reviewNotice}
         </p>
       )}
 
@@ -323,6 +332,40 @@ export function ThreadPitfallNotesPane({
             </div>
           )}
 
+          {reviewNotice && (
+            <p
+              role="status"
+              aria-live="polite"
+              data-testid="pitfall-review-notice"
+              className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--secondary)]"
+            >
+              {reviewNotice}
+            </p>
+          )}
+
+          {reviewAvailability.status === 'unavailable' && (
+            <div
+              id="pitfall-review-restriction"
+              role="status"
+              aria-live="polite"
+              data-testid="pitfall-review-restriction"
+              className="space-y-1 border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
+            >
+              <p>{reviewAvailability.reason}</p>
+              {reviewAvailability.guide && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="h-8 min-h-0 px-3 text-xs"
+                  data-testid="pitfall-review-guide"
+                  onClick={onOpenQuizForReview}
+                >
+                  {reviewAvailability.guide.label}
+                </Button>
+              )}
+            </div>
+          )}
+
           {entries.length > 0 && (
             <details
               data-testid="pitfall-entries-disclosure"
@@ -373,6 +416,9 @@ export function ThreadPitfallNotesPane({
                           variant="ghost"
                           className="h-8 min-h-0 px-2 text-xs"
                           data-testid={`pitfall-add-review-${entry.id}`}
+                          disabled={reviewUnavailable}
+                          aria-describedby={reviewUnavailable ? 'pitfall-review-restriction' : undefined}
+                          title={reviewAvailability.status === 'unavailable' ? reviewAvailability.reason : undefined}
                           onClick={() => onAddToReview(entry.text)}
                         >
                           <Icon icon={RotateCcw} className="h-4 w-4" />
