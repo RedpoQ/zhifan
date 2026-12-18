@@ -417,7 +417,6 @@ def test_validation_infrastructure_change_runs_its_regression_tests(tmp_path: Pa
     [
         ".agents/skills/verify/SKILL.md",
         ".agents/skills/verify-zhifan-desktop/SKILL.md",
-        ".claude/skills/verify/scripts/drive-browser.mjs",
         ".claude/skills/verify-zhifan-desktop/scripts/explore.mjs",
     ],
 )
@@ -589,6 +588,17 @@ VALIDATION_TOOL_SELECTIONS = {
         "tests/test_verify_script.py",
     ],
     "scripts/verify-backend-flow.sh": [
+        "tests/test_browser_journey_contract.py",
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+    ".claude/skills/verify/scripts/drive-browser.mjs": [
+        "tests/test_browser_journey_contract.py",
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+    ".claude/skills/verify/scripts/lib/journey.mjs": [
+        "tests/test_browser_journey_contract.py",
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
     ],
@@ -667,6 +677,7 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "backend/tests/test_integrate_batch.py": "def test_batch():\n    pass\n",
             "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
             "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+            "backend/tests/test_browser_journey_contract.py": "def test_browser():\n    pass\n",
             "backend/tests/test_verify_desktop_cua_script.py": "def test_cua():\n    pass\n",
             "backend/tests/test_verify_windows_page_probe.py": "def test_probe():\n    pass\n",
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",

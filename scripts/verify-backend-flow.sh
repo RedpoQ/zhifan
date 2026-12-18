@@ -80,7 +80,7 @@ fail() {
 # `--check-result`（机检测试走它）都走这里，避免两份判据漂移。
 browser_result_flags() {
   case "${1:-}" in
-    primary) printf '%s' '.draftRestored == true' ;;
+    primary) printf '%s' '.draftRestored == true and .explicitStart == true and .readingCreatesNoThread == true and .startIdempotent == true and .coachNowPlanRead == true and .coachNowStartReturnsThread == true' ;;
     restart) printf '%s' '.draftRestored == true and .threadListUnchanged == true and .startStillIdempotent == true' ;;
     *) return 2 ;;
   esac
@@ -109,11 +109,21 @@ check_browser_result() {
 
   # 第一步：断言。INCOMPLETE 在这里是合法值，因为它说的是「证据不完整」，不是
   # 「断言失败」；两者在报告里必须分开，否则一次截图超时看起来像应用坏了。
-  if ! jq -e "(.result == \"PASS\" or .result == \"INCOMPLETE\") and ($flags)" "$file" >/dev/null 2>&1; then
+  if ! jq -e --arg phase "$phase" '
+    def valid_chapter:
+      ([.unitId, .threadId, .noteId] | all(type == "string" and length > 0))
+      and (.noteRevision | type == "number" and . > 0);
+    .phase == $phase and (.result == "PASS" or .result == "INCOMPLETE")
+    and (.assertions.passed | type == "number" and . > 0)
+    and .assertions.failed == 0 and .assertions.skipped == 0
+    and valid_chapter and (.second | valid_chapter)
+    and .unitId != .second.unitId and .threadId != .second.threadId and .noteId != .second.noteId
+    and ('"$flags"')
+  ' "$file" >/dev/null 2>&1; then
     {
       printf 'BLOCKED: browser assertions did not complete (%s): %s\n' "$phase" "$file"
       printf '  required: result in {PASS, INCOMPLETE} and %s\n' "$flags"
-      jq -r '"  actual: result=\(.result // "<missing>") draftRestored=\(.draftRestored // "null") threadListUnchanged=\(.threadListUnchanged // "null") startStillIdempotent=\(.startStillIdempotent // "null") assertions=\((.assertions // {}) | tojson)"' "$file" 2>/dev/null ||
+      jq -r '"  actual: result=\(.result // "<missing>") draftRestored=\(.draftRestored // "null") threadListUnchanged=\(.threadListUnchanged // "null") startStillIdempotent=\(.startStillIdempotent // "null") phase=\(.phase) chapters=\([., .second] | map({unitId,threadId,noteId,noteRevision}) | tojson) assertions=\((.assertions // {}) | tojson)"' "$file" 2>/dev/null ||
         printf '  actual: <unreadable>\n'
     } >"$log"
     cat "$log" >&2
@@ -123,7 +133,7 @@ check_browser_result() {
   # 第二步：PASS 之外都不算成功。断言可能一条没挂，但这一轮没有证据，所以既不
   # 打印 PASS 也不 exit 0，并且明确写出这是证据不完整、不是断言失败。
   result="$(jq -r '.result' "$file")"
-  if [ "$result" != "PASS" ]; then
+  if [ "$result" != "PASS" ] || ! jq -e '.evidenceGaps == []' "$file" >/dev/null; then
     {
       printf 'BLOCKED: browser evidence is INCOMPLETE (%s), not an assertion failure: %s\n' "$phase" "$file"
       jq -r '"  assertions that ran: \((.assertions // {}) | tojson)"' "$file"
@@ -310,9 +320,7 @@ if [ "$BROWSER_MODE" = "1" ]; then
   [ -f "$ROOT/.claude/skills/verify/scripts/lib/ego-window.test.mjs" ] || fail "ego window precondition tests missing"
   [ -f "$ROOT/.claude/skills/verify/scripts/lib/ego-locator.test.mjs" ] || fail "ego role locator tests missing"
   bash "$ROOT/scripts/frontend-node.sh" node --test \
-    "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" \
-    "$ROOT/.claude/skills/verify/scripts/lib/ego-window.test.mjs" \
-    "$ROOT/.claude/skills/verify/scripts/lib/ego-locator.test.mjs" 2>&1 | tee "$EVIDENCE/journey-tests.log" ||
+    "$ROOT"/.claude/skills/verify/scripts/lib/*.test.mjs 2>&1 | tee "$EVIDENCE/journey-tests.log" ||
     fail "journey criteria rejected their own tests; see $EVIDENCE/journey-tests.log"
 fi
 
@@ -349,6 +357,11 @@ Spacing and retrieval practice are the two levers this workspace exercises.
 ## Why it works
 
 Retrieving an answer strengthens the path used to retrieve it next time.
+
+# Spaced review
+
+Review the same concept on different days. Allow time between attempts so that
+you have to retrieve the idea again rather than repeat it from working memory.
 MD
 
 if [ "$BROWSER_MODE" = "1" ]; then
@@ -386,10 +399,11 @@ if [ "$BROWSER_MODE" = "1" ]; then
   bash "$0" --doctor "$EVIDENCE" | tee "$EVIDENCE/doctor-after-restart.txt"
   run_drive restart "$EVIDENCE/browser-restart.log"
   check_browser_result restart "$EVIDENCE/browser-result-restart.json" || exit 1
-  jq -e --arg thread "$(jq -r '.threadId' "$EVIDENCE/browser-result.json")" --arg revision "$(jq -r '.noteRevision' "$EVIDENCE/browser-result.json")" \
-    '.threadId == $thread and (.noteRevision | tostring) == $revision' \
-    "$EVIDENCE/browser-result-restart.json" >/dev/null ||
-    fail "the restart re-entered a different thread or a different draft revision"
+  jq -e -s '
+    def identity: {documentId, unitId, threadId, noteId, noteRevision, second};
+    (.[0] | identity) == (.[1] | identity)
+  ' "$EVIDENCE/browser-result.json" "$EVIDENCE/browser-result-restart.json" >/dev/null ||
+    fail "a chapter, thread or draft changed across restart"
 
   # --- Evidence path: the two phases must be provable independently (#529) ---
   # The restart only proves server-side recovery if the backend process really
@@ -491,12 +505,15 @@ counts = {
 if browser_mode == "1":
     with open(result_path, encoding="utf-8") as handle:
         result = json.load(handle)
-    row = conn.execute(
-        "SELECT body_markdown FROM note_revisions WHERE note_id = (SELECT note_id FROM study_threads WHERE id = ?) ORDER BY revision DESC LIMIT 1",
-        (result["threadId"],),
-    ).fetchone()
-    if not row or "主动回忆" not in row[0] or "间隔练习" not in row[0]:
-        raise SystemExit("persisted thread draft does not match the browser input")
+    for chapter in (result, result["second"]):
+        row = conn.execute(
+            "SELECT note_id, revision, body_markdown FROM note_revisions "
+            "WHERE note_id = (SELECT note_id FROM study_threads WHERE id = ?) "
+            "ORDER BY revision DESC LIMIT 1",
+            (chapter["threadId"],),
+        ).fetchone()
+        if row != (chapter["noteId"], chapter["noteRevision"], chapter["draftBody"]):
+            raise SystemExit(f"persisted draft mismatch for thread {chapter['threadId']}")
 conn.close()
 with open(out, "w", encoding="utf-8") as handle:
     json.dump(counts, handle, indent=2)
@@ -507,7 +524,7 @@ PY
 jq -e '.documents == 1 and .learning_units > 0 and .chunks > 0' "$EVIDENCE/counts.json" >/dev/null ||
   fail "database side effects do not match the driven flow; see $EVIDENCE/counts.json"
 if [ "$BROWSER_MODE" = "1" ]; then
-  jq -e '.study_threads == 1 and .notes == 1 and .note_revisions > 0' "$EVIDENCE/counts.json" >/dev/null ||
+  jq -e '.study_threads == 2 and .notes == 2 and .note_revisions >= 2' "$EVIDENCE/counts.json" >/dev/null ||
     fail "thread/draft side effects are missing; see $EVIDENCE/counts.json"
 fi
 fingerprint_user_data >"$EVIDENCE/user-data.after.sha256"

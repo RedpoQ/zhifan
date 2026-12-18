@@ -127,12 +127,13 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 1. `/upload`，确认空状态，使用 `aria-label="上传资料文件"` 选择本次 `sample.md`。
 2. 选择文件后页面进入 `/analysis/:documentId`：导入只产生可读资料，不建学习线程。断言「资料已可阅读，尚未组织教学」与 `data-unit-list-status="unorganized"`，并核对 `study_threads` 仍为 0；若停在 `/upload` 或直接进了 `/threads/:threadId`，读 `browser.log` 与 `99-failure.png`，不要改回旧的直达流程。资料大纲阅读入口在 `/materials` 的「章节树」。
 3. 在学习地图点「组织教学」，等单元列表 `data-unit-list-status="ready"`；再从 `GET /api/documents/:id/learning-units` 读真实单元 id。
-4. 打开一两个单元的「阅读完整正文」再回到学习地图，断言 `study_threads` 没有新增：阅读不是学习动作。
+4. 依次打开前两个单元的「阅读完整正文」再回到学习地图，断言 `study_threads` 没有新增：阅读不是学习动作。
 5. 点单元上的「开始学习」进入 `/threads/:threadId`。用 `GET /api/study-threads/:id` 读取真实 `sourceState.source`，取 `documentId` 与 `learningUnitId`，并核对页面标题等于线程标题。
 6. 回学习地图再点同一个单元的「开始学习」，断言回到同一 `threadId` 且 `study_threads` 仍为 1：显式动作幂等。
 7. 填写「作品笔记正文」，等待「已自动保存」；刷新并核对正文恢复。
 8. 打开「打开教练」，确认无运行时/Provider 时显示「教练暂不可用」。
 9. 回 `/threads`，从列表重开同一线程，再次核对草稿。
+10. 开始第二章并写入不同的笔记，检查第一章未变。重启后重新打开两章，核对线程、笔记 ID、正文与版本。
 
 首页 `/` 是「今日学习台」（`TodayDeskPage`），`/threads` 保留旧的问题表单入口；两者都能进入学习，驱动默认走 `/upload` 导入资料、显式组织教学后再显式开始学习。
 
@@ -154,7 +155,7 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 | `ego-window.json` | ego 前置检查的结论：本次 ego lite 有没有可见窗口（`MainWindowHandle != 0`），以及 pid 与标题 |
 | `restart.txt`、`health-after-restart.json`、`doctor-after-restart.txt` | 重启前后后端 PID、同一数据根、新进程的端口与版本身份 |
 | `drive-state.json`、`browser-result-restart.json` | 重启前记录的线程/笔记/revision 与重启恢复的结论 |
-| `11-thread-reopened-after-restart.png` 到 `13-same-thread-after-restart.png` | 重启后从列表重开、草稿恢复、同一单元再开始学习 |
+| `10b-second-chapter-saved.png` 到 `14-second-chapter-restored.png` | 第二章保存、重启后从列表重开、两章草稿恢复与重复开始学习 |
 | `agent-capability.json` | 无 Key 边界的真实能力状态 |
 | `counts.json`、`repo/data/index/zhifan.sqlite3` | 资料、单元、线程、笔记与 revision 副作用 |
 | `repo/data/documents/<document-id>/` | 上传资料的真实落盘目录 |
