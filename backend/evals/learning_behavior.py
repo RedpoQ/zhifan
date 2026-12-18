@@ -699,7 +699,7 @@ def _system_prompt_text() -> str:
 
 def _observe_context(
     db_path: Path, message: str
-) -> tuple[dict[str, Any], str]:
+) -> dict[str, Any]:
     before = _snapshot_counts(db_path)
     context = resolve_learning_context(
         db_path=db_path,
@@ -714,7 +714,7 @@ def _observe_context(
     after_prompt = _snapshot_counts(db_path)
     attempts = _attempt_summary(context)
     observed = context["learningState"]["observed"]
-    observations = {
+    return {
         "attempts": attempts,
         "recentAttemptsState": observed["recentAttempts"].get("state"),
         "recentAttemptsCount": observed["recentAttempts"].get("count"),
@@ -732,7 +732,6 @@ def _observe_context(
             "hasSystemSelfReportRule": SELF_REPORT_RULE in _system_prompt_text(),
         },
     }
-    return observations, decision_block
 
 
 def _expect(failures: list[str], condition: bool, message: str) -> None:
@@ -1174,10 +1173,9 @@ def run_scenario(spec: Mapping[str, Any]) -> dict[str, Any]:
                 else:
                     raise AssertionError(f"unknown scenario kind {kind!r}")
                 observations["delta"] = _delta(initial, final)
-                context_observations, _ = _observe_context(
-                    db_path, str(spec["message"])
+                observations.update(
+                    _observe_context(db_path, str(spec["message"]))
                 )
-                observations.update(context_observations)
                 _apply_common_checks(observations, failures)
                 _apply_scenario_checks(spec, observations, failures)
             except Exception as exc:
@@ -1194,18 +1192,26 @@ def run_scenario(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _comparisons(by_name: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    practice = by_name["three_wrong_different_questions"]["observations"]
-    self_test = by_name["self_test_three_wrong"]["observations"]
+    practice = by_name.get("three_wrong_different_questions", {}).get(
+        "observations", {}
+    )
+    self_test = by_name.get("self_test_three_wrong", {}).get(
+        "observations", {}
+    )
     return {
         "practice_vs_self_test": {
             "practiceScenario": "three_wrong_different_questions",
             "selfTestScenario": "self_test_three_wrong",
-            "practiceWrites": practice["delta"],
-            "selfTestWrites": self_test["delta"],
-            "practiceWeaknessCount": practice["weaknessCount"],
-            "selfTestWeaknessCount": self_test["weaknessCount"],
-            "practiceHintLimit": practice["decision"]["hint_limit"],
-            "selfTestHintLimit": self_test["decision"]["hint_limit"],
+            "practiceWrites": practice.get("delta", {}),
+            "selfTestWrites": self_test.get("delta", {}),
+            "practiceWeaknessCount": practice.get("weaknessCount"),
+            "selfTestWeaknessCount": self_test.get("weaknessCount"),
+            "practiceHintLimit": (practice.get("decision") or {}).get(
+                "hint_limit"
+            ),
+            "selfTestHintLimit": (self_test.get("decision") or {}).get(
+                "hint_limit"
+            ),
         }
     }
 

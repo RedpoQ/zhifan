@@ -224,32 +224,24 @@ def test_cli_report_is_reproducible_and_exits_zero(
     assert written["summary"] == report["summary"]
 
 
-def test_main_returns_nonzero_when_report_has_failure(
+def test_failed_scenario_propagates_and_main_exits_nonzero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    failed_report = {
-        "schema": "learning-behavior-benchmark/v1",
-        "summary": {
-            "scenarioCount": 1,
-            "passed": 0,
-            "failed": 1,
-            "failureReasons": ["broken: forced failure"],
-        },
-        "scenarios": [
-            {
-                "name": "broken",
-                "failures": ["forced failure"],
-                "passed": False,
-            }
-        ],
-    }
+    real_checks = learning_behavior._apply_scenario_checks
+
+    def failing_checks(spec, observations, failures):
+        real_checks(spec, observations, failures)
+        if spec["name"] == "new":
+            failures.append("forced scenario failure")
+
     monkeypatch.setattr(
-        learning_behavior, "run_benchmark", lambda: failed_report
+        learning_behavior, "_apply_scenario_checks", failing_checks
     )
     output = tmp_path / "failed-report.json"
     code = learning_behavior.main(["--out", str(output)])
     assert code == 1
     written = json.loads(output.read_text(encoding="utf-8"))
     assert written["summary"]["failed"] == 1
-    assert written["scenarios"][0]["failures"] == ["forced failure"]
+    assert "new: forced scenario failure" in written["summary"]["failureReasons"]
+    assert written["scenarios"][0]["passed"] is False
     assert "failed=1" in learning_behavior.last_summary_line(written)
