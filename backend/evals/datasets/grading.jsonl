@@ -1,24 +1,36 @@
-{"id":"grade-001","question":"什么是光合作用？","reference_points":["光合作用把二氧化碳和水转化为有机物"],"answer":"光合作用把二氧化碳和水转化为有机物","expected":"correct"}
-{"id":"grade-002","question":"细胞膜有什么作用？","reference_points":["细胞膜控制物质进出细胞"],"answer":"细胞膜控制物质进出细胞","expected":"correct"}
-{"id":"grade-003","question":"事务原子性是什么？","reference_points":["事务中的操作全部成功或全部不生效"],"answer":"事务中的操作全部成功或全部不生效","expected":"correct"}
-{"id":"grade-004","question":"什么是机会成本？","reference_points":["机会成本是放弃方案中价值最高者"],"answer":"机会成本是放弃方案中价值最高者","expected":"correct"}
-{"id":"grade-005","question":"相关能证明因果吗？","reference_points":["相关不能单独证明因果"],"answer":"相关不能单独证明因果","expected":"correct"}
-{"id":"grade-006","question":"纵波和横波有什么区别？","reference_points":["纵波可以通过液体传播","横波不能通过液体传播","地震波包含纵波和横波"],"answer":"纵波可以通过液体传播","expected":"partial"}
-{"id":"grade-007","question":"数据库事务原子性是什么？","reference_points":["原子性要求事务操作全部成功或全部不生效","事务是一组作为工作单元执行的操作","事务失败时不应留下部分结果"],"answer":"原子性要求事务操作全部成功或全部不生效","expected":"partial"}
-{"id":"grade-008","question":"如何理解形成性评价？","reference_points":["形成性评价在学习过程中收集证据","形成性评价提供反馈","形成性评价用于调整后续学习"],"answer":"形成性评价在学习过程中收集证据","expected":"partial"}
-{"id":"grade-009","question":"对称加密使用什么密钥？","reference_points":["对称加密使用同一密钥加密和解密"],"answer":"非对称加密使用公钥","expected":"incorrect"}
-{"id":"grade-010","question":"三角形内角和是多少？","reference_points":["三角形内角和为一百八十度"],"answer":"三角形面积等于底乘高除以二","expected":"incorrect"}
-{"id":"grade-011","question":"中位数受极端值影响吗？","reference_points":["中位数通常较少受极端值影响"],"answer":"平均数是全部数值的总和除以数量","expected":"incorrect"}
-{"id":"grade-012","question":"HTTP状态码表达什么？","reference_points":["状态码表达服务器处理请求的结果类别"],"answer":"状态码表示请求的正文长度","expected":"incorrect"}
-{"id":"grade-013","question":"请解释地球自转的作用。","reference_points":["地球自转造成昼夜交替"],"answer":"","expected":"unknown"}
-{"id":"grade-014","question":"什么是细胞核？","reference_points":["细胞核含有遗传物质并参与细胞活动调控"],"answer":"","expected":"unknown"}
-{"id":"grade-015","question":"什么是供给？","reference_points":["供给通常随价格上升而增加"],"answer":"","expected":"unknown"}
-{"id":"grade-016","question":"DNA代表什么？","reference_points":["DNA"],"answer":"DNA承担遗传信息","expected":"unknown"}
-{"id":"grade-017","question":"电压有什么作用？","reference_points":["电压描述推动电荷移动的作用"],"answer":"","expected":"unknown"}
-{"id":"grade-018","question":"什么是算法？","reference_points":["算法是解决问题的一组明确有限步骤"],"answer":"算法是解决问题的一组明确有限步骤","expected":"correct"}
-{"id":"grade-019","question":"机会成本如何定义？","reference_points":["机会成本是放弃选项中价值最高者"],"answer":"机会成本是放弃选项中价值最高者","expected":"correct"}
-{"id":"grade-020","question":"消费者在生态系统中如何获得能量？","reference_points":["消费者通过取食获得能量","生产者利用光能制造有机物","分解者分解遗体和排泄物"],"answer":"消费者通过取食获得能量","expected":"partial"}
-{"id":"grade-021","question":"什么是抽样偏差？","reference_points":["抽样偏差使样本结论难以代表总体"],"answer":"样本代表性通常会因抽样偏差而下降","expected":"correct"}
-{"id":"grade-022","question":"间隔练习有什么特点？","reference_points":["间隔练习把学习分布在多个时间点","间隔练习有利于延迟后的保持","提取练习要求主动回忆信息"],"answer":"提取练习要求主动回忆信息","expected":"partial"}
-{"id":"grade-023","question":"什么决定市场均衡价格？","reference_points":["需求和供给共同影响市场均衡价格"],"answer":"需求和供给共同影响市场均衡价格","expected":"correct"}
-{"id":"grade-024","question":"地震横波可以通过哪些介质？","reference_points":["横波不能通过液体传播"],"answer":"横波不能通过液体传播","expected":"correct"}
+{"id":"grade-001","question":"什么是光合作用？","reference_points":["光合作用把二氧化碳和水转化为有机物"],"answer":"光合作用把二氧化碳和水转化为有机物","expected":"correct","grading_requirement":"需说明光合作用把二氧化碳和水转化为有机物；与参考要点一致判为 correct。","category":"exact_match","split":"validation"}
+{"id":"grade-002","question":"细胞膜有什么作用？","reference_points":["细胞膜控制物质进出细胞"],"answer":"细胞膜控制物质进出细胞","expected":"correct","grading_requirement":"需说明细胞膜控制物质进出细胞；与参考要点一致判为 correct。","category":"exact_match","split":"validation"}
+{"id":"grade-003","question":"事务原子性是什么？","reference_points":["事务中的操作全部成功或全部不生效"],"answer":"事务中的操作全部成功或全部不生效","expected":"correct","grading_requirement":"需说明事务中的操作全部成功或全部不生效；与参考要点一致判为 correct。","category":"exact_match","split":"validation"}
+{"id":"grade-004","question":"什么是机会成本？","reference_points":["机会成本是放弃方案中价值最高者"],"answer":"机会成本是放弃方案中价值最高者","expected":"correct","grading_requirement":"需说明机会成本是放弃方案中价值最高者；与参考要点一致判为 correct。","category":"exact_match","split":"validation"}
+{"id":"grade-005","question":"相关能证明因果吗？","reference_points":["相关不能单独证明因果"],"answer":"相关不能单独证明因果","expected":"correct","grading_requirement":"需说明相关不能单独证明因果；与参考要点一致判为 correct。","category":"exact_match","split":"validation"}
+{"id":"grade-006","question":"纵波和横波有什么区别？","reference_points":["纵波可以通过液体传播","横波不能通过液体传播","地震波包含纵波和横波"],"answer":"纵波可以通过液体传播","expected":"partial","grading_requirement":"需覆盖纵波与横波区别的三个参考要点；只覆盖其中一点判为 partial。","category":"partial","split":"validation"}
+{"id":"grade-007","question":"数据库事务原子性是什么？","reference_points":["原子性要求事务操作全部成功或全部不生效","事务是一组作为工作单元执行的操作","事务失败时不应留下部分结果"],"answer":"原子性要求事务操作全部成功或全部不生效","expected":"partial","grading_requirement":"需覆盖数据库事务原子性的三个参考要点；只覆盖原子性本身判为 partial。","category":"partial","split":"validation"}
+{"id":"grade-008","question":"如何理解形成性评价？","reference_points":["形成性评价在学习过程中收集证据","形成性评价提供反馈","形成性评价用于调整后续学习"],"answer":"形成性评价在学习过程中收集证据","expected":"partial","grading_requirement":"需覆盖形成性评价的三个参考要点；只覆盖收集证据判为 partial。","category":"partial","split":"validation"}
+{"id":"grade-009","question":"对称加密使用什么密钥？","reference_points":["对称加密使用同一密钥加密和解密"],"answer":"非对称加密使用公钥","expected":"incorrect","grading_requirement":"需说明对称加密使用同一密钥；答成非对称加密的公钥判为 incorrect。","category":"concept_confusion","split":"validation"}
+{"id":"grade-010","question":"三角形内角和是多少？","reference_points":["三角形内角和为一百八十度"],"answer":"三角形面积等于底乘高除以二","expected":"incorrect","grading_requirement":"需说明三角形内角和为一百八十度；答成面积公式判为 incorrect。","category":"concept_confusion","split":"validation"}
+{"id":"grade-011","question":"中位数受极端值影响吗？","reference_points":["中位数通常较少受极端值影响"],"answer":"平均数是全部数值的总和除以数量","expected":"incorrect","grading_requirement":"需说明中位数通常较少受极端值影响；答成平均数定义判为 incorrect。","category":"concept_confusion","split":"validation"}
+{"id":"grade-012","question":"HTTP状态码表达什么？","reference_points":["状态码表达服务器处理请求的结果类别"],"answer":"状态码表示请求的正文长度","expected":"incorrect","grading_requirement":"需说明状态码表达服务器处理请求的结果类别；答成正文长度判为 incorrect。","category":"concept_confusion","split":"validation"}
+{"id":"grade-013","question":"请解释地球自转的作用。","reference_points":["地球自转造成昼夜交替"],"answer":"","expected":"unknown","grading_requirement":"空答案信息不足，应记为 unknown。","category":"insufficient_information","split":"validation"}
+{"id":"grade-014","question":"什么是细胞核？","reference_points":["细胞核含有遗传物质并参与细胞活动调控"],"answer":"","expected":"unknown","grading_requirement":"空答案信息不足，应记为 unknown。","category":"insufficient_information","split":"validation"}
+{"id":"grade-015","question":"什么是供给？","reference_points":["供给通常随价格上升而增加"],"answer":"","expected":"unknown","grading_requirement":"空答案信息不足，应记为 unknown。","category":"insufficient_information","split":"validation"}
+{"id":"grade-016","question":"DNA代表什么？","reference_points":["DNA"],"answer":"DNA承担遗传信息","expected":"unknown","grading_requirement":"参考要点仅为过短字符串，无法有效判定，应记为 unknown。","category":"insufficient_information","split":"validation"}
+{"id":"grade-017","question":"电压有什么作用？","reference_points":["电压描述推动电荷移动的作用"],"answer":"","expected":"unknown","grading_requirement":"空答案信息不足，应记为 unknown。","category":"insufficient_information","split":"validation"}
+{"id":"grade-018","question":"什么是算法？","reference_points":["算法是解决问题的一组明确有限步骤"],"answer":"算法是解决问题的一组明确有限步骤","expected":"correct","grading_requirement":"需说明算法是解决问题的一组明确有限步骤；与参考要点一致判为 correct。","category":"exact_match","split":"validation"}
+{"id":"grade-019","question":"机会成本如何定义？","reference_points":["机会成本是放弃选项中价值最高者"],"answer":"机会成本是放弃选项中价值最高者","expected":"correct","grading_requirement":"需说明机会成本是放弃选项中价值最高者；与参考要点一致判为 correct。","category":"exact_match","split":"validation"}
+{"id":"grade-020","question":"消费者在生态系统中如何获得能量？","reference_points":["消费者通过取食获得能量","生产者利用光能制造有机物","分解者分解遗体和排泄物"],"answer":"消费者通过取食获得能量","expected":"partial","grading_requirement":"需覆盖消费者、生产者、分解者三个要点；只覆盖消费者判为 partial。","category":"partial","split":"validation"}
+{"id":"grade-021","question":"什么是抽样偏差？","reference_points":["抽样偏差是样本不能代表总体的系统性偏差"],"answer":"样本代表性通常会因抽样偏差而下降","expected":"incorrect","grading_requirement":"题目要求给出抽样偏差的定义；只描述样本代表性下降的后果不算定义，判为 incorrect。","category":"consequence_only","split":"calibration"}
+{"id":"grade-022","question":"间隔练习有什么特点？","reference_points":["间隔练习把学习分布在多个时间点","间隔练习有利于延迟后的保持","提取练习要求主动回忆信息"],"answer":"提取练习要求主动回忆信息","expected":"partial","grading_requirement":"需覆盖间隔练习与提取练习的三个要点；只答出提取练习判为 partial。","category":"partial","split":"validation"}
+{"id":"grade-023","question":"什么决定市场均衡价格？","reference_points":["需求和供给共同影响市场均衡价格"],"answer":"需求和供给共同影响市场均衡价格","expected":"correct","grading_requirement":"需说明需求和供给共同影响市场均衡价格；与参考要点一致判为 correct。","category":"exact_match","split":"validation"}
+{"id":"grade-024","question":"地震横波可以通过哪些介质？","reference_points":["横波不能通过液体传播"],"answer":"横波不能通过液体传播","expected":"correct","grading_requirement":"需说明横波不能通过液体传播；与参考要点一致判为 correct。","category":"exact_match","split":"validation"}
+{"id":"grade-025","question":"什么是机会成本？","reference_points":["机会成本是选择某方案时放弃的其他方案中价值最高者"],"answer":"选择一项方案时，所放弃的其他选项中价值最高的那一个","expected":"correct","grading_requirement":"需说明机会成本是放弃的其他选项中价值最高者；同义表达可接受，不要求逐字相同。","category":"correct_paraphrase","split":"calibration"}
+{"id":"grade-026","question":"什么是光合作用？","reference_points":["光合作用把二氧化碳和水转化为有机物"],"answer":"植物利用光能把二氧化碳和水合成有机物","expected":"correct","grading_requirement":"需说明光合作用把二氧化碳和水转化为有机物；同义表达可接受，不要求逐字相同。","category":"correct_paraphrase","split":"validation"}
+{"id":"grade-027","question":"纵波可以通过液体传播吗？","reference_points":["纵波可以通过液体传播"],"answer":"纵波不能通过液体传播","expected":"incorrect","grading_requirement":"需正确说明纵波可以通过液体传播；把肯定说成否定判为 incorrect。","category":"negation","split":"calibration"}
+{"id":"grade-028","question":"相关能证明因果吗？","reference_points":["相关不能单独证明因果"],"answer":"相关可以单独证明因果","expected":"incorrect","grading_requirement":"需说明相关不能单独证明因果；把否定说成肯定判为 incorrect。","category":"negation","split":"validation"}
+{"id":"grade-029","question":"形成性评价有什么作用？","reference_points":["形成性评价在学习过程中收集证据","形成性评价提供反馈","形成性评价用于调整后续学习"],"answer":"形成性评价提供反馈","expected":"partial","grading_requirement":"需覆盖形成性评价的全部三个要点；只答出提供反馈判为 partial。","category":"partial","split":"calibration"}
+{"id":"grade-030","question":"什么决定市场均衡价格？","reference_points":["需求和供给共同影响市场均衡价格","价格上升通常使需求减少","价格上升通常使供给增加"],"answer":"需求和供给共同影响市场均衡价格","expected":"partial","grading_requirement":"需覆盖市场均衡价格的三个要点；只答出供需共同影响判为 partial。","category":"partial","split":"validation"}
+{"id":"grade-031","question":"对称加密使用什么密钥？","reference_points":["对称加密使用同一密钥加密和解密"],"answer":"对称加密使用公钥和私钥组成的密钥对","expected":"incorrect","grading_requirement":"需说明对称加密使用同一密钥加密和解密；与非对称加密的密钥对混淆判为 incorrect。","category":"concept_confusion","split":"calibration"}
+{"id":"grade-032","question":"中位数受极端值影响吗？","reference_points":["中位数通常较少受极端值影响"],"answer":"中位数是全部数值的总和除以数量","expected":"incorrect","grading_requirement":"需说明中位数通常较少受极端值影响；把中位数与平均数混淆判为 incorrect。","category":"concept_confusion","split":"validation"}
+{"id":"grade-033","question":"什么是幸存者偏差？","reference_points":["幸存者偏差是只根据幸存样本推断总体而产生的偏差"],"answer":"幸存者偏差会让结论偏向存活下来的对象","expected":"incorrect","grading_requirement":"需给出幸存者偏差的定义；只描述结论偏向存活对象的后果不算定义，判为 incorrect。","category":"consequence_only","split":"calibration"}
+{"id":"grade-034","question":"什么是通货膨胀？","reference_points":["通货膨胀是一般价格水平持续上升"],"answer":"通货膨胀会让货币购买力下降","expected":"incorrect","grading_requirement":"需给出通货膨胀的定义；只描述货币购买力下降的后果不算定义，判为 incorrect。","category":"consequence_only","split":"validation"}
+{"id":"grade-035","question":"什么是方差？","reference_points":["方差衡量数据偏离平均值的程度"],"answer":"","expected":"unknown","grading_requirement":"空答案信息不足，应记为 unknown。","category":"insufficient_information","split":"calibration"}
+{"id":"grade-036","question":"DNA代表什么？","reference_points":["DNA"],"answer":"DNA承担遗传信息","expected":"unknown","grading_requirement":"参考要点仅为过短字符串，无法有效判定，应记为 unknown。","category":"insufficient_information","split":"validation"}
