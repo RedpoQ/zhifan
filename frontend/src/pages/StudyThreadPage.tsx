@@ -7,7 +7,10 @@ import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
 
 import { ReleaseBadge } from '@/components/study-thread/ReleaseBadge'
 import { SelectionToolbar } from '@/components/study-thread/SelectionToolbar'
-import { ThreadPitfallNotesPane } from '@/components/study-thread/ThreadPitfallNotesPane'
+import {
+  ThreadPitfallNotesPane,
+  type PitfallReviewAvailability,
+} from '@/components/study-thread/ThreadPitfallNotesPane'
 import { ThreadChallengeSection } from '@/components/study-thread/ThreadChallengeSection'
 import { ThreadContinuitySection } from '@/components/study-thread/ThreadContinuitySection'
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
@@ -71,6 +74,7 @@ import {
   practiceNoteSyncFromDraft,
 } from '@/lib/study-thread/practice-note-sync'
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
+import { useOperationGate } from '@/lib/single-flight'
 import type { PitfallAnchor } from '@/lib/study-thread/selection'
 import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 import {
@@ -106,6 +110,57 @@ function sourceSummaryLabel(bundle: StudyThreadBundle): string | null {
   const src = bundle.sourceState.source
   if (!src) return null
   return src.chunkId ? `已定位段落` : '已绑定资料'
+}
+
+/**
+ * 「加入复查」在这一份 bundle 下能不能直接执行。
+ *
+ * 线程的 `reviewSessionId` 只在启动挑战时由后端写入（`study_thread_challenge.py`
+ * 的 `_ensure_review_session`），所以没有会话时的可达下一步是线程内「巩固测验」：
+ * 打开「换题 / 进阶检验」开始一次挑战。资料单元仍有效时优先走本单元标准题，
+ * 没有绑定单元或没有可用标准题时走手动出题；自由课题只能手动出题。资料失效时
+ * 只说明限制，不给出任何链接或无法执行的指引。
+ */
+function pitfallReviewAvailabilityOf(bundle: StudyThreadBundle): PitfallReviewAvailability {
+  if (bundle.thread.reviewSessionId) return { status: 'available' }
+  const { sourceState } = bundle
+  const source = sourceState.source
+  if (
+    sourceState.status === 'ready' &&
+    source &&
+    source.documentId &&
+    source.learningUnitId
+  ) {
+    const boundUnitLabel = `绑定资料 ${source.documentId} · 学习单元 ${source.learningUnitId}`
+    const steps = bundle.thread.sourceRef?.learningUnitId
+      ? '请切到「2. 巩固测验」，展开「换题 / 进阶检验」，点「用本单元标准题检验」选一道本单元的题开始（没有可绑定标准题时，点「手动出题继续」写题面并启动）'
+      : '请切到「2. 巩固测验」，展开「换题 / 进阶检验」，点「手动出题继续」写题面并启动'
+    return {
+      status: 'unavailable',
+      reason: `这次学习还没有关联复习会话（${boundUnitLabel}）。${steps}；开始一次挑战后本线程会关联复查会话，再回到「3. 坑点笔记」加入这条坑点。笔记会保留。`,
+      guide: { target: 'quiz', label: '去「2. 巩固测验」开始一次挑战' },
+    }
+  }
+  if (sourceState.status === 'missing' || sourceState.status === 'unlocatable') {
+    return {
+      status: 'unavailable',
+      reason:
+        sourceState.status === 'missing'
+          ? '这次学习还没有关联复习会话，而且原资料已缺失，暂时不能从这里开始复习；笔记会保留。'
+          : '这次学习还没有关联复习会话，而且原文段落定位已失效，暂时不能从这里开始复习；笔记会保留。',
+    }
+  }
+  return {
+    status: 'unavailable',
+    reason:
+      '这是自由课题，还没有关联复习会话，所以暂时不能直接加入复查。请切到「2. 巩固测验」，展开「换题 / 进阶检验」，点「手动出题继续」写题面并启动；开始一次挑战后本线程会关联复查会话，再回到「3. 坑点笔记」加入这条坑点。笔记会保留，不会自动创建会话或排期。',
+    guide: { target: 'quiz', label: '去「2. 巩固测验」开始一次挑战' },
+  }
+}
+
+/** 「加入复查」的幂等键：同一会话、同一坑点跨刷新重试都必须是同一个键。 */
+function pitfallReviewDedupeKey(sessionId: string, text: string): string {
+  return `pitfall:${sessionId.slice(0, 80)}:${text.trim().slice(0, 80)}`
 }
 
 /**
@@ -241,6 +296,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const [sourceJump, setSourceJump] = useState<(SourceJump & { threadId: string }) | undefined>()
   const [summaryExpanded, setSummaryExpanded] = useState(false)
   const pitfallCandidates = usePitfallCandidates(threadId)
+  const reviewOperations = useOperationGate()
 
   const selectView = useCallback(
     (next: WorkbenchViewId) => {
@@ -622,26 +678,47 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   /**
    * 「加入复查」= 在既有复查会话里记一条 recall prompt（后端唯一写入口
-   * `POST /api/review-sessions/{id}/prompts`）。没有会话时如实说明，不假装成功。
+   * `POST /api/review-sessions/{id}/prompts`）。没有会话时不写入，限制与可达入口
+   * 由面板在点击前呈现；在飞请求与失败重试共用 single-flight 的幂等键。
    */
   async function handleAddPitfallToReview(text: string) {
     if (!bundle) return
     const sessionId = bundle.thread.reviewSessionId
     if (!sessionId) {
+      const availability = pitfallReviewAvailabilityOf(bundle)
       setReviewNotice(
-        '当前学习还没有关联复习会话：请先在对应资料章节点击「为这个单元开始复习」，再回来把坑点加进去。',
+        availability.status === 'unavailable'
+          ? availability.reason
+          : '当前学习还没有关联复习会话，暂时不能加入复查。',
       )
       return
     }
+    setReviewNotice('正在加入复查…')
     try {
-      await recordReviewPrompt(sessionId, {
-        interaction: 'recall',
-        body: text,
-        origin: 'user',
-        dedupeKey: `pitfall:${text.trim().slice(0, 80)}`,
-      })
-      setReviewNotice('已加入复查：下次复查会问到这条坑点。')
+      const trimmed = text.trim()
+      const receipt = await reviewOperations.run(
+        'pitfall-review',
+        JSON.stringify([sessionId, trimmed]),
+        () =>
+          recordReviewPrompt(sessionId, {
+            interaction: 'recall',
+            body: text,
+            origin: 'user',
+            dedupeKey: pitfallReviewDedupeKey(sessionId, trimmed),
+          }),
+      )
+      if (!mountedRef.current) return
+      const status = String(receipt.status)
+      if (status !== 'applied' && status !== 'already_applied') {
+        throw new Error('服务端没有确认这条复查记录')
+      }
+      setReviewNotice(
+        status === 'already_applied'
+          ? '已加入复查（服务端已有这条记录）：下次复查会问到这条坑点。'
+          : '已加入复查：下次复查会问到这条坑点。',
+      )
     } catch (reason: unknown) {
+      if (!mountedRef.current) return
       setReviewNotice(
         `加入复查失败：${reason instanceof Error && reason.message ? reason.message : '未知错误'}`,
       )
@@ -1120,6 +1197,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               candidates={pitfallCandidates}
               showEmptyHint={showEmptyDraftCoachHint}
               reviewNotice={reviewNotice}
+              reviewAvailability={pitfallReviewAvailabilityOf(bundle)}
               onBodyChange={(body) => handleDraftChange({ body })}
               onTitleChange={(title) => handleDraftChange({ title })}
               onFlush={() => {
@@ -1150,6 +1228,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               onQuizMe={() => {
                 void handleQuizMeWithNotes()
               }}
+              onOpenQuizForReview={() => selectView('quiz')}
               recoveringNote={recoveringNote}
               recoverNoteError={recoverNoteError}
               onRecoverNote={() => {
