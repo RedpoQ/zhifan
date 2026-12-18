@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.models.question_delivery import INDEPENDENT_STEM_MESSAGE
 from app.services.study_thread_pack_items import (
     PACK_KIND_MULTIPLE_CHOICE,
     PACK_KIND_SHORT_ANSWER,
@@ -39,6 +40,4 @@ EXPLAINER_CONTEXT_RULE = (
     "出题和解析都不得声称它来自用户上传的资料或原文；只有 materialScope=\"material\" "
     "才是依据用户资料写的讲解。可以据此出题，但不要超出它的范围编造事实。\n"
 )
-INDEPENDENT_STEM_RULE = (
-    "- 题面自包含，不要出现“请选择/下列/选项/哪一项”等选择框措辞。\n"
-)
+INDEPENDENT_STEM_RULE = f"- {INDEPENDENT_STEM_MESSAGE}\n"

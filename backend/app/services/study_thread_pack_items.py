@@ -19,6 +19,7 @@ from typing import Any
 
 from app.models.choice_criterion import ChoiceInstrument, instrument_from_metadata
 from app.models.question_delivery import (
+    INDEPENDENT_STEM_MESSAGE,
     LearnerTextContractError,
     is_independent_text_stem,
 )
@@ -235,7 +236,7 @@ def normalize_transfer_item(
         )
     if not is_independent_text_stem(question_type="single_choice", stem=prompt):
         raise _composition_error(
-            "迁移题面必须自包含，不能包含“请选择/下列/选项/哪一项”等选择措辞。",
+            f"迁移{INDEPENDENT_STEM_MESSAGE}",
             model_call_record.RULE_TRANSFER_STEM_NOT_INDEPENDENT,
         )
     options, _ = _closed_options(kind=str(kind), raw_item=raw)
@@ -299,9 +300,7 @@ def normalize_pack(
         kind = str(raw_item["kind"])
         prompt = str(raw_item["prompt"] or "").strip()[:MAX_PACK_PROMPT_CHARS]
         if not is_independent_text_stem(question_type="single_choice", stem=prompt):
-            raise _composition_error(
-                "题面必须自包含，不能包含“请选择/下列/选项/哪一项”等选择措辞。"
-            )
+            raise _composition_error(INDEPENDENT_STEM_MESSAGE)
         item: dict[str, Any] = {
             "itemId": f"{pack_id}-item-{index}",
             "questionId": f"{pack_id}-q-{index}",
