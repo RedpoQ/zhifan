@@ -2,7 +2,7 @@
 
 本目录是「桌面用户目标」的验证索引。状态来自当前源码与本文记录的真实运行证据，不按历史文档推定。
 
-驱动只有一个：`desktop/scripts/verify-windows.ps1`（从 WSL 用 `desktop/scripts/verify-windows.sh`；纯 Linux Omarchy 主机用 `bash scripts/verify-windows-vm.sh --journey smoke|business` 在 Windows 11 VM 内执行同一候选的未打包构建），
+驱动只有一个：`desktop/scripts/verify-windows.ps1`（从 WSL 用 `desktop/scripts/verify-windows.sh`；纯 Linux Omarchy 主机用 `bash scripts/verify-windows-vm.sh --journey smoke|business|acceptance` 在 Windows 11 VM 内执行同一候选的未打包构建），
 它用 `mygo-automation` 经 NDJSON socket 驱动 MyGo 宿主。规则见 [`../SKILL.md`](../SKILL.md)。
 本目录不写第二套 launch。旧 WebDriver 断言到新 `eval`/绑定断言的逐条对照在
 [`driver-mapping.md`](./driver-mapping.md)。
@@ -88,7 +88,7 @@
 - **无 OS 输入**：输入法、Tab 顺序、真实指针拖拽不在覆盖内。
 - **PDF/DOCX/PPTX 导入**：本轮只验证 Markdown。
 - **Linux 原生窗口**：当前 Omarchy 已装 GTK 4.14+ 与 WebKitGTK 6.0，可按 [`../SKILL.md`](../SKILL.md) §4.3 运行 `go tool mygo dev` 并用 `mygo-automation` 做 `eval`/`screenshot`；只覆盖开发态页面与视觉观察，不覆盖 Windows WebView2、发布路径或 OS 级输入。
-- **Windows VM**：`bash scripts/verify-windows-vm.sh --journey smoke|business` 覆盖未打包 release/e2e 构建的真实 WebView2、IPC、隔离数据目录、资料导入、笔记与重启恢复、无模型时 `provider_calls=0` 及 release 无自动化 socket；安装包、便携 Python、`acceptance` 旅程在 VM 固定驱动中仍是 `NOT RUN`/`BLOCKED`。
+- **Windows VM**：`bash scripts/verify-windows-vm.sh --journey smoke|business|acceptance` 覆盖未打包 release/e2e 构建的真实 WebView2、IPC、隔离数据目录、资料导入、笔记与重启恢复、无模型时 `provider_calls=0`、release 无自动化 socket，以及 18 项确定性 `acceptance` 检查（无模型路径全部实测，模型路径仍 `L3 = NOT RUN`）；安装包、便携 Python、正式发布首次启动、DPI、中文输入法按 W3 人工发布清单保持 `NOT RUN`（`docs/DESKTOP_VERIFICATION.md` §4.3）。
 
 ## 证据命名
 

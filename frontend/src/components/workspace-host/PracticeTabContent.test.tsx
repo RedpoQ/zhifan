@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -422,5 +422,27 @@ describe('PracticeTabContent 工作区练习入口与线程页共用笔记状态
     expect(afterRefresh).toBeDisabled()
     expect(afterRefresh).toHaveAttribute('data-note-entry-state', 'saved')
     expect(updateNoteMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('PracticeTabContent 无模型时隐藏模型入口', () => {
+  it('能力无可用模型时练习与挑战区展示阻塞说明', async () => {
+    setupServer()
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: false,
+      reason: 'no_credential',
+      selectionReady: false,
+    } as never)
+
+    renderWorkspace()
+
+    const blocked = await screen.findByTestId('practice-model-blocked')
+    expect(within(blocked).getByTestId('model-guidance')).toHaveAttribute(
+      'data-model-reason',
+      'no_credential',
+    )
+    expect(screen.queryByRole('button', { name: /换一组练习/ })).not.toBeInTheDocument()
   })
 })
