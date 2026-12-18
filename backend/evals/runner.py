@@ -141,7 +141,14 @@ def _run_grading(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     output = []
     for row in rows:
-        record = {"id": row.get("id"), "expected": row.get("expected")}
+        record = {
+            "id": row.get("id"),
+            "expected": row.get("expected"),
+            "question": row.get("question"),
+            "grading_requirement": row.get("grading_requirement"),
+            "category": row.get("category"),
+            "split": row.get("split"),
+        }
         if row.get("_parse_error"):
             record.update(score_error(row["_parse_error"]))
             output.append(record)

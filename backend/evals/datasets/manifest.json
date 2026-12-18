@@ -1,6 +1,6 @@
 {
-  "version": "eval-baseline-v1",
-  "last_modified_reason": "Initial fixed synthetic evaluation set for the offline generation pipeline and deterministic answer grader comparison.",
+  "version": "eval-baseline-v2",
+  "last_modified_reason": "#978 校准开放文本判分：为 grading 行补齐 grading_requirement/category/split；修正 grade-021 定义与后果混淆；新增同义、否定、部分正确、概念混淆、只述后果、信息不足的 calibration/validation 对照样本。",
   "datasets": {
     "generation": {
       "file": "generation.jsonl",
@@ -9,8 +9,8 @@
     },
     "grading": {
       "file": "grading.jsonl",
-      "sample_count": 24,
-      "purpose": "Compare hand-labelled expected verdicts with the existing deterministic product answer grader."
+      "sample_count": 36,
+      "purpose": "Compare hand-labelled expected verdicts with the existing deterministic product answer grader, including per-row grading_requirement and calibration/validation contrast samples."
     }
   },
   "data_policy": "Synthetic educational material and answers; no user data or credentials."
