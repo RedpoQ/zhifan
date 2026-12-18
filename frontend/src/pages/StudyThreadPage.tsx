@@ -66,6 +66,10 @@ import {
   noteQuizPrompt,
   removePitfallEntry,
 } from '@/lib/study-thread/pitfall-notes'
+import {
+  appendPracticePitfallToNote,
+  practiceNoteSyncFromDraft,
+} from '@/lib/study-thread/practice-note-sync'
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 import type { PitfallAnchor } from '@/lib/study-thread/selection'
 import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
@@ -264,13 +268,15 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   const appendToNote = useCallback(
     (snippet: string): boolean => {
-      if (!bundle || !activeNoteId || !snippet.trim()) return false
-      const current = draft.body ?? ''
-      const nextBody = current.trim() ? `${current.trimEnd()}\n\n${snippet.trim()}` : snippet.trim()
-      studyThreadDraftStore.edit(bundle.thread.id, activeNoteId, { body: nextBody })
-      return true
+      if (!bundle || !activeNoteId) return false
+      return appendPracticePitfallToNote({
+        store: studyThreadDraftStore,
+        threadId: bundle.thread.id,
+        noteId: activeNoteId,
+        text: snippet,
+      })
     },
-    [activeNoteId, bundle, draft.body],
+    [activeNoteId, bundle],
   )
 
   // Task metadata quick edit
@@ -1029,6 +1035,18 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   threadRevision={thread.revision}
                   checkpoints={bundle.checkpoints}
                   onAppendToNote={appendToNote}
+                  noteSync={practiceNoteSyncFromDraft({
+                    available:
+                      artifactNoteState.status === 'ready' &&
+                      activeNoteId !== null &&
+                      draft.noteId === activeNoteId,
+                    draft,
+                    onRetrySave: activeNoteId
+                      ? () => {
+                          void studyThreadDraftStore.retrySave(activeNoteId)
+                        }
+                      : undefined,
+                  })}
                   onSubmitted={({ item, result }) => {
                     if (learningUnitId) notifyUnitReleaseChanged(learningUnitId)
                     void loadBundle()

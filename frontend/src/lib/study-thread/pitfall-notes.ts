@@ -85,6 +85,27 @@ export function parsePitfallEntries(markdown: string): PitfallEntry[] {
   })
 }
 
+/**
+ * 练习题记入笔记时的条目正文（唯一拼法，不含内部 ID）。
+ *
+ * 题干与要点一起构成该条目的可见身份：题干相似但要点不同的题不会互相误判。
+ */
+export function practicePitfallEntryText(prompt: string, takeaway: string): string {
+  return `【练习复盘】${prompt.trim()}\n要点：${takeaway.trim()}`
+}
+
+/**
+ * 正文里是否已有某条完全相同的坑点条目（按解析后的整块文本精确比较）。
+ *
+ * 只读、不清理历史重复：用于把「已记入」与当前笔记内容对齐，不靠模糊关键词，
+ * 也不改写用户已经编辑好的其它段落。用户删掉该块之后这里自然返回 false。
+ */
+export function hasPitfallEntry(markdown: string, text: string): boolean {
+  const target = text.trim()
+  if (!target) return false
+  return parsePitfallEntries(markdown).some((entry) => entry.text === target)
+}
+
 /** 追加一条条目（可带锚点行）。 */
 export function appendPitfallEntry(
   markdown: string,

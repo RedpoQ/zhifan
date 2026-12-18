@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -30,6 +31,42 @@ const generatePackMock = vi.mocked(generatePracticePack)
 const submitItemMock = vi.mocked(submitPracticePackItem)
 
 const THREAD_ID = 'thread-practice-1'
+
+function PracticeNoteHarness({
+  onAppendToNote,
+  initialBody = '',
+}: {
+  onAppendToNote: (text: string) => boolean | void
+  initialBody?: string
+}) {
+  const [noteSync, setNoteSync] = useState({
+    available: true,
+    body: initialBody,
+    dirty: false,
+    saving: false,
+    saveError: null as string | null,
+    hasConflict: false,
+  })
+  return (
+    <MemoryRouter>
+      <ThreadPracticePackPane
+        threadId={THREAD_ID}
+        checkpoints={[]}
+        onAppendToNote={(text) => {
+          const result = onAppendToNote(text)
+          if (result !== false) {
+            setNoteSync((prev) => ({
+              ...prev,
+              body: prev.body.trim() ? `${prev.body.trimEnd()}\n\n${text.trim()}` : text.trim(),
+            }))
+          }
+          return result
+        }}
+        noteSync={noteSync}
+      />
+    </MemoryRouter>
+  )
+}
 
 function pack(prompt = '相关性能否直接推出因果？', packId = 'pack-1'): PracticePack {
   return {
@@ -1159,15 +1196,7 @@ describe('ThreadPracticePackPane 微反馈与草稿恢复（P0-2b / P2）', () =
     })
 
     const onAppendToNote = vi.fn().mockReturnValue(true)
-    const first = render(
-      <MemoryRouter>
-        <ThreadPracticePackPane
-          threadId={THREAD_ID}
-          checkpoints={[]}
-          onAppendToNote={onAppendToNote}
-        />
-      </MemoryRouter>,
-    )
+    const first = render(<PracticeNoteHarness onAppendToNote={onAppendToNote} />)
 
     fireEvent.click(await screen.findByRole('button', { name: '生成本节练习' }))
     expect(await screen.findByTestId('practice-generating')).toHaveTextContent(
@@ -1233,13 +1262,10 @@ describe('ThreadPracticePackPane 微反馈与草稿恢复（P0-2b / P2）', () =
     })
 
     render(
-      <MemoryRouter>
-        <ThreadPracticePackPane
-          threadId={THREAD_ID}
-          checkpoints={[]}
-          onAppendToNote={onAppendToNote}
-        />
-      </MemoryRouter>,
+      <PracticeNoteHarness
+        onAppendToNote={onAppendToNote}
+        initialBody={'【练习复盘】单选题干\n要点：记住单选要点'}
+      />,
     )
 
     // Restores directly to the first unanswered question (item-mc) with draft pick preserved.
@@ -1251,5 +1277,146 @@ describe('ThreadPracticePackPane 微反馈与草稿恢复（P0-2b / P2）', () =
 
     fireEvent.click(screen.getByRole('button', { name: '跳到第 1 题（回答正确）' }))
     expect(await screen.findByRole('button', { name: '已记入 ✓' })).toBeDisabled()
+  })
+})
+
+describe('ThreadPracticePackPane 记入笔记状态（#939）', () => {
+  const PROMPT = '相关性能否直接推出因果？'
+  const TAKEAWAY = '记住单选要点'
+  const ENTRY = `【练习复盘】${PROMPT}\n要点：${TAKEAWAY}`
+
+  type NoteSync = {
+    available: boolean
+    body: string
+    dirty: boolean
+    saving: boolean
+    saveError: string | null
+    hasConflict: boolean
+    onRetrySave?: () => void
+  }
+
+  async function openWithVerdict(
+    noteSync: NoteSync,
+    onAppendToNote = vi.fn().mockReturnValue(true),
+  ) {
+    getPackMock.mockResolvedValue(readResponse(pack(PROMPT)))
+    submitItemMock.mockResolvedValue({
+      ...wrongItem1(),
+      noteTakeaway: TAKEAWAY,
+    })
+    const tree = (nextNoteSync: NoteSync) => (
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={onAppendToNote}
+          noteSync={nextNoteSync}
+        />
+      </MemoryRouter>
+    )
+    const view = render(tree(noteSync))
+    fireEvent.click(await screen.findByRole('button', { name: '能' }))
+    await screen.findByTestId('practice-verdict-banner')
+    return {
+      view,
+      onAppendToNote,
+      rerender: (next: NoteSync) => view.rerender(tree(next)),
+    }
+  }
+
+  function baseSync(overrides: Partial<NoteSync> = {}): NoteSync {
+    return {
+      available: true,
+      body: '其它用户段落。',
+      dirty: false,
+      saving: false,
+      saveError: null,
+      hasConflict: false,
+      ...overrides,
+    }
+  }
+
+  it('按当前笔记正文区分未记入、草稿已追加、保存中、保存失败、保存成功与笔记不可用', async () => {
+    const retry = vi.fn()
+    const { rerender, onAppendToNote } = await openWithVerdict(baseSync())
+
+    const ready = await screen.findByRole('button', { name: '记入笔记' })
+    expect(ready).toBeEnabled()
+    expect(ready).toHaveAttribute('data-note-entry-state', 'ready')
+    fireEvent.click(ready)
+    expect(onAppendToNote).toHaveBeenCalledWith(ENTRY)
+
+    rerender(baseSync({ body: `其它用户段落。\n\n${ENTRY}`, dirty: true }))
+    const appended = await screen.findByRole('button', { name: '已记入（待保存）' })
+    expect(appended).toBeDisabled()
+    expect(appended).toHaveAttribute('data-note-entry-state', 'appended')
+
+    rerender(baseSync({ body: `其它用户段落。\n\n${ENTRY}`, dirty: true, saving: true }))
+    const saving = await screen.findByRole('button', { name: '保存中…' })
+    expect(saving).toBeDisabled()
+    expect(saving).toHaveAttribute('data-note-entry-state', 'saving')
+
+    rerender(
+      baseSync({
+        body: `其它用户段落。\n\n${ENTRY}`,
+        dirty: true,
+        saveError: '网络异常（HTTP 503）',
+        onRetrySave: retry,
+      }),
+    )
+    const failed = await screen.findByRole('button', { name: '已追加 · 保存失败' })
+    expect(failed).toBeDisabled()
+    expect(failed).toHaveAttribute('data-note-entry-state', 'failed')
+    fireEvent.click(screen.getByTestId('practice-retry-note-save-item-1'))
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(onAppendToNote).toHaveBeenCalledTimes(1)
+
+    rerender(baseSync({ body: `其它用户段落。\n\n${ENTRY}` }))
+    const saved = await screen.findByRole('button', { name: '已记入 ✓' })
+    expect(saved).toBeDisabled()
+    expect(saved).toHaveAttribute('data-note-entry-state', 'saved')
+
+    rerender(baseSync({ available: false, body: '' }))
+    const unavailable = await screen.findByRole('button', { name: '记入笔记' })
+    expect(unavailable).toBeDisabled()
+    expect(unavailable).toHaveAttribute('data-note-entry-state', 'unavailable')
+    expect(unavailable).not.toHaveTextContent('已记入')
+  })
+
+  it('拿不到笔记状态时不走兼容路径误报成功', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack(PROMPT)))
+    submitItemMock.mockResolvedValue({
+      ...wrongItem1(),
+      noteTakeaway: TAKEAWAY,
+    })
+    const onAppendToNote = vi.fn()
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={onAppendToNote}
+        />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '能' }))
+    await screen.findByTestId('practice-verdict-banner')
+    const button = await screen.findByTestId('practice-append-note-item-1')
+    expect(button).toHaveAttribute('data-note-entry-state', 'unavailable')
+    expect(button).toBeDisabled()
+    expect(button).not.toHaveTextContent('已记入')
+    fireEvent.click(button)
+    expect(onAppendToNote).not.toHaveBeenCalled()
+  })
+
+  it('相似题干但不同要点的条目不会误判为已记入', async () => {
+    await openWithVerdict(
+      baseSync({
+        body: `其它用户段落。\n\n【练习复盘】${PROMPT}\n要点：另一个完全不同的要点。`,
+      }),
+    )
+    const add = await screen.findByRole('button', { name: '记入笔记' })
+    expect(add).toBeEnabled()
+    expect(add).toHaveAttribute('data-note-entry-state', 'ready')
   })
 })

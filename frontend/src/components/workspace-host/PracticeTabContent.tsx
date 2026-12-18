@@ -5,7 +5,11 @@ import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPractice
 import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { getStudyThreadBundle, type StudyThreadBundle } from '@/lib/clients/study-threads'
 import { snapshotFromSaved, visibleChallengeSnapshot, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
-import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
+import { studyThreadDraftStore, useStudyThreadDraft } from '@/lib/study-thread/draft-persistence'
+import {
+  appendPracticePitfallToNote,
+  practiceNoteSyncFromDraft,
+} from '@/lib/study-thread/practice-note-sync'
 import { openContent } from '@/lib/workspace/open-content'
 
 export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
@@ -16,6 +20,10 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
 
+  const activeNoteId =
+    bundle?.artifactNoteState.status === 'ready' ? bundle.artifactNoteState.note.id : null
+  const draft = useStudyThreadDraft(activeNoteId)
+
   const loadBundle = useCallback(async () => {
     if (!threadId) return
     setLoading(true)
@@ -23,6 +31,9 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
     try {
       const next = await getStudyThreadBundle(threadId)
       if (!mountedRef.current) return
+      if (next.artifactNoteState.status === 'ready') {
+        studyThreadDraftStore.hydrateFromServer(next.thread.id, next.artifactNoteState.note)
+      }
       setBundle(next)
       if (next.latestSubmission) {
         const persisted = visibleChallengeSnapshot(
@@ -51,19 +62,19 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
     }
   }, [loadBundle])
 
-  function handleAppendToNote(text: string) {
-    if (!bundle || bundle.artifactNoteState.status !== 'ready') return
-    const note = bundle.artifactNoteState.note
-    studyThreadDraftStore.hydrateFromServer(bundle.thread.id, note)
-    const snap = studyThreadDraftStore.getSnapshot(note.id)
-    const base = snap?.body ?? note.bodyMarkdown
-    const nextBody = base.trim() ? `${base.trimEnd()}\n\n${text}` : text
-    studyThreadDraftStore.edit(bundle.thread.id, note.id, { body: nextBody })
+  function handleAppendToNote(text: string): boolean {
+    if (!bundle || !activeNoteId) return false
+    return appendPracticePitfallToNote({
+      store: studyThreadDraftStore,
+      threadId: bundle.thread.id,
+      noteId: activeNoteId,
+      text,
+    })
   }
 
   function handleFlushDraftSave(): Promise<number | null> {
-    if (!bundle || bundle.artifactNoteState.status !== 'ready') return Promise.resolve(null)
-    return studyThreadDraftStore.flush(bundle.artifactNoteState.note.id)
+    if (!activeNoteId) return Promise.resolve(null)
+    return studyThreadDraftStore.flush(activeNoteId)
   }
 
   if (loading) {
@@ -82,6 +93,19 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
     )
   }
 
+  const noteSync = practiceNoteSyncFromDraft({
+    available:
+      bundle.artifactNoteState.status === 'ready' &&
+      activeNoteId !== null &&
+      draft.noteId === activeNoteId,
+    draft,
+    onRetrySave: activeNoteId
+      ? () => {
+          void studyThreadDraftStore.retrySave(activeNoteId)
+        }
+      : undefined,
+  })
+
   return (
     <div
       className="h-full min-h-0 space-y-4 overflow-y-auto bg-[var(--panel-bg)] p-5"
@@ -92,6 +116,7 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
         threadRevision={bundle.thread.revision}
         checkpoints={bundle.checkpoints}
         onAppendToNote={handleAppendToNote}
+        noteSync={noteSync}
         onSubmitted={() => {
           void loadBundle()
         }}

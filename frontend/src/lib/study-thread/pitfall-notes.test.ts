@@ -5,9 +5,11 @@ import {
   PITFALL_ANCHOR_PREFIX,
   appendPitfallEntry,
   displayUserAgentMessage,
+  hasPitfallEntry,
   noteQuizPrompt,
   parsePitfallEntries,
   pitfallAnchorLine,
+  practicePitfallEntryText,
   removePitfallEntry,
 } from './pitfall-notes'
 
@@ -62,6 +64,19 @@ describe('pitfall-notes（坑点笔记正文的唯一解析规则）', () => {
     const afterRemove = removePitfallEntry(body, '1')
     expect(parsePitfallEntries(afterRemove).map((entry) => entry.text)).toEqual(['甲', '丙'])
     expect(afterRemove).not.toContain('出处：')
+  })
+
+  it('练习条目按题干与要点整块精确匹配，相似题干不同要点不会误判', () => {
+    const prompt = '相关性可以直接推导因果性吗？'
+    const entry = practicePitfallEntryText(prompt, '相关性不等于因果性。')
+    const differentTakeaway = practicePitfallEntryText(prompt, '观察性研究不能排除混杂。')
+    expect(entry).toBe(`【练习复盘】${prompt}\n要点：相关性不等于因果性。`)
+
+    const body = `我自己的段落。\n\n- ${entry}`
+    expect(hasPitfallEntry(body, entry)).toBe(true)
+    expect(hasPitfallEntry(body, differentTakeaway)).toBe(false)
+    expect(hasPitfallEntry('我自己的段落。', entry)).toBe(false)
+    expect(hasPitfallEntry('', entry)).toBe(false)
   })
 
   it('「按我的笔记考我」带上笔记正文并要求先不给答案，展示文案隐藏工程模板', () => {

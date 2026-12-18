@@ -7,8 +7,11 @@ import { getAgentCapability } from '@/lib/clients/agent'
 import { NotesApiError, updateNote } from '@/lib/clients/notes'
 import { getReviewSession } from '@/lib/clients/review'
 import {
+  getPracticePack,
   getStudyThreadBundle,
+  type PracticePack,
   type StudyThreadBundle,
+  type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
 import {
   STUDY_THREAD_DRAFT_KEY_PREFIX,
@@ -25,6 +28,9 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   return {
     ...actual,
     getStudyThreadBundle: vi.fn(),
+    getPracticePack: vi.fn(),
+    generatePracticePack: vi.fn(),
+    submitPracticePackItem: vi.fn(),
   }
 })
 
@@ -54,6 +60,7 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
 })
 
 const getBundleMock = vi.mocked(getStudyThreadBundle)
+const getPracticePackMock = vi.mocked(getPracticePack)
 const updateNoteMock = vi.mocked(updateNote)
 const getReviewSessionMock = vi.mocked(getReviewSession)
 const getCapabilityMock = vi.mocked(getAgentCapability)
@@ -64,12 +71,25 @@ function makeBundle(options: {
   title?: string
   body?: string
   revision?: number
+  withSource?: boolean
+  noteState?: 'ready' | 'missing' | 'deleted'
 } = {}): StudyThreadBundle {
   const threadId = options.threadId ?? 'thread-wu1-1'
   const noteId = options.noteId ?? 'note-wu1-1'
   const title = options.title ?? 'WU1 实验课题'
   const body = options.body ?? '服务端原始草稿'
   const revision = options.revision ?? 2
+  const note = {
+    id: noteId,
+    title,
+    bodyMarkdown: body,
+    revision,
+    createdAt: '2026-11-19T00:00:00Z',
+    updatedAt: '2026-11-19T00:00:00Z',
+    deletedAt: null,
+    folderId: null,
+  }
+  const noteState = options.noteState ?? 'ready'
 
   return {
     thread: {
@@ -87,20 +107,19 @@ function makeBundle(options: {
       createdAt: '2026-11-19T00:00:00Z',
       updatedAt: '2026-11-19T00:00:00Z',
     },
-    artifactNoteState: {
-      status: 'ready',
-      note: {
-        id: noteId,
-        title,
-        bodyMarkdown: body,
-        revision,
-        createdAt: '2026-11-19T00:00:00Z',
-        updatedAt: '2026-11-19T00:00:00Z',
-        deletedAt: null,
-        folderId: null,
-      },
-    },
-    sourceState: { status: 'none', source: null, detail: null },
+    artifactNoteState:
+      noteState === 'missing'
+        ? { status: 'missing', note: null }
+        : noteState === 'deleted'
+          ? { status: 'deleted', note }
+          : { status: 'ready', note },
+    sourceState: options.withSource
+      ? {
+          status: 'ready',
+          source: { documentId: 'doc-939', learningUnitId: 'unit-939' },
+          detail: null,
+        }
+      : { status: 'none', source: null, detail: null },
     checkpoints: [],
     activeChallenge: null,
     latestSubmission: null,
@@ -137,6 +156,7 @@ function NavHarness({ initialEntries = ['/threads/thread-wu1-1'] }: { initialEnt
 beforeEach(() => {
   vi.clearAllMocks()
   getBundleMock.mockReset()
+  getPracticePackMock.mockReset()
   updateNoteMock.mockReset()
   getReviewSessionMock.mockReset()
   getCapabilityMock.mockReset()
@@ -529,5 +549,369 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     })
     expect(await openNoteEditor()).toHaveValue('较新服务端 rev.5 内容')
     expect(screen.getByText('已自动保存')).toHaveAttribute('title', '已保存 rev.5')
+  })
+})
+
+const PRACTICE_PACK_939: PracticePack = {
+  packId: 'pack-939',
+  hint: null,
+  items: [
+    {
+      itemId: 'item-1',
+      questionId: 'q-1',
+      kind: 'true_false',
+      prompt: '第一题题干。',
+      options: [
+        { key: 'true', label: '正确' },
+        { key: 'false', label: '错误' },
+      ],
+    },
+    {
+      itemId: 'item-2',
+      questionId: 'q-2',
+      kind: 'single_choice',
+      prompt: '相关性可以直接推导因果性吗？',
+      options: [
+        { key: 'A', label: '可以' },
+        { key: 'B', label: '不可以' },
+      ],
+    },
+    {
+      itemId: 'item-3',
+      questionId: 'q-3',
+      kind: 'single_choice',
+      prompt: '第三题题干。',
+      options: [
+        { key: 'A', label: '甲' },
+        { key: 'B', label: '乙' },
+      ],
+    },
+    {
+      itemId: 'item-4',
+      questionId: 'q-4',
+      kind: 'short_answer',
+      prompt: '第四题题干。',
+      options: [],
+    },
+  ],
+}
+
+const ITEM_TWO_TAKEAWAY_939 = '相关性不等于因果性。'
+const ITEM_TWO_PROMPT_939 = PRACTICE_PACK_939.items[1]!.prompt
+const ITEM_TWO_ENTRY_939 = `【练习复盘】${ITEM_TWO_PROMPT_939}\n要点：${ITEM_TWO_TAKEAWAY_939}`
+
+function itemTwoResult(takeaway = ITEM_TWO_TAKEAWAY_939): SubmitPracticePackItemResult {
+  return {
+    status: 'applied',
+    itemId: 'item-2',
+    questionId: 'q-2',
+    unitId: 'unit-939',
+    cardId: 'card-2',
+    result: 'correct',
+    selectedKey: 'B',
+    selectedLabel: '不可以',
+    selectedKeys: ['B'],
+    selectedLabels: ['不可以'],
+    correctKey: 'B',
+    correctLabel: '不可以',
+    correctKeys: ['B'],
+    correctLabels: ['不可以'],
+    correctExplanation: '观察相关性不能直接推出因果关系。',
+    answerText: '',
+    expectedAnswer: '',
+    judged: true,
+    hintUsed: false,
+    wrongOrHint: false,
+    noteTakeaway: takeaway,
+    review: null,
+  }
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  return haystack.split(needle).length - 1
+}
+
+async function openWorkbenchView939(name: '讲解' | '巩固测验' | '坑点笔记') {
+  const tab = await screen.findByRole('tab', { name: new RegExp(name) })
+  fireEvent.click(tab)
+  return tab
+}
+
+async function openPractice939(): Promise<HTMLElement> {
+  await openWorkbenchView939('巩固测验')
+  return screen.findByRole('region', { name: '巩固测验' })
+}
+
+async function focusSecondPracticeItem939(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole('button', { name: '跳到第 2 题（回答正确）' }))
+  return screen.findByTestId('practice-append-note-item-2')
+}
+
+describe('StudyThreadPage practice note dedupe (#939)', () => {
+  function setupPracticeWorkspace(options: {
+    body?: string
+    revision?: number
+    noteState?: 'ready' | 'missing' | 'deleted'
+    submissions?: Record<string, SubmitPracticePackItemResult>
+  } = {}) {
+    let serverBody = options.body ?? '我自己的旧段落，别动。'
+    let serverRevision = options.revision ?? 2
+    const threadId = 'thread-wu1-1'
+    const noteId = 'note-wu1-1'
+    getBundleMock.mockImplementation(async () =>
+      makeBundle({
+        body: serverBody,
+        revision: serverRevision,
+        withSource: true,
+        noteState: options.noteState,
+      }),
+    )
+    getPracticePackMock.mockImplementation(async () => ({
+      threadId,
+      unitId: 'unit-939',
+      status: 'ready',
+      pack: PRACTICE_PACK_939,
+      submissions: options.submissions ?? { 'item-2': itemTwoResult() },
+    }))
+    updateNoteMock.mockImplementation(async (_id, input) => {
+      serverRevision += 1
+      serverBody = input.bodyMarkdown ?? ''
+      return {
+        status: 'applied',
+        resourceIds: [noteId],
+        revisions: { [noteId]: serverRevision },
+        note: makeBundle({ body: serverBody, revision: serverRevision }).artifactNoteState.note!,
+      }
+    })
+    return {
+      get serverBody() {
+        return serverBody
+      },
+    }
+  }
+
+  it('刷新并在新浏览器会话重开同笔记时仍显示已记入，不再追加第二条', async () => {
+    workbenchViewStore.setView('thread-wu1-1', 'quiz')
+    const server = setupPracticeWorkspace()
+    const first = render(<NavHarness />)
+
+    await screen.findByRole('tab', { name: /巩固测验/ })
+    await openPractice939()
+    const addButton = await focusSecondPracticeItem939()
+    expect(addButton).toHaveTextContent('记入笔记')
+    fireEvent.click(addButton)
+
+    await openWorkbenchView939('坑点笔记')
+    const editor = await openNoteEditor()
+    expect(editor.value).toContain(ITEM_TWO_ENTRY_939)
+    expect(countOccurrences(editor.value, ITEM_TWO_ENTRY_939)).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: '立即保存' }))
+    await screen.findByText('已自动保存')
+    expect(updateNoteMock).toHaveBeenCalledTimes(1)
+    expect(countOccurrences(server.serverBody, ITEM_TWO_ENTRY_939)).toBe(1)
+
+    first.unmount()
+
+    // 新浏览器会话：内存 store 与 localStorage 都清空，只保留服务端已保存的笔记。
+    studyThreadDraftStore.resetForTests()
+    paneContentStore.resetForTests()
+    window.localStorage.clear()
+    workbenchViewStore.resetForTests()
+    workbenchViewStore.setView('thread-wu1-1', 'quiz')
+
+    render(<NavHarness />)
+    await screen.findByRole('tab', { name: /巩固测验/ })
+    await openPractice939()
+    const noted = await focusSecondPracticeItem939()
+    expect(noted).toHaveTextContent('已记入 ✓')
+    expect(noted).toBeDisabled()
+    expect(updateNoteMock).toHaveBeenCalledTimes(1)
+    expect(countOccurrences(server.serverBody, ITEM_TWO_ENTRY_939)).toBe(1)
+  })
+
+  it('连点同一条记入只落一份正文且只产生一次写请求', async () => {
+    workbenchViewStore.setView('thread-wu1-1', 'quiz')
+    const server = setupPracticeWorkspace()
+    render(<NavHarness />)
+
+    await screen.findByRole('tab', { name: /巩固测验/ })
+    await openPractice939()
+    const addButton = await focusSecondPracticeItem939()
+    act(() => {
+      fireEvent.click(addButton)
+      fireEvent.click(addButton)
+    })
+
+    await openWorkbenchView939('坑点笔记')
+    const editor = await openNoteEditor()
+    expect(countOccurrences(editor.value, ITEM_TWO_ENTRY_939)).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: '立即保存' }))
+    await screen.findByText('已自动保存')
+    expect(updateNoteMock).toHaveBeenCalledTimes(1)
+    expect(countOccurrences(server.serverBody, ITEM_TWO_ENTRY_939)).toBe(1)
+  })
+
+  it('区分草稿已追加、保存失败和保存成功；失败重试不再次追加', async () => {
+    workbenchViewStore.setView('thread-wu1-1', 'quiz')
+    const server = setupPracticeWorkspace()
+    const successSave = updateNoteMock.getMockImplementation()
+    updateNoteMock
+      .mockRejectedValueOnce(new NotesApiError(undefined, '网络异常（HTTP 503）', 503))
+      .mockImplementation(successSave!)
+    render(<NavHarness />)
+
+    await screen.findByRole('tab', { name: /巩固测验/ })
+    await openPractice939()
+    const addButton = await focusSecondPracticeItem939()
+    fireEvent.click(addButton)
+
+    const appended = await screen.findByRole('button', { name: '已记入（待保存）' })
+    expect(appended).toBeDisabled()
+    expect(appended).toHaveAttribute('data-note-entry-state', 'appended')
+
+    await openWorkbenchView939('坑点笔记')
+    const editor = await openNoteEditor()
+    fireEvent.click(screen.getByRole('button', { name: '立即保存' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('503')
+    expect(countOccurrences(editor.value, ITEM_TWO_ENTRY_939)).toBe(1)
+
+    await openPractice939()
+    await focusSecondPracticeItem939()
+    const failed = await screen.findByRole('button', { name: '已追加 · 保存失败' })
+    expect(failed).toBeDisabled()
+    expect(failed).toHaveAttribute('data-note-entry-state', 'failed')
+
+    fireEvent.click(screen.getByTestId('practice-retry-note-save-item-2'))
+    await waitFor(() => expect(updateNoteMock).toHaveBeenCalledTimes(2))
+    const saved = await screen.findByRole('button', { name: '已记入 ✓' })
+    expect(saved).toBeDisabled()
+    expect(saved).toHaveAttribute('data-note-entry-state', 'saved')
+    const firstBody = updateNoteMock.mock.calls[0]?.[1].bodyMarkdown ?? ''
+    const secondBody = updateNoteMock.mock.calls[1]?.[1].bodyMarkdown ?? ''
+    expect(secondBody).toBe(firstBody)
+    expect(countOccurrences(secondBody, ITEM_TWO_ENTRY_939)).toBe(1)
+    expect(updateNoteMock.mock.calls[1]?.[1].idempotencyKey).toBe(
+      updateNoteMock.mock.calls[0]?.[1].idempotencyKey,
+    )
+    expect(countOccurrences(server.serverBody, ITEM_TWO_ENTRY_939)).toBe(1)
+  })
+
+  it('用户主动删除该条并保存后允许重新记入，其它用户段落保持编辑后的内容', async () => {
+    workbenchViewStore.setView('thread-wu1-1', 'quiz')
+    setupPracticeWorkspace({ body: '用户自己的段落：保留我。' })
+    render(<NavHarness />)
+
+    await screen.findByRole('tab', { name: /巩固测验/ })
+    await openPractice939()
+    fireEvent.click(await focusSecondPracticeItem939())
+
+    await openWorkbenchView939('坑点笔记')
+    const editor = await openNoteEditor()
+    expect(countOccurrences(editor.value, ITEM_TWO_ENTRY_939)).toBe(1)
+    const edited = editor.value.replace('保留我。', '保留我（已编辑）。')
+    fireEvent.change(editor, { target: { value: edited } })
+
+    fireEvent.click(screen.getByTestId('pitfall-remove-1'))
+    expect(editor.value).not.toContain(ITEM_TWO_ENTRY_939)
+    expect(editor.value).toContain('用户自己的段落：保留我（已编辑）。')
+    fireEvent.click(screen.getByRole('button', { name: '立即保存' }))
+    await screen.findByText('已自动保存')
+
+    await openPractice939()
+    const reAdd = await focusSecondPracticeItem939()
+    expect(reAdd).toHaveTextContent('记入笔记')
+    expect(reAdd).toBeEnabled()
+    fireEvent.click(reAdd)
+
+    await openWorkbenchView939('坑点笔记')
+    const afterReAdd = await openNoteEditor()
+    expect(afterReAdd.value).toContain('用户自己的段落：保留我（已编辑）。')
+    expect(countOccurrences(afterReAdd.value, ITEM_TWO_ENTRY_939)).toBe(1)
+  })
+
+  it('相似题干但不同要点不误判为已记入', async () => {
+    workbenchViewStore.setView('thread-wu1-1', 'quiz')
+    setupPracticeWorkspace({
+      body: `另一段用户笔记。\n\n- ${ITEM_TWO_ENTRY_939}`,
+      submissions: { 'item-2': itemTwoResult('同题干但完全不同的要点。') },
+    })
+    render(<NavHarness />)
+
+    await screen.findByRole('tab', { name: /巩固测验/ })
+    await openPractice939()
+    const addButton = await focusSecondPracticeItem939()
+    expect(addButton).toHaveTextContent('记入笔记')
+    expect(addButton).toBeEnabled()
+  })
+
+  it('历史重复正文不自动清理，且仍按已记入处理', async () => {
+    workbenchViewStore.setView('thread-wu1-1', 'quiz')
+    setupPracticeWorkspace({
+      body: `${ITEM_TWO_ENTRY_939}\n\n${ITEM_TWO_ENTRY_939}`,
+    })
+    render(<NavHarness />)
+
+    await screen.findByRole('tab', { name: /巩固测验/ })
+    await openPractice939()
+    const noted = await focusSecondPracticeItem939()
+    expect(noted).toHaveTextContent('已记入 ✓')
+    expect(noted).toBeDisabled()
+    expect(updateNoteMock).not.toHaveBeenCalled()
+
+    await openWorkbenchView939('坑点笔记')
+    const editor = await openNoteEditor()
+    expect(countOccurrences(editor.value, ITEM_TWO_ENTRY_939)).toBe(2)
+  })
+
+  it('笔记不可用时不显示成功也不发起写入', async () => {
+    workbenchViewStore.setView('thread-wu1-1', 'quiz')
+    setupPracticeWorkspace({ noteState: 'missing' })
+    render(<NavHarness />)
+
+    await screen.findByRole('tab', { name: /巩固测验/ })
+    await openPractice939()
+    const addButton = await focusSecondPracticeItem939()
+    expect(addButton).toHaveAttribute('data-note-entry-state', 'unavailable')
+    expect(addButton).toBeDisabled()
+    expect(addButton).not.toHaveTextContent('已记入')
+    expect(updateNoteMock).not.toHaveBeenCalled()
+  })
+
+  it('换线程与笔记后不沿用其它笔记的记入状态', async () => {
+    workbenchViewStore.setView('thread-wu1-1', 'quiz')
+    workbenchViewStore.setView('thread-wu1-2', 'quiz')
+    getBundleMock.mockImplementation(async (id) =>
+      makeBundle({
+        threadId: id,
+        noteId: id === 'thread-wu1-2' ? 'note-b' : 'note-a',
+        body: id === 'thread-wu1-2' ? '线程B的独立正文。' : ITEM_TWO_ENTRY_939,
+        withSource: true,
+      }),
+    )
+    getPracticePackMock.mockImplementation(async (id) => ({
+      threadId: id,
+      unitId: 'unit-939',
+      status: 'ready',
+      pack: PRACTICE_PACK_939,
+      submissions: { 'item-2': itemTwoResult() },
+    }))
+    render(<NavHarness />)
+
+    await screen.findByRole('tab', { name: /巩固测验/ })
+    await openPractice939()
+    expect(await focusSecondPracticeItem939()).toHaveTextContent('已记入 ✓')
+
+    fireEvent.click(screen.getByRole('link', { name: '前往线程B' }))
+    await waitFor(() =>
+      expect(getBundleMock).toHaveBeenCalledWith('thread-wu1-2'),
+    )
+    await screen.findByRole('region', { name: '巩固测验' })
+    const threadB = await focusSecondPracticeItem939()
+    expect(threadB).toHaveTextContent('记入笔记')
+    expect(threadB).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('link', { name: '回到线程A' }))
+    await screen.findByRole('region', { name: '巩固测验' })
+    expect(await focusSecondPracticeItem939()).toHaveTextContent('已记入 ✓')
   })
 })
