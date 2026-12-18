@@ -65,6 +65,18 @@ export function studyThreadQuizPath(threadId: string): string {
   return `${studyThreadPath(threadId)}?tab=challenge`
 }
 
+/** 首页续学直达指定未答题：视图仍是巩固测验，`item` 只改变初始定位（#949）。 */
+export function studyThreadPracticeItemPath(threadId: string, itemId: string): string {
+  const query = new URLSearchParams({ tab: 'challenge', item: itemId })
+  return `${studyThreadPath(threadId)}?${query.toString()}`
+}
+
+/** 全部作答后的首页续学直达小结：视图仍是巩固测验，`summary=1` 只改变初始焦点（#949）。 */
+export function studyThreadPracticeSummaryPath(threadId: string): string {
+  const query = new URLSearchParams({ tab: 'challenge', summary: '1' })
+  return `${studyThreadPath(threadId)}?${query.toString()}`
+}
+
 /**
  * 资料结构区间的正文路径：`/read/<documentId>?section=<锚点>`。
  *

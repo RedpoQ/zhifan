@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentSession } from '@/lib/agent/session-store'
@@ -26,6 +26,7 @@ import {
   listThreadPracticeQuestions,
   submitPracticePackItem,
   type StudyThreadBundle,
+  type PracticePackReadResponse,
 } from '@/lib/clients/study-threads'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 import { getDocuments, getLearningUnitReading, getLearningUnits } from '@/lib/api'
@@ -203,9 +204,9 @@ function generatedExplainerResponse(summary: string): UnitExplainerResponse {
   } as UnitExplainerResponse
 }
 
-function renderThread(tab: 'explainer' | 'challenge' = 'challenge') {
+function renderThread(tab: 'explainer' | 'challenge' = 'challenge', extraQuery = '') {
   return render(
-    <MemoryRouter initialEntries={[`/threads/${THREAD_ID}?tab=${tab}`]}>
+    <MemoryRouter initialEntries={[`/threads/${THREAD_ID}?tab=${tab}${extraQuery}`]}>
       <Routes>
         <Route path="/threads/:threadId" element={<StudyThreadPage />} />
       </Routes>
@@ -582,5 +583,260 @@ describe('已完成题包小结与视图接线（#948）', () => {
     expect(await screen.findByTestId('practice-summary')).toHaveTextContent(
       '客观题答对 2 道',
     )
+  })
+})
+
+
+describe('首页直达下一题与小结深链（#949）', () => {
+  function fourItemPack() {
+    return {
+      packId: 'pack-page-949',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-1',
+          questionId: 'q-1',
+          kind: 'true_false' as const,
+          prompt: '第 1 题：相关能否直接推出因果？',
+          options: [
+            { key: 'A', label: '能' },
+            { key: 'B', label: '不能' },
+          ],
+        },
+        {
+          itemId: 'item-2',
+          questionId: 'q-2',
+          kind: 'single_choice' as const,
+          prompt: '第 2 题：哪种说法更稳妥？',
+          options: [
+            { key: 'A', label: '说法甲' },
+            { key: 'B', label: '说法乙' },
+          ],
+        },
+        {
+          itemId: 'item-3',
+          questionId: 'q-3',
+          kind: 'multiple_choice' as const,
+          prompt: '第 3 题：哪些有原文依据？',
+          options: [
+            { key: 'A', label: '依据一' },
+            { key: 'B', label: '依据二' },
+          ],
+        },
+        {
+          itemId: 'item-4',
+          questionId: 'q-4',
+          kind: 'short_answer' as const,
+          prompt: '第 4 题：用自己的话说明理由。',
+          options: [],
+        },
+      ],
+    }
+  }
+
+  function submissionOf(itemId: string) {
+    return {
+      status: 'applied',
+      itemId,
+      questionId: `q-${itemId}`,
+      unitId: null,
+      cardId: null,
+      result: 'correct',
+      selectedKey: 'A',
+      selectedLabel: '说法甲',
+      selectedKeys: ['A'],
+      selectedLabels: ['说法甲'],
+      correctKey: 'A',
+      correctLabel: '说法甲',
+      correctKeys: ['A'],
+      correctLabels: ['说法甲'],
+      correctExplanation: '解释。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: false,
+      review: null,
+    }
+  }
+
+  it('深链按真正未提交的 itemId 落在第 2 题并聚焦，不按已答数加一推算', async () => {
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: true }))
+    getPackMock.mockResolvedValue({
+      threadId: THREAD_ID,
+      unitId: null,
+      status: 'ready',
+      pack: fourItemPack(),
+      submissions: {
+        'item-1': submissionOf('item-1'),
+        'item-3': submissionOf('item-3'),
+      },
+    })
+
+    renderThread('challenge', '&item=item-2')
+
+    const active = await screen.findByTestId('practice-active-item')
+    await waitFor(() => expect(active).toHaveFocus())
+    expect(active).toHaveTextContent('第 2 题：哪种说法更稳妥？')
+    expect(screen.getByText('进度：2 / 4 题已作答')).toBeInTheDocument()
+  })
+
+  it('深链 itemId 优先尊重指定的真正题目，不被默认的第一道未答题覆盖', async () => {
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: true }))
+    getPackMock.mockResolvedValue({
+      threadId: THREAD_ID,
+      unitId: null,
+      status: 'ready',
+      pack: fourItemPack(),
+      submissions: {
+        'item-1': submissionOf('item-1'),
+        'item-3': submissionOf('item-3'),
+      },
+    })
+
+    renderThread('challenge', '&item=item-4')
+
+    const active = await screen.findByTestId('practice-active-item')
+    await waitFor(() => expect(active).toHaveFocus())
+    expect(active).toHaveTextContent('第 4 题：用自己的话说明理由。')
+  })
+
+  it('深链 summary=1 在全部作答时聚焦小结，不默认聚焦第 1 题', async () => {
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: true }))
+    getPackMock.mockResolvedValue({
+      threadId: THREAD_ID,
+      unitId: null,
+      status: 'ready',
+      pack: fourItemPack(),
+      submissions: {
+        'item-1': submissionOf('item-1'),
+        'item-2': submissionOf('item-2'),
+        'item-3': submissionOf('item-3'),
+        'item-4': submissionOf('item-4'),
+      },
+    })
+
+    renderThread('challenge', '&summary=1')
+
+    const summary = await screen.findByTestId('practice-summary')
+    await waitFor(() => expect(summary).toHaveFocus())
+    expect(summary).toHaveTextContent('共 4 道')
+    expect(summary).not.toHaveTextContent(/掌握|100%/)
+    expect(screen.getByTestId('practice-active-item')).not.toHaveFocus()
+  })
+
+  it('切换深链参数只改变视图与定位，不重读整份 bundle（R-11）', async () => {
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: true }))
+    getPackMock.mockResolvedValue({
+      threadId: THREAD_ID,
+      unitId: null,
+      status: 'ready',
+      pack: fourItemPack(),
+      submissions: {
+        'item-3': submissionOf('item-3'),
+      },
+    })
+
+    render(
+      <MemoryRouter initialEntries={[`/threads/${THREAD_ID}?tab=challenge`]}>
+        <Link to="?tab=challenge&item=item-2">深链到下一题</Link>
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByText('第 1 题：相关能否直接推出因果？')
+    expect(getBundleMock).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('link', { name: '深链到下一题' }))
+
+    const active = await screen.findByTestId('practice-active-item')
+    await waitFor(() => expect(active).toHaveTextContent('第 2 题：哪种说法更稳妥？'))
+    expect(active).toHaveFocus()
+    expect(getBundleMock).toHaveBeenCalledTimes(1)
+    expect(getPackMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('?tab=challenge 既有深链仍直接打开巩固测验视图', async () => {
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: true }))
+    getPackMock.mockResolvedValue({
+      threadId: THREAD_ID,
+      unitId: null,
+      status: 'ready',
+      pack: fourItemPack(),
+      submissions: {},
+    })
+
+    renderThread('challenge')
+
+    await screen.findByText('第 1 题：相关能否直接推出因果？')
+    expect(screen.getByTestId('workbench-view-quiz')).toHaveAttribute('aria-selected', 'true')
+    expect(getBundleMock).toHaveBeenCalledTimes(1)
+    expect(getBundleMock.mock.calls[0]?.[0]).toBe(THREAD_ID)
+  })
+
+  it('明确非 quiz 的 ?tab= 时 summary=1 不抢焦点也不进入测验视图', async () => {
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: false }))
+    getPackMock.mockResolvedValue({
+      threadId: THREAD_ID,
+      unitId: null,
+      status: 'ready',
+      pack: fourItemPack(),
+      submissions: {
+        'item-1': submissionOf('item-1'),
+        'item-2': submissionOf('item-2'),
+        'item-3': submissionOf('item-3'),
+        'item-4': submissionOf('item-4'),
+      },
+    })
+
+    renderThread('explainer', '&summary=1')
+
+    await waitFor(() =>
+      expect(screen.getByTestId('workbench-view-body')).toHaveAttribute('data-view', 'model'),
+    )
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+    expect(screen.queryByTestId('practice-active-item')).toBeNull()
+    expect(document.activeElement).not.toBe(screen.queryByTestId('practice-summary'))
+  })
+
+  it('读取完成前切到其它标签后，新数据到达与切回都不抢焦点', async () => {
+    let resolveRead!: (value: PracticePackReadResponse) => void
+    const pending = new Promise<PracticePackReadResponse>((resolve) => {
+      resolveRead = resolve
+    })
+    getBundleMock.mockResolvedValue(noMaterialBundle({ explainerReady: true }))
+    getPackMock.mockReturnValue(pending)
+
+    renderThread('challenge', '&summary=1')
+    await waitFor(() => expect(getPackMock).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByTestId('workbench-view-pitfall'))
+    await waitFor(() =>
+      expect(screen.getByTestId('workbench-view-body')).toHaveAttribute('data-view', 'pitfall'),
+    )
+
+    await act(async () => {
+      resolveRead({
+        threadId: THREAD_ID,
+        unitId: null,
+        status: 'ready',
+        pack: fourItemPack(),
+        submissions: {
+          'item-1': submissionOf('item-1'),
+          'item-2': submissionOf('item-2'),
+          'item-3': submissionOf('item-3'),
+          'item-4': submissionOf('item-4'),
+        },
+      })
+    })
+
+    expect(screen.queryByTestId('practice-summary')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('workbench-view-quiz'))
+    const summary = await screen.findByTestId('practice-summary')
+    expect(summary).not.toHaveFocus()
+    expect(screen.getByTestId('practice-active-item')).not.toHaveFocus()
+    expect(getPackMock).toHaveBeenCalledTimes(2)
   })
 })

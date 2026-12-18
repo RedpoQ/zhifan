@@ -253,6 +253,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const [challengeSnapshot, setChallengeSnapshot] = useState<ChallengeSnapshot | null>(null)
   const shownChallengeSnapshot = visibleChallengeSnapshot(challengeSnapshot, bundle?.activeChallenge ?? null)
   const [practiceRequest, setPracticeRequest] = useState<CentralPracticeRequest | null>(null)
+  const [practiceFocusRequest, setPracticeFocusRequest] = useState<{
+    id: number
+    itemId: string | null
+    summary: boolean
+  } | null>(null)
+  const practiceFocusSeqRef = useRef(0)
+  const consumedPracticeFocusRef = useRef<string | null>(null)
   const [acceptedChallengeFocus, setAcceptedChallengeFocus] = useState<{
     id: number
     threadId: string
@@ -487,6 +494,40 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     const deepLink = deepLinkViewOf(explicitTab)
     if (deepLink) selectView(deepLink)
   }, [threadId, explicitTab, selectView])
+
+  /**
+   * 首页续学深链的初始定位（#949）：`item=` 指向真正的未答 itemId，`summary=1`
+   * 指向已完成小结。它只改变视图内的初始定位与焦点，不参与数据读取依赖（R-11）；
+   * 明确的 `?tab=` 指向其它视图时不去抢占焦点。
+   */
+  const practiceItemParam = searchParams.get('item')
+  const practiceSummaryParam = searchParams.get('summary') === '1'
+  useEffect(() => {
+    if (!threadId) return
+    if (!practiceItemParam && !practiceSummaryParam) return
+    if (explicitTab && deepLinkViewOf(explicitTab) !== 'quiz') return
+    const token = `${practiceItemParam ?? ''}|${practiceSummaryParam ? '1' : '0'}`
+    if (consumedPracticeFocusRef.current === token) return
+    consumedPracticeFocusRef.current = token
+    setPracticeFocusRequest({
+      id: ++practiceFocusSeqRef.current,
+      itemId: practiceItemParam,
+      summary: practiceSummaryParam,
+    })
+  }, [threadId, explicitTab, practiceItemParam, practiceSummaryParam])
+
+  /**
+   * 用户离开巩固测验视图即放弃尚未执行的深链自动定位（#971）：
+   * 读取完成前切到其它标签后，新数据到达或再切回来都不抢回焦点。
+   */
+  const previousViewRef = useRef(view)
+  useEffect(() => {
+    const previous = previousViewRef.current
+    previousViewRef.current = view
+    if (previous === 'quiz' && view !== 'quiz') {
+      setPracticeFocusRequest(null)
+    }
+  }, [view])
 
   // 桥接请求（AgentDock / 工作区）翻译成视图；映射只有一份。
   useEffect(() => {
@@ -1150,6 +1191,12 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   onOpenNote={() => selectView('pitfall')}
                   onContinueLearning={() => selectView('model')}
                   onRefreshThread={loadBundle}
+                  focusRequest={practiceFocusRequest}
+                  onFocusRequestHandled={(requestId) => {
+                    setPracticeFocusRequest((current) =>
+                      current?.id === requestId ? null : current,
+                    )
+                  }}
                 />
               ) : (
                 // #303: a thread with neither a source unit nor a sealed

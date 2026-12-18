@@ -100,6 +100,11 @@ export type PracticePaneState = {
    * 而丢失，只有成功换成另一组题才清掉（出题失败保留旧题包时不清）。
    */
   hintExposedPackKey: string | null
+  /**
+   * 最近一次已落地读取的 token（或使其失效的生成 token）。组件据此区分
+   * 「内存旧缓存先渲染」与「本轮服务端读取完成」，避免深链定位提前消费（#971）。
+   */
+  practiceReadSettledToken: number
   draftPicks: Record<string, string[]>
   draftTexts: Record<string, string>
   draftWorkspaceId: string | null
@@ -228,6 +233,7 @@ const EMPTY_PRACTICE: PracticePaneState = Object.freeze({
   submissions: Object.freeze({}) as Record<string, SubmitPracticePackItemResult>,
   pendingSubmission: null,
   hintExposedPackKey: null,
+  practiceReadSettledToken: 0,
   draftPicks: Object.freeze({}) as Record<string, string[]>,
   draftTexts: Object.freeze({}) as Record<string, string>,
   draftWorkspaceId: null,
@@ -466,12 +472,22 @@ export const paneContentStore = {
     readToken?: number,
   ): boolean {
     if (readToken !== undefined && readToken !== practiceReadSeq.get(threadId)) return false
+    const settledToken = readToken ?? practiceReadSeq.get(threadId) ?? 0
     const current = read(threadId).practice
-    if (current.phase === 'generating') return false
+    if (current.phase === 'generating') {
+      if (current.practiceReadSettledToken !== settledToken) {
+        patchPractice(threadId, { practiceReadSettledToken: settledToken })
+      }
+      return false
+    }
     if (!pack) {
-      if (current.pack) return false
-      if (current.phase === 'idle') return false
-      patchPractice(threadId, { phase: 'idle' })
+      if (current.pack || current.phase === 'idle') {
+        if (current.practiceReadSettledToken !== settledToken) {
+          patchPractice(threadId, { practiceReadSettledToken: settledToken })
+        }
+        return false
+      }
+      patchPractice(threadId, { phase: 'idle', practiceReadSettledToken: settledToken })
       return true
     }
     const packKey = practicePackKey(pack)
@@ -518,6 +534,7 @@ export const paneContentStore = {
       draftWorkspaceId: packKey ? workspaceId : null,
       notedItems: samePack ? current.notedItems : {},
       draftSaveFailed: samePack ? current.draftSaveFailed : false,
+      practiceReadSettledToken: settledToken,
       failure: null,
       submitFailure: samePack ? current.submitFailure : null,
     })
@@ -530,8 +547,12 @@ export const paneContentStore = {
 
   beginPracticeGeneration(threadId: string): number {
     const generationToken = nextPracticeSeq(practiceGenerationSeq, threadId)
-    nextPracticeSeq(practiceReadSeq, threadId)
-    patchPractice(threadId, { phase: 'generating', failure: null })
+    const readToken = nextPracticeSeq(practiceReadSeq, threadId)
+    patchPractice(threadId, {
+      phase: 'generating',
+      failure: null,
+      practiceReadSettledToken: readToken,
+    })
     return generationToken
   },
 
@@ -547,7 +568,7 @@ export const paneContentStore = {
       return false
     }
     // 生成完成瞬间，使生成期间发起的缓存读 token 失效，避免迟到旧题包覆盖新题。
-    nextPracticeSeq(practiceReadSeq, threadId)
+    const settledReadToken = nextPracticeSeq(practiceReadSeq, threadId)
     const current = read(threadId).practice
     const packKey = practicePackKey(pack)
     const samePack = packKey !== null && packKey === practicePackKey(current.pack)
@@ -581,6 +602,7 @@ export const paneContentStore = {
       draftWorkspaceId: packKey ? workspaceId : null,
       notedItems: samePack ? current.notedItems : {},
       draftSaveFailed: samePack ? current.draftSaveFailed : false,
+      practiceReadSettledToken: settledReadToken,
       failure: null,
       submitFailure: samePack ? current.submitFailure : null,
     })
@@ -672,9 +694,10 @@ export const paneContentStore = {
       return
     }
     // 生成失败后同样使生成期间发起的缓存读失效，避免旧读覆盖恢复的旧题/失败状态。
-    nextPracticeSeq(practiceReadSeq, threadId)
+    const settledReadToken = nextPracticeSeq(practiceReadSeq, threadId)
     patchPractice(threadId, {
       phase: 'failed',
+      practiceReadSettledToken: settledReadToken,
       failure: describePaneContentFailure(error, {
         fallback: '生成练习失败，已有题目已保留，可重试。',
         retry,
