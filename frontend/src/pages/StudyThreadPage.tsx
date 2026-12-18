@@ -63,6 +63,7 @@ import {
 } from '@/lib/study-thread/pitfall-candidates'
 import {
   appendPitfallEntry,
+  hasPitfallEntry,
   noteQuizPrompt,
   removePitfallEntry,
 } from '@/lib/study-thread/pitfall-notes'
@@ -264,9 +265,12 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   const appendToNote = useCallback(
     (snippet: string): boolean => {
-      if (!bundle || !activeNoteId || !snippet.trim()) return false
-      const current = draft.body ?? ''
-      const nextBody = current.trim() ? `${current.trimEnd()}\n\n${snippet.trim()}` : snippet.trim()
+      const trimmed = snippet.trim()
+      if (!bundle || !activeNoteId || !trimmed) return false
+      const latest = studyThreadDraftStore.getSnapshot(activeNoteId)
+      const current = latest.noteId === activeNoteId ? latest.body : (draft.body ?? '')
+      if (hasPitfallEntry(current, trimmed)) return true
+      const nextBody = current.trim() ? `${current.trimEnd()}\n\n${trimmed}` : trimmed
       studyThreadDraftStore.edit(bundle.thread.id, activeNoteId, { body: nextBody })
       return true
     },
@@ -1029,6 +1033,19 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   threadRevision={thread.revision}
                   checkpoints={bundle.checkpoints}
                   onAppendToNote={appendToNote}
+                  noteSync={{
+                    available: artifactNoteState.status === 'ready',
+                    body: draft.body,
+                    dirty: draft.dirty,
+                    saving: draft.saving,
+                    saveError: draft.saveError,
+                    hasConflict: draft.hasConflict,
+                    onRetrySave: activeNoteId
+                      ? () => {
+                          void studyThreadDraftStore.retrySave(activeNoteId)
+                        }
+                      : undefined,
+                  }}
                   onSubmitted={({ item, result }) => {
                     if (learningUnitId) notifyUnitReleaseChanged(learningUnitId)
                     void loadBundle()

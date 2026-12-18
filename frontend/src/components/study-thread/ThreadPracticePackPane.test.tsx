@@ -1253,3 +1253,118 @@ describe('ThreadPracticePackPane 微反馈与草稿恢复（P0-2b / P2）', () =
     expect(await screen.findByRole('button', { name: '已记入 ✓' })).toBeDisabled()
   })
 })
+
+describe('ThreadPracticePackPane 记入笔记状态（#939）', () => {
+  const PROMPT = '相关性能否直接推出因果？'
+  const TAKEAWAY = '记住单选要点'
+  const ENTRY = `【练习复盘】${PROMPT}\n要点：${TAKEAWAY}`
+
+  type NoteSync = {
+    available: boolean
+    body: string
+    dirty: boolean
+    saving: boolean
+    saveError: string | null
+    hasConflict: boolean
+    onRetrySave?: () => void
+  }
+
+  async function openWithVerdict(
+    noteSync: NoteSync,
+    onAppendToNote = vi.fn().mockReturnValue(true),
+  ) {
+    getPackMock.mockResolvedValue(readResponse(pack(PROMPT)))
+    submitItemMock.mockResolvedValue({
+      ...wrongItem1(),
+      noteTakeaway: TAKEAWAY,
+    })
+    const tree = (nextNoteSync: NoteSync) => (
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={onAppendToNote}
+          noteSync={nextNoteSync}
+        />
+      </MemoryRouter>
+    )
+    const view = render(tree(noteSync))
+    fireEvent.click(await screen.findByRole('button', { name: '能' }))
+    await screen.findByTestId('practice-verdict-banner')
+    return {
+      view,
+      onAppendToNote,
+      rerender: (next: NoteSync) => view.rerender(tree(next)),
+    }
+  }
+
+  function baseSync(overrides: Partial<NoteSync> = {}): NoteSync {
+    return {
+      available: true,
+      body: '其它用户段落。',
+      dirty: false,
+      saving: false,
+      saveError: null,
+      hasConflict: false,
+      ...overrides,
+    }
+  }
+
+  it('按当前笔记正文区分未记入、草稿已追加、保存中、保存失败、保存成功与笔记不可用', async () => {
+    const retry = vi.fn()
+    const { rerender, onAppendToNote } = await openWithVerdict(baseSync())
+
+    const ready = await screen.findByRole('button', { name: '记入笔记' })
+    expect(ready).toBeEnabled()
+    expect(ready).toHaveAttribute('data-note-entry-state', 'ready')
+    fireEvent.click(ready)
+    expect(onAppendToNote).toHaveBeenCalledWith(ENTRY)
+
+    rerender(baseSync({ body: `其它用户段落。\n\n${ENTRY}`, dirty: true }))
+    const appended = await screen.findByRole('button', { name: '已记入（待保存）' })
+    expect(appended).toBeDisabled()
+    expect(appended).toHaveAttribute('data-note-entry-state', 'appended')
+
+    rerender(baseSync({ body: `其它用户段落。\n\n${ENTRY}`, dirty: true, saving: true }))
+    const saving = await screen.findByRole('button', { name: '保存中…' })
+    expect(saving).toBeDisabled()
+    expect(saving).toHaveAttribute('data-note-entry-state', 'saving')
+
+    rerender(
+      baseSync({
+        body: `其它用户段落。\n\n${ENTRY}`,
+        dirty: true,
+        saveError: '网络异常（HTTP 503）',
+        onRetrySave: retry,
+      }),
+    )
+    const failed = await screen.findByRole('button', { name: '已追加 · 保存失败' })
+    expect(failed).toBeDisabled()
+    expect(failed).toHaveAttribute('data-note-entry-state', 'failed')
+    fireEvent.click(screen.getByTestId('practice-retry-note-save-item-1'))
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(onAppendToNote).toHaveBeenCalledTimes(1)
+
+    rerender(baseSync({ body: `其它用户段落。\n\n${ENTRY}` }))
+    const saved = await screen.findByRole('button', { name: '已记入 ✓' })
+    expect(saved).toBeDisabled()
+    expect(saved).toHaveAttribute('data-note-entry-state', 'saved')
+
+    rerender(baseSync({ available: false, body: '' }))
+    const unavailable = await screen.findByRole('button', { name: '记入笔记' })
+    expect(unavailable).toBeDisabled()
+    expect(unavailable).toHaveAttribute('data-note-entry-state', 'unavailable')
+    expect(unavailable).not.toHaveTextContent('已记入')
+  })
+
+  it('相似题干但不同要点的条目不会误判为已记入', async () => {
+    await openWithVerdict(
+      baseSync({
+        body: `其它用户段落。\n\n【练习复盘】${PROMPT}\n要点：另一个完全不同的要点。`,
+      }),
+    )
+    const add = await screen.findByRole('button', { name: '记入笔记' })
+    expect(add).toBeEnabled()
+    expect(add).toHaveAttribute('data-note-entry-state', 'ready')
+  })
+})

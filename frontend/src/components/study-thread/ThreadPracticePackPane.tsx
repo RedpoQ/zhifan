@@ -37,15 +37,27 @@ import {
   practicePackKey,
   usePaneContent,
 } from '@/lib/study-thread/pane-content-state'
+import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { agentSession } from '@/lib/agent/session-store'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
+
+export type PracticeNoteSyncState = {
+  available: boolean
+  body: string
+  dirty: boolean
+  saving: boolean
+  saveError: string | null
+  hasConflict: boolean
+  onRetrySave?: () => void
+}
 
 interface ThreadPracticePackPaneProps {
   threadId: string
   threadRevision?: number
   checkpoints: StudyThreadCheckpoint[]
   onAppendToNote: (text: string) => boolean | void
+  noteSync?: PracticeNoteSyncState
   onSubmitted?: (payload: {
     item: PracticePackItem
     result: SubmitPracticePackItemResult
@@ -233,6 +245,7 @@ export function ThreadPracticePackPane({
   threadRevision,
   checkpoints,
   onAppendToNote,
+  noteSync,
   onSubmitted,
   onOpenExplainer,
   onRefreshThread,
@@ -527,7 +540,48 @@ export function ThreadPracticePackPane({
               Boolean(verdict && (verdict.wrongOrHint || verdict.result === 'wrong' || isPendingJudgement))
             const isSubmitting = submittingItemId === activeItem.itemId
             const nextItem = verdict ? findNextUnansweredItem(pack.items, results, activeIdx) : null
-            const isNoted = Boolean(notedItems[activeItem.itemId])
+            const entryText = verdict
+              ? practicePitfallEntryText(
+                  activeItem.prompt,
+                  verdict.noteTakeaway || verdict.correctExplanation,
+                )
+              : ''
+            const inNote = noteSync
+              ? noteSync.available && hasPitfallEntry(noteSync.body, entryText)
+              : false
+            const isNoted = noteSync ? inNote : Boolean(notedItems[activeItem.itemId])
+            let entryState:
+              | 'unavailable'
+              | 'ready'
+              | 'appended'
+              | 'saving'
+              | 'failed'
+              | 'conflict'
+              | 'saved'
+            if (noteSync) {
+              if (!noteSync.available) entryState = 'unavailable'
+              else if (!inNote) entryState = 'ready'
+              else if (noteSync.saveError) {
+                entryState = noteSync.hasConflict ? 'conflict' : 'failed'
+              } else if (noteSync.saving) entryState = 'saving'
+              else if (noteSync.dirty) entryState = 'appended'
+              else entryState = 'saved'
+            } else {
+              entryState = isNoted ? 'saved' : 'ready'
+            }
+            const entryLabel =
+              entryState === 'failed'
+                ? '已追加 · 保存失败'
+                : entryState === 'conflict'
+                  ? '已追加 · 保存冲突'
+                  : entryState === 'saving'
+                    ? '保存中…'
+                    : entryState === 'appended'
+                      ? '已记入（待保存）'
+                      : entryState === 'saved'
+                        ? '已记入 ✓'
+                        : '记入笔记'
+            const canAppend = entryState === 'ready'
             return (
               <>
                 <div
@@ -856,29 +910,51 @@ export function ThreadPracticePackPane({
                               </span>
                             ) : null}
                           </span>
-                          <button
-                            type="button"
-                            disabled={isNoted}
-                            data-testid={`practice-append-note-${activeItem.itemId}`}
-                            data-noted={isNoted ? 'true' : 'false'}
-                            onClick={() => {
-                              if (isNoted) return
-                              const appended = onAppendToNote(
-                                `【练习复盘】${activeItem.prompt}\n要点：${verdict.noteTakeaway || verdict.correctExplanation}`,
-                              )
-                              if (appended !== false) {
-                                paneContentStore.markPracticeItemNoted(threadId, activeItem.itemId)
+                          <span className="inline-flex shrink-0 items-center gap-1">
+                            {entryState === 'failed' && noteSync?.onRetrySave && (
+                              <button
+                                type="button"
+                                data-testid={`practice-retry-note-save-${activeItem.itemId}`}
+                                onClick={noteSync.onRetrySave}
+                                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--error-text)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                              >
+                                重试保存
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={!canAppend}
+                              data-testid={`practice-append-note-${activeItem.itemId}`}
+                              data-noted={isNoted ? 'true' : 'false'}
+                              data-note-entry-state={entryState}
+                              title={
+                                entryState === 'unavailable'
+                                  ? '坑点笔记不可用，无法记入。'
+                                  : entryState === 'failed' || entryState === 'conflict'
+                                    ? noteSync?.saveError ?? undefined
+                                    : undefined
                               }
-                            }}
-                            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
-                              isNoted
-                                ? 'text-[var(--success-text)]'
-                                : 'text-[var(--ink)] hover:bg-[var(--state-hover)]'
-                            }`}
-                          >
-                            <Icon icon={isNoted ? Check : StickyNote} className="h-5 w-5" />
-                            {isNoted ? '已记入 ✓' : '记入笔记'}
-                          </button>
+                              onClick={() => {
+                                if (!canAppend) return
+                                const appended = onAppendToNote(entryText)
+                                if (appended !== false) {
+                                  paneContentStore.markPracticeItemNoted(threadId, activeItem.itemId)
+                                }
+                              }}
+                              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:cursor-default ${
+                                isNoted
+                                  ? 'text-[var(--success-text)]'
+                                  : 'text-[var(--ink)] hover:bg-[var(--state-hover)] disabled:opacity-60'
+                              }`}
+                            >
+                              <Icon
+                                icon={isNoted ? Check : StickyNote}
+                                className="h-5 w-5"
+                                iconClassName="h-5 w-5"
+                              />
+                              {entryLabel}
+                            </button>
+                          </span>
                         </div>
                         <p className="leading-relaxed">{verdict.correctExplanation}</p>
                         {isUnjudged && (
