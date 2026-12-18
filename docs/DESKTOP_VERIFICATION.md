@@ -222,6 +222,33 @@ stage_order           gate@1 -> workbench@2 of 3 recorded states
 
 VM 内 Python 运行时当前来自 `C:\zf\app\python\python.exe`（可用 `ZHIFAN_WIN_PYTHON` 指定），WebView2 来自系统 EdgeWebView 运行时（本机实际检测到 159.0.4402.55）。
 
+### 4.2.1 本轮实跑记录（2026-12-18，候选 8af9d67c）
+
+环境：Omarchy Windows 11 VM（容器 `omarchy-windows` 运行中），WebView2 `159.0.4402.55`，
+Windows Python `C:\zf\app\python\python.exe`，无 Provider；候选
+`8af9d67cbe19000def331083b39ce55638a38a17`，三份 `run-meta.json` 均为 `dirty=false`。
+
+| 旅程 | 运行 ID | 结果 | 证据 |
+| --- | --- | --- | --- |
+| `acceptance` | `20261218-215144-2521781` | 18/18 PASS | `.logs/verify-windows-vm/`（`result.json`：无模型阅读/笔记/跨天复习与重启、教练两轮、手动题判定、预览工件与 CSP/边界/保留、取消、worker 退出与 `StartBackend` 恢复、模型门禁 503、`provider_calls=0`、隔离数据根、无残留 worker） |
+| `business` | `20261218-215501-2529636` | 15/15 PASS | `.logs/verify-windows-vm/`（页面/桥、Markdown 导入、笔记建读、重启后资料与笔记仍在、`provider_calls=0`、隔离数据） |
+| `smoke` | `20261218-215434-2528900` | 7/7 PASS | `.logs/verify-windows-vm/`（release 构建启动、WebView2 窗口与 workspace 可见、后端自动启动、无自动化 socket、干净退出） |
+
+Linux 本机 `bash scripts/verify-linux.sh --desktop`（运行 ID `20261218-215647-2534687`，证据目录
+`.logs/verify-backend-flow/`）同时通过：Playwright primary 85/0/0、restart 35/0/0，WebKitGTK
+Linux MyGo 历史回读 PASS（开发态 HTTP，不是 Windows 发布路径）。`verify-linux.sh` 另运行 8 组定向
+前后端测试并全部通过。
+
+本轮未把早期 VM 瞬态失败算作通过：首轮 `acceptance`（`20261218-214930-2515753`）在杀 worker
+后 host socket 拒绝连接；第二轮（`20261218-215039-2519857`）检查本身 18/18 PASS，但 VM 时钟回拨
+导致 `finishedAt < startedAt` 被外层校验拒绝；首轮 `smoke`/`business` 曾出现宿主启动后退出。
+重跑得到上表三份有效 PASS 运行，失败运行保留在 `.logs/verify-windows-vm/` 未删除。
+
+边界：W3 人工发布清单（安装包、便携 Python/运行时、DPI、中文输入法、真实模型冒烟）仍全部
+`NOT RUN`；12-13 后新增的功能面（定时自测、笔记草稿求助、线程疑问/收尾、换版回看、开放自评、
+教练纠错、教练卡、Agent 动作与目标工具、12-16~18 UX 改版）不在固定 VM 旅程检查中，仍为
+`PENDING ACCEPTANCE`；L3 真实模型不消耗额度，保持 `NOT RUN`。只验证 Markdown 导入。
+
 ### 4.3 W3 人工发布验收清单（当前全部 `NOT RUN`）
 
 以下项目必须由用户在真实交互式 Windows 桌面验收；不自动调用付费模型，不改 Windows 安全策略/登录策略/UAC/Defender/防火墙。若使用现有 Omarchy VM，建议另建干净本地测试用户或使用隔离数据，不重置、不删除现有 VM 与数据。
@@ -322,6 +349,7 @@ VM 内 Python 运行时当前来自 `C:\zf\app\python\python.exe`（可用 `ZHIF
 | 11 | 无模型已有能力 | `acceptance-nomodel-reading-available`、`acceptance-note-create-edit-readback`、`acceptance-review-clock-proxy-scheduled`、`acceptance-nomodel-model-gate`、`acceptance-provider-calls-zero` | 有 | **PASS**：资料/大纲/阅读、笔记、复习调度都不需要模型；`agent/runs`、模型出题、模型点评三个入口都按名 503；`provider_calls=0` | `NOT RUN`（本路径就是无模型档） | **PASS** | `NOT RUN` |
 
 `P`（发布产物）整列为 `NOT RUN`：安装器与便携运行时不在本 Skill 范围（§4、§10）。
+2026-12-18 在候选 `8af9d67c` 上重跑 Windows VM `acceptance`/`business`/`smoke` 全部 PASS，记录见 §4.2.1。
 `L3` 整列按用户裁决不消耗真实额度：凡是 L3 缺口都在上面写明缺哪个入口、实测到什么码，
 不写成「已验证」。
 
