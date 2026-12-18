@@ -3911,9 +3911,7 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
 
   it('本机密钥无法读取与缺少 API Key 分开：页面派生 credential_unreadable 并给出重填动作', async () => {
     getBundleMock.mockResolvedValue(materialBundle())
-    getExplanationMock.mockRejectedValue(
-      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
-    )
+    getExplanationMock.mockRejectedValue(new ModelNotConfiguredError('no_credential'))
     getCapabilityMock.mockResolvedValue({
       runtime_ready: true,
       profile_ready: true,
@@ -3929,7 +3927,7 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
 
     renderThread()
 
-    const blocked = await screen.findByTestId('explainer-model-blocked')
+    const blocked = await screen.findByTestId('explainer-failure')
     const guidance = within(blocked).getByTestId('model-guidance')
     expect(guidance).toHaveAttribute('data-model-reason', 'credential_unreadable')
     expect(guidance).toHaveTextContent('无法读取')

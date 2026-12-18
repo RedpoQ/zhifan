@@ -563,7 +563,7 @@ export function ThreadPracticePackPane({
           className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
         >
           {failure.kind === 'model' ? (
-            <ModelGuidance reason={failure.reason} />
+            <ModelGuidance reason={modelBlockReason ?? failure.reason} />
           ) : (
             <p>{failure.message}</p>
           )}

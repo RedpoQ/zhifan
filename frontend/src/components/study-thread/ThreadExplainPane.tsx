@@ -625,7 +625,7 @@ export function ThreadExplainPane({
           data-failure-kind="model"
           className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs text-[var(--secondary)]"
         >
-          <ModelGuidance reason={modelFailure.reason} forExplanation={showModelBlocker} />
+          <ModelGuidance reason={modelBlockReason ?? modelFailure.reason} forExplanation={showModelBlocker} />
         </div>
       )}
 
