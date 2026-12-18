@@ -14,6 +14,7 @@ import {
   type PracticePackReadResponse,
   type PracticePackResponse,
 } from '@/lib/clients/study-threads'
+import { agentSession } from '@/lib/agent/session-store'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 
@@ -178,6 +179,7 @@ beforeEach(() => {
   window.localStorage.clear()
   workspaceStore.reset()
   paneContentStore.resetForTests()
+  vi.restoreAllMocks()
   getPackMock.mockReset()
   generatePackMock.mockReset()
   submitItemMock.mockReset()
@@ -1731,21 +1733,6 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     })
     getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-old')))
     submitItemMock.mockReturnValueOnce(oldSubmit)
-    generatePackMock.mockResolvedValueOnce(
-      generateResponse({
-        packId: 'pack-new',
-        hint: null,
-        items: [
-          {
-            itemId: 'item-new',
-            questionId: 'q-new',
-            kind: 'short_answer',
-            prompt: '新题组题目',
-            options: [],
-          },
-        ],
-      }),
-    )
 
     renderPane()
     await screen.findByText('图 3 里哪些关系有原文依据？')
@@ -1753,9 +1740,17 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
     await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
 
-    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
-    const dialog = await screen.findByTestId('practice-regenerate-confirm')
-    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    // 提交在飞时 UI 已禁止换组（W2）；这里直接经 store 切到新题包，保留
+    // expectedPackKey 对迟到回执的 store 层防护。
+    await act(async () => {
+      const token = paneContentStore.beginPracticeGeneration(THREAD_ID)
+      paneContentStore.resolvePracticeGeneration(
+        THREAD_ID,
+        newShortAnswerPack('pack-new'),
+        token,
+      )
+      await Promise.resolve()
+    })
     expect(await screen.findByText('新题组题目')).toBeInTheDocument()
 
     await act(async () => {
@@ -1775,21 +1770,6 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     })
     getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-old')))
     submitItemMock.mockReturnValueOnce(oldSubmit)
-    generatePackMock.mockResolvedValueOnce(
-      generateResponse({
-        packId: 'pack-new',
-        hint: null,
-        items: [
-          {
-            itemId: 'item-new',
-            questionId: 'q-new',
-            kind: 'short_answer',
-            prompt: '新题组题目',
-            options: [],
-          },
-        ],
-      }),
-    )
 
     renderPane()
     await screen.findByText('图 3 里哪些关系有原文依据？')
@@ -1797,9 +1777,17 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
     await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
 
-    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
-    const dialog = await screen.findByTestId('practice-regenerate-confirm')
-    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    // 提交在飞时 UI 已禁止换组（W2）；这里直接经 store 切到新题包，保留
+    // expectedPackKey 对迟到失败的 store 层防护。
+    await act(async () => {
+      const token = paneContentStore.beginPracticeGeneration(THREAD_ID)
+      paneContentStore.resolvePracticeGeneration(
+        THREAD_ID,
+        newShortAnswerPack('pack-new'),
+        token,
+      )
+      await Promise.resolve()
+    })
     expect(await screen.findByText('新题组题目')).toBeInTheDocument()
 
     await act(async () => {
@@ -1937,6 +1925,379 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     }
   })
 
+  function deferredGeneration() {
+    let resolve!: (value: ReturnType<typeof generateResponse>) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<ReturnType<typeof generateResponse>>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  function newShortAnswerPack(packId = 'pack-race-new'): PracticePack {
+    return {
+      packId,
+      hint: null,
+      items: [
+        {
+          itemId: 'item-new',
+          questionId: 'q-new',
+          kind: 'short_answer',
+          prompt: '新题组题目',
+          options: [],
+        },
+      ],
+    }
+  }
+
+  it('换组生成期间冻结多选：不产生新草稿与提交请求，新题包返回后切换且无残留', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-mc')))
+    generatePackMock.mockReturnValueOnce(generation.promise)
+    submitItemMock.mockResolvedValue(mcReceipt())
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    expect(localDraftEntries()).toEqual({})
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+    const status = await screen.findByTestId('practice-regenerating')
+    expect.soft(status).toHaveTextContent(/只读/)
+
+    const option = screen.getByRole('button', { name: /甲先于乙/ })
+    fireEvent.click(option)
+    const submit = screen.getByRole('button', { name: '提交答案' })
+    fireEvent.click(submit)
+
+    expect(screen.getByText('图 3 里哪些关系有原文依据？')).toBeInTheDocument()
+    expect.soft(option).toBeDisabled()
+    expect.soft(submit).toBeDisabled()
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftPicks).toEqual({})
+    expect.soft(localDraftEntries()).toEqual({})
+    expect.soft(submitItemMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack()))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    const after = paneContentStore.read(THREAD_ID).practice
+    expect(after.phase).toBe('ready')
+    expect(after.pack?.packId).toBe('pack-race-new')
+    expect(after.draftPicks).toEqual({})
+    expect(after.draftTexts).toEqual({})
+    expect(localDraftEntries()).toEqual({})
+    expect(submitItemMock).not.toHaveBeenCalled()
+  })
+
+  it('换组生成期间冻结简答输入、提交按钮与 Ctrl/Meta+Enter', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-sa')))
+    generatePackMock.mockReturnValueOnce(generation.promise)
+    submitItemMock.mockResolvedValue(mcReceipt())
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    await screen.findByText('用自己的话说明因果链为什么不能颠倒。')
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa')
+    fireEvent.change(textarea, { target: { value: '生成中输入的简答' } })
+    const submit = screen.getByRole('button', { name: '提交答案' })
+    fireEvent.click(submit)
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+
+    expect.soft(textarea).toHaveAttribute('readonly')
+    expect.soft(submit).toBeDisabled()
+    expect.soft(textarea).toHaveValue('')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts).toEqual({})
+    expect.soft(localDraftEntries()).toEqual({})
+    expect.soft(submitItemMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-sa-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    expect(screen.queryByText('用自己的话说明因果链为什么不能颠倒。')).not.toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts).toEqual({})
+    expect(localDraftEntries()).toEqual({})
+  })
+
+  it('换组生成期间提示不可展开，不改变提示暴露持久化', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(
+      readResponse({ ...mixedDraftPack('pack-race-hint'), hint: '先想清楚因果方向' }),
+    )
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+
+    const hintButton = screen.getByRole('button', { name: '查看提示' })
+    fireEvent.click(hintButton)
+    expect.soft(hintButton).toBeDisabled()
+    expect.soft(screen.queryByText('提示：先想清楚因果方向')).not.toBeInTheDocument()
+    expect.soft(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBeNull()
+    expect.soft(localDraftEntries()).toEqual({})
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-hint-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBeNull()
+  })
+
+  it('已展开提示在生成期间保持可读且不可收起', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(
+      readResponse({ ...mixedDraftPack('pack-race-hint-open'), hint: '先想清楚因果方向' }),
+    )
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: '查看提示' }))
+    expect(screen.getByText('提示：先想清楚因果方向')).toBeInTheDocument()
+    const entriesBefore = localDraftEntries()
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+    const hintButton = screen.getByRole('button', { name: '收起提示' })
+    fireEvent.click(hintButton)
+    expect.soft(hintButton).toBeDisabled()
+    expect.soft(screen.getByText('提示：先想清楚因果方向')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBe(
+      'id:pack-race-hint-open',
+    )
+    expect.soft(localDraftEntries()).toEqual(entriesBefore)
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-hint-next')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    expect(screen.queryByText('提示：先想清楚因果方向')).not.toBeInTheDocument()
+  })
+
+  it('已有草稿与作答在生成期间只读保留，失败后恢复交互、草稿与作答并可重试', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-keep')))
+    submitItemMock.mockResolvedValue(mcReceipt())
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    await screen.findByTestId('practice-verdict-banner')
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa')
+    fireEvent.change(textarea, { target: { value: '确认前的简答草稿' } })
+    const entriesBefore = localDraftEntries()
+    expect(entriesBefore).not.toEqual({})
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+
+    expect(screen.getByText('用自己的话说明因果链为什么不能颠倒。')).toBeInTheDocument()
+    const frozenTextarea = screen.getByTestId('practice-answer-text-item-sa')
+    expect(frozenTextarea).toHaveValue('确认前的简答草稿')
+    fireEvent.change(frozenTextarea, { target: { value: '生成中覆盖' } })
+    fireEvent.keyDown(frozenTextarea, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(frozenTextarea, { key: 'Enter', metaKey: true })
+    expect.soft(frozenTextarea).toHaveAttribute('readonly')
+    expect.soft(frozenTextarea).toHaveValue('确认前的简答草稿')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa']).toBe(
+      '确认前的简答草稿',
+    )
+    expect.soft(localDraftEntries()).toEqual(entriesBefore)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      generation.reject(new Error('fetch failed'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-failure')).toHaveTextContent(
+      '生成练习失败，已有题目已保留，可重试。',
+    )
+    const afterFailure = paneContentStore.read(THREAD_ID).practice
+    expect(afterFailure.phase).toBe('failed')
+    expect(afterFailure.pack?.packId).toBe('pack-race-keep')
+    expect(afterFailure.submissions['item-mc']).toBeDefined()
+    expect(afterFailure.draftTexts['item-sa']).toBe('确认前的简答草稿')
+    expect(localDraftEntries()).toEqual(entriesBefore)
+
+    const recoveredTextarea = screen.getByTestId('practice-answer-text-item-sa')
+    expect(recoveredTextarea).not.toHaveAttribute('readonly')
+    fireEvent.change(recoveredTextarea, { target: { value: '失败后继续写' } })
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa']).toBe('失败后继续写')
+    expect(screen.getByRole('button', { name: '重试出题' })).toBeEnabled()
+  })
+
+  it('已有草稿确认换组后生成期间拦截新写入，成功才切换并清理已确认旧草稿', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-success')))
+    submitItemMock.mockResolvedValue(mcReceipt())
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+
+    const option = screen.getByRole('button', { name: /乙影响甲/ })
+    fireEvent.click(option)
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A'])
+    expect(submitItemMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-success-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    const after = paneContentStore.read(THREAD_ID).practice
+    expect(after.pack?.packId).toBe('pack-race-success-new')
+    expect(after.draftPicks).toEqual({})
+    expect(after.draftTexts).toEqual({})
+    expect(localDraftEntries()).toEqual({})
+  })
+
+  it('生成中卸载再挂载同一线程仍保持只读保护，旧生成完成后正确切换', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValueOnce(readResponse(mixedDraftPack('pack-race-remount')))
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    const first = renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+    first.unmount()
+
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-remount')))
+    renderPane()
+    expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating')
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    const option = screen.getByRole('button', { name: /甲先于乙/ })
+    expect(option).toBeDisabled()
+    fireEvent.click(option)
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks).toEqual({})
+    expect(localDraftEntries()).toEqual({})
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-remount-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.pack?.packId).toBe(
+      'pack-race-remount-new',
+    )
+    expect(localDraftEntries()).toEqual({})
+  })
+
+  it('生成期间冻结记入笔记、重试保存与让教练点破盲区等旧题写入入口', async () => {
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(pack('相关性能否直接推出因果？', 'pack-race-note')))
+    submitItemMock.mockResolvedValue({ ...wrongItem1(), noteTakeaway: '记住要点' })
+    generatePackMock.mockReturnValueOnce(generation.promise)
+    const onAppendToNote = vi.fn().mockReturnValue(true)
+    const onRetrySave = vi.fn()
+    const tree = (noteSync: {
+      available: boolean
+      body: string
+      dirty: boolean
+      saving: boolean
+      saveError: string | null
+      hasConflict: boolean
+      onRetrySave?: () => void
+    }) => (
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={onAppendToNote}
+          noteSync={noteSync}
+        />
+      </MemoryRouter>
+    )
+    const baseSync = {
+      available: true,
+      body: '其它用户段落。',
+      dirty: false,
+      saving: false,
+      saveError: null as string | null,
+      hasConflict: false,
+    }
+    const view = render(tree(baseSync))
+
+    fireEvent.click(await screen.findByRole('button', { name: '能' }))
+    await screen.findByTestId('practice-verdict-banner')
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+
+    const appendNote = screen.getByTestId('practice-append-note-item-1')
+    const askCoach = screen.getByTestId('practice-ask-coach')
+    fireEvent.click(appendNote)
+    fireEvent.click(askCoach)
+    expect.soft(appendNote).toBeDisabled()
+    expect.soft(askCoach).toBeDisabled()
+    expect.soft(onAppendToNote).not.toHaveBeenCalled()
+
+    view.rerender(
+      tree({
+        ...baseSync,
+        body: '其它用户段落。\n\n【练习复盘】相关性能否直接推出因果？\n要点：记住要点',
+        dirty: true,
+        saveError: '网络异常（HTTP 503）',
+        onRetrySave,
+      }),
+    )
+    const retrySave = screen.getByTestId('practice-retry-note-save-item-1')
+    fireEvent.click(retrySave)
+    expect.soft(retrySave).toBeDisabled()
+    expect.soft(onRetrySave).not.toHaveBeenCalled()
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-note-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+  })
+
   it('无模型时即使留有未提交草稿也不展示换组入口，草稿仍保留（#943 + #946）', async () => {
     getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-blocked-draft')))
 
@@ -1959,5 +2320,718 @@ describe('ThreadPracticePackPane 未提交草稿与换组保护（#943）', () =
     expect(await screen.findByTestId('practice-answer-text-item-sa')).toHaveValue(
       '无模型时的未提交草稿',
     )
+  })
+
+  it('提交在飞时禁止换组：不弹确认也不发请求，提交完成后恢复且已答进度仍先确认', async () => {
+    let resolveSubmit!: (value: ReturnType<typeof wrongItem1>) => void
+    const pendingSubmit = new Promise<ReturnType<typeof wrongItem1>>((resolve) => {
+      resolveSubmit = resolve
+    })
+    getPackMock.mockResolvedValue(
+      readResponse(pack('相关性能否直接推出因果？', 'pack-pending-submit')),
+    )
+    submitItemMock.mockReturnValueOnce(pendingSubmit)
+    generatePackMock.mockResolvedValueOnce(generateResponse(pack('新题目', 'pack-2')))
+
+    renderPane()
+    await screen.findByText('相关性能否直接推出因果？')
+    fireEvent.click(screen.getByRole('button', { name: '能' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+
+    const regenerate = screen.getByRole('button', { name: '换一组练习' })
+    expect(regenerate).toBeDisabled()
+    fireEvent.click(regenerate)
+    expect(screen.queryByTestId('practice-regenerate-confirm')).not.toBeInTheDocument()
+    expect(generatePackMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveSubmit(wrongItem1())
+      await Promise.resolve()
+    })
+    await screen.findByTestId('practice-verdict-banner')
+    expect(regenerate).toBeEnabled()
+
+    fireEvent.click(regenerate)
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    expect(dialog).toHaveTextContent(/已作答 1 \/ 1/)
+    expect(generatePackMock).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    expect(await screen.findByText('新题目')).toBeInTheDocument()
+    expect(generatePackMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('提交在飞时即使已有草稿也不弹确认，提交失败后换组入口恢复', async () => {
+    let rejectSubmit!: (reason?: unknown) => void
+    const pendingSubmit = new Promise<never>((_resolve, reject) => {
+      rejectSubmit = reject
+    })
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-pending-submit-draft')))
+    submitItemMock.mockReturnValueOnce(pendingSubmit)
+
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    fireEvent.change(await screen.findByTestId('practice-answer-text-item-sa'), {
+      target: { value: '仍在的简答草稿' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 1 题（未作答）' }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+
+    const regenerate = screen.getByRole('button', { name: '换一组练习' })
+    expect(regenerate).toBeDisabled()
+    fireEvent.click(regenerate)
+    expect(screen.queryByTestId('practice-regenerate-confirm')).not.toBeInTheDocument()
+    expect(generatePackMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      rejectSubmit(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    expect(regenerate).toBeEnabled()
+    fireEvent.click(regenerate)
+    expect(await screen.findByTestId('practice-regenerate-confirm')).toHaveTextContent(
+      /未提交的草稿/,
+    )
+    expect(generatePackMock).not.toHaveBeenCalled()
+  })
+
+  it('提交在飞时卸载再挂载仍禁止换组，成功回执记录判定并清理在飞事实', async () => {
+    let resolveSubmit!: (value: ReturnType<typeof wrongItem1>) => void
+    const pendingSubmit = new Promise<ReturnType<typeof wrongItem1>>((resolve) => {
+      resolveSubmit = resolve
+    })
+    getPackMock.mockResolvedValue(
+      readResponse(pack('相关性能否直接推出因果？', 'pack-remount-submit')),
+    )
+    submitItemMock.mockReturnValueOnce(pendingSubmit)
+    generatePackMock.mockResolvedValueOnce(generateResponse(pack('新题目', 'pack-2')))
+
+    const first = renderPane()
+    await screen.findByText('相关性能否直接推出因果？')
+    fireEvent.click(screen.getByRole('button', { name: '能' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    getPackMock.mockResolvedValue(
+      readResponse(pack('相关性能否直接推出因果？', 'pack-remount-submit')),
+    )
+    renderPane()
+    await screen.findByText('相关性能否直接推出因果？')
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toEqual({
+      itemId: 'item-1',
+      packKey: 'id:pack-remount-submit',
+    })
+    const regenerate = screen.getByRole('button', { name: '换一组练习' })
+    expect(regenerate).toBeDisabled()
+    expect(screen.getByRole('button', { name: '能' })).toBeDisabled()
+    fireEvent.click(regenerate)
+    expect(screen.queryByTestId('practice-regenerate-confirm')).not.toBeInTheDocument()
+    expect(generatePackMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveSubmit(wrongItem1())
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    expect(regenerate).toBeEnabled()
+
+    fireEvent.click(regenerate)
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    expect(dialog).toHaveTextContent(/已作答 1 \/ 1/)
+    expect(generatePackMock).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    expect(await screen.findByText('新题目')).toBeInTheDocument()
+    expect(generatePackMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('提交在飞时卸载再挂载仍禁止换组，失败回执显示提示并恢复入口', async () => {
+    let rejectSubmit!: (reason?: unknown) => void
+    const pendingSubmit = new Promise<never>((_resolve, reject) => {
+      rejectSubmit = reject
+    })
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-remount-fail')))
+    submitItemMock.mockReturnValueOnce(pendingSubmit)
+
+    const first = renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-remount-fail')))
+    renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    const regenerate = screen.getByRole('button', { name: '换一组练习' })
+    expect(regenerate).toBeDisabled()
+    expect(
+      within(screen.getByTestId('practice-active-item')).getByRole('button', { name: '正在提交…' }),
+    ).toBeDisabled()
+    fireEvent.click(regenerate)
+    expect(screen.queryByTestId('practice-regenerate-confirm')).not.toBeInTheDocument()
+    expect(generatePackMock).not.toHaveBeenCalled()
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toEqual({
+      itemId: 'item-mc',
+      packKey: 'id:pack-remount-fail',
+    })
+
+    await act(async () => {
+      rejectSubmit(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    expect(regenerate).toBeEnabled()
+    fireEvent.click(regenerate)
+    expect(await screen.findByTestId('practice-regenerate-confirm')).toHaveTextContent(
+      /未提交的草稿/,
+    )
+    expect(generatePackMock).not.toHaveBeenCalled()
+  })
+
+  it('生成期间冻结教练点评入口：触发、重试与刷新按钮都 disabled 且点击不发请求', async () => {
+    const startCoachReview = vi.spyOn(agentSession, 'startCoachReview').mockResolvedValueOnce({
+      ok: false,
+      kind: 'thread_revision_stale',
+      message: '线程版本已过期。',
+      reason: 'thread_revision_stale',
+    })
+    const onRefreshThread = vi.fn()
+    const generation = deferredGeneration()
+    getPackMock.mockResolvedValue(readResponse(mixedDraftPack('pack-race-coach')))
+    submitItemMock.mockResolvedValue(mcReceipt())
+    generatePackMock.mockReturnValueOnce(generation.promise)
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          threadRevision={4}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+          onRefreshThread={onRefreshThread}
+        />
+      </MemoryRouter>,
+    )
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await screen.findByTestId('practice-verdict-banner')
+
+    fireEvent.click(screen.getByTestId('coach-review-trigger'))
+    await screen.findByTestId('coach-review-error')
+    expect(screen.getByTestId('coach-review-retry')).toBeEnabled()
+    expect(screen.getByTestId('coach-review-refresh')).toBeEnabled()
+    expect(startCoachReview).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+    const dialog = await screen.findByTestId('practice-regenerate-confirm')
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续换组' }))
+    await waitFor(() =>
+      expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('generating'),
+    )
+
+    const trigger = screen.getByTestId('coach-review-trigger')
+    const retry = screen.getByTestId('coach-review-retry')
+    const refresh = screen.getByTestId('coach-review-refresh')
+    expect(trigger).toBeDisabled()
+    expect(retry).toBeDisabled()
+    expect(refresh).toBeDisabled()
+    fireEvent.click(trigger)
+    fireEvent.click(retry)
+    fireEvent.click(refresh)
+    expect(startCoachReview).toHaveBeenCalledTimes(1)
+    expect(onRefreshThread).not.toHaveBeenCalled()
+
+    await act(async () => {
+      generation.resolve(generateResponse(newShortAnswerPack('pack-race-coach-new')))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('新题组题目')).toBeInTheDocument()
+  })
+})
+
+describe('ThreadPracticePackPane 提交在飞冻结草稿（#964）', () => {
+  function submitRacePack(packId = 'pack-submit-race'): PracticePack {
+    return {
+      packId,
+      hint: '先想清楚因果方向',
+      items: [
+        {
+          itemId: 'item-sa-1',
+          questionId: 'q-sa-1',
+          kind: 'short_answer',
+          prompt: '先说明甲为什么先发生。',
+          options: [],
+        },
+        {
+          itemId: 'item-mc',
+          questionId: 'q-mc',
+          kind: 'multiple_choice',
+          prompt: '图 3 里哪些关系有原文依据？',
+          options: [
+            { key: 'A', label: '选项甲' },
+            { key: 'B', label: '选项乙' },
+            { key: 'C', label: '选项丙' },
+          ],
+        },
+        {
+          itemId: 'item-sa-2',
+          questionId: 'q-sa-2',
+          kind: 'short_answer',
+          prompt: '再说明乙如何受影响。',
+          options: [],
+        },
+      ],
+    }
+  }
+
+  function textReceipt(itemId: string, questionId: string, answerText: string) {
+    return {
+      status: 'applied' as const,
+      itemId,
+      questionId,
+      unitId: null,
+      cardId: null,
+      result: 'unknown' as const,
+      selectedKey: '',
+      selectedLabel: '',
+      selectedKeys: [],
+      selectedLabels: [],
+      correctKey: '',
+      correctLabel: '参考要点。',
+      correctKeys: [],
+      correctLabels: [],
+      correctExplanation: '参考要点。',
+      answerText,
+      expectedAnswer: '参考要点。',
+      judged: false,
+      hintUsed: false,
+      wrongOrHint: false,
+      review: null,
+    }
+  }
+
+  function raceMcReceipt() {
+    return {
+      status: 'applied' as const,
+      itemId: 'item-mc',
+      questionId: 'q-mc',
+      unitId: null,
+      cardId: null,
+      result: 'wrong' as const,
+      selectedKey: 'A',
+      selectedLabel: '选项甲',
+      selectedKeys: ['A'],
+      selectedLabels: ['选项甲'],
+      correctKey: 'A\nC',
+      correctLabel: '选项甲\n选项丙',
+      correctKeys: ['A', 'C'],
+      correctLabels: ['选项甲', '选项丙'],
+      correctExplanation: '原文给了两条依据。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: true,
+      review: null,
+    }
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  function localDraftEntries(): Record<string, string> {
+    const entries: Record<string, string> = {}
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      if (!key || !key.includes('practice-draft')) continue
+      entries[key] = window.localStorage.getItem(key) ?? ''
+    }
+    return entries
+  }
+
+  it('按钮提交在飞时冻结简答输入、拒绝 later edits，成功后显示真正提交的正文', async () => {
+    const submission = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack()))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+    const storageBeforeSubmit = localDraftEntries()
+    expect(Object.keys(storageBeforeSubmit).length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textarea).toHaveAttribute('readonly'))
+    expect(textarea).toHaveValue('original')
+
+    fireEvent.compositionStart(textarea)
+    fireEvent.change(textarea, { target: { value: 'original plus edits' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+    fireEvent.compositionEnd(textarea, { data: 'original plus edits' })
+
+    expect.soft(textarea).toHaveAttribute('readonly')
+    expect.soft(textarea).toHaveValue('original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+    expect.soft(localDraftEntries()).toEqual(storageBeforeSubmit)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      submission.resolve(textReceipt('item-sa-1', 'q-sa-1', 'original'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('practice-answer-text-item-sa-1')).toHaveValue('original')
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    expect(paneContentStore.read(THREAD_ID).practice.submissions['item-sa-1']?.answerText).toBe(
+      'original',
+    )
+  })
+
+  it('提交失败后简答恢复可编辑并保留原始草稿', async () => {
+    const submission = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack()))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+
+    fireEvent.change(textarea, { target: { value: 'original plus edits' } })
+    expect.soft(textarea).toHaveValue('original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+
+    await act(async () => {
+      submission.reject(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    const restored = screen.getByTestId('practice-answer-text-item-sa-1')
+    expect(restored).not.toHaveAttribute('readonly')
+    expect(restored).toHaveValue('original')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+
+    fireEvent.change(restored, { target: { value: 'original retry' } })
+    expect(restored).toHaveValue('original retry')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe(
+      'original retry',
+    )
+    expect(Object.values(localDraftEntries()).join('\n')).toContain('original retry')
+  })
+
+  it('Ctrl+Enter 与 Meta+Enter 提交在飞期间输入冻结，IME 组合期间不绕过提交', async () => {
+    const first = deferred<ReturnType<typeof textReceipt>>()
+    const second = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack()))
+    submitItemMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+
+    renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+
+    fireEvent.compositionStart(textarea)
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+    expect(submitItemMock).not.toHaveBeenCalled()
+    fireEvent.compositionEnd(textarea)
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true, isComposing: true })
+    expect(submitItemMock).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    expect(submitItemMock).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      'item-sa-1',
+      expect.objectContaining({ text: 'original' }),
+    )
+    const storageWhileFirstPending = localDraftEntries()
+
+    fireEvent.change(textarea, { target: { value: 'ctrl edits' } })
+    fireEvent.compositionStart(textarea)
+    fireEvent.change(textarea, { target: { value: 'ime edits' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    fireEvent.compositionEnd(textarea, { data: 'ime edits' })
+
+    expect.soft(textarea).toHaveAttribute('readonly')
+    expect.soft(textarea).toHaveValue('original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+    expect.soft(localDraftEntries()).toEqual(storageWhileFirstPending)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      first.resolve(textReceipt('item-sa-1', 'q-sa-1', 'original'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 3 题（未作答）' }))
+    const secondTextarea = await screen.findByTestId('practice-answer-text-item-sa-2')
+    fireEvent.change(secondTextarea, { target: { value: 'second original' } })
+    fireEvent.keyDown(secondTextarea, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
+    expect(submitItemMock).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      'item-sa-2',
+      expect.objectContaining({ text: 'second original' }),
+    )
+
+    fireEvent.change(secondTextarea, { target: { value: 'second later edits' } })
+    expect.soft(secondTextarea).toHaveAttribute('readonly')
+    expect.soft(secondTextarea).toHaveValue('second original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-2']).toBe(
+      'second original',
+    )
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      second.resolve(textReceipt('item-sa-2', 'q-sa-2', 'second original'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('practice-answer-text-item-sa-2')).toHaveValue('second original')
+  })
+
+  it('提交在飞时重挂载仍只读并保留原稿，成功回执显示真正提交正文', async () => {
+    const submission = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-remount')))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    const first = renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-remount')))
+    renderPane()
+    const remounted = await screen.findByTestId('practice-answer-text-item-sa-1')
+    expect.soft(remounted).toHaveAttribute('readonly')
+    expect.soft(remounted).toHaveValue('original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toEqual({
+      itemId: 'item-sa-1',
+      packKey: 'id:pack-race-remount',
+    })
+    const storageWhilePending = localDraftEntries()
+
+    fireEvent.compositionStart(remounted)
+    fireEvent.change(remounted, { target: { value: 'remount edits' } })
+    fireEvent.keyDown(remounted, { key: 'Enter', ctrlKey: true })
+    fireEvent.compositionEnd(remounted, { data: 'remount edits' })
+    paneContentStore.setPracticeDraftText(THREAD_ID, 'item-sa-1', 'store direct edits')
+
+    expect.soft(remounted).toHaveValue('original')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+    expect.soft(localDraftEntries()).toEqual(storageWhilePending)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      submission.resolve(textReceipt('item-sa-1', 'q-sa-1', 'original'))
+      await Promise.resolve()
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '跳到第 1 题（待判断）' }))
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('practice-answer-text-item-sa-1')).toHaveValue('original')
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    expect(submitItemMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('提交在飞时重挂载仍只读，失败后恢复可编辑并保留原稿', async () => {
+    const submission = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-remount-fail')))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    const first = renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-remount-fail')))
+    renderPane()
+    const remounted = await screen.findByTestId('practice-answer-text-item-sa-1')
+    expect.soft(remounted).toHaveAttribute('readonly')
+    expect.soft(remounted).toHaveValue('original')
+    fireEvent.change(remounted, { target: { value: 'remount edits' } })
+    expect.soft(remounted).toHaveValue('original')
+
+    await act(async () => {
+      submission.reject(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    const restored = screen.getByTestId('practice-answer-text-item-sa-1')
+    expect(restored).not.toHaveAttribute('readonly')
+    expect(restored).toHaveValue('original')
+    expect(paneContentStore.read(THREAD_ID).practice.pendingSubmission).toBeNull()
+    fireEvent.change(restored, { target: { value: 'edited after failure' } })
+    expect(restored).toHaveValue('edited after failure')
+  })
+
+  it('提交在飞只冻结正在提交的题目：其他题目的草稿仍可编辑并持久化', async () => {
+    const submission = deferred<ReturnType<typeof textReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-scope')))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.change(textarea, { target: { value: 'original' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(textarea).toHaveAttribute('readonly'))
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    const option = screen.getByRole('button', { name: /选项乙/ })
+    expect(option).toBeEnabled()
+    fireEvent.click(option)
+    expect(option).toHaveAttribute('aria-pressed', 'true')
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['B'])
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 3 题（未作答）' }))
+    const other = await screen.findByTestId('practice-answer-text-item-sa-2')
+    expect(other).not.toHaveAttribute('readonly')
+    fireEvent.change(other, { target: { value: '其他题目草稿' } })
+    expect(other).toHaveValue('其他题目草稿')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-2']).toBe('其他题目草稿')
+    expect(paneContentStore.read(THREAD_ID).practice.draftTexts['item-sa-1']).toBe('original')
+    expect(Object.values(localDraftEntries()).join('\n')).toContain('其他题目草稿')
+
+    await act(async () => {
+      submission.resolve(textReceipt('item-sa-1', 'q-sa-1', 'original'))
+      await Promise.resolve()
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '跳到第 1 题（待判断）' }))
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('practice-answer-text-item-sa-1')).toHaveValue('original')
+    const after = paneContentStore.read(THREAD_ID).practice
+    expect(after.draftTexts['item-sa-1']).toBeUndefined()
+    expect(after.draftTexts['item-sa-2']).toBe('其他题目草稿')
+    expect(after.draftPicks['item-mc']).toEqual(['B'])
+  })
+
+  it('多选提交在飞时冻结勾选与直接写入；成功后按服务端选择显示，失败保留勾选', async () => {
+    const submission = deferred<ReturnType<typeof raceMcReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-mc')))
+    submitItemMock.mockReturnValueOnce(submission.promise)
+
+    renderPane()
+    await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    const optionA = screen.getByRole('button', { name: /选项甲/ })
+    fireEvent.click(optionA)
+    expect(optionA).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    expect(submitItemMock).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      'item-mc',
+      expect.objectContaining({ selectedKeys: ['A'] }),
+    )
+    const storageWhilePending = localDraftEntries()
+
+    expect(optionA).toBeDisabled()
+    expect(screen.getByRole('button', { name: /选项乙/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /选项乙/ }))
+    paneContentStore.togglePracticeDraftPick(THREAD_ID, 'item-mc', 'B')
+    expect.soft(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A'])
+    expect.soft(localDraftEntries()).toEqual(storageWhilePending)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      submission.resolve(raceMcReceipt())
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-verdict-banner')).toBeInTheDocument()
+    const practice = paneContentStore.read(THREAD_ID).practice
+    expect(practice.pendingSubmission).toBeNull()
+    expect(practice.draftPicks['item-mc']).toBeUndefined()
+    expect(practice.submissions['item-mc']?.selectedKeys).toEqual(['A'])
+    expect(screen.getByRole('button', { name: /选项甲/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /选项乙/ })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('多选提交失败后保留原勾选并恢复可切换，重试提交反映真实勾选', async () => {
+    const submission = deferred<ReturnType<typeof raceMcReceipt>>()
+    getPackMock.mockResolvedValue(readResponse(submitRacePack('pack-race-mc-fail')))
+    submitItemMock
+      .mockReturnValueOnce(submission.promise)
+      .mockResolvedValueOnce(raceMcReceipt())
+
+    renderPane()
+    await screen.findByTestId('practice-answer-text-item-sa-1')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
+    fireEvent.click(screen.getByRole('button', { name: /选项甲/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+
+    await act(async () => {
+      submission.reject(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    const optionA = screen.getByRole('button', { name: /选项甲/ })
+    const optionB = screen.getByRole('button', { name: /选项乙/ })
+    expect(optionA).toBeEnabled()
+    expect(optionA).toHaveAttribute('aria-pressed', 'true')
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A'])
+
+    fireEvent.click(optionB)
+    expect(paneContentStore.read(THREAD_ID).practice.draftPicks['item-mc']).toEqual(['A', 'B'])
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
+    expect(submitItemMock).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      'item-mc',
+      expect.objectContaining({ selectedKeys: ['A', 'B'] }),
+    )
+  })
+
+  it('单选/判断点击即提交期间不产生第二次提交或草稿改动', async () => {
+    const submission = deferred<ReturnType<typeof wrongItem1>>()
+    getPackMock.mockResolvedValue(
+      readResponse(pack('相关性能否直接推出因果？', 'pack-race-tf')),
+    )
+    submitItemMock
+      .mockReturnValueOnce(submission.promise)
+      .mockResolvedValueOnce(wrongItem1())
+
+    renderPane()
+    await screen.findByText('相关性能否直接推出因果？')
+    fireEvent.click(screen.getByRole('button', { name: '能' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    const yes = screen.getByRole('button', { name: '能' })
+    const no = screen.getByRole('button', { name: '不能' })
+    expect(yes).toBeDisabled()
+    expect(no).toBeDisabled()
+    fireEvent.click(no)
+    expect.soft(submitItemMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      submission.reject(new Error('network'))
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('practice-submit-failure')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '不能' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: '不能' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
   })
 })
