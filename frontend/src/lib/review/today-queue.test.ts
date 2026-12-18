@@ -391,4 +391,49 @@ describe('buildTodayReviewQueue', () => {
     expect(queue.totalCount).toBe(0)
     expect(queue.previewCount).toBe(0)
   })
+
+  it('treats a non-array checks payload as a failed source while keeping loaded cards and sessions', () => {
+    const queue = buildTodayReviewQueue({
+      dueReviews: reviews([card(1)]),
+      dueSource: READY_DUE,
+      checks: null as unknown as TodayCheckItem[],
+      checkSource: READY_CHECK,
+      sessions: [session(2), session(3)],
+      sessionSource: READY_SESSION,
+      previewLimit: 5,
+    })
+
+    expect(queue.checkSourceFailed).toBe(true)
+    expect(queue.checksComplete).toBe(false)
+    expect(queue.complete).toBe(false)
+    expect(queue.dueCards).toHaveLength(1)
+    expect(queue.dueChecks).toEqual([])
+    expect(queue.otherChecks).toEqual([])
+    expect(queue.unscheduledSessions.map((item) => item.id)).toEqual(['session-2', 'session-3'])
+    expect(queue.totalCount).toBeNull()
+    expect(queue.otherCount).toBeNull()
+    expect(queue.previewTruncated).toBe(false)
+  })
+
+  it('treats a non-array sessions payload as a failed source while keeping due cards and checks', () => {
+    const queue = buildTodayReviewQueue({
+      dueReviews: reviews([card(1)]),
+      dueSource: READY_DUE,
+      checks: [check(1)],
+      checkSource: READY_CHECK,
+      sessions: undefined as unknown as ReviewSession[],
+      sessionSource: READY_SESSION,
+      previewLimit: 5,
+    })
+
+    expect(queue.sessionSourceFailed).toBe(true)
+    expect(queue.sessionsComplete).toBe(false)
+    expect(queue.complete).toBe(false)
+    expect(queue.dueCards).toHaveLength(1)
+    expect(queue.dueChecks.map((item) => item.scheduleId)).toEqual(['schedule-1'])
+    expect(queue.unscheduledSessions).toEqual([])
+    expect(queue.totalCount).toBeNull()
+    expect(queue.otherCount).toBeNull()
+    expect(queue.previewTruncated).toBe(false)
+  })
 })

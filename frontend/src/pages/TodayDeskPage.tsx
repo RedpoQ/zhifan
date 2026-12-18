@@ -223,8 +223,7 @@ export function TodayDeskPage() {
     listReviewSessions({ states: TODAY_REVIEW_STATES, limit: REVIEW_FETCH_LIMIT })
       .then((sessions) => {
         if (cancelled) return
-        if (!Array.isArray(sessions)) throw new Error('读取复习安排失败')
-        // 窗口原始长度交给统一队列契约判断是否到达上限；状态筛选也在那里做。
+        // 窗口原始长度与非数组判定统一交给统一队列契约处理。
         setReviewState({ status: 'ready', items: sessions })
       })
       .catch((reason: unknown) => {
@@ -446,7 +445,9 @@ export function TodayDeskPage() {
   const otherChecks = queue.otherChecks
   const threads = threadState.status === 'ready' ? threadState.items : []
   const reviewCount = queue.totalCount
-  const reviewsReady = [dueState, reviewState, checkState].every((state) => state.status === 'ready')
+  const checkFailed = checkState.status === 'error' || (checkState.status === 'ready' && queue.checkSourceFailed)
+  const reviewFailed = reviewState.status === 'error' || (reviewState.status === 'ready' && queue.sessionSourceFailed)
+  const reviewsReady = dueState.status === 'ready' && !checkFailed && !reviewFailed
   useEffect(() => {
     if (queue.complete) {
       publishReviewCount(queue.dueCards.length, queue.otherCount)
@@ -666,7 +667,9 @@ export function TodayDeskPage() {
             <p role="status" className={META}>正在读取复习安排…</p>}
           {dueState.status === 'error' && <ReadError testId="today-due-error" message={dueState.message} retry={retryDue} />}
           {checkState.status === 'error' && <ReadError testId="today-check-error" message={checkState.message} retry={retryChecks} />}
+          {checkState.status === 'ready' && queue.checkSourceFailed && <ReadError testId="today-check-error" message="读取排期复习失败" retry={retryChecks} />}
           {reviewState.status === 'error' && <ReadError testId="today-review-error" message={reviewState.message} retry={retryReviews} />}
+          {reviewState.status === 'ready' && queue.sessionSourceFailed && <ReadError testId="today-review-error" message="读取复习安排失败" retry={retryReviews} />}
           {due.length > 0 && (
             <ul data-testid="today-due-list" className={LIST}>
               {due.map((item) => (

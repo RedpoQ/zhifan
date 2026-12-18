@@ -181,7 +181,11 @@ async function loadDueReviews(): Promise<PracticeDueReviewsData> {
   return {
     queue,
     dueCardsFailed: dueRes.status === 'rejected',
-    otherReviewsFailed: checkRes.status === 'rejected' || sessionRes.status === 'rejected',
+    otherReviewsFailed:
+      checkRes.status === 'rejected' ||
+      sessionRes.status === 'rejected' ||
+      queue.checkSourceFailed ||
+      queue.sessionSourceFailed,
   }
 }
 function loadQuizThreads() { return listStudyThreads({ limit: PRACTICE_PREVIEW_LIMIT }) }

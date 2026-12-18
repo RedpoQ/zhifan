@@ -149,8 +149,6 @@ function ReviewContinuation({ cardId, current }: { cardId: string; current: numb
       const dueReviews = dueResult.value
       const checks = checkResult.status === 'fulfilled' ? checkResult.value : []
       const sessions = sessionResult.status === 'fulfilled' ? sessionResult.value : []
-      const sourcesSucceeded =
-        checkResult.status === 'fulfilled' && sessionResult.status === 'fulfilled'
       const queue = buildTodayReviewQueue({
         dueReviews,
         dueSource: { succeeded: true, fetchLimit: TODAY_REVIEW_LIMIT },
@@ -166,6 +164,11 @@ function ReviewContinuation({ cardId, current }: { cardId: string; current: numb
         },
         previewLimit: TODAY_REVIEW_LIMIT,
       })
+      const sourcesSucceeded =
+        checkResult.status === 'fulfilled' &&
+        sessionResult.status === 'fulfilled' &&
+        !queue.checkSourceFailed &&
+        !queue.sessionSourceFailed
       if (queue.complete) {
         const otherCount = queue.otherCount ?? 0
         if (otherCount > 0 || hasPublishedOtherReviewCount()) {

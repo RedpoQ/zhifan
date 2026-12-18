@@ -665,4 +665,75 @@ describe('DueReviewPage', () => {
     await waitFor(() => expect(result.current).toBe(19))
     expect(submitMock).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps the saved answer when a reread returns non-array checks, hides the exact total, and retries without resubmitting', async () => {
+    publishReviewCount(2, 1)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(3)
+    const sessionT: ReviewSession = {
+      id: 'session-t', scopeKind: 'concept', scope: { conceptId: 'concept-t', label: '会话 T' },
+      state: 'active', revision: 1, activityId: null, title: '会话 T',
+      createdAt: '2026-12-18T00:00:00Z', updatedAt: '2026-12-18T00:00:00Z',
+      startedAt: null, endedAt: null, mastery: null, capabilityConclusion: null,
+    }
+    listTodayChecksMock
+      .mockResolvedValueOnce(null as unknown as TodayCheckItem[])
+      .mockResolvedValueOnce([])
+    listReviewSessionsMock.mockResolvedValue([sessionT])
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+
+    expect(await screen.findByTestId('due-review-verdict')).toHaveTextContent('正确')
+    expect(await screen.findByTestId('due-review-partial-error')).toHaveTextContent(/部分复习安排暂时无法读取，剩余安排数量未知/)
+    expect(screen.queryByTestId('due-review-remaining')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('due-review-remaining-arrangements')).not.toBeInTheDocument()
+    expect(screen.queryByText(/剩余 0 张卡|还有 \d+ 项/)).not.toBeInTheDocument()
+    await waitFor(() => expect(result.current).toBeNull())
+    expect(submitMock).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    expect(await screen.findByTestId('due-review-remaining-arrangements')).toHaveTextContent(/1 项/)
+    await waitFor(() => expect(result.current).toBe(1))
+    expect(submitMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the saved answer and next due card when a reread returns non-array sessions, then retries without resubmitting', async () => {
+    publishReviewCount(2, 1)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(3)
+    const sessionS: ReviewSession = {
+      id: 'session-s', scopeKind: 'concept', scope: { conceptId: 'concept-s', label: '会话 S' },
+      state: 'active', revision: 1, activityId: null, title: '会话 S',
+      createdAt: '2026-12-18T00:00:00Z', updatedAt: '2026-12-18T00:00:00Z',
+      startedAt: null, endedAt: null, mastery: null, capabilityConclusion: null,
+    }
+    getQueueMock.mockResolvedValue({
+      items: [{
+        ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null,
+      }],
+      remainingToday: 1, deferredReason: null, recoverableItems: [],
+    })
+    listTodayChecksMock.mockResolvedValue([])
+    listReviewSessionsMock
+      .mockResolvedValueOnce(null as unknown as ReviewSession[])
+      .mockResolvedValueOnce([sessionS])
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+
+    expect(await screen.findByTestId('due-review-verdict')).toHaveTextContent('正确')
+    expect(await screen.findByText('接下来 · 第二张卡')).toBeInTheDocument()
+    expect(await screen.findByTestId('due-review-partial-error')).toHaveTextContent(/部分复习安排暂时无法读取，剩余安排数量未知/)
+    expect(screen.queryByTestId('due-review-remaining')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('due-review-remaining-arrangements')).not.toBeInTheDocument()
+    expect(screen.queryByText(/剩余 0 张卡|还有 \d+ 项/)).not.toBeInTheDocument()
+    await waitFor(() => expect(result.current).toBeNull())
+    expect(submitMock).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    expect(await screen.findByTestId('due-review-remaining')).toHaveTextContent('本轮剩余 1 张卡')
+    await waitFor(() => expect(result.current).toBe(2))
+    expect(submitMock).toHaveBeenCalledTimes(1)
+  })
 })

@@ -25,6 +25,9 @@ export type TodayReviewQueue = {
   dueCardsComplete: boolean
   checksComplete: boolean
   sessionsComplete: boolean
+  /** 本轮读取是否可判定为该来源失败（请求失败或返回的不是数组）。 */
+  checkSourceFailed: boolean
+  sessionSourceFailed: boolean
   complete: boolean
   cardRoundCount: number | null
   otherCount: number | null
@@ -41,6 +44,7 @@ function sourceComplete(source: TodayQueueSourceFacts, loadedCount: number): boo
  * 统一派生今日复习队列与待复习计数（`/` 今日台、左侧「今天」角标、`/practice` 首屏共用）。
  *
  * 规则：
+ * - `checks` / `sessions` 不是数组时按该来源失败处理：不参与聚合，也不把空数组当成没有待办；
  * - `dueChecks` 只计已到期且来源可用的手动排期，按 `sessionId` 与会话去重，不看标题或文案；
  * - `dueCards` 是服务端返回的本轮到期卡预览，`remainingToday` / `deferredReason` 保留服务端事实；
  * - 每路来源分开看「请求成功」与「可证明全量」：请求失败，或返回条数到达传入的窗口上限，
@@ -60,26 +64,36 @@ export function buildTodayReviewQueue({
 }: {
   dueReviews: TodayReviews
   dueSource: TodayQueueSourceFacts
-  checks: readonly TodayCheckItem[]
+  checks: readonly TodayCheckItem[] | null | undefined
   checkSource: TodayQueueSourceFacts
-  sessions: readonly ReviewSession[]
+  sessions: readonly ReviewSession[] | null | undefined
   sessionSource: TodayQueueSourceFacts
   previewLimit?: number
 }): TodayReviewQueue {
   const dueCards = dueReviews.items
-  const dueChecks = checks.filter((item) => item.dueStatus === 'due' && item.sourceStatus === 'ready')
-  const otherChecks = checks.filter((item) => item.dueStatus !== 'due' || item.sourceStatus !== 'ready')
+  const checkRows = Array.isArray(checks) ? checks : []
+  const sessionRows = Array.isArray(sessions) ? sessions : []
+  const checkSucceeded = Array.isArray(checks) && checkSource.succeeded
+  const sessionSucceeded = Array.isArray(sessions) && sessionSource.succeeded
+  const dueChecks = checkRows.filter((item) => item.dueStatus === 'due' && item.sourceStatus === 'ready')
+  const otherChecks = checkRows.filter((item) => item.dueStatus !== 'due' || item.sourceStatus !== 'ready')
   const scheduledSessions = new Set(
     dueChecks.map((item) => item.sessionId).filter((id): id is string => Boolean(id)),
   )
-  const openSessions = sessions.filter(
+  const openSessions = sessionRows.filter(
     (item) =>
       (item.state === 'prepared' || item.state === 'active') && !scheduledSessions.has(item.id),
   )
   const unscheduledSessions = openSessions.slice(0, previewLimit)
   const dueCardsComplete = sourceComplete(dueSource, dueCards.length)
-  const checksComplete = sourceComplete(checkSource, checks.length)
-  const sessionsComplete = sourceComplete(sessionSource, sessions.length)
+  const checksComplete = sourceComplete(
+    { succeeded: checkSucceeded, fetchLimit: checkSource.fetchLimit },
+    checkRows.length,
+  )
+  const sessionsComplete = sourceComplete(
+    { succeeded: sessionSucceeded, fetchLimit: sessionSource.fetchLimit },
+    sessionRows.length,
+  )
   const complete = dueCardsComplete && checksComplete && sessionsComplete
   const loadedOtherCount = dueChecks.length + openSessions.length
   const otherCount = complete ? loadedOtherCount : null
@@ -97,6 +111,8 @@ export function buildTodayReviewQueue({
     dueCardsComplete,
     checksComplete,
     sessionsComplete,
+    checkSourceFailed: !checkSucceeded,
+    sessionSourceFailed: !sessionSucceeded,
     complete,
     cardRoundCount: dueCardsComplete ? dueCards.length : null,
     otherCount,

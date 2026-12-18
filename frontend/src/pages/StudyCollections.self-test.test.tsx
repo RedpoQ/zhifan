@@ -520,4 +520,69 @@ describe('PracticePage timed self-test entry', () => {
     expect(due.textContent).not.toMatch(/共 \d+ 项/)
     await waitFor(() => expect(result.current).toBeNull())
   })
+
+  it('treats a non-array checks payload as a failed source without failing the whole due block', async () => {
+    publishReviewCount(3, 2)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(5)
+    vi.mocked(getTodayReviews).mockResolvedValue({
+      ...emptyToday,
+      items: [{
+        cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null,
+        unitTitle: '到期卡 1', dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
+      }],
+      remainingToday: 1,
+    })
+    vi.mocked(listTodayChecks).mockResolvedValue(null as unknown as TodayCheckItem[])
+    vi.mocked(listReviewSessions).mockResolvedValue([
+      { id: 'sess-t', title: '会话 T', scopeKind: 'concept', scope: { conceptId: 'concept-t', label: '会话 T' }, state: 'prepared', revision: 1, createdAt: '2026-12-18T00:00:00Z', updatedAt: '2026-12-18T00:00:00Z' } as ReviewSession,
+    ])
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getByRole('link', { name: /到期卡 1/ })).toBeInTheDocument()
+    expect(within(due).getByText('会话 T')).toBeInTheDocument()
+    expect(within(due).getByRole('status')).toHaveTextContent(/部分复习安排暂时无法读取/)
+    expect(within(due).queryByTestId('practice-preview-note')).not.toBeInTheDocument()
+    expect(due.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
+
+  it('treats a non-array sessions payload as a failed source without failing the whole due block', async () => {
+    publishReviewCount(3, 2)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(5)
+    vi.mocked(getTodayReviews).mockResolvedValue({
+      ...emptyToday,
+      items: [{
+        cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null,
+        unitTitle: '到期卡 1', dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
+      }],
+      remainingToday: 1,
+    })
+    vi.mocked(listTodayChecks).mockResolvedValue([{
+      scheduleId: 'sched-s', sessionId: 'sess-s', state: 'scheduled', revision: 1,
+      dueAt: '2026-12-18T00:00:00Z', dueStatus: 'due', sourceStatus: 'ready',
+      threadId: 'thread-s', title: '排期 S', scopeKind: 'concept',
+      scope: { conceptId: 'concept-s', label: '排期 S' }, sessionState: 'active',
+      mastery: null, capabilityConclusion: null,
+    }])
+    vi.mocked(listReviewSessions).mockResolvedValue(null as unknown as ReviewSession[])
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getByRole('link', { name: /到期卡 1/ })).toBeInTheDocument()
+    expect(within(due).getByRole('link', { name: /排期 S/ })).toBeInTheDocument()
+    expect(within(due).getByRole('status')).toHaveTextContent(/部分复习安排暂时无法读取/)
+    expect(due.textContent).not.toMatch(/共 \d+ 项/)
+    await waitFor(() => expect(result.current).toBeNull())
+  })
 })
