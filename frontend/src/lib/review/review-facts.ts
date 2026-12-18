@@ -354,6 +354,15 @@ export function promptDedupeKey(sessionId: string, body: string): string {
 }
 
 /**
+ * 坑点加入复查的幂等键：完整会话标识与规范化坑点正文共同决定。
+ * 不截断会话或正文，长度固定受控；同一坑点重复点击/重试复用同一个键，
+ * 相同前缀、不同后文的坑点是两条不同记录。
+ */
+export function pitfallReviewDedupeKey(sessionId: string, body: string): string {
+  return `pitfall:${stableKey([sessionId, body.trim()])}`
+}
+
+/**
  * 写入失败的可读说明。
  *
  * 后端的 409 是精确的领域拒绝（状态不对、版本过期），但把 `INVALID_SESSION_TRANSITION`
