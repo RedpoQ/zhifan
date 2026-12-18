@@ -609,6 +609,23 @@ def test_slot_status_marks_a_record_whose_process_is_gone(tmp_path: Path) -> Non
     assert "HELD" not in status.stdout
 
 
+def test_ci_backend_job_checkout_can_resolve_origin_main() -> None:
+    """The backend job's comment check needs origin/main in its own checkout."""
+
+    workflow = (
+        REPO_ROOT / ".github" / "workflows" / "architecture-gate.yml"
+    ).read_text(encoding="utf-8")
+    backend_start = workflow.index("\n  backend:\n")
+    frontend_start = workflow.index("\n  frontend:\n", backend_start)
+    backend = workflow[backend_start:frontend_start]
+    checkout = backend.index("uses: actions/checkout@v4")
+    next_step = backend.find("\n      - ", checkout)
+    checkout_step = backend[checkout:] if next_step == -1 else backend[checkout:next_step]
+
+    assert "fetch-depth: 0" in checkout_step
+    assert "bash scripts/verify.sh backend" in backend
+
+
 def test_heavy_pools_are_requested_in_the_documented_order() -> None:
     """verify then desktop is the deadlock invariant; only the call sites hold it.
 

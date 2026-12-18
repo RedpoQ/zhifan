@@ -577,6 +577,131 @@ def test_an_unreadable_note_uses_the_explainer_version_fact(
         assert conn.execute("SELECT COUNT(*) FROM answer_attempts").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("with_old_pack", [False, True])
+@pytest.mark.parametrize(
+    "changes, suffix",
+    [
+        (
+            {"title": "光合作用", "problem_statement": "光合作用的原理是什么？"},
+            "title-and-statement",
+        ),
+        ({"title": "光合作用"}, "title-only"),
+        ({"problem_statement": "光合作用的原理是什么？"}, "statement-only"),
+    ],
+)
+def test_a_topic_change_never_restores_the_previous_explanation_or_pack(
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    with_old_pack: bool,
+    changes: dict,
+    suffix: str,
+) -> None:
+    """Only a note edit may recover the explanation; a new topic retires it."""
+
+    thread = _create_thread(db_path, key=f"thread-topic-{with_old_pack}-{suffix}")
+    _generate_explanation(db_path, thread["id"], monkeypatch)
+    old_pack = None
+    if with_old_pack:
+        old_snapshots = _pack_generator(monkeypatch)
+        old_pack = study_thread_service.generate_structured_practice_pack(
+            thread["id"], db_path=db_path
+        )["pack"]
+        assert len(old_snapshots) == 1
+        assert "DNS" in old_snapshots[0]["explainer"]["summary"]
+
+    study_thread_service.update_thread(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key=f"topic-change-{with_old_pack}-{suffix}",
+        expected_thread_revision=thread["revision"],
+        **changes,
+    )
+
+    snapshots = _pack_generator(monkeypatch)
+    bundle = study_thread_service.get_thread_bundle(thread["id"], db_path=db_path)
+    assert bundle["explainerState"] is None
+    assert bundle["explainerContext"] is None
+    assert bundle["hasPracticePack"] is False
+    read = study_thread_service.get_practice_pack(thread["id"], db_path=db_path)
+    assert read["status"] == "missing"
+    assert read["reason"] == "thread_has_no_source_unit"
+    if old_pack is not None:
+        with pytest.raises(study_thread_service.StudyThreadError):
+            study_thread_service.submit_practice_pack_item(
+                thread["id"],
+                old_pack["items"][0]["itemId"],
+                db_path=db_path,
+                idempotency_key=f"submit-old-topic-{with_old_pack}-{suffix}",
+                selected_keys=["true"],
+            )
+        with _conn(db_path) as conn:
+            assert (
+                conn.execute("SELECT COUNT(*) FROM answer_attempts").fetchone()[0]
+                == 0
+            )
+    with pytest.raises(study_thread_service.StudyThreadError) as excinfo:
+        study_thread_service.generate_structured_practice_pack(
+            thread["id"], db_path=db_path
+        )
+    assert excinfo.value.details["detail"] == "thread_has_no_source_unit"
+    assert snapshots == []
+
+
+@pytest.mark.parametrize("with_old_pack", [False, True])
+def test_a_source_change_never_restores_the_previous_explanation_or_pack(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch, with_old_pack: bool
+) -> None:
+    """Changing the thread's source retires the explanation even if topic stays."""
+
+    thread = _create_thread(db_path, key=f"thread-source-{with_old_pack}")
+    _generate_explanation(db_path, thread["id"], monkeypatch)
+    old_pack = None
+    if with_old_pack:
+        old_snapshots = _pack_generator(monkeypatch)
+        old_pack = study_thread_service.generate_structured_practice_pack(
+            thread["id"], db_path=db_path
+        )["pack"]
+        assert len(old_snapshots) == 1
+        assert "DNS" in old_snapshots[0]["explainer"]["summary"]
+
+    study_thread_service.update_thread(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key=f"source-change-{with_old_pack}",
+        expected_thread_revision=thread["revision"],
+        source={"conversationId": thread["conversationId"]},
+    )
+
+    snapshots = _pack_generator(monkeypatch)
+    bundle = study_thread_service.get_thread_bundle(thread["id"], db_path=db_path)
+    assert bundle["explainerState"] is None
+    assert bundle["explainerContext"] is None
+    assert bundle["hasPracticePack"] is False
+    read = study_thread_service.get_practice_pack(thread["id"], db_path=db_path)
+    assert read["status"] == "missing"
+    assert read["reason"] == "thread_has_no_source_unit"
+    if old_pack is not None:
+        with pytest.raises(study_thread_service.StudyThreadError):
+            study_thread_service.submit_practice_pack_item(
+                thread["id"],
+                old_pack["items"][0]["itemId"],
+                db_path=db_path,
+                idempotency_key=f"submit-old-source-{with_old_pack}",
+                selected_keys=["true"],
+            )
+        with _conn(db_path) as conn:
+            assert (
+                conn.execute("SELECT COUNT(*) FROM answer_attempts").fetchone()[0]
+                == 0
+            )
+    with pytest.raises(study_thread_service.StudyThreadError) as excinfo:
+        study_thread_service.generate_structured_practice_pack(
+            thread["id"], db_path=db_path
+        )
+    assert excinfo.value.details["detail"] == "thread_has_no_source_unit"
+    assert snapshots == []
+
+
 def test_a_thread_without_material_or_explanation_still_refuses(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -677,7 +677,7 @@ def list_thread_receipt_results(
     """Committed receipt results for one thread, in append order."""
     return list(
         conn.execute(
-            "SELECT command, request_fingerprint, result_json"
+            "SELECT command, request_fingerprint, result_json, created_at"
             " FROM study_thread_receipts WHERE thread_id = ? ORDER BY rowid ASC;",
             (thread_id,),
         )

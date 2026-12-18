@@ -103,7 +103,9 @@ def build_thread_bundle(
         "source": source,
         "detail": source_detail,
     }
-    explainer = explainer_context_for_connection(conn, str(thread["id"]))
+    explainer = explainer_context_for_connection(
+        conn, str(thread["id"]), thread=thread
+    )
     has_practice_pack = (
         explainer is not None
         or committed_explainer_pack_receipt(conn, thread) is not None
