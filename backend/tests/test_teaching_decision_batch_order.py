@@ -88,13 +88,56 @@ def _insert_judgment(conn, question_id: str, answer: str) -> None:
     )
 
 
+def _seed_document_scope(conn, file_path: Path, answers: dict[str, str]) -> None:
+    conn.execute(
+        """INSERT INTO documents
+           (id, title, file_name, file_path, status, current_content_revision_id,
+            created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'ready', 'rev-1', ?, ?)""",
+        (
+            DOCUMENT_ID,
+            "沸点与气压",
+            "doc.pdf",
+            str(file_path),
+            DAY1.isoformat(),
+            DAY1.isoformat(),
+        ),
+    )
+    conn.execute(
+        """INSERT INTO chunks
+           (id, document_id, page_start, page_end, content, created_at)
+           VALUES ('chunk-1', ?, 1, 1, ?, ?)""",
+        (DOCUMENT_ID, MATERIAL, DAY1.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO learning_units
+           (id, document_id, title, summary, key_points_json, difficulties_json,
+            source_refs_json, content_revision_id, status, created_at, updated_at)
+           VALUES (?, ?, '沸点与气压', '比较不同气压下的沸点',
+                   '["气压会改变液体沸点"]', '[]', ?, 'rev-1', 'active', ?, ?)""",
+        (
+            UNIT_ID,
+            DOCUMENT_ID,
+            json.dumps([{"chunkId": "chunk-1"}]),
+            DAY1.isoformat(),
+            DAY1.isoformat(),
+        ),
+    )
+    for question_id, answer in answers.items():
+        _insert_judgment(conn, question_id, answer)
+
+
+def _new_database(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    database.init_database(path)
+    return path
+
+
 @pytest.fixture()
 def db_path(tmp_path: Path) -> Path:
     root = tmp_path / "data"
     root.mkdir()
-    path = root / "index" / "zhifan.sqlite3"
-    path.parent.mkdir()
-    database.init_database(path)
+    path = _new_database(root / "index" / "zhifan.sqlite3")
     meta = {
         "documentId": DOCUMENT_ID,
         "contentRevisionId": "rev-1",
@@ -113,42 +156,14 @@ def db_path(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     with database.connection(path) as conn:
-        conn.execute(
-            """INSERT INTO documents
-               (id, title, file_name, file_path, status, current_content_revision_id,
-                created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'ready', 'rev-1', ?, ?)""",
-            (
-                DOCUMENT_ID,
-                "沸点与气压",
-                "doc.pdf",
-                str(root / "doc.pdf"),
-                DAY1.isoformat(),
-                DAY1.isoformat(),
-            ),
+        _seed_document_scope(
+            conn,
+            root / "doc.pdf",
+            {
+                question_id: ANSWERS[question_id]
+                for question_id in ("q1", "q2", "q3", "q4")
+            },
         )
-        conn.execute(
-            """INSERT INTO chunks
-               (id, document_id, page_start, page_end, content, created_at)
-               VALUES ('chunk-1', ?, 1, 1, ?, ?)""",
-            (DOCUMENT_ID, MATERIAL, DAY1.isoformat()),
-        )
-        conn.execute(
-            """INSERT INTO learning_units
-               (id, document_id, title, summary, key_points_json, difficulties_json,
-                source_refs_json, content_revision_id, status, created_at, updated_at)
-               VALUES (?, ?, '沸点与气压', '比较不同气压下的沸点',
-                       '["气压会改变液体沸点"]', '[]', ?, 'rev-1', 'active', ?, ?)""",
-            (
-                UNIT_ID,
-                DOCUMENT_ID,
-                json.dumps([{"chunkId": "chunk-1"}]),
-                DAY1.isoformat(),
-                DAY1.isoformat(),
-            ),
-        )
-        for question_id in ("q1", "q2", "q3", "q4"):
-            _insert_judgment(conn, question_id, ANSWERS[question_id])
         conn.commit()
     return path
 
@@ -407,6 +422,92 @@ def test_explicit_time_order_keeps_exact_consecutive_wrong() -> None:
     assert "受阻复核" in render_teaching_decision(correct_wrong_wrong)
 
 
+def test_same_timestamp_hint_states_ignore_attempt_id_permutations() -> None:
+    attempts = (
+        AttemptFact(
+            attempt_id="attempt-a",
+            question_id="q-1",
+            result="wrong",
+            hint_state="shown",
+            occurred_at="2026-01-01T12:00:00+00:00",
+        ),
+        AttemptFact(
+            attempt_id="attempt-b",
+            question_id="q-2",
+            result="wrong",
+            hint_state="unknown",
+            occurred_at="2026-01-01T12:00:00+00:00",
+        ),
+        AttemptFact(
+            attempt_id="attempt-c",
+            question_id="q-3",
+            result="correct",
+            hint_state="not_recorded",
+            occurred_at="2026-01-01T12:00:00+00:00",
+        ),
+    )
+    observations = []
+    for perm in permutations(("x", "y", "z")):
+        renamed = tuple(
+            AttemptFact(
+                attempt_id=f"attempt-{perm[index]}",
+                question_id=attempt.question_id,
+                result=attempt.result,
+                hint_state=attempt.hint_state,
+                occurred_at=attempt.occurred_at,
+            )
+            for index, attempt in enumerate(attempts)
+        )
+        decision = decide_teaching(TeachingSituation(attempts=renamed))
+        observations.append(
+            (
+                decision.performance.hint_states,
+                decision.performance.consecutive_wrong,
+                decision.performance.consecutive_wrong_max,
+                render_teaching_decision(decision),
+            )
+        )
+    assert len(set(observations)) == 1
+    assert set(observations[0][0]) == {"not_recorded", "unknown", "shown"}
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected_min", "reviewed"),
+    [
+        (("错误", "正确", "错误"), 0, False),
+        (("正确", "正确", "正确"), 2, True),
+    ],
+)
+def test_explicit_timestamps_through_unit_context(
+    db_path: Path,
+    answers: tuple[str, str, str],
+    expected_min: int,
+    reviewed: bool,
+) -> None:
+    for offset, (question_id, answer) in enumerate(
+        zip(("q1", "q2", "q3"), answers, strict=True), start=1
+    ):
+        _submit_at(
+            db_path,
+            question_id,
+            answer,
+            DAY1 + timedelta(seconds=10 * offset),
+        )
+    context = _context(db_path)
+    items = context["learningState"]["observed"]["recentAttempts"]["items"]
+    assert len({item["occurredAt"] for item in items}) == 3
+    decision = decide_from_learning_context(
+        context, learner_message="我接下来应该怎么学？"
+    )
+    performance = decision.performance
+    assert performance.consecutive_wrong == expected_min
+    assert performance.consecutive_wrong_max == expected_min
+    assert performance.blockage.reviewed is reviewed
+    block = render_teaching_decision(decision)
+    assert f"连续判错 {expected_min} 次" in block
+    assert ("受阻复核" in block) is reviewed
+
+
 def test_window_truncation_keeps_batch_bounds_honest(db_path: Path) -> None:
     with database.connection(db_path) as conn:
         for question_id in ("q5", "q6"):
@@ -433,45 +534,13 @@ def test_window_truncation_keeps_batch_bounds_honest(db_path: Path) -> None:
     assert performance.blockage.reviewed is True
     assert "连续判错 6 次" in render_teaching_decision(decision)
 
-    db_path_mixed = db_path.parent / "mixed.sqlite3"
-    database.init_database(db_path_mixed)
+    db_path_mixed = _new_database(db_path.parent / "mixed.sqlite3")
     with database.connection(db_path_mixed) as conn:
-        conn.execute(
-            """INSERT INTO documents
-               (id, title, file_name, file_path, status, current_content_revision_id,
-                created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'ready', 'rev-1', ?, ?)""",
-            (
-                DOCUMENT_ID,
-                "沸点与气压",
-                "doc.pdf",
-                str(Path(db_path).parent.parent / "doc.pdf"),
-                DAY1.isoformat(),
-                DAY1.isoformat(),
-            ),
+        _seed_document_scope(
+            conn,
+            Path(db_path).parent.parent / "doc.pdf",
+            dict.fromkeys(("q1", "q2", "q3", "q4", "q5", "q6"), "正确"),
         )
-        conn.execute(
-            """INSERT INTO chunks
-               (id, document_id, page_start, page_end, content, created_at)
-               VALUES ('chunk-1', ?, 1, 1, ?, ?)""",
-            (DOCUMENT_ID, MATERIAL, DAY1.isoformat()),
-        )
-        conn.execute(
-            """INSERT INTO learning_units
-               (id, document_id, title, summary, key_points_json, difficulties_json,
-                source_refs_json, content_revision_id, status, created_at, updated_at)
-               VALUES (?, ?, '沸点与气压', '比较不同气压下的沸点',
-                       '["气压会改变液体沸点"]', '[]', ?, 'rev-1', 'active', ?, ?)""",
-            (
-                UNIT_ID,
-                DOCUMENT_ID,
-                json.dumps([{"chunkId": "chunk-1"}]),
-                DAY1.isoformat(),
-                DAY1.isoformat(),
-            ),
-        )
-        for question_id in ("q1", "q2", "q3", "q4", "q5", "q6"):
-            _insert_judgment(conn, question_id, ANSWERS["q1"])
         conn.commit()
     for question_id in ("q1", "q2", "q3", "q4", "q5"):
         _submit_at(db_path_mixed, question_id, "错误", shared)

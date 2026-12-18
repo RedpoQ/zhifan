@@ -311,7 +311,7 @@ def _consecutive_wrong_text(performance: PerformanceDecision) -> str:
         return (
             f"连续判错 {minimum}–{maximum} 次"
             f"（可确定下界 {minimum} 次、上限 {maximum} 次；"
-            "同一时间的作答先后未知，不按 ID 推断）"
+            "同一时间的作答先后未知，不按作答 ID 推断）"
         )
     return f"连续判错 {minimum} 次"
 
