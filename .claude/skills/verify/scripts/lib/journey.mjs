@@ -307,16 +307,24 @@ async function runPrimary(driver) {
 
   // 「现在」的计划只排真实存在的事项，而这条线程的候选就是它自己的下一步
   // （`study_threads.next_action`，`frontend/src/lib/coach/now-plan.ts` 的
-  // `continueThreadAction`）。这里用工作台里用户可见的「修改目标」表单填一次，与笔记
+  // `continueThreadAction`）。这里用工作台里用户可见的「调整任务」表单填一次，与笔记
   // 草稿同一类页面动作：点按钮、填字段、提交，不写库、不走内部 setter、不用测试端点。
+  // 入口是顶栏按钮的可访问名（窄栏只显示图标时 `aria-label`/`title` 仍是它）；
+  // 展开后表单里是「下一步约定」（`#meta-next`）与提交按钮「保存目标」。
   // 没有这一步，计划里只会有一条「打开一份资料或一个学习线程」，无法验证计划里的
   // 「开始」是否回到这条线程。
   const nextAction = '把这条线程的坑点笔记补成一句话，再对照参考要点自检一次。'
-  await driver.click(TARGET.inside('[data-testid="thread-task-overview"]', 'button', '修改目标'))
-  await driver.assertVisible(TARGET.css('#meta-next'))
+  await driver.click(TARGET.role('button', '调整任务'))
+  // 展开反馈：按钮可访问名切到「收起任务调整」，表单字段与提交按钮出现。
+  await driver.assertVisible(TARGET.role('button', '收起任务调整'), { timeout: 15_000 })
+  await driver.assertVisible(TARGET.css('#meta-next'), { timeout: 15_000 })
   await driver.fill(TARGET.css('#meta-next'), nextAction)
+  await driver.assertValue(TARGET.css('#meta-next'), nextAction)
   await driver.click(TARGET.role('button', '保存目标'))
-  // 保存成功后表单关闭，摘要区显示「下一步约定：<文本>」；同时按公开 bundle 复核一次。
+  // 保存反馈：表单关闭、按钮可访问名回到「调整任务」、输入框消失，
+  // 摘要区显示「下一步约定：<文本>」；同时按公开 bundle 复核一次。
+  await driver.assertVisible(TARGET.role('button', '调整任务'), { timeout: 15_000 })
+  await driver.assertCount(TARGET.css('#meta-next'), 0, { timeout: 15_000 })
   await driver.assertPageText(nextAction, { exact: false, timeout: 15_000 })
   const afterNextAction = await threadBundle(driver, threadId)
   await driver.assertEqual(afterNextAction?.thread?.nextAction ?? null, nextAction, '线程保存后的下一步约定')

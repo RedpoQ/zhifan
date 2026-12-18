@@ -364,6 +364,76 @@ describe('「现在」的驱动步骤不能被改回深链或去掉同线程断�
   })
 })
 
+// --- #941：任务调整入口与下一步约定保存定稿 -------------------------------
+//
+// 界面顶栏的入口按钮现在是「调整任务」（窄栏只显示图标，可访问名仍来自
+// `aria-label`），表单字段是「下一步约定」（`#meta-next`），提交按钮是「保存目标」。
+// 旧脚本仍在 `[data-testid="thread-task-overview"]` 里找「修改目标」，页面早已没有
+// 这个控件，旅程会一路等到动作超时。下面把这条路径的定位方式与保存后核对钉住。
+describe('#941 任务调整入口按可访问名定位并核对保存结果', () => {
+  it('按顶栏可访问名「调整任务」打开，不按旧文案「修改目标」查找', () => {
+    assert.match(
+      JOURNEY_SOURCE,
+      /TARGET\.role\(\s*'button',\s*'调整任务'\s*\)/,
+      '必须用顶栏按钮的可访问名「调整任务」打开任务调整表单（窄栏只显示图标时也只有它稳定）',
+    )
+    assert.doesNotMatch(
+      JOURNEY_SOURCE,
+      /修改目标/,
+      '界面已无「修改目标」；按旧文案定位会让旅程等不到元素而超时',
+    )
+  })
+
+  it('入口按钮不在 [data-testid="thread-task-overview"] 内查找', () => {
+    assert.doesNotMatch(
+      JOURNEY_SOURCE,
+      /TARGET\.inside\(\s*'\[data-testid="thread-task-overview"\]'\s*,\s*'button'/,
+      '顶栏开关由 topbarToolbar 渲染（可能经 portal 进 TopNavSlot），不在 thread-task-overview 里',
+    )
+  })
+
+  it('展开后断言收起态可访问名、下一步约定字段与提交按钮', () => {
+    assert.match(
+      JOURNEY_SOURCE,
+      /TARGET\.role\(\s*'button',\s*'收起任务调整'\s*\)/,
+      '点开后按钮可访问名切换为「收起任务调整」，用它证明表单确实展开了',
+    )
+    assert.match(
+      JOURNEY_SOURCE,
+      /TARGET\.css\(\s*'#meta-next'\s*\)/,
+      '「下一步约定」输入框是 #meta-next（与 label htmlFor 一致），填的是待保存文本',
+    )
+    assert.match(
+      JOURNEY_SOURCE,
+      /TARGET\.role\(\s*'button',\s*'保存目标'\s*\)/,
+      '提交按钮按可访问名「保存目标」定位',
+    )
+  })
+
+  it('保存后断言表单关闭（回到「调整任务」）并从公开 bundle 核对 nextAction', () => {
+    assert.match(
+      JOURNEY_SOURCE,
+      /assertValue\(\s*TARGET\.css\(\s*'#meta-next'\s*\),\s*nextAction\s*\)/,
+      '提交前要确认输入框里确实是待保存的下一步约定',
+    )
+    assert.match(
+      JOURNEY_SOURCE,
+      /TARGET\.role\(\s*'button',\s*'保存目标'\s*\)[\s\S]*?assertVisible\(\s*TARGET\.role\(\s*'button',\s*'调整任务'\s*\)/,
+      '保存成功后表单关闭、按钮可访问名回到「调整任务」，必须显式断言这一保存反馈',
+    )
+    assert.match(
+      JOURNEY_SOURCE,
+      /assertCount\(\s*TARGET\.css\(\s*'#meta-next'\s*\),\s*0/,
+      '保存成功会关闭表单：输入框必须消失，仅断言页面出现文本不足以证明已保存',
+    )
+    assert.match(
+      JOURNEY_SOURCE,
+      /afterNextAction\?\.thread\?\.nextAction\s*\?\?\s*null,\s*nextAction/,
+      '必须从公开 bundle 复核 nextAction，而不是只信页面文本',
+    )
+  })
+})
+
 // --- #529：INCOMPLETE 不是成功 -------------------------------------------
 //
 // 判据本身只写在 `scripts/verify-backend-flow.sh` 的 `check_browser_result`
