@@ -623,6 +623,47 @@ describe('轻量草稿与局部求助', () => {
     expect(screen.queryByTestId('draft-hint-stop')).toBeNull()
   })
 
+  it('取回提示时仍可停止并重新发送', async () => {
+    stubBackend()
+    const { editor } = await openHintPreviewForStepTwo()
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await screen.findByTestId('draft-hint-running')
+    act(() => agentSessionMock.setDraftHint({
+      status: 'reading', noteId: NOTE.id, noteRevision: 1, runId: 'r', conversationId: 'c',
+    }))
+    fireEvent.click(screen.getByTestId('draft-hint-stop'))
+    expect(stopDraftHintMock).toHaveBeenCalledTimes(1)
+    act(() => agentSessionMock.setDraftHint({
+      status: 'stopped', noteId: NOTE.id, runId: 'r', conversationId: 'c', runState: 'completed',
+    }))
+    expect(editor.value).toBe(NOTE_BODY)
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await waitFor(() => expect(askDraftStepMock).toHaveBeenCalledTimes(2))
+    expect(askDraftStepMock.mock.calls[1]).toEqual(askDraftStepMock.mock.calls[0])
+  })
+
+  it('保存正文保留未提交的尝试，旧版预览不能直接发送', async () => {
+    stubBackend()
+    const { editor } = await openHintPreviewForStepTwo()
+    const fields = { body: '拆成两步', expected: '两类', actual: '一类' }
+    for (const [field, value] of Object.entries(fields)) {
+      fireEvent.change(screen.getByTestId(`draft-attempt-${field}`), { target: { value } })
+    }
+    fireEvent.input(editor, { target: { value: NOTE_BODY + '修订' } })
+    fireEvent.click(screen.getByTestId('note-save'))
+    await waitFor(() => expect(screen.getByTestId('note-view')).toHaveAttribute('data-note-revision', '2'))
+    for (const [field, value] of Object.entries(fields)) {
+      expect(screen.getByTestId(`draft-attempt-${field}`)).toHaveValue(value)
+    }
+    expect(screen.queryByTestId('draft-hint-send')).toBeNull()
+    expect(askDraftStepMock).not.toHaveBeenCalled()
+    editor.setSelectionRange(0, 3)
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    expect(screen.getByTestId('draft-hint-version')).toHaveTextContent('草稿修订 2')
+    expect(screen.getByTestId('draft-hint-preview-expected')).toHaveTextContent('两类')
+  })
+
   it('提示运行可以停止；停止后显示已停止而不是成功回复', async () => {
     stubBackend()
     await openHintPreviewForStepTwo()

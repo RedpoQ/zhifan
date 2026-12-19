@@ -491,7 +491,17 @@ export function TodayDeskPage() {
   const dueChecks = queue.dueChecks
   const sessions = queue.unscheduledSessions
   const otherChecks = queue.otherChecks
-  const threads = threadState.status === 'ready' ? threadState.items : []
+  const recentThreads = threadState.status === 'ready' ? threadState.items : []
+  const threads: StudyThreadSummary[] = []
+  const withdrawnSessions = new Set<string>()
+  for (const thread of recentThreads) {
+    if (thread.recordSummary?.state === 'withdrawn') {
+      if (thread.reviewSessionId) withdrawnSessions.add(thread.reviewSessionId)
+    } else {
+      threads.push(thread)
+    }
+  }
+  const resumableSessions = sessions.filter((session) => !withdrawnSessions.has(session.id))
   const reviewCount = queue.totalCount
   const checkFailed = checkState.status === 'error' || (checkState.status === 'ready' && queue.checkSourceFailed)
   const reviewFailed = reviewState.status === 'error' || (reviewState.status === 'ready' && queue.sessionSourceFailed)
@@ -509,7 +519,7 @@ export function TodayDeskPage() {
   const firstUse = reviewsReady && threadState.status === 'ready' && !threads.length &&
     reviewCount === 0 && !recoverable.length && !otherChecks.length && !deferred
 
-  // 与「现在」共用优先级和时间估算。工作区会话必须经 openContent 打开。
+  // 与「现在」共用优先级。工作区会话必须经 openContent 打开。
   const plan = buildNowPlan({
     dueReviews: due,
     todayChecks: dueChecks.filter((item) => item.threadId),
@@ -524,7 +534,6 @@ export function TodayDeskPage() {
     detail: string
     basis: string
     completion: string
-    estimate: string
     label: string
     threadId?: string
     start: () => void
@@ -552,7 +561,6 @@ export function TodayDeskPage() {
       detail: action.detail,
       basis,
       completion,
-      estimate: `约 ${action.minutes} 分钟`,
       label: action.kind === 'continue-thread' ? '继续学习' : '开始复习',
       threadId,
       start: () => { void navigate(action.to, action.kind === 'due-review' ? { state: reviewStart } : {}) },
@@ -564,16 +572,16 @@ export function TodayDeskPage() {
       title: scopeLabel(sessionCheck), detail: '你安排的复习已到期。',
       basis: `你安排的手动复查已到期（${localDateLabel(sessionCheck.dueAt)}）。`,
       completion: '完成这次复习并保存回答；跳过或延后不会记为已作答。',
-      estimate: '', label: '开始复习', start: () => openTodayCheck(sessionCheck),
+      label: '开始复习', start: () => openTodayCheck(sessionCheck),
     })
   }
-  if (sessions.length) {
-    const session = sessions.find((item) => item.state === 'active') ?? sessions[0]
+  if (resumableSessions.length) {
+    const session = resumableSessions.find((item) => item.state === 'active') ?? resumableSessions[0]
     choices.push({
       title: scopeLabel(session), detail: REVIEW_SESSION_STATE_LABELS[session.state],
       basis: `你有一个「${REVIEW_SESSION_STATE_LABELS[session.state]}」的复习会话。`,
       completion: '完成这一轮复习并结束会话；跳过不会记为已作答。',
-      estimate: '', label: '继续复习', start: () => openReviewSession(session.id),
+      label: '继续复习', start: () => openReviewSession(session.id),
     })
   }
   if (threads.length && !plan.actions.some((action) => action.kind === 'continue-thread')) {
@@ -581,7 +589,7 @@ export function TodayDeskPage() {
     choices.push({
       title: thread.title || thread.problemStatement, detail: threadCheckpointLine(thread),
       basis: threadActionBasis(thread), completion: threadActionCompletion(thread),
-      estimate: '', label: '继续学习', threadId: thread.id, start: () => { void navigate(studyThreadPath(thread.id)) },
+      label: '继续学习', threadId: thread.id, start: () => { void navigate(studyThreadPath(thread.id)) },
     })
   }
   const suggestion = loading ? undefined : choices[choice] ?? choices[0]
@@ -659,10 +667,7 @@ export function TodayDeskPage() {
       <PageHeader title="今天" actions={<span className={META}>{date}</span>} />
       {suggestion && (
         <section aria-label="现在先做" className={`${SURFACE_GROUP} mb-4! space-y-4 p-5 @[560px]:p-6`}>
-          <div className="flex items-center justify-between text-xs leading-5 text-[var(--muted)]">
-            <span>现在先做</span>
-            <span>{suggestion.estimate}</span>
-          </div>
+          <p className="text-xs leading-5 text-[var(--muted)]">现在先做</p>
           <div className="space-y-2">
             <h2 className="text-xl font-semibold" aria-live="polite">{suggestion.title}</h2>
             <p className="whitespace-pre-wrap text-sm leading-6 text-[var(--secondary)]">{suggestion.detail}</p>
@@ -898,7 +903,9 @@ export function TodayDeskPage() {
                   <button type="button" className={ROW} onClick={() => openReviewSession(session.id)}
                     title="在中央工作区打开这次复习">
                     <span aria-hidden className={DOT} />
-                    <span className="min-w-0 flex-1 font-medium">{scopeLabel(session)}</span>
+                    <span className="min-w-0 flex-1 font-medium">
+                      {withdrawnSessions.has(session.id) ? '复习会话（关联线程已撤回）' : scopeLabel(session)}
+                    </span>
                     <span className={META}>{REVIEW_SESSION_STATE_LABELS[session.state]}</span>
                     <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3" />
                   </button>

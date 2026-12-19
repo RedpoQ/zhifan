@@ -457,7 +457,7 @@ def _pack_record(
             result=outcome,
             hint_state=hint_state,
             self_assessment=None,
-            review_conflict=None,
+            review_conflict=_review_conflict(conn, attempt_id),
             attempt_id=item_id,
             source_label="题包作答",
         )

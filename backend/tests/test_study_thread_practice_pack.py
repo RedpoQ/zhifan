@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from app.services import (
+    answer_review_service,
     answer_service,
     fsrs_card_service,
     provider_headers,
@@ -493,6 +494,43 @@ def test_generate_requires_a_source_unit_and_rejects_bad_composition(
             ).fetchone()[0]
             == 0
         )
+
+
+@pytest.mark.parametrize("verdict", ["overturned", "ambiguous"])
+def test_pack_review_conflict_overrides_independent_progress(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch, verdict: str
+) -> None:
+    thread = _create_thread(db_path, source=_seed_source(db_path))
+    pack = _generate(db_path, thread["id"], monkeypatch)["pack"]
+    item = next(item for item in pack["items"] if item["kind"] == "true_false")
+    answer = study_thread_service.submit_practice_pack_item(
+        thread["id"],
+        item["itemId"],
+        db_path=db_path,
+        idempotency_key="pack-review",
+        selected_key="false",
+        hint_used=False,
+    )
+
+    def summary() -> dict:
+        listed = study_thread_service.list_threads(db_path=db_path)
+        return listed["threads"][0]["recordSummary"]
+
+    assert summary()["progress"][0]["category"] == "independent"
+    answer_review_service.append_attempt_review(
+        answer["attemptId"],
+        verdict=verdict,
+        reason="题目的时间范围不明确",
+        idempotency_key="review-pack-answer",
+        db_path=db_path,
+    )
+    reviewed = summary()
+    assert reviewed["progress"] == []
+    (pending,) = reviewed["toVerify"]
+    assert pending["category"] == "unknown"
+    assert pending["record"]["attemptId"] == answer["attemptId"]
+    assert verdict in pending["basis"]
+    assert any("原判不用于显示进展" in text for text in pending["limitations"])
 
 
 def test_submit_judges_writes_weakness_and_schedules_review(

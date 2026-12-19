@@ -223,7 +223,8 @@ export function NoteDraftWorkPanel({
   readSelectedStep,
 }: NoteDraftWorkPanelProps) {
   const radioName = useId()
-  const [hintPreview, setHintPreview] = useState<HintPreview | null>(null)
+  const [preview, setPreview] = useState<HintPreview | null>(null)
+  const hintPreview = preview?.noteRevision === noteRevision ? preview : null
   const [hintError, setHintError] = useState<string | null>(null)
   const [hintSending, setHintSending] = useState(false)
   const [hintStopping, setHintStopping] = useState(false)
@@ -300,18 +301,18 @@ export function NoteDraftWorkPanel({
     const outcome = readSelectedStep()
     const error = draftStepSelectionError(outcome)
     if (error || outcome.status !== 'selected') {
-      setHintPreview(null)
+      setPreview(null)
       setHintError(error ?? '先在草稿正文里选中推导的一步（同一段内）。')
       return
     }
-    setHintPreview({
+    setPreview({
       quote: outcome.selection.quote,
-      question: DEFAULT_HINT_QUESTION,
+      question: preview?.quote === outcome.selection.quote ? preview.question : DEFAULT_HINT_QUESTION,
       noteRevision,
       expectedResult: attemptExpected.trim(),
       actualResult: attemptActual.trim(),
     })
-  }, [attemptActual, attemptExpected, noteRevision, readSelectedStep])
+  }, [attemptActual, attemptExpected, noteRevision, preview, readSelectedStep])
 
   const sendHint = useCallback(async () => {
     if (!hintPreview || hintSending || hintBusy) return
@@ -340,8 +341,8 @@ export function NoteDraftWorkPanel({
         if (!reportedOnHint) setHintError(result.message)
         return
       }
-      setHintPreview(null)
-      // 求过提示是已发生的事实：重挂载（保存草稿修订）后默认仍是「看过提示后完成」，
+      setPreview((current) => current === hintPreview ? null : current)
+      // 求过提示是已发生的事实：重开笔记后默认仍是「看过提示后完成」，
       // 想记成独立完成需要用户显式改选。
       markHintRequested(noteId)
       sourceChosenRef.current = false
@@ -498,11 +499,13 @@ export function NoteDraftWorkPanel({
         </p>
       ) : null}
 
-      {ownHint?.status === 'sending' ? (
+      {ownHint?.status === 'sending' || ownHint?.status === 'reading' ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p role="status" data-testid="draft-hint-sending">
-            正在把选中的一步发送给教练…
-          </p>
+          {ownHint.status === 'reading' ? (
+            <p role="status" data-testid="draft-hint-reading">教练已完成，正在取回提示…</p>
+          ) : (
+            <p role="status" data-testid="draft-hint-sending">正在把选中的一步发送给教练…</p>
+          )}
           <button
             type="button"
             data-testid="draft-hint-stop"
@@ -552,12 +555,6 @@ export function NoteDraftWorkPanel({
             </p>
           ) : null}
         </div>
-      ) : null}
-
-      {ownHint?.status === 'reading' ? (
-        <p role="status" data-testid="draft-hint-reading">
-          教练已完成，正在取回提示…
-        </p>
       ) : null}
 
       {ownHint?.status === 'reply' ? (
@@ -625,7 +622,7 @@ export function NoteDraftWorkPanel({
               aria-label="要求提示的问题"
               value={hintPreview.question}
               onChange={(event) =>
-                setHintPreview((current) =>
+                setPreview((current) =>
                   current ? { ...current, question: event.target.value } : current,
                 )
               }
@@ -647,7 +644,7 @@ export function NoteDraftWorkPanel({
               type="button"
               data-testid="draft-hint-cancel"
               onClick={() => {
-                setHintPreview(null)
+                setPreview(null)
                 setHintError(null)
               }}
               disabled={hintSending}

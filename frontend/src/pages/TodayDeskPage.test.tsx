@@ -339,6 +339,33 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(progress.textContent).not.toMatch(/学习单元|章节/)
   })
 
+  it('已撤回的线程不推荐续学，关联会话保留复习入口并区分来源', async () => {
+    listStudyThreadsMock.mockResolvedValue({
+      nextCursor: null,
+      threads: [
+        makeSummaryThread('hidden', {
+          reviewSessionId: 'rs-1',
+          recordSummary: {
+            state: 'withdrawn', threadId: 'hidden', version: '1', withdrawnCount: 0,
+            items: [], progress: [], needsHelp: [], toVerify: [], limitations: [],
+            counts: { progress: 0, needsHelp: 0, toVerify: 0 },
+          },
+        }),
+        makeSummaryThread('visible'),
+      ],
+    })
+    listReviewSessionsMock.mockResolvedValue([makeReviewSession(1, 'active')])
+    renderTodayDesk()
+    const card = await screen.findByRole('region', { name: '现在先做' })
+    expect(card).toHaveTextContent('线程 visible')
+    expect(card).not.toHaveTextContent(/约\s*\d+\s*分钟/)
+    expect(screen.queryByText('线程 hidden')).toBeNull()
+    const reviews = screen.getByTestId('today-review-list')
+    expect(reviews).toHaveTextContent('关联线程已撤回')
+    expect(reviews).not.toHaveTextContent('复查项目 1')
+    expect(within(reviews).getByRole('button')).toBeEnabled()
+  })
+
   it('shows at most 5 active/prepared review sessions without overdue totals or red error text', async () => {
     listReviewSessionsMock.mockResolvedValue([
       makeReviewSession(1, 'active'),
@@ -409,6 +436,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
     const dueList = await screen.findByTestId('today-due-list')
     expect(within(dueList).getByRole('link')).toHaveAttribute('href', '/review/due/card-1')
     expect(within(dueList).getByText('水的沸点')).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: '现在先做' })).not.toHaveTextContent(/约\s*\d+\s*分钟/)
     expect(screen.getByRole('heading', { name: '今日复习 · 2 项' })).toBeInTheDocument()
     expect(screen.getByText('受每日复习上限限制，部分项目已延后。')).toBeInTheDocument()
     expect(screen.getByTestId('today-review-card').textContent).not.toMatch(/逾期|积压/)
