@@ -648,3 +648,338 @@ def test_committed_rehearsal_and_preflight_match_tool(pilot, tmp_path):
         "rehearsal-report.json",
     ):
         assert (FROZEN / name).read_bytes() == (generated / name).read_bytes()
+
+
+def _write_csv(path, fields, rows):
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(fields))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _consent_row(pilot, **overrides):
+    row = {
+        "consent_id": "consent-1",
+        "participant": "p1",
+        "consent_version": pilot.CONSENT_VERSION,
+        "granted_at_utc": "2026-01-01T08:00:00+00:00",
+        "withdrawn_at_utc": "",
+        "withdrawal_choice": "",
+        "anonymous_summary_allowed": "1",
+        "identity_mapping_ref": "mapping-1",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_protocol_and_frozen_artifacts_declare_endpoints_denominator_and_authorization(pilot):
+    protocol = (FROZEN / "protocol.md").read_text(encoding="utf-8")
+    for phrase in (
+        "主要终点",
+        "次要终点",
+        "有效终点分母",
+        "评分冻结后解盲",
+        "NOT AUTHORIZED",
+        "consent_version",
+        "L3 模型",
+        "模拟时间戳",
+        "168",
+    ):
+        assert phrase in protocol, phrase
+
+    rubric = json.loads((FROZEN / "rubric.json").read_text(encoding="utf-8"))
+    assert rubric["endpoints"]["primary"] == [
+        "gain",
+        "retained_gain",
+        "fork_solution",
+        "fork_reason",
+    ]
+    assert rubric["endpoints"]["l3_model_scoring_included"] is False
+    assert rubric["authorization"]["status"] == "NOT AUTHORIZED"
+    assert rubric["authorization"]["authorized"] is False
+    assert rubric["consent_version"] == pilot.CONSENT_VERSION
+
+    gate = pilot.preflight()
+    assert gate["endpoints"]["separate_from_l3_model_scoring"] is True
+    assert gate["research_authorization"]["status"] == "NOT AUTHORIZED"
+    assert gate["research_authorization"]["authorized"] is False
+    assert gate["record_lifecycle"]["no_product_database_write"] is True
+    assert gate["record_lifecycle"]["identity_mapping_separate"] is True
+
+    authorization = json.loads(
+        (FROZEN / "authorization.json").read_text(encoding="utf-8")
+    )
+    assert authorization["status"] == "NOT AUTHORIZED"
+    assert authorization["authorized"] is False
+    assert authorization["human_recruitment_allowed"] is False
+    assert (
+        FROZEN / "consent-records.csv"
+    ).read_text(encoding="utf-8") == ",".join(pilot.CONSENT_FIELDS) + "\n"
+
+    manifest = json.loads((FROZEN / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["authorized"] is False
+    assert manifest["authorization_status"] == "NOT AUTHORIZED"
+    for name in ("consent-records.csv", "authorization.json"):
+        assert name in manifest["files"]
+
+
+def test_prepare_writes_isolated_unauthorized_workspace_and_refuses_overwrite(
+    pilot, tmp_path
+):
+    out = tmp_path / "study"
+    manifest = pilot.prepare_research_dir(out)
+    assert manifest["schema"] == pilot.RESEARCH_DIR_SCHEMA
+    assert manifest["isolated_from_product_data"] is True
+    assert manifest["product_database_touched"] is False
+    assert manifest["authorized"] is False
+    assert manifest["authorization"]["status"] == "NOT AUTHORIZED"
+    assert manifest["recruitment_status"] == "NOT RUN"
+    assert manifest["recruitment_performed"] is False
+    assert manifest["real_learning_effect"] == "NOT RUN"
+    assert manifest["real_user_data_read"] is False
+    assert manifest["provider_calls"] == 0
+    assert manifest["network_requests"] == 0
+    assert manifest["freeze_version"] == pilot.freeze_version()
+    for name in (
+        "protocol.md",
+        "pre.txt",
+        "post.txt",
+        "d7.txt",
+        "fork.txt",
+        "empty.csv",
+        "rubric.json",
+        "preflight.json",
+        "consent-records.csv",
+        "authorization.json",
+        "research-manifest.json",
+    ):
+        assert (out / name).is_file(), name
+    assert json.loads(
+        (out / "research-manifest.json").read_text(encoding="utf-8")
+    ) == manifest
+
+    with pytest.raises(pilot.PilotInputError, match="overwrite"):
+        pilot.prepare_research_dir(out)
+    forced = pilot.prepare_research_dir(out, force=True)
+    assert forced["schema"] == pilot.RESEARCH_DIR_SCHEMA
+
+
+def test_entries_refuse_product_data_root_and_database_paths(pilot, tmp_path):
+    product_target = ROOT / "data" / "pilot-should-not-exist"
+    for entry in (
+        pilot.freeze,
+        pilot.write_rehearsal,
+        pilot.prepare_research_dir,
+    ):
+        with pytest.raises(pilot.PilotInputError, match="product data"):
+            entry(product_target)
+        assert not product_target.exists()
+        db_target = tmp_path / "records.sqlite3"
+        with pytest.raises(pilot.PilotInputError, match="database"):
+            entry(db_target)
+        assert not db_target.exists()
+
+    rejected = subprocess.run(
+        [sys.executable, str(SCRIPT), "prepare", str(product_target)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rejected.returncode == 2
+    assert "product data" in rejected.stderr
+    assert not product_target.exists()
+
+
+def test_prepare_cli_reports_unauthorized_state(pilot, tmp_path):
+    out = tmp_path / "cli-study"
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), "prepare", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "research_authorized=false" in completed.stdout
+    assert "authorization_status=NOT AUTHORIZED" in completed.stdout
+    assert "recruitment_status=NOT RUN" in completed.stdout
+    assert "real_learning_effect=NOT RUN" in completed.stdout
+    manifest = json.loads(
+        (out / "research-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["authorized"] is False
+    assert manifest["product_database_touched"] is False
+
+
+def test_consent_ledger_validation_and_rejections(pilot, tmp_path):
+    rows = [
+        _consent_row(pilot, consent_id="c1", participant="p1"),
+        _consent_row(
+            pilot,
+            consent_id="c2",
+            participant="p2",
+            withdrawn_at_utc="2026-01-01T12:00:00+00:00",
+            withdrawal_choice="export_then_delete",
+        ),
+    ]
+    summary = pilot.parse_consent_rows(rows)
+    assert summary["consent_version"] == pilot.CONSENT_VERSION
+    assert summary["counts"] == {
+        "total": 2,
+        "active": 1,
+        "withdrawn": 1,
+        "withdrawal_choices": {"export_then_delete": 1},
+        "anonymous_summary_allowed": 2,
+    }
+
+    consent_path = tmp_path / "consent.csv"
+    _write_csv(consent_path, pilot.CONSENT_FIELDS, rows)
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), "validate-consent", str(consent_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout)
+    assert payload["consent_version"] == pilot.CONSENT_VERSION
+    assert payload["counts"]["total"] == 2
+
+    bad_header = tmp_path / "bad-consent.csv"
+    bad_header.write_text("participant,consent_id\np1,c1\n", encoding="utf-8")
+    rejected_header = subprocess.run(
+        [sys.executable, str(SCRIPT), "validate-consent", str(bad_header)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rejected_header.returncode == 2
+    assert "header" in rejected_header.stderr
+
+    invalid_cases = [
+        [
+            _consent_row(pilot, consent_id="c1", participant="p1"),
+            _consent_row(pilot, consent_id="c1", participant="p2"),
+        ],
+        [
+            _consent_row(pilot, consent_id="c1", participant="p1"),
+            _consent_row(pilot, consent_id="c2", participant="p1"),
+        ],
+        [_consent_row(pilot, consent_version="old-consent")],
+        [_consent_row(pilot, granted_at_utc="2026-01-01T08:00:00")],
+        [
+            _consent_row(
+                pilot,
+                granted_at_utc="2026-01-01T09:00:00+00:00",
+                withdrawn_at_utc="2026-01-01T08:00:00+00:00",
+                withdrawal_choice="delete",
+            )
+        ],
+        [
+            _consent_row(
+                pilot,
+                withdrawn_at_utc="2026-01-01T09:00:00+00:00",
+                withdrawal_choice="keep",
+            )
+        ],
+        [_consent_row(pilot, withdrawal_choice="delete")],
+        [_consent_row(pilot, anonymous_summary_allowed="2")],
+        [_consent_row(pilot, participant="real@example.com")],
+        [_consent_row(pilot, identity_mapping_ref="real name")],
+    ]
+    for bad_rows in invalid_cases:
+        with pytest.raises(pilot.PilotInputError):
+            pilot.parse_consent_rows(bad_rows)
+
+
+def test_analyze_with_consent_cross_checks_coverage_time_and_withdrawal(
+    pilot, tmp_path
+):
+    records = _rows(pilot)
+    records_path = tmp_path / "records.csv"
+    _write_csv(records_path, pilot.FIELDS, records)
+    consent_path = tmp_path / "consent.csv"
+    _write_csv(consent_path, pilot.CONSENT_FIELDS, [_consent_row(pilot)])
+
+    result = pilot.analyze_csv(records_path, consent_path)
+    assert result["real_learning_effect"] == "NOT RUN"
+    assert result["consent_traceability"]["status"] == "PASS"
+    assert result["consent_traceability"]["participants_in_records"] == 1
+    assert result["consent_traceability"]["participants_missing_consent"] == 0
+    assert result["consent_traceability"]["records_checked"] == len(records)
+
+    cli = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "analyze",
+            str(records_path),
+            "--consent",
+            str(consent_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert cli.returncode == 0, cli.stderr
+    payload = json.loads(cli.stdout)
+    assert payload["consent_traceability"]["records_checked"] == len(records)
+
+    _write_csv(
+        consent_path,
+        pilot.CONSENT_FIELDS,
+        [_consent_row(pilot, consent_id="c2", participant="p2")],
+    )
+    with pytest.raises(pilot.PilotInputError, match="missing recorded consent"):
+        pilot.analyze_csv(records_path, consent_path)
+
+    _write_csv(
+        consent_path,
+        pilot.CONSENT_FIELDS,
+        [_consent_row(pilot, granted_at_utc="2026-01-01T09:30:00+00:00")],
+    )
+    with pytest.raises(pilot.PilotInputError, match="precedes recorded consent"):
+        pilot.analyze_csv(records_path, consent_path)
+
+    _write_csv(
+        consent_path,
+        pilot.CONSENT_FIELDS,
+        [
+            _consent_row(
+                pilot,
+                withdrawn_at_utc="2026-01-01T10:30:00+00:00",
+                withdrawal_choice="delete",
+            )
+        ],
+    )
+    with pytest.raises(pilot.PilotInputError, match="after consent withdrawal"):
+        pilot.analyze_csv(records_path, consent_path)
+
+    _write_csv(
+        consent_path,
+        pilot.CONSENT_FIELDS,
+        [
+            _consent_row(
+                pilot,
+                withdrawn_at_utc="2026-01-09T00:00:00+00:00",
+                withdrawal_choice="delete",
+            )
+        ],
+    )
+    allowed = pilot.analyze_csv(records_path, consent_path)
+    assert allowed["consent_traceability"]["withdrawn_participants"] == ["p1"]
+    assert allowed["consent_traceability"]["no_records_after_withdrawal"] is True
+
+
+def test_docs_index_links_pilot_protocol_and_commands():
+    docs_index = (ROOT / "docs" / "README.md").read_text(encoding="utf-8")
+    assert "../experiments/learning-pilot/protocol.md" in docs_index
+    assert "scripts/learning_pilot.py" in docs_index
+    protocol_doc = (
+        ROOT / "docs" / "LEARNING_EVALUATION_PROTOCOL.md"
+    ).read_text(encoding="utf-8")
+    for command in (
+        "python scripts/learning_pilot.py prepare <dir>",
+        "python scripts/learning_pilot.py validate-consent <consent.csv>",
+        "python scripts/learning_pilot.py analyze <records.csv> --consent <consent.csv>",
+    ):
+        assert command in protocol_doc

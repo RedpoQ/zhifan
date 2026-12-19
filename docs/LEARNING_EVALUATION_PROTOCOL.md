@@ -104,6 +104,9 @@ L1/L2 只报告确定性检查项与合成正反例的通过/失败计数，不�
 ```bash
 python scripts/learning_pilot.py check
 python scripts/learning_pilot.py rehearse <dir>
+python scripts/learning_pilot.py prepare <dir>
+python scripts/learning_pilot.py validate-consent <consent.csv>
+python scripts/learning_pilot.py analyze <records.csv> --consent <consent.csv>
 bash scripts/backend-python.sh -m evals.tutor_baseline_replay
 bash scripts/backend-python.sh -m evals.socratic_tutor_replay
 bash scripts/backend-python.sh -m evals.same_thread_resume_replay --out report.json
@@ -123,4 +126,7 @@ python -m evals.runner --arm offline --dataset grading
 ```
 
 以上命令只产生 L1/L2 证据。L3 需要单独授权与预算，L4 需要完成启动前清单并真实招募；
-两者当前均为 `NOT RUN`。
+两者当前均为 `NOT RUN`。`prepare <dir>` 只写隔离研究目录并保持
+`NOT AUTHORIZED`/`NOT RUN`，拒绝仓库 `data/` 产品数据路径；同意与撤回台账字段与
+隐私同意口径见 `experiments/learning-pilot/protocol.md` 与冻结的
+`consent-records.csv`/`authorization.json`。

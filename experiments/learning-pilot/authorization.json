@@ -1,0 +1,16 @@
+{
+  "authorized": false,
+  "authorized_at_utc": null,
+  "authorized_by": null,
+  "consent_version": "learning-pilot-consent-1",
+  "data_owner_approval": null,
+  "ethics_or_human_subjects_approval": null,
+  "human_recruitment_allowed": false,
+  "independent_review": "NOT RUN",
+  "note": "未授权：补齐真实审批、独立审题与同意流程前不得招募或采集任何真人数据。",
+  "provider_authorization": null,
+  "provider_calls_authorized": 0,
+  "real_user_data_collection_allowed": false,
+  "schema": "learning-pilot-authorization-1",
+  "status": "NOT AUTHORIZED"
+}

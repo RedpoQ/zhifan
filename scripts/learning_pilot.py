@@ -23,6 +23,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import statistics
 import sys
 from collections import defaultdict
@@ -34,6 +35,22 @@ SCHEMA_VERSION = "learning-pilot-1"
 SCORING_VERSION = "pilot-rubric-1"
 REHEARSAL_SCHEMA = "learning-pilot-rehearsal-1"
 PREFLIGHT_SCHEMA = "learning-pilot-preflight-1"
+AUTHORIZATION_SCHEMA = "learning-pilot-authorization-1"
+RESEARCH_DIR_SCHEMA = "learning-pilot-research-dir-1"
+CONSENT_VERSION = "learning-pilot-consent-1"
+CONSENT_FIELDS = (
+    "consent_id",
+    "participant",
+    "consent_version",
+    "granted_at_utc",
+    "withdrawn_at_utc",
+    "withdrawal_choice",
+    "anonymous_summary_allowed",
+    "identity_mapping_ref",
+)
+WITHDRAWAL_CHOICES = ("delete", "export_then_delete")
+ANONYMOUS_TOKEN_PATTERN = re.compile(r"[^\s@]{1,64}")
+MAPPING_REF_PATTERN = re.compile(r"[^\s@]{1,128}")
 PHASES = ("pre", "post", "d7", "fork")
 ARMS = ("A", "B")
 GROUPING_SEED = "learning-pilot-1011-v1"
@@ -114,6 +131,75 @@ class PilotInputError(ValueError):
     """A CSV or analysis input violates the frozen pilot contract."""
 
 
+def endpoints_contract() -> dict[str, object]:
+    return {
+        "primary": ["gain", "retained_gain", "fork_solution", "fork_reason"],
+        "secondary": [
+            "change_since_post",
+            "gain_hour",
+            "minutes",
+            "exclusions",
+        ],
+        "valid_endpoint_denominator": (
+            "answer/reason 0/1 单元；资格为 first=1，post/d7/fork 的 unaided=1，"
+            "d7/fork 另需 unseen=1；不合格单元按 not_first/assisted/exposed/"
+            "invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，"
+            "汇总 n 只计有效值"
+        ),
+        "frozen_item_counts": {
+            phase: len(items) for phase, items in FORMS.items()
+        },
+        "delay_hours": DELAY_HOURS,
+        "min_reportable_n": MIN_REPORTABLE_N,
+        "separate_from_l3_model_scoring": True,
+        "l3_model_scoring_included": False,
+    }
+
+
+def authorization_record() -> dict[str, object]:
+    return {
+        "schema": AUTHORIZATION_SCHEMA,
+        "status": "NOT AUTHORIZED",
+        "authorized": False,
+        "human_recruitment_allowed": False,
+        "real_user_data_collection_allowed": False,
+        "provider_calls_authorized": 0,
+        "consent_version": CONSENT_VERSION,
+        "independent_review": "NOT RUN",
+        "ethics_or_human_subjects_approval": None,
+        "data_owner_approval": None,
+        "provider_authorization": None,
+        "authorized_by": None,
+        "authorized_at_utc": None,
+        "note": (
+            "未授权：补齐真实审批、独立审题与同意流程前不得招募或采集任何真人数据。"
+        ),
+    }
+
+
+def consent_template_text() -> str:
+    return ",".join(CONSENT_FIELDS) + "\n"
+
+
+def record_lifecycle_block() -> dict[str, object]:
+    return {
+        "isolated_research_directory": (
+            "由 scripts/learning_pilot.py prepare <dir> 创建隔离研究目录；"
+            "拒绝仓库 data/ 产品数据路径与数据库文件路径"
+        ),
+        "identity_mapping_separate": True,
+        "consent_version": CONSENT_VERSION,
+        "consent_ledger_fields": list(CONSENT_FIELDS),
+        "withdrawal_choices": list(WITHDRAWAL_CHOICES),
+        "withdrawal_actions": "退出后立即停止采集并按选择删除或导出后删除；不回填缺失",
+        "anonymous_summary": (
+            "仅保留匿名汇总须在同意说明中预先说明并由 anonymous_summary_allowed 标记"
+        ),
+        "no_product_database_write": True,
+        "status": "NOT RUN",
+    }
+
+
 def _canonical_json(payload: object) -> str:
     return json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -185,6 +271,10 @@ def _rubric_body() -> dict[str, object]:
         ),
         "delay_window_hours": DELAY_HOURS,
         "min_reportable_n": MIN_REPORTABLE_N,
+        "endpoints": endpoints_contract(),
+        "consent_version": CONSENT_VERSION,
+        "consent_fields": list(CONSENT_FIELDS),
+        "authorization": authorization_record(),
         "scoring": {
             "answer": "0/1 或留空；留空为无效记录，不按 0 分处理",
             "reason": "0/1 或留空；留空为无效记录，不按 0 分处理",
@@ -390,6 +480,9 @@ def preflight() -> dict[str, object]:
             "executes_participant_input": False,
             "status": "PASS" if forms_excluded else "FAIL",
         },
+        "endpoints": endpoints_contract(),
+        "research_authorization": authorization_record(),
+        "record_lifecycle": record_lifecycle_block(),
         "tool_checks": {
             "frozen_forms_and_rubric_available": True,
             "anonymous_csv_template_available": True,
@@ -529,10 +622,47 @@ def protocol_text() -> str:
         f"- [ ] {item['id']}：{item['requirement']}（{item['status']}）"
         for item in _incomplete_prerequisites()
     )
+    endpoints = endpoints_contract()
+    consent_fields = "、".join(CONSENT_FIELDS)
     return (
         "# 知返离线学习成效试点协议（NOT RUN）\n\n"
         "真实学习收益：NOT RUN。当前仅有冻结题卷、合成数据自检、离线评分工具与"
-        "合成演练；尚未独立审题、尚未招募参与者、尚未收集真人数据。\n\n"
+        "合成演练；尚未独立审题、尚未获得研究授权、尚未招募参与者、"
+        "尚未收集真人数据。\n\n"
+        "研究授权：NOT AUTHORIZED / NOT RUN。执行入口为隔离研究目录，"
+        "禁止读取或写入正式学习数据库与真实用户数据。\n\n"
+        "## 终点、分母与报告口径\n\n"
+        "- 主要终点（逐人先报告，再组汇总）：独立即时后测收益 gain = post − pre；"
+        "延迟保持 retained_gain = d7 − pre（d7 距 post 实际经过至少 168 小时才计入）；"
+        "未见迁移题解决方案 fork_solution 与迁移题理由 fork_reason（分别计分）。\n"
+        "- 次要终点：change_since_post = d7 − post；每有效小时收益 gain_hour"
+        "（仅 post 有效分钟 > 0 时计算）；有效学习分钟 minutes；"
+        "退出、缺失、无效记录与排除计数。\n"
+        f"- 有效终点分母：{endpoints['valid_endpoint_denominator']}。"
+        "冻结题数 pre 5、post 5、d7 5、fork 3 题；对比率同时报告分子、分母、"
+        "有效 n、缺失 n、未知 n、错误 n、未运行 n，分母为 0 时写“无有效分母”。\n"
+        "- 退出/缺失/无效记录：参与者可随时无惩罚退出并立即停止采集；"
+        "退出后的阶段保持缺失（None），不追问、不回填、不插补、不填零；"
+        "无法判定（含分歧复核留空）单列未知，不按 0 分计。\n"
+        "- 评分冻结后解盲：评分者只看到盲评表，组别对评分者隐藏；"
+        "评分冻结后才解除盲法；分歧复核，无法判定留空而不填零。\n"
+        "- 模拟时间戳只验证记录校验，不等于真实延迟；"
+        "真实保持须实际经过至少 168 小时并单独测量。\n"
+        "- 结果与 L3 模型教学行为评分严格分开报告：L3 模型评分、L1/L2 演练、"
+        "CI 通过或 Agent 过程指标不得报告、换算或暗示为真人学习收益；"
+        "本试点不调用模型、不读取产品数据。\n\n"
+        "## 参与者授权、隐私同意与匿名记录生命周期\n\n"
+        "- 当前状态 NOT AUTHORIZED / NOT RUN：没有真人研究授权、没有真实参与者，"
+        "不得招募或采集真实数据。\n"
+        "- 采集前逐人取得知情同意；同意与撤回台账记录 consent_version"
+        f"（当前 {CONSENT_VERSION}）、同意时间、撤回时间与撤回选择"
+        "（delete 或 export_then_delete），字段为：" + consent_fields + "。\n"
+        "- 记录只用化名或匿名编号；identity_mapping_ref 只指向协调者单独保管的身份映射，"
+        "真实身份与联系方式不进入产品库、CSV、同意台账或报告；"
+        "仅保留匿名汇总须在同意说明中预先说明并由 anonymous_summary_allowed 标记。\n"
+        "- 退出后按选择删除或导出后删除；匿名记录目录与正式学习数据库隔离，"
+        "由 `python scripts/learning_pilot.py prepare <dir>` 创建并显式写入 "
+        "NOT AUTHORIZED / NOT RUN；工具拒绝使用仓库 data/ 产品数据路径。\n\n"
         "## 正式使用前置（启动前清单，全部完成后才可招募）\n\n"
         "- 正式招募前须由两名未参与出题的独立审题者逐题审题，检查范围、"
         "认知操作、题数、分值、rubric 与难度层级，并完成小样难度检查；"
@@ -547,7 +677,9 @@ def protocol_text() -> str:
         "- 主持人的答案、评分依据与正式题卷不得进入教练上下文；"
         "不执行参与者输入的代码，不调用模型，不上传数据。\n"
         "- 模拟时间戳只验证记录校验，不得当作真实保持；真实延迟保持须实际经过"
-        "至少 168 小时并单独测量。\n\n"
+        "至少 168 小时并单独测量。\n"
+        "- A/B 两组使用同资料、同模型与版本和同一 30 分钟时间预算；"
+        "真实 Provider 若使用须另行授权，当前 provider_calls_authorized=0。\n\n"
         "未完成正式前置：\n\n"
         f"{blockers}\n\n"
         "## 分组与评分\n\n"
@@ -572,11 +704,93 @@ def protocol_text() -> str:
         "发卷、盲评、提示/退出/缺失处理与结果复算，写出报告和清单。\n"
         "4. `python scripts/learning_pilot.py analyze <records.csv>` "
         "输出逐人与分组统计 JSON。\n"
+        "5. `python scripts/learning_pilot.py prepare <dir>` 在隔离研究目录写出"
+        "未授权研究清单、同意台账模板与授权记录（NOT AUTHORIZED / NOT RUN），"
+        "拒绝仓库 data/ 产品数据路径。\n"
+        "6. `python scripts/learning_pilot.py validate-consent <consent.csv>` "
+        "校验同意/撤回台账；`analyze <records.csv> --consent <consent.csv>` "
+        "额外核对逐人同意覆盖与撤回后无采集记录。\n"
     )
 
 
+def _assert_isolated_research_path(
+    output_dir: str | Path, *, action: str
+) -> Path:
+    resolved = Path(output_dir).expanduser().resolve()
+    repo_root = Path(__file__).resolve().parents[1]
+    for root in (repo_root / "data", repo_root / "backend" / "data"):
+        root_resolved = root.resolve()
+        if resolved == root_resolved or root_resolved in resolved.parents:
+            raise PilotInputError(
+                f"refusing to {action} inside product data root: {output_dir}"
+            )
+    if resolved.suffix in {".db", ".sqlite", ".sqlite3"}:
+        raise PilotInputError(
+            f"refusing to {action} on a database file path: {output_dir}"
+        )
+    return resolved
+
+
+def _study_artifacts() -> dict[str, str]:
+    return {
+        "pre.txt": render_form("pre"),
+        "post.txt": render_form("post"),
+        "d7.txt": render_form("d7"),
+        "fork.txt": render_form("fork"),
+        "empty.csv": ",".join(FIELDS) + "\n",
+        "consent-records.csv": consent_template_text(),
+        "rubric.json": (
+            json.dumps(rubric(), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        ),
+        "authorization.json": _json_text(authorization_record()),
+        "protocol.md": protocol_text(),
+        "preflight.json": _json_text(preflight()),
+    }
+
+
+def prepare_research_dir(
+    output_dir: str | Path, *, force: bool = False
+) -> dict[str, object]:
+    directory = _assert_isolated_research_path(
+        output_dir, action="prepare research workspace"
+    )
+    if directory.exists() and any(directory.iterdir()) and not force:
+        raise PilotInputError(
+            f"refusing to overwrite research workspace in {directory}; "
+            "pass --force only before recruitment"
+        )
+    directory.mkdir(parents=True, exist_ok=True)
+    artifacts = _study_artifacts()
+    hashes: dict[str, str] = {}
+    for name, text in artifacts.items():
+        (directory / name).write_text(text, encoding="utf-8")
+        hashes[name] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    manifest: dict[str, object] = {
+        "schema": RESEARCH_DIR_SCHEMA,
+        "isolated_from_product_data": True,
+        "product_database_touched": False,
+        "real_learning_effect": REAL_LEARNING_EFFECT,
+        "recruitment_status": "NOT RUN",
+        "recruitment_performed": False,
+        "real_user_data_read": False,
+        "authorized": False,
+        "authorization": authorization_record(),
+        "consent_version": CONSENT_VERSION,
+        "freeze_version": freeze_version(),
+        "provider_calls": 0,
+        "network_requests": 0,
+        "files": hashes,
+    }
+    (directory / "research-manifest.json").write_text(
+        _json_text(manifest), encoding="utf-8"
+    )
+    return manifest
+
+
 def freeze(output_dir: str | Path, *, force: bool = False) -> dict[str, object]:
-    directory = Path(output_dir)
+    directory = _assert_isolated_research_path(
+        output_dir, action="write frozen artifacts"
+    )
     if directory.exists() and any(directory.iterdir()) and not force:
         raise PilotInputError(
             f"refusing to overwrite frozen artifacts in {directory}; "
@@ -585,16 +799,7 @@ def freeze(output_dir: str | Path, *, force: bool = False) -> dict[str, object]:
     directory.mkdir(parents=True, exist_ok=True)
     rehearsal_rows, rehearsal_report = _build_rehearsal()
     artifacts = {
-        "pre.txt": render_form("pre"),
-        "post.txt": render_form("post"),
-        "d7.txt": render_form("d7"),
-        "fork.txt": render_form("fork"),
-        "empty.csv": ",".join(FIELDS) + "\n",
-        "rubric.json": (
-            json.dumps(rubric(), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-        ),
-        "protocol.md": protocol_text(),
-        "preflight.json": _json_text(preflight()),
+        **_study_artifacts(),
         "rehearsal-records.csv": _records_csv_text(rehearsal_rows),
         "rehearsal-report.json": _json_text(rehearsal_report),
     }
@@ -614,6 +819,9 @@ def freeze(output_dir: str | Path, *, force: bool = False) -> dict[str, object]:
         "min_reportable_n": MIN_REPORTABLE_N,
         "real_learning_effect": REAL_LEARNING_EFFECT,
         "independent_review_required": True,
+        "authorized": False,
+        "authorization_status": "NOT AUTHORIZED",
+        "consent_version": CONSENT_VERSION,
         "files": hashes,
     }
     (directory / "manifest.json").write_text(
@@ -887,7 +1095,197 @@ def analyze(rows: Iterable[Mapping[str, str]]) -> dict[str, object]:
     }
 
 
-def analyze_csv(path: str | Path) -> dict[str, object]:
+def _parse_anonymous_token(
+    raw: str,
+    label: str,
+    row_number: int,
+    pattern: re.Pattern[str],
+    *,
+    allow_empty: bool = False,
+) -> str:
+    value = (raw or "").strip()
+    if not value:
+        if allow_empty:
+            return ""
+        raise PilotInputError(f"consent row {row_number} {label} is empty")
+    if not pattern.fullmatch(value):
+        raise PilotInputError(
+            f"consent row {row_number} {label} must be anonymous and "
+            "contain no whitespace or '@'"
+        )
+    return value
+
+
+def parse_consent_rows(
+    rows: Iterable[Mapping[str, str]],
+) -> dict[str, object]:
+    records: dict[str, dict[str, object]] = {}
+    consent_ids: set[str] = set()
+    withdrawal_counts: dict[str, int] = defaultdict(int)
+    for row_number, row in enumerate(rows, 1):
+        if set(row) != set(CONSENT_FIELDS):
+            raise PilotInputError(
+                f"consent row {row_number} fields do not match the template"
+            )
+        consent_id = _parse_anonymous_token(
+            row["consent_id"], "consent_id", row_number, MAPPING_REF_PATTERN
+        )
+        if consent_id in consent_ids:
+            raise PilotInputError(
+                f"consent row {row_number} duplicates consent_id {consent_id}"
+            )
+        consent_ids.add(consent_id)
+        participant = _parse_anonymous_token(
+            row["participant"], "participant", row_number, ANONYMOUS_TOKEN_PATTERN
+        )
+        if participant in records:
+            raise PilotInputError(
+                f"consent row {row_number} duplicates participant {participant}"
+            )
+        version = (row["consent_version"] or "").strip()
+        if version != CONSENT_VERSION:
+            raise PilotInputError(
+                f"consent row {row_number} consent_version must be {CONSENT_VERSION}"
+            )
+        granted_raw = (row["granted_at_utc"] or "").strip()
+        if not granted_raw:
+            raise PilotInputError(
+                f"consent row {row_number} granted_at_utc is empty"
+            )
+        granted = _parse_utc(granted_raw, row_number)
+        withdrawn_raw = (row["withdrawn_at_utc"] or "").strip()
+        choice = (row["withdrawal_choice"] or "").strip()
+        withdrawn: datetime | None = None
+        if withdrawn_raw:
+            withdrawn = _parse_utc(withdrawn_raw, row_number)
+            if withdrawn < granted:
+                raise PilotInputError(
+                    f"consent row {row_number} withdrawn_at_utc is before consent"
+                )
+            if choice not in WITHDRAWAL_CHOICES:
+                raise PilotInputError(
+                    f"consent row {row_number} withdrawal_choice must be "
+                    + " or ".join(WITHDRAWAL_CHOICES)
+                )
+            withdrawal_counts[choice] += 1
+        elif choice:
+            raise PilotInputError(
+                f"consent row {row_number} withdrawal_choice requires "
+                "withdrawn_at_utc"
+            )
+        allowed = (row["anonymous_summary_allowed"] or "").strip()
+        if allowed not in ("0", "1"):
+            raise PilotInputError(
+                f"consent row {row_number} anonymous_summary_allowed must be 0 or 1"
+            )
+        mapping_ref = _parse_anonymous_token(
+            row["identity_mapping_ref"],
+            "identity_mapping_ref",
+            row_number,
+            MAPPING_REF_PATTERN,
+            allow_empty=True,
+        )
+        records[participant] = {
+            "consent_id": consent_id,
+            "participant": participant,
+            "consent_version": version,
+            "granted_at_utc": granted,
+            "withdrawn_at_utc": withdrawn,
+            "withdrawal_choice": choice or None,
+            "anonymous_summary_allowed": allowed == "1",
+            "identity_mapping_ref": mapping_ref or None,
+        }
+    return {
+        "consent_version": CONSENT_VERSION,
+        "records": records,
+        "counts": {
+            "total": len(records),
+            "active": sum(
+                1
+                for record in records.values()
+                if record["withdrawn_at_utc"] is None
+            ),
+            "withdrawn": sum(
+                1
+                for record in records.values()
+                if record["withdrawn_at_utc"] is not None
+            ),
+            "withdrawal_choices": dict(sorted(withdrawal_counts.items())),
+            "anonymous_summary_allowed": sum(
+                1
+                for record in records.values()
+                if record["anonymous_summary_allowed"]
+            ),
+        },
+    }
+
+
+def load_consent_csv(path: str | Path) -> dict[str, object]:
+    with Path(path).open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames != list(CONSENT_FIELDS):
+            raise PilotInputError(
+                "consent CSV header must match template exactly: "
+                + ",".join(CONSENT_FIELDS)
+            )
+        rows: list[dict[str, str]] = []
+        for row in reader:
+            if None in row or any(value is None for value in row.values()):
+                raise PilotInputError(
+                    "consent CSV row does not match the header column count"
+                )
+            rows.append({key: row[key] for key in CONSENT_FIELDS})
+    return parse_consent_rows(rows)
+
+
+def validate_consent_coverage(
+    rows: Iterable[Mapping[str, str]], consents: Mapping[str, object]
+) -> dict[str, object]:
+    records = consents["records"]
+    assert isinstance(records, dict)
+    materialized = [dict(row) for row in rows]
+    participants = sorted(
+        {(row["participant"] or "").strip() for row in materialized}
+    )
+    missing = [name for name in participants if name not in records]
+    if missing:
+        raise PilotInputError(
+            "participants missing recorded consent: " + ",".join(missing)
+        )
+    withdrawn_participants: set[str] = set()
+    for row_number, row in enumerate(materialized, 1):
+        participant = (row["participant"] or "").strip()
+        record = records[participant]
+        assert isinstance(record, dict)
+        stamp = _parse_utc(row["utc"], row_number)
+        granted = record["granted_at_utc"]
+        if stamp < granted:
+            raise PilotInputError(
+                f"row {row_number} precedes recorded consent for {participant}"
+            )
+        withdrawn = record["withdrawn_at_utc"]
+        if withdrawn is not None:
+            if stamp > withdrawn:
+                raise PilotInputError(
+                    f"row {row_number} is after consent withdrawal for {participant}"
+                )
+            withdrawn_participants.add(participant)
+    return {
+        "status": "PASS",
+        "consent_version": consents["consent_version"],
+        "counts": consents["counts"],
+        "participants_in_records": len(participants),
+        "participants_missing_consent": 0,
+        "records_checked": len(materialized),
+        "withdrawn_participants": sorted(withdrawn_participants),
+        "no_records_before_consent": True,
+        "no_records_after_withdrawal": True,
+    }
+
+
+def analyze_csv(
+    path: str | Path, consent_path: str | Path | None = None
+) -> dict[str, object]:
     with Path(path).open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         if reader.fieldnames != list(FIELDS):
@@ -899,7 +1297,14 @@ def analyze_csv(path: str | Path) -> dict[str, object]:
             if None in row or any(value is None for value in row.values()):
                 raise PilotInputError("CSV row does not match the header column count")
             rows.append({key: row[key] for key in FIELDS})
-    return analyze(rows)
+    result = analyze(rows)
+    if consent_path is None:
+        return result
+    consents = load_consent_csv(consent_path)
+    return {
+        **result,
+        "consent_traceability": validate_consent_coverage(rows, consents),
+    }
 
 
 def verify_fixed_outputs() -> int:
@@ -1243,7 +1648,9 @@ def rehearse() -> dict[str, object]:
 def write_rehearsal(
     output_dir: str | Path, *, force: bool = False
 ) -> dict[str, object]:
-    directory = Path(output_dir)
+    directory = _assert_isolated_research_path(
+        output_dir, action="write rehearsal artifacts"
+    )
     targets = (
         "rehearsal-records.csv",
         "rehearsal-report.json",
@@ -1299,6 +1706,19 @@ def main(argv: list[str] | None = None) -> int:
     rehearse_parser.add_argument("--force", action="store_true")
     analyze_parser = commands.add_parser("analyze", help="score a de-identified CSV")
     analyze_parser.add_argument("csv_path")
+    analyze_parser.add_argument(
+        "--consent",
+        help="consent and withdrawal ledger CSV to cross-check coverage",
+    )
+    consent_parser = commands.add_parser(
+        "validate-consent", help="validate consent and withdrawal ledger"
+    )
+    consent_parser.add_argument("csv_path")
+    prepare_parser = commands.add_parser(
+        "prepare", help="create an isolated unauthorized study workspace"
+    )
+    prepare_parser.add_argument("output_dir")
+    prepare_parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
 
     try:
@@ -1328,7 +1748,23 @@ def main(argv: list[str] | None = None) -> int:
             print(f"real_learning_effect={REAL_LEARNING_EFFECT}")
             print(f"output_dir={args.output_dir}")
             return 0
-        result = analyze_csv(args.csv_path)
+        if args.command == "prepare":
+            manifest = prepare_research_dir(args.output_dir, force=args.force)
+            print("research_authorized=false")
+            print(f"authorization_status={manifest['authorization']['status']}")
+            print(f"recruitment_status={manifest['recruitment_status']}")
+            print(f"real_learning_effect={manifest['real_learning_effect']}")
+            print(f"output_dir={args.output_dir}")
+            return 0
+        if args.command == "validate-consent":
+            consents = load_consent_csv(args.csv_path)
+            payload = {
+                "consent_version": consents["consent_version"],
+                "counts": consents["counts"],
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+            return 0
+        result = analyze_csv(args.csv_path, args.consent)
         print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
         return 0
     except PilotInputError as exc:

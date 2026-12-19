@@ -86,7 +86,7 @@
       "sha256": "d466120d1f8193975c5e577bac041084fbfb469e5be0ccac28b275eebdffaa46"
     }
   },
-  "freezeVersion": "d2dac04ae65d7701fbbb54a1551cedda5dbd6eac916eae714203b71ae10556fd",
+  "freezeVersion": "bff8310b1e7ff8cbc539f710bd87fb1760376611b144bed9334ffc39b8afde04",
   "grouping": {
     "assignments": {
       "syn-complete": "A",
@@ -186,6 +186,31 @@
       "status": "NOT RUN",
       "withdrawal_anytime_without_penalty": true
     },
+    "endpoints": {
+      "delay_hours": 168,
+      "frozen_item_counts": {
+        "d7": 5,
+        "fork": 3,
+        "post": 5,
+        "pre": 5
+      },
+      "l3_model_scoring_included": false,
+      "min_reportable_n": 5,
+      "primary": [
+        "gain",
+        "retained_gain",
+        "fork_solution",
+        "fork_reason"
+      ],
+      "secondary": [
+        "change_since_post",
+        "gain_hour",
+        "minutes",
+        "exclusions"
+      ],
+      "separate_from_l3_model_scoring": true,
+      "valid_endpoint_denominator": "answer/reason 0/1 单元；资格为 first=1，post/d7/fork 的 unaided=1，d7/fork 另需 unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值"
+    },
     "incomplete_prerequisites": [
       {
         "blocking": true,
@@ -255,6 +280,45 @@
     ],
     "ready_for_recruitment": false,
     "real_learning_effect": "NOT RUN",
+    "record_lifecycle": {
+      "anonymous_summary": "仅保留匿名汇总须在同意说明中预先说明并由 anonymous_summary_allowed 标记",
+      "consent_ledger_fields": [
+        "consent_id",
+        "participant",
+        "consent_version",
+        "granted_at_utc",
+        "withdrawn_at_utc",
+        "withdrawal_choice",
+        "anonymous_summary_allowed",
+        "identity_mapping_ref"
+      ],
+      "consent_version": "learning-pilot-consent-1",
+      "identity_mapping_separate": true,
+      "isolated_research_directory": "由 scripts/learning_pilot.py prepare <dir> 创建隔离研究目录；拒绝仓库 data/ 产品数据路径与数据库文件路径",
+      "no_product_database_write": true,
+      "status": "NOT RUN",
+      "withdrawal_actions": "退出后立即停止采集并按选择删除或导出后删除；不回填缺失",
+      "withdrawal_choices": [
+        "delete",
+        "export_then_delete"
+      ]
+    },
+    "research_authorization": {
+      "authorized": false,
+      "authorized_at_utc": null,
+      "authorized_by": null,
+      "consent_version": "learning-pilot-consent-1",
+      "data_owner_approval": null,
+      "ethics_or_human_subjects_approval": null,
+      "human_recruitment_allowed": false,
+      "independent_review": "NOT RUN",
+      "note": "未授权：补齐真实审批、独立审题与同意流程前不得招募或采集任何真人数据。",
+      "provider_authorization": null,
+      "provider_calls_authorized": 0,
+      "real_user_data_collection_allowed": false,
+      "schema": "learning-pilot-authorization-1",
+      "status": "NOT AUTHORIZED"
+    },
     "review_gate": {
       "required_independent_reviewers": 2,
       "required_item_checks": [
@@ -291,7 +355,7 @@
   "providerCalls": 0,
   "realLearningEffect": "NOT RUN",
   "recomputation": {
-    "analysisSha256": "0c650670c6c7c3b9803b043fe108503f3bfda79f749d094dc29ebd434659e425",
+    "analysisSha256": "d51768452399089ace925ea053aab12b860207a24a546e7710ccbafca06cb9a1",
     "command": "python scripts/learning_pilot.py analyze rehearsal-records.csv",
     "recomputedMatches": true,
     "recordsFieldOrder": [
@@ -323,7 +387,7 @@
         "rows_total": 100
       },
       "delay_hours": 168,
-      "freeze_version": "d2dac04ae65d7701fbbb54a1551cedda5dbd6eac916eae714203b71ae10556fd",
+      "freeze_version": "bff8310b1e7ff8cbc539f710bd87fb1760376611b144bed9334ffc39b8afde04",
       "incomplete_participants": [
         "syn-hint",
         "syn-withdraw",

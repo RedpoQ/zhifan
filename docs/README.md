@@ -1,7 +1,7 @@
 # 文档地图
 
 更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）；2026-11-30 补 §5 ADR 与 §7.1 裁决行（#277）；
-2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界；2026-12-15 补双视角教练 ADR 索引与 §7.1 裁决行；2026-12-17 补 A11 12 题实测与 B04 路线 ADR 索引及 §7.1 裁决行；2026-12-18 补 §6 的 `scripts/check_doc_drift.py` 与 §8 功能清单/更新记录的唯一写法；2026-12-19 补 §5 教学原则与学习困难研究配套一行（#989）与教练 Harness 指令边界审计设计稿（#147）；2026-12-20 补 §2 学习效果评测协议（L1–L4，issue #1023，L3/L4 `NOT RUN`）。本文件只回答「想知道 X 该读哪里」，
+2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界；2026-12-15 补双视角教练 ADR 索引与 §7.1 裁决行；2026-12-17 补 A11 12 题实测与 B04 路线 ADR 索引及 §7.1 裁决行；2026-12-18 补 §6 的 `scripts/check_doc_drift.py` 与 §8 功能清单/更新记录的唯一写法；2026-12-19 补 §5 教学原则与学习困难研究配套一行（#989）与教练 Harness 指令边界审计设计稿（#147）；2026-12-20 补 §2 学习效果评测协议（L1–L4，issue #1023，L3/L4 `NOT RUN`）与真人学习效果试点执行入口（#1032，`NOT RUN`/未授权）。本文件只回答「想知道 X 该读哪里」，
 每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实现事实以源码与
 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准；任务状态以 Git、GitHub 与 Herdr 为准。
 
@@ -31,6 +31,7 @@
 | 目标行为、范围、验收场景（含 §3.5 双视角教练、主动自适应教学） | [PRD.md](PRD.md) | ACTIVE |
 | Evidence / Interpretation / Verification / Policy 语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) | ACTIVE |
 | 学习效果评测协议（L1–L4 证据等级、终点、分母与缺失口径） | [LEARNING_EVALUATION_PROTOCOL.md](LEARNING_EVALUATION_PROTOCOL.md) | ACTIVE |
+| 真人学习效果试点运行细则、冻结产物与执行入口（#1032，`NOT RUN`/未授权） | [experiments/learning-pilot/protocol.md](../experiments/learning-pilot/protocol.md)（由 `scripts/learning_pilot.py` 生成） | ACTIVE |
 | Adaptive Harness 事实分层与执行权限边界（#1024） | [ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md](architecture/ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md) | ACTIVE |
 | Legacy / Adaptive 离线输入差异检查（#1025，L1/L2 合成输入，L3/L4 `NOT RUN`） | [backend/evals/README.md](../backend/evals/README.md)（`harness_input_diff.py`） | ACTIVE |
 | Adaptive 教学回合入口、Legacy 回退与可审计轨迹（#1027） | [ADAPTIVE_TEACHING_TURN.md](architecture/ADAPTIVE_TEACHING_TURN.md) | ACTIVE |

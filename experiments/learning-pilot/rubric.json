@@ -1,6 +1,22 @@
 {
   "anonymity": "记录只用化名或匿名编号；真实身份/联系方式单独保管，不进入产品库或 CSV。",
   "answer_context_isolation": "主持人答案、rubric 与正式题卷不得进入教练上下文或产品数据。",
+  "authorization": {
+    "authorized": false,
+    "authorized_at_utc": null,
+    "authorized_by": null,
+    "consent_version": "learning-pilot-consent-1",
+    "data_owner_approval": null,
+    "ethics_or_human_subjects_approval": null,
+    "human_recruitment_allowed": false,
+    "independent_review": "NOT RUN",
+    "note": "未授权：补齐真实审批、独立审题与同意流程前不得招募或采集任何真人数据。",
+    "provider_authorization": null,
+    "provider_calls_authorized": 0,
+    "real_user_data_collection_allowed": false,
+    "schema": "learning-pilot-authorization-1",
+    "status": "NOT AUTHORIZED"
+  },
   "blind_scoring": "评分者看不到组别；评分冻结后才可解除盲法；分歧复核，无法判定留空。",
   "conditions": {
     "provider_calls_authorized": 0,
@@ -10,6 +26,17 @@
     "time_budget_minutes": 30
   },
   "consent_and_withdrawal": "采集前取得知情同意；可随时无惩罚退出，停止采集并按选择删除或导出后删除；缺失不追问、不回填、不填零。",
+  "consent_fields": [
+    "consent_id",
+    "participant",
+    "consent_version",
+    "granted_at_utc",
+    "withdrawn_at_utc",
+    "withdrawal_choice",
+    "anonymous_summary_allowed",
+    "identity_mapping_ref"
+  ],
+  "consent_version": "learning-pilot-consent-1",
   "delay_window_hours": 168,
   "eligibility": {
     "delay": "d7 与 fork 距 post 至少 168 小时才计入",
@@ -18,6 +45,31 @@
     "unaided": "无辅助独立作答必须为 1",
     "unseen": "题目未在训练中曝光必须为 1",
     "zero_minutes": "有效学习分钟为 0 时不计算每有效小时收益"
+  },
+  "endpoints": {
+    "delay_hours": 168,
+    "frozen_item_counts": {
+      "d7": 5,
+      "fork": 3,
+      "post": 5,
+      "pre": 5
+    },
+    "l3_model_scoring_included": false,
+    "min_reportable_n": 5,
+    "primary": [
+      "gain",
+      "retained_gain",
+      "fork_solution",
+      "fork_reason"
+    ],
+    "secondary": [
+      "change_since_post",
+      "gain_hour",
+      "minutes",
+      "exclusions"
+    ],
+    "separate_from_l3_model_scoring": true,
+    "valid_endpoint_denominator": "answer/reason 0/1 单元；资格为 first=1，post/d7/fork 的 unaided=1，d7/fork 另需 unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值"
   },
   "forms": {
     "d7": {
@@ -153,7 +205,7 @@
       "max_score": 100
     }
   },
-  "freeze_version": "d2dac04ae65d7701fbbb54a1551cedda5dbd6eac916eae714203b71ae10556fd",
+  "freeze_version": "bff8310b1e7ff8cbc539f710bd87fb1760376611b144bed9334ffc39b8afde04",
   "independent_review_note": "正式招募前须由两名未参与出题的独立审题者逐题审题并做小样难度检查；审核前不得发卷或冻结招募样本。",
   "independent_review_required": true,
   "min_reportable_n": 5,
