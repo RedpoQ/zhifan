@@ -41,9 +41,9 @@ Adaptive **不**调用 `effective_teaching_mode` 或 `teaching_decision` 用自�
 
 ## 3. 可审计运行轨迹
 
-Adaptive 的 run context 写入 `adaptiveTrace`（持久化在既有 `agent_runs.context` JSON，无新表/迁移），
-并可由 `RunResponse.adaptiveTrace` 只读回读；`teaching.harness = "adaptive"` 作为 Legacy/Adaptive
-标识，Legacy 不写该字段且响应中的 `adaptiveTrace` 为 `null`：
+Adaptive 的 run context 写入 `adaptiveTrace`（持久化在既有 `agent_runs.context` JSON，无新表/迁移；
+经既有 run 记录只读回查，不新增 API 字段）；`teaching.harness = "adaptive"` 作为 Legacy/Adaptive
+标识，Legacy 不写该字段：
 
 - `schema = adaptive-teaching-trace/v1`、`harness`、`legacyFallback`；
 - 模式信息：`requestedMode`、`modeDefault = weak_default`、`modeSelection = model_autonomous`、`capabilities`、`route`；

@@ -516,8 +516,10 @@ def test_adaptive_env_switch_works_through_the_api_and_legacy_restores(
         adaptive_request = runtime.start_requests[-1]
         assert adaptive_request.context["teaching"]["harness"] == "adaptive"
         assert "adaptiveTrace" in adaptive_request.context
-        adaptive_body = adaptive_response.json()
-        assert adaptive_body["adaptiveTrace"] == adaptive_request.context["adaptiveTrace"]
+        adaptive_record = services.runs.get_run(adaptive_response.json()["runId"])
+        assert adaptive_record.context["adaptiveTrace"] == (
+            adaptive_request.context["adaptiveTrace"]
+        )
 
         monkeypatch.setenv(HARNESS_ENV, "legacy")
         legacy_runtime = FakeRuntime()
@@ -530,7 +532,8 @@ def test_adaptive_env_switch_works_through_the_api_and_legacy_restores(
         legacy_request = legacy_runtime.start_requests[-1]
         assert "harness" not in legacy_request.context["teaching"]
         assert "adaptiveTrace" not in legacy_request.context
-        assert legacy_response.json()["adaptiveTrace"] is None
+        legacy_record = services.runs.get_run(legacy_response.json()["runId"])
+        assert "adaptiveTrace" not in legacy_record.context
         assert SECTION_TEACHING_DECISION in build_prompt(legacy_request)
     finally:
         wiring.reset()

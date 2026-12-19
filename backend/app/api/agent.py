@@ -250,7 +250,6 @@ class RunResponse(BaseModel):
     # stored context (never re-resolved). The panel shows it as "实际发送"; null
     # when the run carried no goal/material.
     learningContext: dict[str, object] | None = None
-    adaptiveTrace: dict[str, object] | None = None
 
     @classmethod
     def of(cls, record, terminal_payload: dict | None = None) -> RunResponse:
@@ -268,12 +267,6 @@ class RunResponse(BaseModel):
             else None
         )
         sent_context = dict(sent) if isinstance(sent, Mapping) else None
-        trace = (
-            record.context.get("adaptiveTrace")
-            if isinstance(record.context, Mapping)
-            else None
-        )
-        adaptive_trace = dict(trace) if isinstance(trace, Mapping) else None
 
         def _history_int(key: str) -> int | None:
             if history is None:
@@ -310,7 +303,6 @@ class RunResponse(BaseModel):
             historyHasOlder=_history_bool("hasOlder"),
             historyTruncated=_history_bool("truncated"),
             learningContext=sent_context,
-            adaptiveTrace=adaptive_trace,
         )
 
 
