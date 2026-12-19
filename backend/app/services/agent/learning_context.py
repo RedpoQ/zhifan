@@ -708,39 +708,38 @@ def _resolve_thread(
     from app.services.agent.memory_control import read_global_revoked_refs
     revoked_refs = read_global_revoked_refs(db_path=db_path)
     owner_thread_id = str(raw_thread.get("id") or thread_id)
-    revoked = f"study_threads:{owner_thread_id}" in revoked_refs
+    fields = raw_thread
+    gone = f"study_threads:{owner_thread_id}" in revoked_refs
     checkpoints, omitted = _thread_checkpoints(bundle.get("checkpoints"))
-    if revoked:
+    if gone:
         checkpoints, omitted = (), 0
     continuity_state = project_continuity_state(
-        bundle.get("continuityState"), revoked=revoked
+        bundle.get("continuityState"), revoked=gone
     )
-    problem_statement = None if revoked else _text(raw_thread.get("problemStatement"))
-    if (
-        problem_statement is not None
-        and len(problem_statement) > MAX_THREAD_PROBLEM_CHARS
-    ):
+    problem_statement = None if gone else _text(fields.get("problemStatement"))
+    if problem_statement and len(problem_statement) > MAX_THREAD_PROBLEM_CHARS:
         problem_statement = (
             problem_statement[:MAX_THREAD_PROBLEM_CHARS]
             + THREAD_PROBLEM_TRUNCATION_MARK
         )
     revision = raw_thread.get("revision")
+    accepted = {} if gone or not include_submission else bundle
     return ThreadContext(
         id=owner_thread_id,
         revision=_int_or_none(revision) or 0,
-        objective_version_id=None if revoked else _text(raw_thread.get("objectiveVersionId")),
-        updated_at=None if revoked else _text(raw_thread.get("updatedAt")),
-        conversation_id=None if revoked else _text(raw_thread.get("conversationId")),
-        title=None if revoked else _text(raw_thread.get("title")),
+        objective_version_id=None if gone else _text(fields.get("objectiveVersionId")),
+        updated_at=None if gone else _text(fields.get("updatedAt")),
+        conversation_id=None if gone else _text(fields.get("conversationId")),
+        title=None if gone else _text(fields.get("title")),
         problem_statement=problem_statement,
-        checkpoint_summary=None if revoked else _text(raw_thread.get("checkpointSummary")),
-        next_action=None if revoked else _text(raw_thread.get("nextAction")),
-        accepted_explanation=None if revoked or not include_submission else _bounded_quote(bundle.get("acceptedExplanation")),
+        checkpoint_summary=None if gone else _text(fields.get("checkpointSummary")),
+        next_action=None if gone else _text(fields.get("nextAction")),
+        accepted_explanation=_bounded_quote(accepted.get("acceptedExplanation")),
         source_state=source_state,
         source=bounded_source,
         note_id=note_pointer,
         note_state=note_state,
-        note=None if revoked else note,
+        note=None if gone else note,
         submission=(
             None
             if not include_submission
@@ -750,8 +749,8 @@ def _resolve_thread(
         ),
         checkpoints=checkpoints,
         omitted_checkpoints=omitted,
-        active_challenge=None if revoked else _as_mapping(bundle.get("activeChallenge")),
-        due_review=None if revoked else project_due_review(bundle),
+        active_challenge=None if gone else _as_mapping(bundle.get("activeChallenge")),
+        due_review=None if gone else project_due_review(bundle),
         continuity_state=continuity_state,
     )
 
