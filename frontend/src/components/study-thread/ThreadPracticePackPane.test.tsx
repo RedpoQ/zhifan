@@ -3980,3 +3980,137 @@ describe('ThreadPracticePackPane 深链焦点与身份守卫（#949）', () => {
     expect(getPackMock).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('ThreadPracticePackPane 高度填充布局（#1016）', () => {
+  function shortAnswerPack(prompt = '用自己的话说明因果链为什么不能颠倒。'): PracticePack {
+    return {
+      packId: 'pack-height-sa',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-sa',
+          questionId: 'q-sa',
+          kind: 'short_answer',
+          prompt,
+          options: [],
+        },
+      ],
+    }
+  }
+
+  function choicePack(): PracticePack {
+    return {
+      packId: 'pack-height-choice',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-mc',
+          questionId: 'q-mc',
+          kind: 'multiple_choice',
+          prompt: '图 3 里哪些关系有原文依据？',
+          options: [
+            { key: 'A', label: '甲先于乙' },
+            { key: 'B', label: '乙影响甲' },
+          ],
+        },
+      ],
+    }
+  }
+
+  it('简答题：纵向弹性链把剩余高度交给题卡，输入区随卡增高且提交仍在卡内', async () => {
+    getPackMock.mockResolvedValue(readResponse(shortAnswerPack()))
+    renderPane()
+
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa')
+    const pane = screen.getByTestId('practice-pack-pane')
+    const body = screen.getByTestId('practice-pack-body')
+    const list = screen.getByTestId('practice-item-list')
+    const active = screen.getByTestId('practice-active-item')
+    const answerArea = screen.getByTestId('practice-short-answer')
+
+    for (const node of [pane, body, list, active, answerArea]) {
+      expect(node).toHaveClass('flex', 'flex-col')
+    }
+    for (const node of [pane, body, list, active, answerArea]) {
+      expect(node.className).toMatch(/\bflex-1\b/)
+    }
+    expect(textarea).toHaveAttribute('rows', '4')
+    expect(textarea.className).toMatch(/\bflex-1\b/)
+    expect(textarea).toHaveClass('min-h-24')
+    expect(active).toContainElement(textarea)
+    expect(active.className).not.toMatch(/\boverflow-hidden\b|\bmax-h-/)
+
+    const submit = within(active).getByRole('button', { name: '提交答案' })
+    expect(submit).toBeDisabled()
+    fireEvent.change(textarea, { target: { value: '因果顺序由原文给出。' } })
+    expect(submit).toBeEnabled()
+    expect(within(active).getByTestId('practice-answer-text-item-sa')).toHaveValue(
+      '因果顺序由原文给出。',
+    )
+  })
+
+  it('选择题：选项保持从上排列的网格，题卡本身吸收剩余高度且不裁切长题面', async () => {
+    const longPrompt = '图 3 里哪些关系有原文依据？'.repeat(40)
+    getPackMock.mockResolvedValue(
+      readResponse({
+        ...choicePack(),
+        items: [{ ...choicePack().items[0], prompt: longPrompt }],
+      }),
+    )
+    renderPane()
+
+    const optionA = await screen.findByRole('button', { name: /甲先于乙/ })
+    const active = screen.getByTestId('practice-active-item')
+    const optionsGrid = optionA.parentElement
+
+    expect(active).toHaveClass('flex', 'flex-col')
+    expect(active.className).toMatch(/\bflex-1\b/)
+    expect(active).toContainElement(optionA)
+    expect(within(active).getByText(longPrompt)).toBeInTheDocument()
+    expect(active.className).not.toMatch(/\boverflow-hidden\b|\bmax-h-|\bline-clamp-/)
+    expect(optionsGrid).not.toBeNull()
+    expect(optionsGrid?.className).toContain('grid')
+    expect(optionsGrid?.className).toContain('sm:grid-cols-2')
+    expect(optionsGrid?.className).not.toMatch(/\bflex-1\b/)
+  })
+
+  it('作答后判定区与长题面一起撑开题卡，不隐藏或裁切内容', async () => {
+    const longPrompt = '请说明这一章里因果链的推导前提。'.repeat(20)
+    getPackMock.mockResolvedValue(readResponse(shortAnswerPack(longPrompt)))
+    submitItemMock.mockResolvedValue({
+      status: 'applied',
+      itemId: 'item-sa',
+      questionId: 'q-sa',
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result: 'unknown',
+      selectedKey: '',
+      selectedLabel: '',
+      selectedKeys: [],
+      selectedLabels: [],
+      correctKey: '',
+      correctLabel: '因为前提先成立。',
+      correctKeys: [],
+      correctLabels: [],
+      correctExplanation: '因为前提先成立，结论才成立。',
+      answerText: '前提先成立',
+      expectedAnswer: '因为前提先成立。',
+      judged: false,
+      hintUsed: false,
+      wrongOrHint: false,
+      review: null,
+    })
+    renderPane()
+
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa')
+    fireEvent.change(textarea, { target: { value: '前提先成立' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+
+    const verdictBanner = await screen.findByTestId('practice-verdict-banner')
+    const active = screen.getByTestId('practice-active-item')
+    expect(active).toContainElement(verdictBanner)
+    expect(within(active).getByText(longPrompt)).toBeInTheDocument()
+    expect(verdictBanner).toHaveTextContent('因为前提先成立，结论才成立。')
+    expect(active.className).not.toMatch(/\boverflow-hidden\b|\bmax-h-|\boverflow-y-auto\b/)
+  })
+})

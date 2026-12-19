@@ -591,7 +591,7 @@ export function ThreadPracticePackPane({
   }
 
   return (
-    <div className="space-y-4">
+    <div data-testid="practice-pack-pane" className="flex flex-1 flex-col gap-4">
       <Dialog
         open={regenerateConfirm !== null}
         onOpenChange={(open) => {
@@ -778,7 +778,7 @@ export function ThreadPracticePackPane({
           )}
         </div>
       ) : (
-        <div className="space-y-4">
+        <div data-testid="practice-pack-body" className="flex flex-1 flex-col gap-4">
           {(() => {
             const totalItems = pack.items.length
             const answeredCount = pack.items.filter((entry) => Boolean(results[entry.itemId])).length
@@ -945,12 +945,12 @@ export function ThreadPracticePackPane({
                     正在生成新的题组（通常需要 20–40 秒），当前题目暂时只读；生成完成后会切换到新题组，失败则恢复原题可作答。
                   </p>
                 )}
-                <ol className="list-none">
+                <ol data-testid="practice-item-list" className="flex flex-1 flex-col list-none">
                   <li
                     ref={activeItemRef}
                     tabIndex={-1}
                     data-testid="practice-active-item"
-                    className="space-y-3 rounded-card border border-[var(--border-soft)] bg-[var(--paper)] p-4 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                    className="flex flex-1 flex-col gap-3 rounded-card border border-[var(--border-soft)] bg-[var(--paper)] p-4 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-sm font-medium leading-relaxed text-[var(--ink)]">
@@ -979,7 +979,7 @@ export function ThreadPracticePackPane({
                         这道题的题型（{activeItem.kind}）还不在界面支持范围内，所以没有作答控件。本组其它题目照常作答，也可以换一组练习。
                       </p>
                     ) : activeItem.kind === 'short_answer' ? (
-                      <div className="space-y-2">
+                      <div data-testid="practice-short-answer" className="flex flex-1 flex-col gap-2">
                         <textarea
                           aria-label={`第 ${activeIdx + 1} 题作答`}
                           data-testid={`practice-answer-text-${activeItem.itemId}`}
@@ -1019,7 +1019,7 @@ export function ThreadPracticePackPane({
                             )
                           }}
                           rows={4}
-                          className="w-full rounded-control border border-[var(--field-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                          className="min-h-24 w-full flex-1 rounded-control border border-[var(--field-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                         />
                         {!verdict && (
                           <div className="flex flex-wrap items-center gap-2">
