@@ -26,8 +26,9 @@ _TITLE_LENGTH = 200
 _SUMMARY_LENGTH = 4000
 
 CODE_FENCE_RULE = (
-    "外层 JSON 不使用 Markdown 代码围栏；summaryMarkdown 里的代码示例或算法代码必须写成 "
-    "```语言 围栏代码块并闭合围栏，不得写成缩进段落或行内文本。"
+    "外层 JSON 不使用 Markdown 代码围栏；"
+    "summaryMarkdown 里的代码示例或算法代码必须写成 ```语言 围栏代码块并闭合围栏，"
+    "不得写成缩进段落或行内文本。"
 )
 
 GENERIC_GENERATION_PROMPT = (

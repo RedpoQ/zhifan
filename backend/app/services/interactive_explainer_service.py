@@ -643,11 +643,11 @@ _ANSWER_RULES = (
     "citations：讲解真正引用到的原文片段，chunkId 抄自「原文引用」里对应那一条，"
     "excerpt 逐字抄该片段的原文"
     "（不要改写、不要省略号），并且这段文字要原样出现在讲解正文或步骤里——只在资料里出现不算引用；"
-    "没有引用就给空数组。系统会核对每一条，核不上就不记录。" + explainer_generic_generation.CODE_FENCE_RULE
-    + "complexity：涉及计算/算法/参数/边界变化用 interactive，"
+    "没有引用就给空数组。系统会核对每一条，核不上就不记录。"
+    "complexity：涉及计算/算法/参数/边界变化用 interactive，"
     "纯定义/概念辨析用 static_card。"
     "steps：1..8 条步进或要点；label 简短，text 是讲解，page 是来源页码（无则 null）。"
-    "演示里的 label/note 同样用中文，只写步骤、交互与状态本身，不要写解释性段落。summaryMarkdown 只能描述实际会渲染的内容，不得声称存在演示里没有的滑块、动画播放、多条曲线、图例、交点标注或侧边独立面板。图解数据实际声明了多条曲线、图例、交点、process modes 或 vector 时才可以描述它们；没有时间动画或拖拽时不得声称有动画或拖拽。"
+    "演示里的 label/note 同样用中文，只写步骤、交互与状态本身，不要写解释性段落。summaryMarkdown 只能描述实际会渲染的内容，不得声称存在演示里没有的滑块、动画播放、多条曲线、图例、交点标注或侧边独立面板。图解数据实际声明了多条曲线、图例、交点、process modes 或 vector 时才可以描述它们；没有时间动画或拖拽时不得声称有动画或拖拽。" + explainer_generic_generation.CODE_FENCE_RULE
 )
 _MODEL_PROMPT = _MODEL_PROMPT_INTRO + _RESPONSE_SHAPE + _ANSWER_RULES
 
@@ -677,10 +677,10 @@ _NO_MATERIAL_MODEL_PROMPT = (
 )
 
 _SHORTER_ANSWER_TAIL = (
-    "mechanism 演示：participants 2 个、messages 3 条、states 2 条、verdicts 最多 1 条，"
-    "note<=40 字，label/note 只写步骤、交互与状态本身。"
-    "只输出一个 JSON 对象：第一个字符是 {，最后一个字符是 }；" + explainer_generic_generation.CODE_FENCE_RULE
-    + "不要代码围栏，不要在 JSON 前后加文字；不得承诺演示没有的滑块、动画或曲线。"
+    "mechanism 演示：participants 2 个、messages 3 条、states 2 条、verdicts 最多 1 条，" + explainer_generic_generation.CODE_FENCE_RULE
+    + "note<=40 字，label/note 只写步骤、交互与状态本身。"
+    "只输出一个 JSON 对象：第一个字符是 {，最后一个字符是 }；"
+    "不要代码围栏，不要在 JSON 前后加文字；不得承诺演示没有的滑块、动画或曲线。"
 )
 _SHORTER_ANSWER_RULES = (
     "title：<=20 字。summaryMarkdown：<=300 字，"
