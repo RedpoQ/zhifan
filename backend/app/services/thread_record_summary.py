@@ -58,7 +58,7 @@ PACK_SUBMIT_COMMAND = "submit_practice_pack_item"
 MAX_TASK_LABEL_CHARS = 160
 APPEARANCE_RECORD_LIMIT = 200
 WITHDRAWN = object()
-JUDGED_RESULTS = ("correct", "partial", "wrong")
+JUDGED_RESULTS = {"correct": "正确", "partial": "部分正确", "wrong": "错误"}
 
 LIMITATION_APP_ONLY = "应用内记录不能证明外部无辅助，明确未记录不等于完全独立"
 LIMITATION_NO_MASTERY = "只展示已有记录，不代表长期能力或掌握结论"
@@ -180,7 +180,8 @@ def _review_conflict(conn: sqlite3.Connection, attempt_id: str | None) -> str | 
     if verdict in {"overturned", "ambiguous"}:
         reason = _text(latest.get("reason")) or ""
         suffix = f"：{reason}" if reason else ""
-        return f"复核结论为 {verdict}{suffix}；原判不用于显示进展"
+        decision = "复核推翻了原判" if verdict == "overturned" else "复核发现判定有歧义"
+        return f"{decision}{suffix}。原判不用于显示进展"
     return None
 
 
@@ -188,9 +189,10 @@ def _self_assessment_conflict(result: str, assessment: str | None) -> str | None
     if assessment is None:
         return None
     if result == "correct" and assessment in {"partial", "unsure"}:
-        return f"系统判定为正确，但学习者自评为 {assessment}，证据不一致"
+        assessment_label = "部分理解" if assessment == "partial" else "不确定"
+        return f"系统判定正确，但你自评为「{assessment_label}」，证据不一致"
     if result in {"wrong", "partial"} and assessment == "understood":
-        return f"系统判定为 {result}，但学习者自评为 understood，证据不一致"
+        return f"系统判定为{JUDGED_RESULTS[result]}，但你自评为「已理解」，证据不一致"
     return None
 
 
@@ -200,7 +202,6 @@ def _classify_judged(
     hint_state: str,
     self_assessment: str | None,
     review_conflict: str | None,
-    attempt_id: str | None,
     source_label: str,
 ) -> tuple[str, str, str, list[str]]:
     limitations: list[str] = []
@@ -208,7 +209,7 @@ def _classify_judged(
         return (
             CATEGORY_UNKNOWN,
             BUCKET_TO_VERIFY,
-            f"{source_label}判定为 {result}，但{review_conflict}",
+            f"{source_label}原判为{JUDGED_RESULTS[result]}。{review_conflict}",
             [review_conflict],
         )
     assessment_conflict = _self_assessment_conflict(result, self_assessment)
@@ -216,19 +217,19 @@ def _classify_judged(
         return (
             CATEGORY_UNKNOWN,
             BUCKET_TO_VERIFY,
-            f"{source_label}判定为 {result}，{assessment_conflict}",
+            assessment_conflict,
             [assessment_conflict],
         )
     if result == "correct":
         if hint_state == HINT_STATE_NOT_RECORDED:
             basis = (
-                f"{source_label} {attempt_id} 结果正确，"
+                f"{source_label}结果正确，"
                 "作答前应用内未展示提示"
             )
             return CATEGORY_INDEPENDENT, BUCKET_PROGRESS, basis, limitations
         if hint_state == HINT_STATE_SHOWN:
             basis = (
-                f"{source_label} {attempt_id} 结果正确，"
+                f"{source_label}结果正确，"
                 "作答前应用内已展示提示"
             )
             return CATEGORY_ASSISTED, BUCKET_PROGRESS, basis, limitations
@@ -236,12 +237,12 @@ def _classify_judged(
         return (
             CATEGORY_UNKNOWN,
             BUCKET_TO_VERIFY,
-            f"{source_label} {attempt_id} 结果正确，但提示可见性未知",
+            f"{source_label}结果正确，但提示可见性未知",
             limitations,
         )
     if result in {"wrong", "partial"}:
-        label = "错误" if result == "wrong" else "部分正确"
-        basis = f"{source_label} {attempt_id} 结果{label}，仍需帮助或再次验证"
+        label = JUDGED_RESULTS[result]
+        basis = f"{source_label}结果{label}，仍需帮助或再次验证"
         if hint_state == HINT_STATE_SHOWN:
             basis += "（作答前有应用内提示记录）"
         elif hint_state == HINT_STATE_UNKNOWN:
@@ -250,7 +251,7 @@ def _classify_judged(
     return (
         CATEGORY_UNKNOWN,
         BUCKET_TO_VERIFY,
-        f"{source_label} {attempt_id} 尚无可用判定",
+        f"{source_label}尚无可用判定",
         ["结果未知，不能据此判定完成"],
     )
 
@@ -275,7 +276,7 @@ def _challenge_record(
         prompt = get_prompt(conn, prompt_id) if prompt_id is not None else None
         label = _bounded_label(
             None if prompt is None else prompt["body"],
-            f"演练题 {challenge_id}",
+            "演练题",
         )
         record = _record_ref(
             kind="challenge",
@@ -291,7 +292,7 @@ def _challenge_record(
             "taskLabel": label,
             "category": CATEGORY_UNKNOWN,
             "bucket": BUCKET_TO_VERIFY,
-            "basis": f"演练题 {challenge_id} 已布置、尚未提交作答",
+            "basis": "演练题已布置、尚未提交作答",
             "limitations": ["尚无作答记录，不能据此判定完成或未完成"],
             "occurredAt": str(challenge["created_at"]),
             "record": record,
@@ -318,10 +319,10 @@ def _challenge_record(
         )
         return {
             "taskKey": f"challenge:{challenge_id}",
-            "taskLabel": _bounded_label(None, f"演练题 {challenge_id}"),
+            "taskLabel": _bounded_label(None, "演练题"),
             "category": CATEGORY_UNKNOWN,
             "bucket": BUCKET_TO_VERIFY,
-            "basis": f"演练题 {challenge_id} 标记已提交，但没有可读取的作答记录",
+            "basis": "演练题标记已提交，但没有可读取的作答记录",
             "limitations": ["作答原文或会话记录缺失，不能据此判定进展"],
             "occurredAt": str(challenge["updated_at"]),
             "record": record,
@@ -351,7 +352,7 @@ def _challenge_record(
         task_key = f"question:{question_id}"
     else:
         task_key = f"prompt:{prompt_id or challenge_id}"
-    label = _bounded_label(snapshot.get("promptBody"), f"演练题 {challenge_id}")
+    label = _bounded_label(snapshot.get("promptBody"), "演练题")
     locator = (
         get_answer_attempt_locator(conn, attempt_id)
         if attempt_id is not None
@@ -378,7 +379,6 @@ def _challenge_record(
             hint_state=hint_state,
             self_assessment=self_assessment,
             review_conflict=conflict,
-            attempt_id=attempt_id,
             source_label="正式作答",
         )
     else:
@@ -386,7 +386,7 @@ def _challenge_record(
         bucket = BUCKET_TO_VERIFY
         reason = _text(judgement.get("reason"))
         suffix = f"（{reason}）" if reason else ""
-        basis = f"演练题 {challenge_id} 已保存作答，但没有形成正式判定{suffix}"
+        basis = f"作答已保存，尚无正式判定{suffix}"
         limitations = ["开放练习或缺少可用标准，未形成正式判定"]
     return {
         "taskKey": task_key,
@@ -436,7 +436,7 @@ def _pack_record(
         or result.get("stem")
         or result.get("taskLabel")
         or (None if question is None else question["stem"]),
-        f"题包题目 {item_id}",
+        "题包题目",
     )
     record = _record_ref(
         kind="practice_pack",
@@ -450,7 +450,7 @@ def _pack_record(
     if not judged:
         category = CATEGORY_UNKNOWN
         bucket = BUCKET_TO_VERIFY
-        basis = f"题包题目 {item_id} 已提交开放作答，未形成正式判定"
+        basis = "题包题目已提交开放作答，未形成正式判定"
         limitations = ["开放练习记录不作为正式证据"]
     elif outcome in JUDGED_RESULTS:
         category, bucket, basis, limitations = _classify_judged(
@@ -458,13 +458,12 @@ def _pack_record(
             hint_state=hint_state,
             self_assessment=None,
             review_conflict=_review_conflict(conn, attempt_id),
-            attempt_id=item_id,
             source_label="题包作答",
         )
     else:
         category = CATEGORY_UNKNOWN
         bucket = BUCKET_TO_VERIFY
-        basis = f"题包题目 {item_id} 结果未知，尚无可用判定"
+        basis = "题包题目结果未知，尚无可用判定"
         limitations = ["结果未知，不能据此判定完成"]
     return {
         "taskKey": task_key,
@@ -492,7 +491,7 @@ def _checkpoint_record(
     summary = _text(checkpoint["checkpoint_summary"])
     if quote is None and summary is None:
         return None
-    label = _bounded_label(quote or summary, f"学习记录 {checkpoint_id}")
+    label = _bounded_label(quote or summary, "学习记录")
     record = _record_ref(
         kind="checkpoint",
         record_id=checkpoint_id,
@@ -507,7 +506,7 @@ def _checkpoint_record(
             "taskLabel": label,
             "category": CATEGORY_UNKNOWN,
             "bucket": BUCKET_TO_VERIFY,
-            "basis": f"搁置疑问 {checkpoint_id} 尚未验证",
+            "basis": "搁置疑问尚未验证",
             "limitations": ["疑问已记录但还没有返回或验证记录"],
             "occurredAt": str(checkpoint["created_at"]),
             "record": record,
@@ -518,7 +517,7 @@ def _checkpoint_record(
         "taskLabel": label,
         "category": CATEGORY_SELF_REPORTED,
         "bucket": BUCKET_TO_VERIFY,
-        "basis": f"学习者自述记录 {checkpoint_id}，没有对应正式判定",
+        "basis": "学习者自述记录，没有对应正式判定",
         "limitations": [],
         "occurredAt": str(checkpoint["created_at"]),
         "record": record,

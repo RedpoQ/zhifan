@@ -497,7 +497,10 @@ export function TodayDeskPage() {
   for (const thread of recentThreads) {
     if (thread.recordSummary?.state === 'withdrawn') {
       if (thread.reviewSessionId) withdrawnSessions.add(thread.reviewSessionId)
-    } else {
+    } else if (
+      thread.recordSummary?.state !== 'no_records' ||
+      thread.checkpointSummary?.trim() || thread.nextAction?.trim() || thread.schedule
+    ) {
       threads.push(thread)
     }
   }
@@ -667,20 +670,30 @@ export function TodayDeskPage() {
       <PageHeader title="今天" actions={<span className={META}>{date}</span>} />
       {suggestion && (
         <section aria-label="现在先做" className={`${SURFACE_GROUP} mb-4! space-y-4 p-5 @[560px]:p-6`}>
-          <p className="text-xs leading-5 text-[var(--muted)]">现在先做</p>
-          <div className="space-y-2">
-            <h2 className="text-xl font-semibold" aria-live="polite">{suggestion.title}</h2>
-            <p className="whitespace-pre-wrap text-sm leading-6 text-[var(--secondary)]">{suggestion.detail}</p>
-            <p data-testid="today-suggestion-basis" className={META}>依据：{suggestion.basis}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium text-[var(--primary)]">现在先做</p>
             {progressLine && (
-              <p data-testid="today-suggestion-progress" className="text-sm font-medium tabular-nums text-[var(--ink)]">
+              <p data-testid="today-suggestion-progress" className="rounded-control bg-[var(--surface-soft)] px-3 py-1 text-sm font-medium tabular-nums text-[var(--ink)]">
                 {progressLine}
               </p>
             )}
-            <p data-testid="today-suggestion-completion" className={META}>
-              完成标准：{practiceActionCompletion(suggestion.threadId ? resumeProgress : null, suggestion.completion)}
-            </p>
           </div>
+          <div className="space-y-1">
+            <h2 className="text-xl font-semibold leading-7 text-[var(--ink)]" aria-live="polite">{suggestion.title}</h2>
+            <p className="whitespace-pre-wrap text-base leading-6 text-[var(--ink)]">{suggestion.detail}</p>
+          </div>
+          <dl className="space-y-2 border-t border-[var(--border-soft)] pt-4 text-sm leading-6">
+            <div className="grid gap-x-4 @[420px]:grid-cols-[5rem_1fr]" data-testid="today-suggestion-basis">
+              <dt className="font-medium text-[var(--secondary)]">依据</dt>
+              <dd className="min-w-0 text-[var(--secondary)]">{suggestion.basis}</dd>
+            </div>
+            <div className="grid gap-x-4 @[420px]:grid-cols-[5rem_1fr]" data-testid="today-suggestion-completion">
+              <dt className="font-medium text-[var(--ink)]">完成标准</dt>
+              <dd className="min-w-0 text-[var(--ink)]">
+                {practiceActionCompletion(suggestion.threadId ? resumeProgress : null, suggestion.completion)}
+              </dd>
+            </div>
+          </dl>
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="primary"
@@ -773,11 +786,11 @@ export function TodayDeskPage() {
         {quickStartError && <p role="alert" className="text-sm text-[var(--error-text)]">{quickStartError}</p>}
       </section>
 
-      {(firstUse || threadState.status !== 'ready' || continueThreads.length > 0) && (
+      {(firstUse || threadState.status !== 'ready' || continueThreads.length > 0 || recentThreads.length > threads.length) && (
         <section aria-labelledby="today-continue-heading" data-testid="today-continue-card">
           <div className="mb-1 flex min-h-10 items-center justify-between gap-3">
-            <h2 id="today-continue-heading" className={firstUse ? 'sr-only' : GROUP_TITLE}>
-              {firstUse ? '学习记录' : '接着上次'}
+            <h2 id="today-continue-heading" className={firstUse || !continueThreads.length ? 'sr-only' : GROUP_TITLE}>
+              {firstUse || !continueThreads.length ? '学习记录' : '接着上次'}
             </h2>
             <Button asChild variant="ghost" className="min-h-8 gap-2 px-3 text-xs font-medium text-[var(--secondary)]">
               <Link to="/threads">全部记录<Icon icon={ArrowRight} className="size-4" iconClassName="size-3.5" /></Link>

@@ -14,7 +14,7 @@ function item(overrides: Partial<ThreadRecordSummaryItem>): ThreadRecordSummaryI
     category: 'independent',
     categoryLabel: '独立完成',
     bucket: 'progress',
-    basis: '正式作答 attempt-1 结果正确，作答前应用内未展示提示',
+    basis: '正式作答结果正确，作答前应用内未展示提示',
     limitations: ['应用内记录不能证明外部无辅助，明确未记录不等于完全独立'],
     occurredAt: '2026-01-01T00:00:00+00:00',
     record: {
@@ -41,7 +41,7 @@ function summary(overrides: Partial<ThreadRecordSummary> = {}): ThreadRecordSumm
       taskLabel: '第 2 题：辅助后答对',
       category: 'assisted',
       categoryLabel: '辅助完成',
-      basis: '正式作答 attempt-2 结果正确，作答前应用内已展示提示',
+      basis: '正式作答结果正确，作答前应用内已展示提示',
       record: {
         kind: 'challenge',
         id: 'response-2',
@@ -63,7 +63,7 @@ function summary(overrides: Partial<ThreadRecordSummary> = {}): ThreadRecordSumm
       category: 'unknown',
       categoryLabel: '未知',
       bucket: 'needs_help',
-      basis: '正式作答 attempt-3 结果错误，仍需帮助或再次验证',
+      basis: '正式作答结果错误，仍需帮助或再次验证',
       limitations: ['只展示已有记录，不代表长期能力或掌握结论'],
       record: {
         kind: 'challenge',
@@ -85,7 +85,7 @@ function summary(overrides: Partial<ThreadRecordSummary> = {}): ThreadRecordSumm
       category: 'self_reported',
       categoryLabel: '自述',
       bucket: 'to_verify',
-      basis: '学习者自述记录 cp-1，没有对应正式判定',
+      basis: '学习者自述记录，没有对应正式判定',
       limitations: ['学习者自述只是主张，未经正式验证'],
       record: {
         kind: 'checkpoint',
@@ -101,8 +101,8 @@ function summary(overrides: Partial<ThreadRecordSummary> = {}): ThreadRecordSumm
       category: 'unknown',
       categoryLabel: '未知',
       bucket: 'to_verify',
-      basis: '正式作答 attempt-4 结果正确，系统判定为正确，但学习者自评为 partial，证据不一致',
-      limitations: ['系统判定为正确，但学习者自评为 partial，证据不一致'],
+      basis: '系统判定正确，但你自评为「部分理解」，证据不一致',
+      limitations: ['系统判定正确，但你自评为「部分理解」，证据不一致'],
       record: {
         kind: 'challenge',
         id: 'response-4',
@@ -147,7 +147,7 @@ describe('ThreadRecordSummaryView (#1006)', () => {
     expect(screen.getByText('有依据的进展 2')).toBeInTheDocument()
     expect(screen.getByText('仍需帮助 1')).toBeInTheDocument()
     expect(screen.getByText('待验证 2')).toBeInTheDocument()
-    expect(screen.queryByText('正式作答 attempt-1 结果正确，作答前应用内未展示提示')).not.toBeVisible()
+    expect(screen.queryByText('正式作答结果正确，作答前应用内未展示提示')).not.toBeVisible()
 
     const toggle = screen.getByRole('button', { name: '查看记录摘要（5 条）' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -160,11 +160,11 @@ describe('ThreadRecordSummaryView (#1006)', () => {
     expect(screen.getByRole('button', { name: '收起记录摘要' })).toHaveAttribute('aria-expanded', 'true')
     expect(document.getElementById(detailsId ?? '')).toBeVisible()
 
-    expect(screen.getByText('正式作答 attempt-1 结果正确，作答前应用内未展示提示')).toBeInTheDocument()
-    expect(screen.getByText('正式作答 attempt-2 结果正确，作答前应用内已展示提示')).toBeInTheDocument()
-    expect(screen.getByText('正式作答 attempt-3 结果错误，仍需帮助或再次验证')).toBeInTheDocument()
-    expect(screen.getAllByText(/证据不一致/).length).toBeGreaterThanOrEqual(2)
-    expect(screen.getByText('作答 attempt-1')).toBeInTheDocument()
+    expect(screen.getByText('正式作答结果正确，作答前应用内未展示提示')).toBeInTheDocument()
+    expect(screen.getByText('正式作答结果正确，作答前应用内已展示提示')).toBeInTheDocument()
+    expect(screen.getByText('正式作答结果错误，仍需帮助或再次验证')).toBeInTheDocument()
+    expect(screen.getAllByText(/证据不一致/)).toHaveLength(1)
+    expect(screen.queryByText(/attempt-1/)).toBeNull()
     const historyLinks = screen.getAllByRole('link', { name: '查看原作答记录' })
     expect(historyLinks.map((link) => link.getAttribute('href'))).toContain(
       '/history/doc-1/attempt-1',
@@ -173,7 +173,7 @@ describe('ThreadRecordSummaryView (#1006)', () => {
       'href',
       '/threads/thread-1?tab=challenge',
     )
-    expect(screen.getByText('学习经过 cp-1')).toBeInTheDocument()
+    expect(screen.queryByText(/cp-1/)).toBeNull()
     expect(screen.getByRole('link', { name: '打开原学习记录' })).toHaveAttribute('href', '/threads/thread-1')
     expect(screen.getByText('只展示已有记录，不代表长期能力或掌握结论')).toBeInTheDocument()
     expect(screen.queryByText(/掌握率|掌握百分比|%$/)).not.toBeInTheDocument()

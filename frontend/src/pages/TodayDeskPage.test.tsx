@@ -339,6 +339,25 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(progress.textContent).not.toMatch(/学习单元|章节/)
   })
 
+  it('没有记录和断点的空线程不占据续学入口，保留有下一步的线程', async () => {
+    const empty = {
+      state: 'no_records', threadId: 'blank', version: '1', withdrawnCount: 0,
+      items: [], progress: [], needsHelp: [], toVerify: [], limitations: [],
+      counts: { progress: 0, needsHelp: 0, toVerify: 0 },
+    }
+    listStudyThreadsMock.mockResolvedValue({
+      nextCursor: null,
+      threads: [
+        makeSummaryThread('blank', { nextAction: null, recordSummary: empty }),
+        makeSummaryThread('started', { recordSummary: { ...empty, threadId: 'started' } }),
+      ],
+    })
+    renderTodayDesk()
+    expect(await screen.findByRole('region', { name: '现在先做' })).toHaveTextContent('线程 started')
+    expect(screen.queryByText('线程 blank')).toBeNull()
+    expect(screen.getByRole('link', { name: '全部记录' })).toBeVisible()
+  })
+
   it('已撤回的线程不推荐续学，关联会话保留复习入口并区分来源', async () => {
     listStudyThreadsMock.mockResolvedValue({
       nextCursor: null,

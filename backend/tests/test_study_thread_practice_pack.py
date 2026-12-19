@@ -529,7 +529,11 @@ def test_pack_review_conflict_overrides_independent_progress(
     (pending,) = reviewed["toVerify"]
     assert pending["category"] == "unknown"
     assert pending["record"]["attemptId"] == answer["attemptId"]
-    assert verdict in pending["basis"]
+    decision = "复核推翻了原判" if verdict == "overturned" else "复核发现判定有歧义"
+    assert decision in pending["basis"]
+    assert verdict not in pending["basis"]
+    assert "correct" not in pending["basis"]
+    assert item["itemId"] not in pending["basis"]
     assert any("原判不用于显示进展" in text for text in pending["limitations"])
 
 

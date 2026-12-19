@@ -661,7 +661,7 @@ describe('轻量草稿与局部求助', () => {
     editor.setSelectionRange(0, 3)
     fireEvent.click(screen.getByTestId('draft-hint-start'))
     expect(screen.getByTestId('draft-hint-version')).toHaveTextContent('草稿修订 2')
-    expect(screen.getByTestId('draft-hint-preview-expected')).toHaveTextContent('两类')
+    expect(screen.getByTestId('draft-hint-preview-expected')).toHaveValue('两类')
   })
 
   it('提示运行可以停止；停止后显示已停止而不是成功回复', async () => {
@@ -927,6 +927,7 @@ describe('轻量草稿与局部求助', () => {
       <NoteDraftWorkPanel
         noteId={NOTE.id}
         noteRevision={2}
+        focusEditor={vi.fn()}
         readSelectedStep={() => ({ status: 'out-of-range' })}
       />,
     )
@@ -962,8 +963,8 @@ describe('轻量草稿与局部求助', () => {
 
     expect(await screen.findByTestId('draft-hint-version')).toHaveTextContent('草稿修订 1')
     expect(screen.getByTestId('draft-hint-quote')).toHaveTextContent('第二步：公开推导')
-    expect(screen.getByTestId('draft-hint-preview-expected')).toHaveTextContent('常数项应为 1')
-    expect(screen.getByTestId('draft-hint-preview-actual')).toHaveTextContent('算成了 0')
+    expect(screen.getByTestId('draft-hint-preview-expected')).toHaveValue('常数项应为 1')
+    expect(screen.getByTestId('draft-hint-preview-actual')).toHaveValue('算成了 0')
     const preview = screen.getByTestId('draft-hint-preview')
     expect(preview).not.toHaveTextContent('sk-secret-should-never-leave')
     expect(askDraftStepMock).not.toHaveBeenCalled()
@@ -1108,8 +1109,8 @@ describe('轻量草稿与局部求助', () => {
     fireEvent.click(screen.getByTestId('draft-hint-send'))
     expect(await screen.findByTestId('draft-hint-error')).toHaveTextContent('模型尚未配置')
     expect(screen.getByTestId('draft-hint-preview')).toBeInTheDocument()
-    expect(screen.getByTestId('draft-hint-preview-expected')).toHaveTextContent(
-      '分类后两类各有 2 个文件',
+    expect(screen.getByTestId('draft-hint-preview-expected')).toHaveValue(
+      '预期：分类后两类各有 2 个文件',
     )
     expect(editor.value).toContain('第二步：展开')
 
@@ -1119,4 +1120,76 @@ describe('轻量草稿与局部求助', () => {
     await screen.findByTestId('draft-hint-sent')
   })
 
+  it('空选区和跨步骤选区保留原稿，不允许发送', async () => {
+    stubBackend()
+    const { editor } = await renderNote()
+    for (const [end, message] of [[0, '先在草稿正文里选中'], [NOTE_BODY.length, '跨了多个步骤']] as const) {
+      editor.setSelectionRange(0, end)
+      fireEvent.click(screen.getByTestId('draft-hint-start'))
+      expect(screen.getByTestId('draft-hint-error')).toHaveTextContent(message)
+      expect(screen.queryByTestId('draft-hint-preview')).toBeNull()
+      expect(editor.value).toBe(NOTE_BODY)
+    }
+    expect(askDraftStepMock).not.toHaveBeenCalled()
+  })
+
+  it('Esc 返回原选区，换选区不会带上刚才预览中填写的内容', async () => {
+    stubBackend()
+    const { editor } = await openHintPreviewForStepTwo()
+    const { selectionStart, selectionEnd } = editor
+    const question = screen.getByTestId('draft-hint-question')
+    question.focus()
+    fireEvent.change(question, { target: { value: '上一段的问题' } })
+    fireEvent.change(screen.getByTestId('draft-hint-preview-actual'), { target: { value: '上一段输出' } })
+    fireEvent.keyDown(question, { key: 'Escape' })
+    expect(editor).toHaveFocus()
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([selectionStart, selectionEnd])
+    expect(screen.queryByTestId('draft-hint-preview')).toBeNull()
+    editor.setSelectionRange(0, 3)
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    expect(screen.getByTestId('draft-hint-question')).not.toHaveValue('上一段的问题')
+    expect(screen.getByTestId('draft-hint-preview-actual')).toHaveValue('')
+    expect(askDraftStepMock).not.toHaveBeenCalled()
+  })
+
+  it('取消与停止保留选区和求助输入，重试必须再次确认，回复不抢焦点', async () => {
+    stubBackend()
+    const { editor } = await openHintPreviewForStepTwo()
+    const { selectionStart, selectionEnd } = editor
+    const quote = editor.value.slice(selectionStart, selectionEnd)
+    fireEvent.change(screen.getByTestId('draft-hint-preview-expected'), { target: { value: '两类' } })
+    fireEvent.change(screen.getByTestId('draft-hint-preview-actual'), { target: { value: '一类' } })
+    fireEvent.change(screen.getByTestId('draft-hint-question'), { target: { value: '为什么？' } })
+    fireEvent.click(screen.getByTestId('draft-hint-cancel'))
+    expect(editor).toHaveFocus()
+    expect(askDraftStepMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await screen.findByTestId('draft-hint-running')
+    expect(askDraftStepMock).toHaveBeenCalledWith({
+      noteId: NOTE.id, noteRevision: 1, stepText: quote, question: '为什么？',
+      expectedResult: '两类', actualResult: '一类',
+    })
+    fireEvent.click(screen.getByTestId('draft-hint-stop'))
+    act(() => agentSessionMock.setDraftHint({
+      status: 'stopped', noteId: NOTE.id, runId: null, conversationId: null, runState: null,
+    }))
+    expect(editor).toHaveFocus()
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([selectionStart, selectionEnd])
+    fireEvent.click(screen.getByText('重新预览并重试'))
+    expect(screen.getByTestId('draft-hint-preview-expected')).toHaveValue('两类')
+    expect(askDraftStepMock).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await screen.findByTestId('draft-hint-running')
+    expect(askDraftStepMock.mock.calls[1]).toEqual(askDraftStepMock.mock.calls[0])
+    fireEvent.click(screen.getByText('收起'))
+    editor.focus()
+    act(() => agentSessionMock.setDraftHint({
+      status: 'reply', noteId: NOTE.id, runId: 'r', conversationId: 'c', text: '检查条件',
+    }))
+    expect(editor).toHaveFocus()
+    expect(screen.queryByText('检查条件')).toBeNull()
+    fireEvent.click(screen.getByText('展开'))
+    expect(screen.getByText('检查条件')).toBeVisible()
+  })
 })

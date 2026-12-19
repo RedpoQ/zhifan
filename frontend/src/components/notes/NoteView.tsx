@@ -474,6 +474,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
           key={view.note.id}
           noteId={view.note.id}
           noteRevision={view.note.revision}
+          focusEditor={() => textareaRef.current?.focus()}
           readSelectedStep={readSelectedStep}
         />
       ) : null}

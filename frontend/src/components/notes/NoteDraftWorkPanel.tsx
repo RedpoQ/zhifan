@@ -36,6 +36,9 @@ const MAX_ATTEMPT_SESSIONS = 10
 /** 「这篇笔记本轮/此前求过提示」的本地事实：重挂载后不能把看过提示的尝试默认成独立完成。 */
 const HINT_REQUESTED_STORAGE_PREFIX = 'zhifan.draft-hint-requested:v1:'
 
+const INPUT_CLASS =
+  'block w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-[var(--ink)]'
+
 const DEFAULT_HINT_QUESTION =
   '只针对我选中的这一步，给我一个下一步思路提示，不要直接给出完整推导。'
 
@@ -91,6 +94,10 @@ function formatAttemptBody(
   if (expectedResult) lines.push(`预期结果：${expectedResult}`)
   if (actualResult) lines.push(`实际结果：${actualResult}`)
   return lines.join('\n')
+}
+
+function revealPreviewActions(element: HTMLDivElement | null) {
+  element?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
 }
 
 function errorMessage(reason: unknown, fallback: string): string {
@@ -214,15 +221,20 @@ function attemptLabel(attempt: AttemptView): string {
 type NoteDraftWorkPanelProps = {
   noteId: string
   noteRevision: number
+  focusEditor: () => void
   readSelectedStep: () => DraftStepSelectionOutcome
 }
 
 export function NoteDraftWorkPanel({
   noteId,
   noteRevision,
+  focusEditor,
   readSelectedStep,
 }: NoteDraftWorkPanelProps) {
   const radioName = useId()
+  const [collapsed, setCollapsed] = useState(false)
+  const [lastRequest, setLastRequest] = useState<HintPreview | null>(null)
+  const startButton = useRef<HTMLButtonElement>(null)
   const [preview, setPreview] = useState<HintPreview | null>(null)
   const hintPreview = preview?.noteRevision === noteRevision ? preview : null
   const [hintError, setHintError] = useState<string | null>(null)
@@ -298,6 +310,7 @@ export function NoteDraftWorkPanel({
 
   const startHint = useCallback(() => {
     setHintError(null)
+    setCollapsed(false)
     const outcome = readSelectedStep()
     const error = draftStepSelectionError(outcome)
     if (error || outcome.status !== 'selected') {
@@ -305,14 +318,19 @@ export function NoteDraftWorkPanel({
       setHintError(error ?? '先在草稿正文里选中推导的一步（同一段内）。')
       return
     }
+    const quote = outcome.selection.quote
+    if (hintPreview?.quote === quote) return
+    const previous = lastRequest?.noteRevision === noteRevision && lastRequest.quote === quote
+      ? lastRequest
+      : null
     setPreview({
-      quote: outcome.selection.quote,
-      question: preview?.quote === outcome.selection.quote ? preview.question : DEFAULT_HINT_QUESTION,
+      quote,
+      question: previous?.question ?? DEFAULT_HINT_QUESTION,
       noteRevision,
-      expectedResult: attemptExpected.trim(),
-      actualResult: attemptActual.trim(),
+      expectedResult: previous?.expectedResult ?? attemptExpected.trim(),
+      actualResult: previous?.actualResult ?? attemptActual.trim(),
     })
-  }, [attemptActual, attemptExpected, noteRevision, preview, readSelectedStep])
+  }, [attemptActual, attemptExpected, noteRevision, hintPreview, lastRequest, readSelectedStep])
 
   const sendHint = useCallback(async () => {
     if (!hintPreview || hintSending || hintBusy) return
@@ -322,6 +340,10 @@ export function NoteDraftWorkPanel({
       setHintError('请填写要问教练的话，并保留选中的一步。')
       return
     }
+    const expectedResult = hintPreview.expectedResult.trim()
+    const actualResult = hintPreview.actualResult.trim()
+    setLastRequest(hintPreview)
+    focusEditor()
     setHintSending(true)
     setHintError(null)
     try {
@@ -330,14 +352,15 @@ export function NoteDraftWorkPanel({
         noteRevision: hintPreview.noteRevision,
         stepText: quote,
         question,
-        ...(hintPreview.expectedResult ? { expectedResult: hintPreview.expectedResult } : {}),
-        ...(hintPreview.actualResult ? { actualResult: hintPreview.actualResult } : {}),
+        ...(expectedResult ? { expectedResult } : {}),
+        ...(actualResult ? { actualResult } : {}),
       })
       if (!result.ok) {
         const current = agentSession.getDraftHint()
         const reportedOnHint =
           (current.status === 'stopped' || current.status === 'failed') &&
           current.noteId === noteId
+        if (reportedOnHint && current.status === 'stopped') setPreview(null)
         if (!reportedOnHint) setHintError(result.message)
         return
       }
@@ -352,10 +375,11 @@ export function NoteDraftWorkPanel({
     } finally {
       setHintSending(false)
     }
-  }, [hintPreview, hintSending, hintBusy, noteId])
+  }, [hintPreview, hintSending, hintBusy, noteId, focusEditor])
 
   const stopHint = useCallback(async () => {
     if (hintStopping) return
+    focusEditor()
     setHintStopping(true)
     setHintError(null)
     try {
@@ -366,7 +390,7 @@ export function NoteDraftWorkPanel({
     } finally {
       setHintStopping(false)
     }
-  }, [hintStopping])
+  }, [hintStopping, focusEditor])
 
   const saveAttempt = useCallback(async () => {
     const body = attemptBody.trim()
@@ -457,6 +481,7 @@ export function NoteDraftWorkPanel({
       }
       gate.retire('draft-attempt-save', intent)
       setSave({ status: 'saved', hintUsed })
+      setLastRequest(null)
       setAttemptBody('')
       setAttemptExpected('')
       setAttemptActual('')
@@ -473,329 +498,347 @@ export function NoteDraftWorkPanel({
   const attemptsMayHaveOlder =
     attemptsLoad.status === 'ready' && (attemptsLoad.windowTruncated || attemptsLoad.truncated)
 
+  const outdated = ownHint?.noteRevision !== undefined && ownHint.noteRevision !== noteRevision
+  const retry = lastRequest?.noteRevision === noteRevision &&
+    (ownHint?.status === 'failed' || ownHint?.status === 'stopped') ? lastRequest : null
+  const editingPreview = hintPreview && !hintSending
+  const sent = ownHint?.status === 'running' || ownHint?.status === 'reading' || ownHint?.status === 'reply'
+
+  function cancelPreview() {
+    if (!hintPreview || hintSending) return
+    setLastRequest(hintPreview)
+    setPreview(null)
+    setHintError(null)
+    focusEditor()
+  }
+
   return (
     <section
       data-testid="draft-work-panel"
-      className="max-h-72 shrink-0 space-y-2 overflow-y-auto border-t border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-xs text-[var(--secondary)]"
+      className="flex max-h-[46vh] min-w-0 shrink-0 flex-col border-t border-[var(--border)] bg-[var(--surface-soft)] text-sm leading-5 text-[var(--secondary)] [overflow-wrap:anywhere]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="font-semibold text-[var(--ink)]">草稿求助与尝试</p>
-          <p>草稿保存在本机；只有你确认选中的一步会发给教练。</p>
-        </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
         <button
+          ref={startButton}
           type="button"
           data-testid="draft-hint-start"
+          title="对选中的一步求提示"
           onClick={startHint}
-          className="rounded-xl border border-[var(--border)] px-3 py-1.5 font-semibold text-[var(--ink)]"
+          disabled={hintSending}
+          className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 font-medium text-[var(--ink)] hover:bg-[var(--state-hover)]"
         >
-          对选中的一步求提示
+          选区求助
+        </button>
+        <span role="status" className="mr-auto">
+          {editingPreview ? '发送预览' : ownHint?.status === 'reply'
+            ? outdated ? '旧版提示' : '提示已到'
+            : ownHint && hintBusy ? '正在求助…' : null}
+        </span>
+        {(ownHint || hintPreview || hintError) && !collapsed && (
+          <button type="button" onClick={focusEditor} className="py-1 text-[var(--primary)]">
+            继续编辑
+          </button>
+        )}
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed(!collapsed)}
+          className="py-1 text-[var(--ink)]"
+        >
+          {collapsed ? '展开' : '收起'}
         </button>
       </div>
-
-      {hintError ? (
-        <p role="alert" data-testid="draft-hint-error" className="text-[var(--error-text)]">
-          {hintError}
-        </p>
-      ) : null}
-
-      {ownHint?.status === 'sending' || ownHint?.status === 'reading' ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {ownHint.status === 'reading' ? (
-            <p role="status" data-testid="draft-hint-reading">教练已完成，正在取回提示…</p>
-          ) : (
-            <p role="status" data-testid="draft-hint-sending">正在把选中的一步发送给教练…</p>
-          )}
-          <button
-            type="button"
-            data-testid="draft-hint-stop"
-            onClick={() => void stopHint()}
-            disabled={hintStopping}
-            className="rounded-xl border border-[var(--border)] px-3 py-1.5 font-semibold"
-          >
-            {hintStopping ? '正在停止…' : '停止'}
-          </button>
-        </div>
-      ) : null}
-
-      {ownHint &&
-      (ownHint.status === 'running' ||
-        ownHint.status === 'reading' ||
-        ownHint.status === 'reply') ? (
-        <p role="status" data-testid="draft-hint-sent">
-          求助已发送给教练；这里只发送了选中的一步。之后可以记录自己的尝试（自述）。
-        </p>
-      ) : null}
-
-      {ownHint?.status === 'running' ? (
-        <div
-          data-testid="draft-hint-running"
-          className="space-y-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="status">教练正在生成提示…</p>
-            <button
-              type="button"
-              data-testid="draft-hint-stop"
-              onClick={() => void stopHint()}
-              disabled={hintStopping}
-              className="rounded-xl border border-[var(--border)] px-3 py-1.5 font-semibold"
-            >
-              {hintStopping ? '正在停止…' : '停止'}
-            </button>
-          </div>
-          {ownHint.text ? (
-            <p data-testid="draft-hint-text" className="whitespace-pre-wrap">
-              {ownHint.text}
-            </p>
-          ) : null}
-          {ownHint.pollError ? (
-            <p role="status" data-testid="draft-hint-poll-error">
-              暂时读不到提示运行状态：{ownHint.pollError}（仍在重试）
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-
-      {ownHint?.status === 'reply' ? (
-        <div
-          data-testid="draft-hint-reply"
-          data-note-revision={ownHint.noteRevision ?? ''}
-          className="space-y-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3"
-        >
-          <p className="font-semibold text-[var(--ink)]">
-            教练的提示（只针对你选中的这一步
-            {ownHint.noteRevision !== undefined
-              ? ` · 对应草稿修订 ${ownHint.noteRevision}`
-              : ''}
-            ）
-          </p>
-          {ownHint.noteRevision !== undefined && ownHint.noteRevision !== noteRevision ? (
-            <p role="status" data-testid="draft-hint-version-mismatch">
-              这条反馈对应草稿修订 {ownHint.noteRevision}，不是当前修订 {noteRevision}。
-            </p>
-          ) : null}
-          <p className="whitespace-pre-wrap text-[var(--ink)]">{ownHint.text}</p>
-        </div>
-      ) : null}
-
-      {ownHint?.status === 'stopped' ? (
-        <p role="status" data-testid="draft-hint-stopped">
-          这次求助已停止，没有取回提示。
-        </p>
-      ) : null}
-
-      {ownHint?.status === 'failed' ? (
-        <p role="alert" data-testid="draft-hint-run-error" className="text-[var(--error-text)]">
-          {ownHint.message}
-        </p>
-      ) : null}
-
-      {hintPreview ? (
-        <div
-          data-testid="draft-hint-preview"
-          className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3"
-        >
-          <p data-testid="draft-hint-version">
-            将只把下面这些发送给教练（对应草稿修订 {hintPreview.noteRevision}，不发送整份草稿）：
-          </p>
-          <pre
-            data-testid="draft-hint-quote"
-            className="max-h-24 overflow-auto whitespace-pre-wrap rounded bg-[var(--surface-soft)] p-2 font-mono text-[var(--ink)]"
-          >
-            {hintPreview.quote}
-          </pre>
-          {hintPreview.expectedResult ? (
-            <p data-testid="draft-hint-preview-expected" className="whitespace-pre-wrap">
-              预期结果：{hintPreview.expectedResult}
-            </p>
-          ) : null}
-          {hintPreview.actualResult ? (
-            <p data-testid="draft-hint-preview-actual" className="whitespace-pre-wrap">
-              实际结果：{hintPreview.actualResult}
-            </p>
-          ) : null}
-          <label className="block space-y-1">
-            <span>要问教练的话</span>
-            <textarea
-              data-testid="draft-hint-question"
-              aria-label="要求提示的问题"
-              value={hintPreview.question}
-              onChange={(event) =>
-                setPreview((current) =>
-                  current ? { ...current, question: event.target.value } : current,
-                )
-              }
-              rows={2}
-              className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-[var(--ink)]"
-            />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              data-testid="draft-hint-send"
-              onClick={() => void sendHint()}
-              disabled={hintSending || hintBusy || !hintPreview.question.trim()}
-              className="rounded-xl bg-[var(--primary)] px-3 py-1.5 font-semibold text-[var(--on-primary)] disabled:opacity-40"
-            >
-              {hintSending ? '发送中…' : '发送给教练'}
-            </button>
-            <button
-              type="button"
-              data-testid="draft-hint-cancel"
-              onClick={() => {
-                setPreview(null)
-                setHintError(null)
-              }}
-              disabled={hintSending}
-              className="rounded-xl border border-[var(--border)] px-3 py-1.5 font-semibold"
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      <div className="space-y-1 border-t border-[var(--border-soft)] pt-2">
-        <p className="font-semibold text-[var(--ink)]">我的尝试（学习者自述）</p>
-        {attemptsLoad.status === 'loading' ? <p role="status">正在读取尝试记录…</p> : null}
-        {attemptsLoad.status === 'error' ? (
-          <p role="alert" data-testid="draft-attempt-load-error">
-            读取尝试记录失败：{attemptsLoad.message}
-          </p>
-        ) : null}
-        {attemptsLoad.status === 'ready' && attempts.length === 0 ? (
-          attemptsLoad.windowTruncated ? (
-            <p data-testid="draft-attempt-unknown">
-              复习记录较多，无法确认这篇笔记是否已有更早的尝试；不把窗口里没有当成没有保存过。
-            </p>
-          ) : (
-            <p data-testid="draft-attempt-empty">还没有保存的尝试。</p>
-          )
-        ) : null}
-        {attempts.length > 0 ? (
-          <ul data-testid="draft-attempt-list" className="space-y-2">
-            {attempts.map((attempt) => (
-              <li
-                key={attempt.id}
-                data-testid="draft-attempt-item"
-                data-source-type={attempt.sourceType}
-                data-hint-used={String(attempt.hintUsed === true)}
-              >
-                <p className="font-medium text-[var(--ink)]">{attemptLabel(attempt)}</p>
-                <p className="whitespace-pre-wrap">{attempt.body}</p>
-                <p>
-                  来源：学习者自述，不是系统判定；不写正式证据、不推进排期
-                  {attempt.noteRevision !== null ? ` · 草稿修订 ${attempt.noteRevision}` : ''}。
+      {!collapsed && (
+        <>
+          <div className="min-h-0 space-y-2 overflow-y-auto px-4 pb-2">
+            {hintError && (
+              <p role="alert" data-testid="draft-hint-error" className="text-[var(--error-text)]">
+                {hintError}
+              </p>
+            )}
+            {ownHint && hintBusy && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p role="status" data-testid={`draft-hint-${ownHint.status}`}>
+                  {ownHint.status === 'sending' ? '正在发送…'
+                    : ownHint.status === 'reading' ? '正在取回提示…' : '教练正在生成提示…'}
                 </p>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {attempts.length > 0 && attemptsMayHaveOlder ? (
-          <p data-testid="draft-attempt-more">
-            {attemptsLoad.status === 'ready' && attemptsLoad.truncated
-              ? `只列出最近 ${MAX_ATTEMPT_SESSIONS} 条尝试，可能还有更早的记录。`
-              : '只列出本次读取到的尝试，可能还有更早的记录。'}
-          </p>
-        ) : null}
-      </div>
+                <button
+                  type="button"
+                  data-testid="draft-hint-stop"
+                  onClick={() => void stopHint()}
+                  disabled={hintStopping}
+                  className="rounded-control border border-[var(--border)] px-3 py-2 font-semibold"
+                >
+                  {hintStopping ? '正在停止…' : '停止'}
+                </button>
+              </div>
+            )}
+            {sent && <p className="sr-only" data-testid="draft-hint-sent">已发送预览中确认的内容。</p>}
+            {ownHint?.status === 'running' && ownHint.text && (
+              <p data-testid="draft-hint-text" className="whitespace-pre-wrap">{ownHint.text}</p>
+            )}
+            {ownHint?.status === 'running' && ownHint.pollError && (
+              <p role="status" data-testid="draft-hint-poll-error">
+                暂时读不到提示运行状态：{ownHint.pollError}（仍在重试）
+              </p>
+            )}
+            {ownHint?.status === 'failed' && (
+              <p role="alert" data-testid="draft-hint-run-error" className="text-[var(--error-text)]">
+                {ownHint.message}
+              </p>
+            )}
+            {!editingPreview && ownHint?.status === 'stopped' && (
+              <p role="status" data-testid="draft-hint-stopped">这次求助已停止，没有取回提示。</p>
+            )}
+            {!hintPreview && retry && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPreview(retry)
+                  startButton.current?.focus()
+                }}
+                className="rounded-control border border-[var(--border)] px-3 py-2 font-medium text-[var(--ink)]"
+              >
+                重新预览并重试
+              </button>
+            )}
+            {!hintPreview && ownHint?.status === 'reply' && (
+              <div
+                data-testid="draft-hint-reply"
+                data-note-revision={ownHint.noteRevision}
+                className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3"
+              >
+                <p className="font-semibold text-[var(--ink)]">
+                  教练的提示{ownHint.noteRevision !== undefined && ` · 对应草稿修订 ${ownHint.noteRevision}`}
+                </p>
+                {outdated && (
+                  <p role="status" data-testid="draft-hint-version-mismatch">
+                    这是旧版反馈，不是当前修订 {noteRevision}。
+                  </p>
+                )}
+                <p className="whitespace-pre-wrap leading-6 text-[var(--ink)]">{ownHint.text}</p>
+              </div>
+            )}
+            {hintPreview && (
+              <fieldset
+                data-testid="draft-hint-preview"
+                disabled={hintSending}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                    event.stopPropagation()
+                    cancelPreview()
+                  }
+                }}
+                className="min-w-0 space-y-2"
+              >
+                <p data-testid="draft-hint-version">
+                  草稿修订 {hintPreview.noteRevision} · 仅发送下方内容和修订号
+                </p>
+                <pre
+                  data-testid="draft-hint-quote"
+                  className="max-h-24 overflow-auto whitespace-pre-wrap rounded-control border-l-2 border-[var(--primary)] bg-[var(--panel-bg)] px-3 py-2 font-mono text-[var(--ink)]"
+                >
+                  {hintPreview.quote}
+                </pre>
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+                  {(['expectedResult', 'actualResult'] as const).map((field) => (
+                    <label key={field} className="block min-w-0 space-y-1">
+                      <span>{field === 'expectedResult' ? '预期结果' : '实际结果'}（可选）</span>
+                      <textarea
+                        data-testid={field === 'expectedResult' ? 'draft-hint-preview-expected' : 'draft-hint-preview-actual'}
+                        rows={1}
+                        value={hintPreview[field]}
+                        onChange={(event) => setPreview({ ...hintPreview, [field]: event.target.value })}
+                        className={INPUT_CLASS}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <label className="block space-y-1">
+                  <span>要问教练的话</span>
+                  <textarea
+                    data-testid="draft-hint-question"
+                    aria-label="要求提示的问题"
+                    value={hintPreview.question}
+                    onChange={(event) => setPreview({ ...hintPreview, question: event.target.value })}
+                    rows={2}
+                    className={INPUT_CLASS}
+                  />
+                </label>
+              </fieldset>
+            )}
+            <details hidden={Boolean(hintPreview)} data-testid="draft-attempt-details">
+              <summary className="cursor-pointer py-1 font-medium text-[var(--ink)]">
+                我的尝试（学习者自述）{attempts.length > 0 && ` · ${attempts.length} 条`}
+              </summary>
+              <div className="space-y-2 border-t border-[var(--border-soft)] pt-2">
+                <label className="block space-y-1">
+                  <span>写下你的尝试（仅作自述保存）</span>
+                  <textarea
+                    data-testid="draft-attempt-body"
+                    aria-label="我的尝试（自述）"
+                    value={attemptBody}
+                    onChange={(event) => setAttemptBody(event.target.value)}
+                    rows={3}
+                    className={INPUT_CLASS}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span>预期结果（可选）</span>
+                  <textarea
+                    data-testid="draft-attempt-expected"
+                    aria-label="预期结果"
+                    value={attemptExpected}
+                    onChange={(event) => {
+                      setLastRequest(null)
+                      setAttemptExpected(event.target.value)
+                    }}
+                    rows={2}
+                    className={INPUT_CLASS}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span>实际结果（可选）</span>
+                  <textarea
+                    data-testid="draft-attempt-actual"
+                    aria-label="实际结果"
+                    value={attemptActual}
+                    onChange={(event) => {
+                      setLastRequest(null)
+                      setAttemptActual(event.target.value)
+                    }}
+                    rows={2}
+                    className={INPUT_CLASS}
+                  />
+                </label>
+                <fieldset className="flex flex-wrap items-center gap-3">
+                  <legend className="sr-only">这次尝试的来源（自述）</legend>
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="radio"
+                      name={radioName}
+                      data-testid="draft-attempt-source-independent"
+                      checked={attemptSource === 'independent'}
+                      onChange={() => {
+                        sourceChosenRef.current = true
+                        setAttemptSource('independent')
+                      }}
+                    />
+                    未看提示，独立完成
+                  </label>
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="radio"
+                      name={radioName}
+                      data-testid="draft-attempt-source-after-hint"
+                      checked={attemptSource === 'after_hint'}
+                      onChange={() => {
+                        sourceChosenRef.current = true
+                        setAttemptSource('after_hint')
+                      }}
+                    />
+                    看过提示后完成
+                  </label>
+                </fieldset>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="draft-attempt-save"
+                    onClick={() => void saveAttempt()}
+                    disabled={save.status === 'saving' || !attemptBody.trim()}
+                    className="rounded-xl bg-[var(--primary)] px-3 py-2 font-semibold text-[var(--on-primary)] disabled:opacity-40"
+                  >
+                    {save.status === 'saving' ? '保存中…' : '保存尝试（自述）'}
+                  </button>
+                  {save.status === 'saved' ? (
+                    <p role="status" data-testid="draft-attempt-saved">
+                      已保存为自述尝试：{save.hintUsed ? '看过提示后完成' : '未看提示独立完成'}；
+                      不是系统判定，不写正式证据、不推进排期。
+                    </p>
+                  ) : null}
+                  {save.status === 'close_pending' ? (
+                    <p
+                      role="alert"
+                      data-testid="draft-attempt-close-pending"
+                      className="text-[var(--error-text)]"
+                    >
+                      尝试已记录，但会话收尾没有完成：{save.message}。再点一次保存只补收尾，不会重复记录。
+                    </p>
+                  ) : null}
+                  {save.status === 'error' ? (
+                    <p role="alert" data-testid="draft-attempt-error" className="text-[var(--error-text)]">
+                      保存失败：{save.message}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+              <div className="space-y-1 border-t border-[var(--border-soft)] pt-2">
+                {attemptsLoad.status === 'loading' ? <p role="status">正在读取尝试记录…</p> : null}
+                {attemptsLoad.status === 'error' ? (
+                  <p role="alert" data-testid="draft-attempt-load-error">
+                    读取尝试记录失败：{attemptsLoad.message}
+                  </p>
+                ) : null}
+                {attemptsLoad.status === 'ready' && attempts.length === 0 ? (
+                  attemptsLoad.windowTruncated ? (
+                    <p data-testid="draft-attempt-unknown">
+                      复习记录较多，无法确认这篇笔记是否已有更早的尝试；不把窗口里没有当成没有保存过。
+                    </p>
+                  ) : (
+                    <p data-testid="draft-attempt-empty">还没有保存的尝试。</p>
+                  )
+                ) : null}
+                {attempts.length > 0 ? (
+                  <ul data-testid="draft-attempt-list" className="space-y-2">
+                    {attempts.map((attempt) => (
+                      <li
+                        key={attempt.id}
+                        data-testid="draft-attempt-item"
+                        data-source-type={attempt.sourceType}
+                        data-hint-used={String(attempt.hintUsed === true)}
+                      >
+                        <p className="font-medium text-[var(--ink)]">{attemptLabel(attempt)}</p>
+                        <p className="whitespace-pre-wrap">{attempt.body}</p>
+                        <p>
+                          来源：学习者自述，不是系统判定；不写正式证据、不推进排期
+                          {attempt.noteRevision !== null ? ` · 草稿修订 ${attempt.noteRevision}` : ''}。
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {attempts.length > 0 && attemptsMayHaveOlder ? (
+                  <p data-testid="draft-attempt-more">
+                    {attemptsLoad.status === 'ready' && attemptsLoad.truncated
+                      ? `只列出最近 ${MAX_ATTEMPT_SESSIONS} 条尝试，可能还有更早的记录。`
+                      : '只列出本次读取到的尝试，可能还有更早的记录。'}
+                  </p>
+                ) : null}
+              </div>
 
-      <div className="space-y-2 border-t border-[var(--border-soft)] pt-2">
-        <label className="block space-y-1">
-          <span>写下这次尝试（只作为自述保存，不冒充系统判定）</span>
-          <textarea
-            data-testid="draft-attempt-body"
-            aria-label="我的尝试（自述）"
-            value={attemptBody}
-            onChange={(event) => setAttemptBody(event.target.value)}
-            rows={3}
-            className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-[var(--ink)]"
-          />
-        </label>
-        <label className="block space-y-1">
-          <span>预期结果（可选；求提示时随选中的一步一起发送，并在发送前确认）</span>
-          <textarea
-            data-testid="draft-attempt-expected"
-            aria-label="预期结果"
-            value={attemptExpected}
-            onChange={(event) => setAttemptExpected(event.target.value)}
-            rows={2}
-            className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-[var(--ink)]"
-          />
-        </label>
-        <label className="block space-y-1">
-          <span>实际结果（可选；求提示时随选中的一步一起发送，并在发送前确认）</span>
-          <textarea
-            data-testid="draft-attempt-actual"
-            aria-label="实际结果"
-            value={attemptActual}
-            onChange={(event) => setAttemptActual(event.target.value)}
-            rows={2}
-            className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-[var(--ink)]"
-          />
-        </label>
-        <fieldset className="flex flex-wrap items-center gap-3">
-          <legend className="sr-only">这次尝试的来源（自述）</legend>
-          <label className="flex items-center gap-1">
-            <input
-              type="radio"
-              name={radioName}
-              data-testid="draft-attempt-source-independent"
-              checked={attemptSource === 'independent'}
-              onChange={() => {
-                sourceChosenRef.current = true
-                setAttemptSource('independent')
-              }}
-            />
-            未看提示，独立完成
-          </label>
-          <label className="flex items-center gap-1">
-            <input
-              type="radio"
-              name={radioName}
-              data-testid="draft-attempt-source-after-hint"
-              checked={attemptSource === 'after_hint'}
-              onChange={() => {
-                sourceChosenRef.current = true
-                setAttemptSource('after_hint')
-              }}
-            />
-            看过提示后完成
-          </label>
-        </fieldset>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="draft-attempt-save"
-            onClick={() => void saveAttempt()}
-            disabled={save.status === 'saving' || !attemptBody.trim()}
-            className="rounded-xl bg-[var(--primary)] px-3 py-1.5 font-semibold text-[var(--on-primary)] disabled:opacity-40"
-          >
-            {save.status === 'saving' ? '保存中…' : '保存尝试（自述）'}
-          </button>
-          {save.status === 'saved' ? (
-            <p role="status" data-testid="draft-attempt-saved">
-              已保存为自述尝试：{save.hintUsed ? '看过提示后完成' : '未看提示独立完成'}；
-              不是系统判定，不写正式证据、不推进排期。
-            </p>
-          ) : null}
-          {save.status === 'close_pending' ? (
-            <p
-              role="alert"
-              data-testid="draft-attempt-close-pending"
-              className="text-[var(--error-text)]"
+            </details>
+          </div>
+          {hintPreview && (
+            <div
+              ref={revealPreviewActions}
+              className="flex shrink-0 items-center gap-3 border-t border-[var(--border)] px-4 py-2"
             >
-              尝试已记录，但会话收尾没有完成：{save.message}。再点一次保存只补收尾，不会重复记录。
-            </p>
-          ) : null}
-          {save.status === 'error' ? (
-            <p role="alert" data-testid="draft-attempt-error" className="text-[var(--error-text)]">
-              保存失败：{save.message}
-            </p>
-          ) : null}
-        </div>
-      </div>
+              <button
+                type="button"
+                data-testid="draft-hint-send"
+                onClick={() => void sendHint()}
+                disabled={hintSending || hintBusy || !hintPreview.question.trim()}
+                className="rounded-control bg-[var(--primary)] px-4 py-2 font-semibold text-[var(--on-primary)] disabled:opacity-40"
+              >
+                {hintSending ? '发送中…' : '发送给教练'}
+              </button>
+              <button type="button" data-testid="draft-hint-cancel" onClick={cancelPreview} disabled={hintSending}>
+                取消
+              </button>
+            </div>
+          )}
+        </>
+      )}
     </section>
   )
 }

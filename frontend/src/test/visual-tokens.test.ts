@@ -191,7 +191,6 @@ const SPACING_ALLOWED_GROUPS: Array<{ reason: string; files: Record<string, numb
   {
     reason: '笔记、阅读、工作区与学习线程组件存量半步间距（后续随改随清）',
     files: {
-      'components/notes/NoteDraftWorkPanel.tsx': 6,
       'components/notes/NoteLinks.tsx': 2,
       'components/reading/ReadingErrorAlert.tsx': 2,
       'components/reading/ReadingNav.tsx': 6,
