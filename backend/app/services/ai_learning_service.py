@@ -7,6 +7,7 @@ import time
 import uuid
 from urllib.parse import urlsplit, urlunsplit
 
+from app.models.instrument_snapshot import read_instrument_snapshot
 from app.services import model_access, model_budget
 from app.services import question_service as questions
 from app.services.agent.provider_failures import (
@@ -105,14 +106,8 @@ def _material(scope, reading):
 def _existing(conn, unit_id):
     existing = []
     for row in conn.execute('SELECT * FROM questions WHERE learning_unit_id = ? ORDER BY rowid', (unit_id,)):
-        try:
-            snapshot = json.loads(row['instrument_snapshot_json'] or '{}')
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(snapshot, dict):
-            continue
-        generation = snapshot.get('generation')
-        if isinstance(generation, dict) and generation.get('path') == PATH:
+        snapshot = read_instrument_snapshot(row['instrument_snapshot_json'])
+        if snapshot.generation_path == PATH:
             existing.append(row)
     return existing
 

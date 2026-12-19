@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from app.models.instrument_snapshot import read_instrument_snapshot
 from app.models.question_delivery import judgment_proposition
 from app.services import model_access
 from app.services.answer_service import is_locally_judgeable_question
@@ -43,18 +44,6 @@ class DueReviewVariantError(ValueError):
         self.kind = kind
 
 
-def _json_object(value: object) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return value
-    if not value:
-        return {}
-    try:
-        parsed = json.loads(str(value))
-    except (TypeError, json.JSONDecodeError):
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
-
-
 def _json_list(value: object) -> list[dict[str, Any]]:
     if not value:
         return []
@@ -82,13 +71,15 @@ def _saved_variant(conn: Any, card: DueReview) -> Any | None:
         or not is_locally_judgeable_question(row)
     ):
         return None
-    snapshot = _json_object(row["instrument_snapshot_json"])
+    snapshot = read_instrument_snapshot(row["instrument_snapshot_json"])
     unit = get_learning_unit(conn, card.learning_unit_id)
     if (
         unit is None
-        or snapshot.get("documentId") != unit["document_id"]
-        or snapshot.get("contentRevisionId") != unit["content_revision_id"]
-        or snapshot.get("generation") != {"path": TRANSFER_GENERATION_PATH, "version": "question_generation_v1"}
+        or snapshot.data.get("documentId") != unit["document_id"]
+        or snapshot.data.get("contentRevisionId") != unit["content_revision_id"]
+        or snapshot.generation != {
+            "path": TRANSFER_GENERATION_PATH, "version": "question_generation_v1",
+        }
         or not due_review_variant_matches_card(row, card.card_id, card.due_at)
     ):
         return None

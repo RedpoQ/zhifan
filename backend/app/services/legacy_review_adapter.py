@@ -29,6 +29,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from app.models.instrument_snapshot import read_instrument_snapshot
 from app.storage.database import get_readonly_connection
 from app.storage.legacy_review_repository import (
     count_legacy_verification_attempts,
@@ -53,20 +54,6 @@ def _json_list(value: object) -> list[dict[str, Any]]:
     except json.JSONDecodeError:
         return []
     return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
-
-
-def _generation_path(value: object) -> str | None:
-    if not value:
-        return None
-    try:
-        parsed = json.loads(str(value))
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(parsed, dict):
-        return None
-    generation = parsed.get("generation")
-    path = generation.get("path") if isinstance(generation, dict) else None
-    return path if isinstance(path, str) and path else None
 
 
 def legacy_shape(row: Any) -> str:
@@ -123,7 +110,9 @@ def _item(row: Any, attempts: int, source_attempt: Any) -> dict[str, Any]:
         "missingPoint": row["missing_point"],
         "errorReason": row["error_reason"],
         "sourceRefs": _json_list(row["source_refs_json"]),
-        "generationPath": _generation_path(row["instrument_snapshot_json"]),
+        "generationPath": read_instrument_snapshot(
+            row["instrument_snapshot_json"]
+        ).generation_path,
         "createdAt": row["created_at"],
         "startedAt": row["started_at"],
         "actionCompletedAt": row["action_completed_at"],

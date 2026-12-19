@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.models.instrument_snapshot import read_instrument_snapshot
 from app.services.answer_review_service import attempt_review_projection_in_connection
 from app.services.answer_service import submit_answer_in_connection
 from app.services.document_reading import read_learning_unit
@@ -92,12 +93,29 @@ def _question(conn, question_id):
 
 
 def delivery(question):
-    snapshot = _json(question['instrument_snapshot_json'], {})
-    return {'questionId': question['id'], 'learningUnitId': snapshot['learningUnitId'],
-            'documentId': snapshot['documentId'], 'contentRevisionId': snapshot['contentRevisionId'],
-            'instrumentSnapshotId': snapshot['id'], 'generationPath': snapshot['generation']['path'],
-            'generationProvenance': {k: v for k, v in snapshot['generation'].items() if k not in {'path', 'version'}},
-            'stem': snapshot['delivery']['stem'], 'interactionMode': 'text'}
+    snapshot = read_instrument_snapshot(question['instrument_snapshot_json'])
+    generation = snapshot.mapping('generation')
+    payload = snapshot.mapping('delivery')
+    data = snapshot.data
+    if (
+        snapshot.state != 'ok'
+        or any(
+            key not in data
+            for key in ('learningUnitId', 'documentId', 'contentRevisionId', 'id')
+        )
+        or not isinstance(generation.get('path'), str) or not generation['path']
+        or not isinstance(payload.get('stem'), str) or not payload['stem'].strip()
+    ):
+        raise RecallError('RECALL_SNAPSHOT_UNAVAILABLE', '回忆任务的冻结快照不可用，请重新建立回忆任务。')
+    provenance = {
+        k: v for k, v in generation.items() if k not in {'path', 'version'}
+    }
+    return {'questionId': question['id'], 'learningUnitId': data['learningUnitId'],
+            'documentId': data['documentId'],
+            'contentRevisionId': data['contentRevisionId'],
+            'instrumentSnapshotId': data['id'], 'generationPath': generation['path'],
+            'generationProvenance': provenance,
+            'stem': payload['stem'], 'interactionMode': 'text'}
 
 
 def get_recall(question_id, *, db_path):
@@ -168,7 +186,8 @@ def _detail(conn, attempt_id, document_id):
                          WHERE a.id = ? AND lu.document_id = ?''', (attempt_id, document_id)).fetchone()
     if row is None:
         raise RecallError('ATTEMPT_NOT_FOUND', '学习记录不存在。', 404)
-    snapshot = _json(row['instrument_snapshot_json'], {})
+    snapshot_read = read_instrument_snapshot(row['instrument_snapshot_json'])
+    snapshot = snapshot_read.data if snapshot_read.ok else {}
     context = _json(row['observation_context_json'], {})
     raw = context.get('rawSubmission', {})
     payload = raw.get('answerPayload', _json(row['answer_payload_json'], {}))
@@ -178,17 +197,20 @@ def _detail(conn, attempt_id, document_id):
               WHERE attempt_id = ? ORDER BY id''', (attempt_id,))]
     review = conn.execute('SELECT review_task_id FROM review_validation_attempts WHERE answer_attempt_id = ?', (attempt_id,)).fetchone()
     source = conn.execute('SELECT source_attempt_id FROM review_tasks WHERE id = ?', (review[0],)).fetchone() if review else None
-    reference = snapshot.get('evaluationCriterion', {}).get('referenceReading')
-    limitations = list(snapshot.get('limitations', []))
+    reference = snapshot_read.mapping('evaluationCriterion').get('referenceReading')
+    raw_limitations = snapshot.get('limitations', [])
+    limitations = list(raw_limitations) if isinstance(raw_limitations, list) else []
     if not snapshot or snapshot.get('legacyReconstruction'):
         limitations.append('历史记录 / 来源信息不完整；未使用当前版本补齐。')
     if not reference:
         limitations.append('此旧任务没有完整阅读快照；仅显示当时保留的参考与来源。')
+    delivery_mapping = snapshot_read.mapping('delivery')
+    generation = snapshot_read.mapping('generation')
     return {'attemptId': attempt_id, 'questionId': row['question_id'],
             'documentId': row['document_id'], 'learningUnitId': row['learning_unit_id'],
             'instrumentSnapshotId': context.get('instrumentSnapshotId', snapshot.get('id')),
             'contentRevisionId': snapshot.get('contentRevisionId', row['content_revision_id']),
-            'stem': snapshot.get('delivery', {}).get('stem', row['stem']),
+            'stem': delivery_mapping.get('stem', row['stem']),
             'rawAnswer': answer, 'answerPayload': payload, 'answerSubmittedAt': row['created_at'],
             'activity': raw.get('action', context.get('observationKind', 'unknown')),
             'observationKind': context.get('observationKind', 'unknown'),
@@ -196,9 +218,9 @@ def _detail(conn, attempt_id, document_id):
                                  'scorerRan': context.get('scorerRan'),
                                  'evaluation': _json(row['evaluation_json'], {}),
                                  'limitations': context.get('limitations', [])},
-            'generationPath': snapshot.get('generation', {}).get('path', 'unknown'),
+            'generationPath': generation.get('path', 'unknown'),
             'referenceReading': reference, 'explanation': snapshot.get('explanation', ''),
-            'generationProvenance': snapshot.get('generation', {}),
+            'generationProvenance': generation,
             'frozenReference': snapshot.get('standardTextAnswer') or snapshot.get('answer'),
             'referenceSourceRefs': snapshot.get('sourceRefs', []),
             'selfAssessments': checks, 'selfAssessment': checks[-1]['selfAssessment'] if checks else None,

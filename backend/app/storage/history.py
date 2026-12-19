@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 from app.models.answer_submission import DECLARED_OBSERVATION_KIND
+from app.models.instrument_snapshot import read_instrument_snapshot
 from app.models.learning_unit_status import UNIT_STATUS_ACTIVE
 
 
@@ -65,13 +66,15 @@ def require_current_question(
 
 
 def is_source_bound_recall(question: Any) -> bool:
-    snapshot = _json(question['instrument_snapshot_json'], {})
-    return snapshot.get('generation', {}).get('path') == 'source_bound_recall_v1'
+    snapshot = read_instrument_snapshot(question['instrument_snapshot_json'])
+    return snapshot.generation_path == 'source_bound_recall_v1'
 
 
 def is_self_checked_task(question: Any) -> bool:
-    snapshot = _json(question['instrument_snapshot_json'], {})
-    return snapshot.get('generation', {}).get('path') in {'source_bound_recall_v1', 'grounded_ai_learning_v1'}
+    snapshot = read_instrument_snapshot(question['instrument_snapshot_json'])
+    return snapshot.generation_path in {
+        'source_bound_recall_v1', 'grounded_ai_learning_v1',
+    }
 
 
 def current_unit_if_bound(
@@ -86,7 +89,8 @@ def require_answerable_question(
 ) -> sqlite3.Row | None:
     question = conn.execute('SELECT * FROM questions WHERE id = ?', (question_id,)).fetchone()
     if question is not None and is_self_checked_task(question):
-        snapshot = _validate_instrument_snapshot(conn, question, _json(question['instrument_snapshot_json'], {}))
+        payload = read_instrument_snapshot(question['instrument_snapshot_json']).data
+        snapshot = _validate_instrument_snapshot(conn, question, payload)
         reference = snapshot.get('evaluationCriterion', {}).get('referenceReading', {})
         if (reference.get('status') not in {'RESOLVED', 'PAGE_SCOPE'} or not reference.get('blocks')
                 or reference.get('contentRevisionId') != snapshot.get('contentRevisionId')
