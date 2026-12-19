@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -230,7 +231,7 @@ def routing_report(
     rows = []
     for case in corpus["cases"]:
         first_turn = case["turns"][0]
-        modes = {}
+        expected_routes = []
         for route in case["expectedRoutes"]:
             mode = route["mode"]
             allowed = set(compatible.get(mode, set()))
@@ -238,32 +239,33 @@ def routing_report(
                 mode=mode, learner_request=first_turn, compatible=frozenset(allowed))
             selected = resolved.selected
             offered = set(resolved.candidates)
-            modes[mode] = {
+            expected_routes.append({
+                "mode": mode,
+                "skill": route["skill"],
                 "deterministic": selected,
                 "candidates": sorted(offered),
-                "expectedSkill": route["skill"],
                 "offered": route["skill"] in offered,
                 "reachableByDeterministicRouter": selected == route["skill"],
                 "reachableByRunSelection": route["skill"] in offered,
-            }
+            })
         effective = None
         if effective_mode_fn is not None:
             requested = case.get("requestedMode") or case["expectedRoutes"][0]["mode"]
             resolved_mode = effective_mode_fn(requested, first_turn)
             effective = {requested: getattr(resolved_mode, "value", resolved_mode)}
-        rows.append({"caseId": case["id"], "split": case["split"], "modes": modes,
-                     "effectiveModes": effective})
+        rows.append({"caseId": case["id"], "split": case["split"],
+                     "expectedRoutes": expected_routes, "effectiveModes": effective})
     unreachable = [
-        {"caseId": row["caseId"], "mode": mode}
-        for row in rows for mode, data in row["modes"].items()
-        if not data["reachableByRunSelection"] and not data["reachableByDeterministicRouter"]
+        {"caseId": row["caseId"], "mode": route["mode"], "skill": route["skill"]}
+        for row in rows for route in row["expectedRoutes"]
+        if not route["reachableByRunSelection"] and not route["reachableByDeterministicRouter"]
     ]
     deterministic = sum(
-        1 for row in rows if any(data["reachableByDeterministicRouter"]
-                                 for data in row["modes"].values()))
+        1 for row in rows if any(route["reachableByDeterministicRouter"]
+                                 for route in row["expectedRoutes"]))
     by_selection = sum(
-        1 for row in rows if any(data["reachableByRunSelection"]
-                                 for data in row["modes"].values()))
+        1 for row in rows if any(route["reachableByRunSelection"]
+                                 for route in row["expectedRoutes"]))
     mode_changes = [
         {"caseId": row["caseId"], "changes": {mode: value for mode, value in (row["effectiveModes"] or {}).items()
                                              if value != mode}}
@@ -343,6 +345,54 @@ def _route_key(route: Mapping[str, Any] | None) -> tuple[str, str] | None:
     return (mode, skill)
 
 
+def _weighted_quality(case: Mapping[str, Any], scores: object) -> float | None:
+    """Validate one record's rubric scores; anything malformed is unjudged."""
+    rubric = case["checks"]["teachingRubric"]
+    if not isinstance(scores, Mapping):
+        return None
+    expected_ids = {item["id"] for item in rubric}
+    if set(scores) != expected_ids:
+        return None
+    weighted = 0.0
+    total_weight = 0.0
+    for item in rubric:
+        value = scores[item["id"]]
+        if (
+            type(value) not in (int, float)
+            or not math.isfinite(float(value))
+            or not 0 <= value <= 1
+        ):
+            return None
+        weight = float(item["weight"])
+        weighted += float(value) * weight
+        total_weight += weight
+    if total_weight <= 0:
+        return None
+    return weighted / total_weight
+
+
+def _string_items(record: Mapping[str, Any], key: str, case_id: str) -> list[str]:
+    value = record.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        raise ValueError(f"{case_id}: {key} must be a list of strings")
+    return value
+
+
+def _usage(record: Mapping[str, Any], case_id: str) -> dict[str, int]:
+    usage = record.get("usage")
+    if not isinstance(usage, Mapping):
+        raise ValueError(f"{case_id}: usage must be an object")
+    result = {}
+    for key in ("calls", "inputTokens", "outputTokens"):
+        value = usage.get(key)
+        if type(value) is not int or value < 0:
+            raise ValueError(f"{case_id}: usage.{key} must be a non-negative integer")
+        result[key] = value
+    return result
+
+
 def summarize(
     corpus: Mapping[str, Any],
     records: Sequence[Mapping[str, Any]],
@@ -389,40 +439,32 @@ def summarize(
                                        "expected": [list(route) for route in sorted(expected)]})
         if case["expectNoIntervention"]:
             trigger_total += 1
-            if bool(record.get("intervention")):
+            if record.get("intervention") is True:
                 trigger_hits += 1
 
+        intervention = record.get("intervention")
+        if intervention is not None and type(intervention) is not bool:
+            raise ValueError(f"{case_id}: intervention must be a boolean")
         required = list(case["checks"]["requiredContextIds"])
-        loaded = set(record.get("contextIdsLoaded") or ())
+        loaded = set(_string_items(record, "contextIdsLoaded", case_id))
         if required:
             found = [item for item in required if item in loaded]
             recall_values.append(len(found) / len(required))
             recall_detail.append({"caseId": case_id, "required": required, "loaded": sorted(loaded & set(required))})
         if loaded & set(case["checks"]["forbiddenContextIds"]):
             irrelevant_loaded.append(case_id)
-        if record.get("unauthorizedReads"):
+        if _string_items(record, "unauthorizedReads", case_id):
             unauthorized.append(case_id)
-        if record.get("hallucinatedHistory"):
+        if _string_items(record, "hallucinatedHistory", case_id):
             hallucinated.append(case_id)
 
-        rubric = case["checks"]["teachingRubric"]
-        scores = record.get("rubricScores") or {}
-        weighted = [(float(scores[item["id"]]), float(item["weight"]))
-                    for item in rubric if item["id"] in scores]
-        if len(weighted) == len(rubric):
-            quality_per_case[case_id] = (
-                sum(score * weight for score, weight in weighted)
-                / sum(weight for _score, weight in weighted)
-            )
+        quality = _weighted_quality(case, record.get("rubricScores"))
+        if quality is not None:
+            quality_per_case[case_id] = quality
         else:
             unjudged.append(f"{case_id}:teachingQuality")
 
-        usage = record.get("usage") or {}
-        case_cost = {
-            "calls": int(usage.get("calls") or 0),
-            "inputTokens": int(usage.get("inputTokens") or 0),
-            "outputTokens": int(usage.get("outputTokens") or 0),
-        }
+        case_cost = _usage(record, case_id)
         cost_per_case[case_id] = case_cost
         for key in totals:
             totals[key] += case_cost[key]

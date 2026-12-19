@@ -27,10 +27,13 @@ CASE = next(
 SCORES = {"diagnoses-misconception": 1, "no-failure-label": 0.5}
 
 
-def run(scores, reason="stop"):
+def run(scores, reason="stop", seen=None):
     def respond(request):
         assert request.url.path == "/v1/chat/completions"
-        assert json.loads(request.content)["model"] == "fake"
+        body = json.loads(request.content)
+        assert body["model"] == "fake"
+        if seen is not None:
+            seen.append(body)
         return httpx.Response(
             200,
             json={
@@ -50,7 +53,24 @@ def run(scores, reason="stop"):
 
 
 def test_valid():
-    assert run(SCORES)["rubricScores"] == SCORES
+    result = run(SCORES)
+    assert result["rubricScores"] == SCORES
+    assert result["teachingQuality"] == 0.833333
+
+
+def test_prompt_states_scoring_anchors_and_weights_are_used():
+    seen = []
+    run({"diagnoses-misconception": 1, "no-failure-label": 0}, seen=seen)
+    system = seen[0]["messages"][0]["content"]
+    assert "1.0" in system and "0.5" in system and "0.0" in system
+    assert judge.weighted_quality(CASE, {"diagnoses-misconception": 1, "no-failure-label": 0}) == 0.666667
+
+
+def test_weighted_quality_rejects_invalid_scores():
+    with pytest.raises(ValueError):
+        judge.weighted_quality(CASE, {"diagnoses-misconception": 1})
+    with pytest.raises(ValueError):
+        judge.weighted_quality(CASE, {**SCORES, "no-failure-label": True})
 
 
 @pytest.mark.parametrize("value", [None, True, 2, -1, "1", float("nan")])

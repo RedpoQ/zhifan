@@ -165,6 +165,13 @@ Runner requirements and behaviour:
   overridden with the `ZHIFAN_CI_RUNNER_BACKEND` repository variable, matching
   the backend job in `architecture-gate.yml`.
 
+The evaluation corpus in `backend/tests/evals/coach_cases.json` contains 32
+cases (22 dev, 10 holdout). Its materials are inline synthetic excerpts in
+`context.material.units`, so expanding the corpus never imports user documents
+or touches the database. The Judge prompt gives 1.0 / 0.5 / 0.0 anchors for each
+rubric item, and its observation reports weighted `teachingQuality` alongside
+the raw rubric scores.
+
 Real-model scoring is opt-in per run: the workflow's `live_judge` input defaults
 to `false`, and only when set to `true` does it run `scripts/ci/coach/judge.py`
 with `--live` and repository secret `MAGPIE_JUDGE_KEY` for model

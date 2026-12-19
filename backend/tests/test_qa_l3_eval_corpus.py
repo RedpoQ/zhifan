@@ -224,6 +224,68 @@ def test_summary_keeps_unjudged_cases_out_of_the_pass_column(corpus):
     assert metrics["contextRecall"]["n"] == (1 if case["checks"]["requiredContextIds"] else 0)
 
 
+def test_summary_marks_malformed_rubric_scores_unjudged(corpus):
+    case = harness.select_cases(corpus, split="dev")[0]
+    base = {
+        "caseId": case["id"],
+        "observedRoute": {"mode": "guided", "skill": "learning-diagnosis"},
+        "contextIdsLoaded": [],
+        "intervention": False,
+        "unauthorizedReads": [],
+        "hallucinatedHistory": [],
+        "usage": {"calls": 1, "inputTokens": 10, "outputTokens": 5},
+    }
+    rubric = case["checks"]["teachingRubric"]
+    valid = {item["id"]: 0.5 for item in rubric}
+    weighted = harness.summarize(corpus, [{**base, "rubricScores": valid}], synthetic=True)
+    assert weighted["teachingQuality"]["mean"] == 0.5
+    for bad in (
+        {**valid, "unexpected": 1},
+        {k: v for k, v in valid.items() if k != rubric[0]["id"]},
+        {**valid, rubric[0]["id"]: True},
+        {**valid, rubric[0]["id"]: float("nan")},
+        {**valid, rubric[0]["id"]: 1.5},
+        None,
+    ):
+        metrics = harness.summarize(corpus, [{**base, "rubricScores": bad}], synthetic=True)
+        assert metrics["teachingQuality"]["n"] == 0
+        assert metrics["teachingQuality"]["mean"] is None
+        assert f"{case['id']}:teachingQuality" in metrics["evidence"]["unjudged"]
+
+
+def test_summary_rejects_malformed_observation_fields(corpus):
+    case = harness.select_cases(corpus, split="dev")[0]
+    base = {
+        "caseId": case["id"],
+        "observedRoute": None,
+        "contextIdsLoaded": [],
+        "intervention": False,
+        "unauthorizedReads": [],
+        "hallucinatedHistory": [],
+        "rubricScores": {},
+        "usage": {"calls": 1, "inputTokens": 10, "outputTokens": 5},
+    }
+    for field, value in (
+        ("contextIdsLoaded", "u-1"),
+        ("unauthorizedReads", "x"),
+        ("intervention", "false"),
+        ("usage", {"calls": -1, "inputTokens": 1, "outputTokens": 1}),
+        ("usage", {"calls": True, "inputTokens": 1, "outputTokens": 1}),
+        ("usage", {"calls": 1, "inputTokens": 1}),
+    ):
+        with pytest.raises(ValueError):
+            harness.summarize(corpus, [{**base, field: value}], synthetic=True)
+
+
+def test_routing_report_keeps_every_expected_route_for_a_repeated_mode(corpus):
+    report = _routing_report(corpus)
+    row = next(row for row in report["rows"] if row["caseId"] == "dev-16-explicit-full-answer")
+    assert [route["skill"] for route in row["expectedRoutes"]] == [
+        "guided-explanation",
+        "learning-reflection",
+    ]
+
+
 def test_summary_flags_false_trigger_recall_miss_and_leaks(corpus):
     case = next(case for case in corpus["cases"] if case["expectNoIntervention"])
     with_required = next(case for case in corpus["cases"] if case["checks"]["requiredContextIds"])
@@ -271,10 +333,10 @@ def test_a_majority_of_cases_resolve_without_any_model(corpus):
     report = _routing_report(corpus)
     assert report["reachableByDeterministicRouter"] >= report["cases"] // 2
     for row in report["rows"]:
-        for mode, data in row["modes"].items():
+        for data in row["expectedRoutes"]:
             if data["reachableByDeterministicRouter"]:
-                assert data["deterministic"] == data["expectedSkill"]
-            assert data["offered"], f"{row['caseId']}/{mode}"
+                assert data["deterministic"] == data["skill"]
+            assert data["offered"], f"{row['caseId']}/{data['mode']}/{data['skill']}"
 
 
 def test_explicit_exit_case_declares_the_mode_change(corpus):
