@@ -1,0 +1,59 @@
+name: coach-smoke
+
+# Manual offline smoke for the coach browser path. The browser runs inside an
+# ephemeral Rootless Podman container whose image installs the declared Python,
+# Node, Playwright Chromium and CJK font dependencies. Real-model scoring is
+# deliberately not part of this job; see docs/CI_SELF_HOSTED_RUNNERS.md.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coach-smoke
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_BACKEND || '["self-hosted","zhifan-ci-fast"]') }}
+    timeout-minutes: 30
+    steps:
+      - name: Prepare Rootless Podman runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime="${RUNNER_TEMP}/xdg-runtime"
+          install -d -m 0700 "$runtime"
+          printf 'XDG_RUNTIME_DIR=%s\n' "$runtime" >> "$GITHUB_ENV"
+          test "$(XDG_RUNTIME_DIR="$runtime" podman info --format '{{.Host.Security.Rootless}}')" = true
+          test -f /sys/fs/cgroup/cgroup.controllers
+
+      # HTTPS to github.com is unusable from this runner pool. See
+      # docs/CI_SELF_HOSTED_RUNNERS.md and architecture-gate.yml.
+      - name: Route github.com over SSH
+        shell: bash
+        run: |
+          authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
+          case "$authenticated" in
+            *"successfully authenticated"*) ;;
+            *)
+              echo "::error::This runner cannot reach github.com over SSH, and HTTPS is"
+              echo "::error::measured unusable here. Provision ~/.ssh for the runner user"
+              echo "::error::or revert the transport step. Output was: $authenticated"
+              exit 1
+              ;;
+          esac
+          git config --global url."git@github.com:".insteadOf "https://github.com/"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-backend-runtime
+
+      - name: Check scoring contract with synthetic responses
+        run: backend/.venv/bin/python -m pytest -q backend/tests/test_coach_judge.py
+
+      - name: Create and reopen a study thread without a model
+        run: bash scripts/ci/coach/browser.sh

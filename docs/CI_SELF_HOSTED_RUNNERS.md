@@ -134,6 +134,48 @@ Documentation checks run inside the `plan` job. They take under a second and the
 job already has a checkout and an interpreter, so a separate job bought a runner
 slot and a queue wait for no extra coverage.
 
+## Coach Podman smoke job
+
+`coach-smoke` is a manual (`workflow_dispatch`) job on `main` that checks two
+things from the checked-out commit: the scoring contract in
+`backend/tests/test_coach_judge.py`, and a real browser smoke that creates and
+reopens a study thread without a model. The container image is defined by
+`scripts/ci/coach/Containerfile`; `scripts/ci/coach/browser.sh` archives `HEAD`,
+builds the image with `podman build --layers`, and runs an ephemeral container
+with `--network none --cap-drop=all --security-opt=no-new-privileges --cpus=2
+--memory=3g --shm-size=512m`. No host `node_modules`, `backend/.venv` or
+repository data is mounted into the container; the archived source is copied
+inside the container and `ZHIFAN_LLM_ENABLED=0` keeps the model runtime absent.
+
+Runner requirements and behaviour:
+
+- Rootless Podman with `crun`, `newuidmap`/`newgidmap`, and `/etc/subuid` plus
+  `/etc/subgid` entries for the runner account. They are already provisioned
+  for `ghrunner` on this host.
+- A cgroup v2 kernel with `/sys/fs/cgroup/cgroup.controllers` present. The job
+  creates `$RUNNER_TEMP/xdg-runtime` and exports `XDG_RUNTIME_DIR`, so the runner
+  service does not need an interactive login session or lingering user manager.
+  Without a user systemd session Podman falls back to its cgroupfs manager; CPU
+  and memory limits still apply.
+- The first run pulls the two pinned base images into the runner account's
+  rootless container storage and builds the Playwright layer. Later runs reuse
+  the cached image layers; the container runs with `--rm` and the temporary
+  checkout is removed by the script trap.
+- Runner labels default to `["self-hosted", "zhifan-ci-fast"]` and can be
+  overridden with the `ZHIFAN_CI_RUNNER_BACKEND` repository variable, matching
+  the backend job in `architecture-gate.yml`.
+
+Real-model scoring is deliberately opt-in and is not part of the workflow. It
+requires `--live`, a `MAGPIE_JUDGE_KEY` environment secret, a chosen `--model`,
+and an approved model budget. Use a budget-limited Magpie gateway key (restrict
+models, tokens and cost with `magpie gateway-key`) and never commit the key.
+The gateway is reached at `127.0.0.1:3425` on the same host:
+
+```bash
+MAGPIE_JUDGE_KEY=... backend/.venv/bin/python scripts/ci/coach/judge.py \
+  --live --model <provider/model> --reply '<synthetic coach reply>'
+```
+
 ## Package caches stay on the host
 
 `~/.npm` and `~/.cache/pip` live on the runner host and are shared across

@@ -544,6 +544,30 @@ def test_ci_runner_script_change_runs_harness_regression_tests(tmp_path: Path) -
     ]
 
 
+def test_coach_ci_script_change_runs_its_judge_contract_test(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "scripts/ci/coach/judge.py": "def evaluate():\n    pass\n",
+            "backend/tests/test_coach_judge.py": "def test_judge():\n    pass\n",
+            "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
+            "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+        },
+    )
+    _change(root, "scripts/ci/coach/judge.py", "def evaluate():\n    return None\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["fallback"] == "false"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == [
+        "tests/test_coach_judge.py",
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ]
+
+
 def test_packaging_script_change_falls_back_to_full_tier_two(tmp_path: Path) -> None:
     root, base = _repo(tmp_path, {"scripts/package_windows_portable.ps1": "Write-Output 'package'\n"})
     _change(root, "scripts/package_windows_portable.ps1", "Write-Output 'changed'\n")
