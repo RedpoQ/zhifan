@@ -543,11 +543,11 @@ def test_l2_recap_and_transfer_reach_real_prompt_without_writes(
     assert learning.thread is not None
     assert learning.stamp()["noteRevision"] == 3
     v2_message = (
-        f"帮我看看卡在哪\n\n【选中的一步】\n{PATH_CODE}\n\n"
+        f"帮我看看卡在哪\n\n【版本】\n3\n\n【选中的一步】\n{PATH_CODE}\n\n"
         f"【预期结果】\n{EXPECTED}\n\n【实际结果】\n{SAME_DIR_OUTPUT}"
     )
     v3_message = (
-        f"这次分开到不同目录了\n\n【选中的一步】\n{FIXED_CODE}\n\n"
+        f"这次分开到不同目录了\n\n【版本】\n3\n\n【选中的一步】\n{FIXED_CODE}\n\n"
         f"【预期结果】\n{EXPECTED}\n\n【实际结果】\n{FIXED_OUTPUT}"
     )
     history = (

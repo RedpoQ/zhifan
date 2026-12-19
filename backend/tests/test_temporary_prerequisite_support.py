@@ -446,7 +446,7 @@ def test_l2_revoked_authorization_does_not_cite_old_experience_or_fabricate(
     assert "VLOOKUP" not in rendered
     assert "Excel" not in rendered
     assert plan.original_question
-    assert plan.return_to == SQL_TASK
+    assert plan.return_to == "SQL 连接与一对多"
     prompt = render_prompt(
         user_input="SQL 连接卡住了，先补我现在需要的前置，再回到刚才的查询。",
         learning_context=learning.to_wire(),
