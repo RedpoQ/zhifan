@@ -4,6 +4,7 @@
 > 矩阵版本：`zhifan_learning_fact_ownership_v1`
 > 依据：[《知返整体开发计划 V4》](https://github.com/RedpoQ/zhifan-learning/issues/821) 冻结版 2026-12-16 · `main@db42ee41` · Issue #822
 > 权威边界：模块所有权、依赖方向与事务语义仍以 [ARCHITECTURE_CONTRACT.md](../ARCHITECTURE_CONTRACT.md) 为准；本文件是从当前源码与重放回归提取的**判定表**，只审计，不合表、不迁移、不新增业务入口。
+> Adaptive Harness 的模型可见事实分层与权限不扩大合同见 [ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md](ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md)；本矩阵的事实所有者仍是其唯一写入/判定义务来源。
 
 本矩阵回答四件事：
 

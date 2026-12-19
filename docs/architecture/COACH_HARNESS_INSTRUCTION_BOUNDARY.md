@@ -4,6 +4,7 @@
 > 审计基线：`0ccf0df403205446bf817c7f30252b4a7eaf1579`（本地集成 #989 / #990 / #991 / #774 后）
 > 票据依据：GitHub Issue #147 正文与评论；产品行为以 [PRD §3.5](../PRD.md) 与 [双视角教练 ADR](../decisions/ADR-coach-dual-view-and-adaptive-initiative.md) 为准。
 > 本文件只审计、给出取舍清单与离线验证；不修改生产代码、产品定义、正式排期或模型预算。L3 真实 Provider 抽检 **NOT RUN**（无预算、未请求付费调用）。
+> 事实分层、来源/时间窗/未知状态与执行权限不扩大的生效合同见 [Adaptive Harness 事实与安全合同](ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md)；本审计中的未裁决分歧不改变该合同。
 
 ## 1. 结论先行
 

@@ -31,6 +31,7 @@
 | 目标行为、范围、验收场景（含 §3.5 双视角教练、主动自适应教学） | [PRD.md](PRD.md) | ACTIVE |
 | Evidence / Interpretation / Verification / Policy 语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) | ACTIVE |
 | 学习效果评测协议（L1–L4 证据等级、终点、分母与缺失口径） | [LEARNING_EVALUATION_PROTOCOL.md](LEARNING_EVALUATION_PROTOCOL.md) | ACTIVE |
+| Adaptive Harness 事实分层与执行权限边界（#1024） | [ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md](architecture/ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md) | ACTIVE |
 | 目标交互原则（已批准的 UX 基线） | [UX_BASELINE.md](UX_BASELINE.md) | ACTIVE |
 | 桌面端视觉、排版、色彩与控件设计规范（学习者极简版） | [UI_DESIGN_SPEC.md](UI_DESIGN_SPEC.md) | ACTIVE |
 | 详细交互规范 | `docs/ux/` 中的 `DRAFT` 提案（目录见 §5）；当前以 UX_BASELINE 为准 | 提案为 `DRAFT` |
@@ -98,6 +99,7 @@
 | [TEACHING_MODULE_CONTRACT.md](architecture/TEACHING_MODULE_CONTRACT.md) / [LEARNING_VISUAL_EXPLAINER_HANDOFF.md](architecture/LEARNING_VISUAL_EXPLAINER_HANDOFF.md) | `DRAFT` / `ARCHIVED` | 教学模块切片契约 / 图解交接快照 |
 | [LEARNING_PRINCIPLES_AND_DIFFICULTIES.md](architecture/LEARNING_PRINCIPLES_AND_DIFFICULTIES.md) | `DRAFT`（研究配套） | 十二项教学原则的学习困难解释、最小观察/帮助/可推翻结果、递归案例与现行规则映射冲突；不更改产品定义（#989） |
 | [COACH_HARNESS_INSTRUCTION_BOUNDARY.md](architecture/COACH_HARNESS_INSTRUCTION_BOUNDARY.md) | `DRAFT`（审计/设计稿） | #147 教练 Harness 教学决策、System Prompt 与指令边界审计：四层职责、保留/调整/删除清单、反例证据与待裁决分歧 |
+| [ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md](architecture/ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md) | `ACTIVE` | #1024 Adaptive Harness 事实分层（来源、时间窗、未知状态）与执行权限不扩大合同 |
 | [AGENT_RUN_LIFECYCLE.md](architecture/AGENT_RUN_LIFECYCLE.md) | `ACTIVE` | Agent run 状态转移图与终态映射（由属性测试与 `runtime_adapter.py` 常量校验） |
 | [GOAL_COMPLETION_CONFIRMATION_PROOF.md](architecture/GOAL_COMPLETION_CONFIRMATION_PROOF.md) | 证据文档 | 目标完成确认迁移的理由与反例 |
 | [R1_EXECUTION_CHARTER.md](architecture/R1_EXECUTION_CHARTER.md) / [R1_BACKLOG.yaml](architecture/R1_BACKLOG.yaml) / [R1_QUALITY_METRICS.md](architecture/R1_QUALITY_METRICS.md) | `ARCHIVED` | R1 批次执行历史、任务状态与测量快照 |
