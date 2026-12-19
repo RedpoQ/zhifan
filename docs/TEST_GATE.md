@@ -73,6 +73,7 @@ flag themselves, so Tier 2 still contains the host stage there.
 | --- | --- |
 | Documentation, governance, or non-verification skills only | Documentation checks. No product suite. |
 | CI workflow, backend setup composite action, verifier (`scripts/verify*.sh`), planner, backend and frontend wrappers, `scripts/verification-evidence.py`, runner infrastructure (`scripts/ci/`; `scripts/ci/coach/` also runs `tests/test_coach_judge.py`; `scripts/ci/offline-teaching-eval.py` also runs `tests/test_offline_teaching_eval_ci.py`), `TEST_GATE.md`, or a verification skill | Documentation checks, `tests/test_verification_plan.py`, and `tests/test_verify_script.py`, with architecture gates once. See `--integrate` above for changes to CI execution. |
+| Controlled live-model evaluation entry (`scripts/ci/live-model-teaching-eval.py`) | Documentation checks, `tests/test_verification_plan.py`, `tests/test_verify_script.py`, and `tests/test_live_model_teaching_eval.py`, with architecture gates once. |
 | Browser driver (`.claude/skills/verify/scripts/`) or `scripts/verify-backend-flow.sh` | Also run `tests/test_browser_journey_contract.py`. It uses Node and jq to exercise the driver and result checks without launching a browser. Run the actual two-chapter journey separately with `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`. |
 | Verification-map checker (`scripts/check_verify_skill.py`) | Documentation checks and `tests/test_verify_skill_check.py`, with architecture gates once. |
 | Feature Map driver (`scripts/drive.py`, `scripts/drive`) | Documentation checks, `tests/test_drive_feature_entries.py`, and `tests/test_drive_preview_and_errors.py`, with architecture gates once. |
@@ -391,6 +392,21 @@ and starts backend, frontend, and desktop jobs as selected.
 
 The workflow defines jobs, not branch-protection requirements. Required checks
 remain a GitHub repository setting.
+
+`.github/workflows/live-model-teaching-eval.yml` is the controlled real-model
+teaching-evaluation workflow (#1031). It runs only on manual dispatch or a
+schedule; the default PR does not trigger real-model calls. Manual dispatch
+defaults to a zero-call dry-run plan unless the real model is explicitly enabled
+with `max_calls`, `budget_usd`, provider profile, model, fixed sample set, pinned
+run HEAD and an authorization statement. The scheduled path always writes the
+dry-run `NOT RUN` report. Reports record provider/model version and response
+model, sample set and content hash, run HEAD, input hashes, calls, tokens,
+latency, blind scoring with isolated sealed mapping, budget information and
+missing/undetermined/actual denominators. Over-limit, unauthorized, incomplete or
+invalid-output runs fail closed as `NOT RUN` without automatic retries, and live
+results are report-only artifacts that do not block ordinary CI. The regression
+test is `backend/tests/test_live_model_teaching_eval.py`:
+`bash scripts/verify.sh backend --test tests/test_live_model_teaching_eval.py`.
 
 `.github/workflows/offline-teaching-eval.yml` adds a zero-cost teaching-evaluation
 job for relevant pull requests: changes under `backend/evals/`, the harness owners
