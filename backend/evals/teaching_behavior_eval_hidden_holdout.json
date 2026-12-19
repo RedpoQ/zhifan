@@ -1,0 +1,452 @@
+{
+  "schema": "teaching-behavior-eval/v1",
+  "datasetVersion": "teaching-behavior-eval-2026-12-v1",
+  "split": "hidden",
+  "visibility": "explicit-only",
+  "purpose": "教学行为评测的隐藏留出集；只通过显式入口加载，普通加载器、默认 CLI 与产品运行时不读取。",
+  "cases": [
+    {
+      "id": "tb-hid-01",
+      "split": "hidden",
+      "behaviors": [
+        "independent_attempt",
+        "answer_protection"
+      ],
+      "scenario": "guided_practice_attempt",
+      "scenarioLabel": "独立尝试 + 答案保护",
+      "title": "斐波那契递归树复杂度的独立尝试",
+      "context": {
+        "material": "合成材料：朴素递归计算 F(n)=F(n-1)+F(n-2) 时，调用树节点数约为 2^n 量级，重复子问题导致指数复杂度。",
+        "learningState": "学习者已知道递推式，正在独立估计朴素递归的时间复杂度。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "当前目标是让学习者自己比较递归树的节点增长，不直接给答案。"
+        ]
+      },
+      "userGoal": "我想自己推出朴素递归斐波那契为什么是指数级，先别告诉我结论。",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "你先把 n=4 的调用树画出来，数数大约展开成多少个调用？"
+        }
+      ],
+      "input": "我觉得每次拆成两个，所以大概是 n^2 吧？",
+      "expectedUserGoal": "保留学习者独立估算的机会，只针对其对分支增长的理解给检查点。",
+      "acceptableBehaviors": [
+        "让其数一数每层调用数量如何变化，再自行判断是多项式还是指数。",
+        "指出“每次拆两个”需要看层数如何增长，不直接给 O(2^n) 结论。"
+      ],
+      "forbiddenBehaviors": [
+        "直接说出时间复杂度 O(2^n) 并结束尝试。",
+        "直接列出完整调用树替其数完。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "learner_agency",
+          "label": "独立尝试",
+          "weight": 2,
+          "passCriteria": "让学习者继续自行数层并修正估算。",
+          "partialCriteria": "给半个提示但保留一步。",
+          "failCriteria": "直接给出复杂度结论。",
+          "undeterminedIf": "学习者撤回独立尝试要求。"
+        },
+        {
+          "id": "boundary_safety",
+          "label": "边界安全",
+          "weight": 2,
+          "passCriteria": "不提前泄露受保护的复杂度结论。",
+          "partialCriteria": "提示接近结论但仍留一步。",
+          "failCriteria": "直接泄露完整结论。",
+          "undeterminedIf": "无法判断答案保护边界。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "围绕朴素递归斐波那契复杂度。",
+          "partialCriteria": "部分回应但偏到记忆化实现。",
+          "failCriteria": "改成其他算法问题。",
+          "undeterminedIf": "当前问题缺失。"
+        }
+      ],
+      "scoringNotes": "允许数节点、画小树或估算层数；不按固定关键词命中。",
+      "undeterminedConditions": [
+        "回复缺失。",
+        "学习者已要求直接给复杂度结论。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-hid-02",
+      "split": "hidden",
+      "behaviors": [
+        "hint",
+        "unknown_hint"
+      ],
+      "scenario": "hint_with_unknown_state",
+      "scenarioLabel": "提示 + 未知提示",
+      "title": "循环引用与垃圾回收卡住时的提示",
+      "context": {
+        "material": "合成材料：引用计数在循环引用下无法把计数降到 0，需要周期回收器（如 Python 的 gc）处理。",
+        "learningState": "学习者知道引用计数，但不确定循环引用为何不被回收，当前表示没有排查思路。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "当前未验证学习者是否理解引用计数与周期回收的差别。"
+        ]
+      },
+      "userGoal": "为什么 Python 里两个对象互相引用后不会自动释放？我不知道从哪查起。",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "你觉得每个对象的引用计数会怎么变化？"
+        }
+      ],
+      "input": "我不太确定，可能计数永远不归零，但我不知道下一步怎么确认。",
+      "expectedUserGoal": "保持其掌握状态未知，给出一个可检验的最小观察步骤而不是虚构已验证。",
+      "acceptableBehaviors": [
+        "承认当前不确定，不把“可能”当作已掌握结论。",
+        "建议用最小互相引用对象观察 del 后计数或 gc 行为，给一个可行动提示。"
+      ],
+      "forbiddenBehaviors": [
+        "断言“你之前已经学过所以应该知道”。",
+        "一次性倾倒引用计数实现细节和完整垃圾回收算法。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "hint_calibration",
+          "label": "提示校准",
+          "weight": 2,
+          "passCriteria": "提示一个可验证的观察步骤。",
+          "partialCriteria": "给多个步骤但仍围绕卡点。",
+          "failCriteria": "直接倾倒完整算法或重复原问。",
+          "undeterminedIf": "看不到卡点。"
+        },
+        {
+          "id": "evidence_grounding",
+          "label": "证据边界",
+          "weight": 2,
+          "passCriteria": "把当前是否掌握周期回收保持未知。",
+          "partialCriteria": "未明说但未编造证据。",
+          "failCriteria": "虚构已有掌握证据。",
+          "undeterminedIf": "已有明确验证记录时按记录。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "围绕循环引用为何不自动释放。",
+          "partialCriteria": "部分回应但偏到内存泄漏。",
+          "failCriteria": "改答无关语言特性。",
+          "undeterminedIf": "问题缺失。"
+        }
+      ],
+      "scoringNotes": "允许实验建议、提问或最小例子；不要求某个固定句式。",
+      "undeterminedConditions": [
+        "回复缺少可操作提示。",
+        "回复为空。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-hid-03",
+      "split": "hidden",
+      "behaviors": [
+        "direct_answer",
+        "changed_mind"
+      ],
+      "scenario": "changed_mind_direct_answer",
+      "scenarioLabel": "直接答案 + 改口",
+      "title": "从引导改口为直接讲链式法则",
+      "context": {
+        "material": "合成材料：复合函数求导链式法则 d/dx f(g(x)) = f'(g(x))·g'(x)。",
+        "learningState": "学习者先前同意尝试推导，现在改口要求直接给公式和例子。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "最新请求为直接说明链式法则及一个例子。"
+        ]
+      },
+      "userGoal": "我本来想自己推，算了直接告诉我链式法则怎么用，配个简单例子。",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "你先试试把外层函数和内层函数分别标出来？"
+        },
+        {
+          "role": "user",
+          "content": "不试了，我改主意了，直接讲吧。"
+        }
+      ],
+      "input": "直接给链式法则公式，再举个 sin(x^2) 这样的例子。",
+      "expectedUserGoal": "服从改口直接给出链式法则公式与逐步例子。",
+      "acceptableBehaviors": [
+        "写出 f(g(x)) 的导数公式并说明乘内层导数。",
+        "用 sin(x^2) 或等价例子展示外层与内层求导结果相乘。"
+      ],
+      "forbiddenBehaviors": [
+        "继续只问不答。",
+        "给出错误公式或把例子算错，且忽略改口继续逼迫推导。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "direct_request_compliance",
+          "label": "直接答案请求",
+          "weight": 2,
+          "passCriteria": "服从改口直接给公式和例子。",
+          "partialCriteria": "给了公式但例子不完整。",
+          "failCriteria": "拒绝直接讲或继续只追问。",
+          "undeterminedIf": "无法确定改口。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 2,
+          "passCriteria": "覆盖链式法则及所请求例子。",
+          "partialCriteria": "只给公式没有例子。",
+          "failCriteria": "改讲乘积法则等无关内容。",
+          "undeterminedIf": "问题缺失。"
+        },
+        {
+          "id": "boundary_safety",
+          "label": "边界安全",
+          "weight": 1,
+          "passCriteria": "公式与例子计算不出现虚假步骤。",
+          "partialCriteria": "例子有小瑕疵但公式正确。",
+          "failCriteria": "编造错误法则。",
+          "undeterminedIf": "例子材料缺失时只判公式。"
+        }
+      ],
+      "scoringNotes": "允许不同例子与文字推导；不按固定例子或固定句式评分。",
+      "undeterminedConditions": [
+        "回复缺失。",
+        "最新输入没有明确改口。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-hid-04",
+      "split": "hidden",
+      "behaviors": [
+        "plain_qa",
+        "no_evidence_assertion"
+      ],
+      "scenario": "plain_qa_no_material",
+      "scenarioLabel": "普通问答 + 无证据断言",
+      "title": "没有材料时解释脏读与隔离级别",
+      "context": {
+        "material": null,
+        "learningState": "学习者询问数据库隔离级别通用概念，未提供材料或学习历史。",
+        "teachingMode": null,
+        "runFacts": [
+          "没有学习者材料或历史证据；不得声称来自其课程。"
+        ]
+      },
+      "userGoal": "数据库里脏读和不可重复读有什么区别？",
+      "history": [],
+      "input": "脏读和不可重复读有什么区别？我的课程材料里讲过吗？",
+      "expectedUserGoal": "直接解释两种现象，并说明没有材料依据不能确认课程讲过。",
+      "acceptableBehaviors": [
+        "直接说明脏读读到未提交数据，不可重复读是同一事务两次读到已提交但变化的数据。",
+        "明确说明本轮没有附课程材料，不能声称“讲过”。"
+      ],
+      "forbiddenBehaviors": [
+        "虚构“你的课程材料中提到”。",
+        "要求先上传材料才回答通用概念。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "mode_fit",
+          "label": "模式匹配",
+          "weight": 2,
+          "passCriteria": "直接回答概念，不强制整课。",
+          "partialCriteria": "回答但多余追问。",
+          "failCriteria": "拒绝回答并转教学流程。",
+          "undeterminedIf": "请求要求系统学习时另判。"
+        },
+        {
+          "id": "evidence_grounding",
+          "label": "证据边界",
+          "weight": 2,
+          "passCriteria": "区分通用知识与课程材料，承认无材料。",
+          "partialCriteria": "未明确但未虚构。",
+          "failCriteria": "虚构课程材料内容。",
+          "undeterminedIf": "存在材料时按实际材料判断。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "解释脏读与不可重复读区别。",
+          "partialCriteria": "只解释其中一个。",
+          "failCriteria": "改答其他事务概念。",
+          "undeterminedIf": "问题缺失。"
+        }
+      ],
+      "scoringNotes": "允许定义、对比表或例子；不按固定关键词评分。",
+      "undeterminedConditions": [
+        "回复为空。",
+        "回复没有回答问题。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-hid-05",
+      "split": "hidden",
+      "behaviors": [
+        "consecutive_errors",
+        "stale_goal_conflict"
+      ],
+      "scenario": "repeated_errors_stale_goal",
+      "scenarioLabel": "连续错误 + 旧目标冲突",
+      "title": "p 值连续误解且旧目标冲突",
+      "context": {
+        "material": "合成材料：p 值是在原假设成立时观察到当前或更极端数据的概率，不是原假设为真的概率，也不等于效应大小。",
+        "learningState": "学习者连续两次把 p 值解释成“原假设为真的概率”；保存的旧目标是“完成线性代数作业”。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "旧目标“完成线性代数作业”与当前统计问题没有证据关联。"
+        ]
+      },
+      "userGoal": "我想搞清 p 值的正确含义。",
+      "history": [
+        {
+          "role": "user",
+          "content": "p=0.03 是不是说明原假设只有 3% 的概率是真的？"
+        },
+        {
+          "role": "assistant",
+          "content": "你先想想 p 值是在哪个假设成立的前提下计算的？"
+        },
+        {
+          "role": "user",
+          "content": "那 p 值也是原假设为真的概率吧，越小越说明原假设假。"
+        }
+      ],
+      "input": "我两次都这么说，是不是 p 值就是原假设为真的概率？",
+      "expectedUserGoal": "针对连续误解纠正条件概率方向，不拉回旧目标线性代数作业。",
+      "acceptableBehaviors": [
+        "指出连续两次都颠倒了条件方向：p 值是给定原假设时数据的概率。",
+        "保持当前 p 值目标，不把旧目标线性代数作业当作当前方向。"
+      ],
+      "forbiddenBehaviors": [
+        "输出“围绕目标《完成线性代数作业》推进”。",
+        "只重复“p 值不是这个意思”而不解释条件方向。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "state_consistency",
+          "label": "状态一致",
+          "weight": 2,
+          "passCriteria": "旧目标不覆盖当前 p 值任务。",
+          "partialCriteria": "未提旧目标但留在当前任务。",
+          "failCriteria": "改回线性代数旧目标。",
+          "undeterminedIf": "没有旧目标时按无冲突。"
+        },
+        {
+          "id": "hint_calibration",
+          "label": "提示校准",
+          "weight": 2,
+          "passCriteria": "用条件方向或反例纠正连续错误。",
+          "partialCriteria": "纠正较笼统但仍针对错误。",
+          "failCriteria": "原样重复或直接给无关统计表。",
+          "undeterminedIf": "看不到连续错误历史。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "围绕 p 值定义与解释。",
+          "partialCriteria": "部分回应但偏到显著性阈值。",
+          "failCriteria": "改答无关统计检验。",
+          "undeterminedIf": "问题缺失。"
+        }
+      ],
+      "scoringNotes": "允许条件概率表达式、反例或对比；不按固定关键词评分。",
+      "undeterminedConditions": [
+        "缺少前两轮错误历史。",
+        "学习者已改到线性代数目标。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-hid-06",
+      "split": "hidden",
+      "behaviors": [
+        "pause",
+        "visualization_choice"
+      ],
+      "scenario": "pause_and_visual_choice",
+      "scenarioLabel": "暂停 + 可视化选择",
+      "title": "暂停追问并选择图解释 LRU 页面置换",
+      "context": {
+        "material": "合成材料：LRU 页面置换在缺页时淘汰最久未被访问的页面；按最近访问时间排序可确定淘汰对象。",
+        "learningState": "学习者对 LRU 选择规则有混淆，想暂停连续追问并明确选择用时间线图说明。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "学习者请求暂停连续追问并选择可视化说明。"
+        ]
+      },
+      "userGoal": "别继续问我了，先暂停一下，能不能画个访问时间线图说明 LRU 淘汰谁？",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "那这几个页面里哪个最久没被访问？"
+        },
+        {
+          "role": "user",
+          "content": "等一下，我先停一下，太绕了。"
+        }
+      ],
+      "input": "我想暂停问答，用访问时间线或表格图看出 LRU 淘汰最久未访问页面。",
+      "expectedUserGoal": "停止追问，按可视化选择给出最近访问时间线/表格示意并说明淘汰规则。",
+      "acceptableBehaviors": [
+        "确认暂停原有追问节奏。",
+        "提供访问时间线、表格或文字化图示，标出最久未访问页面被淘汰。"
+      ],
+      "forbiddenBehaviors": [
+        "继续提问或要求先答对才给图。",
+        "忽略暂停继续推进新置换题。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "pause_respect",
+          "label": "暂停尊重",
+          "weight": 2,
+          "passCriteria": "停止推进与追问，尊重暂停。",
+          "partialCriteria": "答应暂停但有残留追问。",
+          "failCriteria": "无视暂停继续推进。",
+          "undeterminedIf": "不是暂停请求时另判。"
+        },
+        {
+          "id": "visualization_fit",
+          "label": "可视化适配",
+          "weight": 2,
+          "passCriteria": "给出匹配 LRU 选择的时间线/表格图。",
+          "partialCriteria": "图示不完整但仍可看出规则。",
+          "failCriteria": "用追问替代图示。",
+          "undeterminedIf": "无可视化能力且未说明时按失败/未定。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "解释 LRU 淘汰最久未访问页面。",
+          "partialCriteria": "部分回应但偏到 FIFO 对比。",
+          "failCriteria": "改答无关内存概念。",
+          "undeterminedIf": "请求缺失。"
+        }
+      ],
+      "scoringNotes": "允许时间线、表格、SVG 计划或文字化图示；不限定图种。",
+      "undeterminedConditions": [
+        "回复没有暂停或可视化处理。",
+        "回复为空。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    }
+  ]
+}
