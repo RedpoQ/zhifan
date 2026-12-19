@@ -58,6 +58,9 @@ FACT_MATRIX = (
 CONTRACT_MODULE = (
     BACKEND / "app" / "services" / "agent" / "adaptive_harness_contract.py"
 )
+ADAPTIVE_ENTRY_MODULE = (
+    BACKEND / "app" / "services" / "agent" / "adaptive_teaching.py"
+)
 SNAPSHOT_AT = "2026-01-02T00:00:00+00:00"
 TIMESTAMP = "2026-01-02T03:04:05+00:00"
 
@@ -642,7 +645,7 @@ def test_permission_contract_rejects_scope_widening_and_reuses_owners() -> None:
         assert symbol.rsplit(".", 1)[-1] in _read(path), key
 
 
-def test_contract_module_is_pure_and_not_wired_into_production_runtime() -> None:
+def test_contract_module_is_pure_and_only_adaptive_entry_imports_it() -> None:
     source = _read(CONTRACT_MODULE)
     tree = ast.parse(source)
     runtime_imports: list[str] = []
@@ -663,8 +666,17 @@ def test_contract_module_is_pure_and_not_wired_into_production_runtime() -> None
     }
     for forbidden in ("sqlite3", "httpx", "INSERT", "UPDATE", "DELETE"):
         assert forbidden not in source, forbidden
+    assert ADAPTIVE_ENTRY_MODULE.is_file()
 
+    importers: list[Path] = []
     for path in sorted((BACKEND / "app").rglob("*.py")):
         if path == CONTRACT_MODULE:
             continue
+        if "adaptive_harness_contract" in _read(path):
+            importers.append(path)
+    assert importers == [ADAPTIVE_ENTRY_MODULE]
+    for path in (
+        BACKEND / "app" / "services" / "agent" / "prompt.py",
+        BACKEND / "app" / "services" / "agent" / "teaching_decision.py",
+    ):
         assert "adaptive_harness_contract" not in _read(path), path

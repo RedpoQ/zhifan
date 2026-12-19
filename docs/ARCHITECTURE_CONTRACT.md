@@ -122,7 +122,7 @@
 
 自然语言足以达成教学目的时不要求调工具。Skill 是按收益复用的规程，不授予权限，不预设课堂顺序；Tool 提供获准读取、计算、呈现或操作。OpenUI 是教练呈现与接收交互的方式，不是新的课堂或事实源。区分可恢复的临时操作、持久工件和领域认可的提交；展示题目、调参数、恢复视图不记录作答，也不应无故调用模型。需要精确结果时使用可核对的计算与来源，不把模型生成的图形值当运行结果。保留旧数据兼容；不在本节预定合并渲染器、重写工作台或替换 DSH。
 
-上下文与跨面引用规则见 [线程读契约](architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md)，长期适配语义见学习模型 §13.1；Adaptive Harness 的事实分层、来源/时间窗/未知状态与不扩大 Legacy 权限的边界见 [Adaptive Harness 事实与安全合同](architecture/ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md)。模型辅助摘要不是学习事实，恢复、鉴权和写入仍走原所有者。实际能力与未验证差距只记在 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md)。
+上下文与跨面引用规则见 [线程读契约](architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md)，长期适配语义见学习模型 §13.1；Adaptive Harness 的事实分层、来源/时间窗/未知状态与不扩大 Legacy 权限的边界见 [Adaptive Harness 事实与安全合同](architecture/ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md)；可选 Adaptive 教学回合入口、默认 Legacy 回退与可审计轨迹见 [Adaptive 教学回合入口](architecture/ADAPTIVE_TEACHING_TURN.md)（`adaptive_teaching.py` 复用 `run_command` 与 `prompt` 所有者，不建立第二套事实或权限逻辑）。模型辅助摘要不是学习事实，恢复、鉴权和写入仍走原所有者。实际能力与未验证差距只记在 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md)。
 
 ## 3. 依赖方向
 
