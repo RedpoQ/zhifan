@@ -36,6 +36,9 @@ const (
 	envPython = "ZHIFAN_PYTHON_PATH"
 	// envRepoRoot names the repository root instead of finding it (contract P2).
 	envRepoRoot = "ZHIFAN_REPO_ROOT"
+	// envHostMode is the host's launch mode. Only an explicit "dev" host may
+	// resolve the development interpreter fallbacks (contract P3).
+	envHostMode = "ZHIFAN_HOST_MODE"
 )
 
 // workerModule is the module Python runs. The protocol fixes it: the transport is
@@ -143,13 +146,21 @@ func Resolve(spec Spec) (Spec, error) {
 		spec.Backend = backend
 	}
 	if spec.Python == "" {
-		python, err := findPython(spec.Backend)
+		python, err := findPython(spec.Backend, developmentHost())
 		if err != nil {
 			return Spec{}, err
 		}
 		spec.Python = python
 	}
 	return spec, nil
+}
+
+// developmentHost reports whether this process was explicitly started as a
+// development host. An unset mode is a release host (`desktop/config.go`), so
+// a release build cannot fall back to a developer's `.venv` or PATH Python
+// when its bundled runtime is missing.
+func developmentHost() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv(envHostMode)), "dev")
 }
 
 // findBackend locates the directory `app.ipc_worker` imports from: the repository
@@ -189,15 +200,16 @@ func workerModuleExists(backend string) bool {
 
 // findPython locates the interpreter in the order the host contract fixes
 // (`docs/MYGO_HOST_CONTRACT.md` P3): the environment's choice, then the portable
-// runtime a packaged build ships (`backend/.portable-python`), then the backend's
-// own virtual environment, which is what a development checkout has, and
-// finally the one on PATH.
+// runtime a packaged build ships (`backend/.portable-python` /
+// `backend/portable-python`), then — only on an explicit development host — the
+// backend's own virtual environment and finally the one on PATH.
 //
-// The portable runtime has to win over `.venv`: a shipped package carries the
-// first and never the second, and a machine that happens to have a random
-// `.venv` next to the backend must not shadow the interpreter the package
-// brought with it.
-func findPython(backend string) (string, error) {
+// A release host never falls back to `.venv` or PATH: a shipped package that
+// lost its portable runtime must fail with the named missing-interpreter error
+// rather than start an arbitrary machine Python and exit later as
+// BACKEND_EXITED. The portable runtime still has to win over `.venv` in dev
+// mode, so a package's interpreter is not shadowed by a nearby checkout.
+func findPython(backend string, allowDev bool) (string, error) {
 	if given := strings.TrimSpace(os.Getenv(envPython)); given != "" {
 		return given, nil
 	}
@@ -208,17 +220,23 @@ func findPython(backend string) (string, error) {
 		filepath.Join(backend, InstalledPythonDir, "python.exe"),
 		filepath.Join(backend, InstalledPythonDir, "bin", "python3"),
 		filepath.Join(backend, InstalledPythonDir, "bin", "python"),
-		filepath.Join(backend, ".venv", "bin", "python"),
-		filepath.Join(backend, ".venv", "Scripts", "python.exe"),
+	}
+	if allowDev {
+		candidates = append(candidates,
+			filepath.Join(backend, ".venv", "bin", "python"),
+			filepath.Join(backend, ".venv", "Scripts", "python.exe"),
+		)
 	}
 	for _, candidate := range candidates {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate, nil
 		}
 	}
-	for _, name := range []string{"python3", "python"} {
-		if path, err := exec.LookPath(name); err == nil {
-			return path, nil
+	if allowDev {
+		for _, name := range []string{"python3", "python"} {
+			if path, err := exec.LookPath(name); err == nil {
+				return path, nil
+			}
 		}
 	}
 	return "", errors.New("python executable not found: set " + envPython)

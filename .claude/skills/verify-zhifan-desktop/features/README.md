@@ -83,12 +83,12 @@
 
 - **React 面无元素级覆盖**：page 窗口没有元素树，`snapshot`/`input` 不可用（官方原文见
   [`../SKILL.md`](../SKILL.md) §1）。
-- **打包产物未验证**：安装器、`mygo build` 的内嵌资源、便携运行时不在本 Skill 范围。
+- **打包产物不在固定 VM 旅程内**：安装器、`mygo build` 的内嵌资源、便携运行时由 W3 人工发布清单另验（修复后候选 `440908d9`：W3-1 安装/卸载 PASS、W3-2 正式首次启动 PASS、W3-3 便携 Python/DSH 与缺运行时按名失败 PASS、W3-4/W3-5 `NOT RUN`、W3-6 `BLOCKED`，见 `docs/DESKTOP_VERIFICATION.md` §4.3）。
 - **真实模型质量**：需要授权与凭据；不给 `VERIFIED`，只给样本与人工评分。
 - **无 OS 输入**：输入法、Tab 顺序、真实指针拖拽不在覆盖内。
 - **PDF/DOCX/PPTX 导入**：本轮只验证 Markdown。
 - **Linux 原生窗口**：当前 Omarchy 已装 GTK 4.14+ 与 WebKitGTK 6.0，可按 [`../SKILL.md`](../SKILL.md) §4.3 运行 `go tool mygo dev` 并用 `mygo-automation` 做 `eval`/`screenshot`；只覆盖开发态页面与视觉观察，不覆盖 Windows WebView2、发布路径或 OS 级输入。
-- **Windows VM**：`bash scripts/verify-windows-vm.sh --journey smoke|business|acceptance` 覆盖未打包 release/e2e 构建的真实 WebView2、IPC、隔离数据目录、资料导入、笔记与重启恢复、无模型时 `provider_calls=0`、release 无自动化 socket，以及 18 项确定性 `acceptance` 检查（无模型路径全部实测，模型路径仍 `L3 = NOT RUN`）；安装包、便携 Python、正式发布首次启动、DPI、中文输入法按 W3 人工发布清单保持 `NOT RUN`（`docs/DESKTOP_VERIFICATION.md` §4.3）。
+- **Windows VM**：`bash scripts/verify-windows-vm.sh --journey smoke|business|acceptance` 覆盖未打包 release/e2e 构建的真实 WebView2、IPC、隔离数据目录、资料导入、笔记与重启恢复、无模型时 `provider_calls=0`、release 无自动化 socket，以及 18 项确定性 `acceptance` 检查（无模型路径全部实测，模型路径仍 `L3 = NOT RUN`）；W3 人工发布清单另在修复后候选 `440908d9` 增量验证：W3-1 安装/卸载 PASS、W3-2 正式首次启动 PASS（无可见控制台窗口）、W3-3 便携 Python/DSH 与缺运行时按名失败 PASS（release 不回落 PATH）、W3-4/W3-5 `NOT RUN`、W3-6 `BLOCKED`（`docs/DESKTOP_VERIFICATION.md` §4.3）。
 
 ## 证据命名
 

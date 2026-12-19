@@ -107,7 +107,7 @@ bash scripts/verify-windows-vm.sh --journey acceptance     # 18 项确定性验�
 - 入口通过 `~/Windows` 共享目录提交受限请求，Windows 侧固定 launcher 只接受白名单 journey 和 SHA/nonce 校验过的候选包；不开放新端口，不接受任意命令。
 - 证据绑定 `runId`、候选 SHA、nonce，写入 `.logs/verify-windows-vm/<runId>/`；`PASS` / `FAIL` / `BLOCKED` 不混报。
 - `acceptance` 旅程已迁移到 VM 固定驱动，覆盖 18 项确定性验收（无模型阅读、笔记、跨天复习、教练两轮、手动题判定、图解工件、取消、worker 恢复、无模型门禁、隔离数据根与无残留 worker）；所有检查都要求真实宿主/worker 与只读 SQLite 证据。
-- VM 只做未打包构建（e2e 与 release exe 来自同一候选）；安装包、便携 Python、正式发布首次启动、DPI、中文输入法仍属 W3 人工发布清单 `NOT RUN`，见 `docs/DESKTOP_VERIFICATION.md` §4.3。
+- VM 固定旅程只做未打包构建（e2e 与 release exe 来自同一候选）；W3 人工发布清单另在修复后候选 `440908d9` 增量验证：W3-1 安装/卸载 PASS、W3-2 正式首次启动 PASS（无可见控制台窗口）、W3-3 便携 Python/DSH 与缺运行时按名失败 PASS（release 不回落 PATH），W3-4/W3-5 `NOT RUN`、W3-6 `BLOCKED`；此前 `8c7940c5` 的可见控制台窗口与 PATH 回落缺陷已由 `b069b0da`/`440908d9` 修复，见 `docs/DESKTOP_VERIFICATION.md` §4.3。
 - 首次或 VM 重启后若停在登录界面，登录一次控制台即可；先执行 `bash scripts/prepare-windows-vm-bootstrap.sh` 把 `bootstrap.ps1`、`launcher.ps1`、`verify-windows-vm-journey.ps1` 放入共享目录，再在 Windows 执行 `\\host.lan\Data\zhifan-verify\bootstrap\bootstrap.ps1`：一次性 bootstrap 把 launcher 与固定旅程脚本安装到 `C:\zf\verify` 并注册当前用户登录启动项（无需管理员权限）。更新这两个脚本后需要重跑 bootstrap。**不要反复尝试调用 `pwsh.exe`**，也不要拿 Linux dev 窗口结果冒充 Windows 发布路径。
 
 从 WSL（模块与前端在 WSL，窗口在 Windows）：
@@ -221,7 +221,7 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 - **无 OS 输入**：见 §1 最后两条。输入法、Tab 顺序、真实拖拽（`wheel`/`pointer` 对 page 同样 `unsupported`）不在覆盖内。
 
 - **无 Provider**：模型讲解、教练回复、AI 出题不跑；`provider_calls` 必须为 0。
-- **打包产物**：安装器、便携 Python、`mygo build` 的内嵌资源不在本 Skill 范围。
+- **打包产物**：安装器、便携 Python、`mygo build` 的内嵌资源不在本 Skill 的固定 VM 旅程范围；W3 人工发布清单增量见 `docs/DESKTOP_VERIFICATION.md` §4.3（修复后候选 `440908d9`：W3-1/W3-2/W3-3 PASS、W3-4/W3-5 `NOT RUN`、W3-6 `BLOCKED`）。
 - **Linux 原生窗口边界**：当前 Omarchy（GTK4 + webkitgtk-6.0）可以真实运行 `go tool mygo dev` 并用
   `mygo-automation` 做 `eval`/`screenshot`（§4.3）；它只覆盖开发态页面与视觉观察，不覆盖 Windows
   WebView2、发布路径或 OS 级输入。缺少 GTK4/webkitgtk-6.0 或没有显示服务时报 `BLOCKED`，不降级成浏览器验证冒充桌面。

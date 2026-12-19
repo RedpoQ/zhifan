@@ -98,6 +98,7 @@ func TestStopTimeoutExceedsWorkerBudget(t *testing.T) {
 }
 
 func TestResolveFindsTheRepositoryBackendAndItsInterpreter(t *testing.T) {
+	t.Setenv(envHostMode, "dev")
 	resolved, err := Resolve(Spec{})
 	if err != nil {
 		t.Skipf("no backend next to the working directory: %v", err)
@@ -131,6 +132,39 @@ func TestResolveHonoursTheEnvironment(t *testing.T) {
 	}
 	if resolved.Python != "/opt/python" {
 		t.Fatalf("python = %q, want the environment's choice", resolved.Python)
+	}
+}
+
+func TestResolveOnlyAllowsDevelopmentFallbackInDevHost(t *testing.T) {
+	backend := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(backend, "app"), 0o755); err != nil {
+		t.Fatalf("preparing the fake backend: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(backend, "app", "ipc_worker.py"), []byte{}, 0o644); err != nil {
+		t.Fatalf("preparing the fake backend: %v", err)
+	}
+	venv := filepath.Join(backend, ".venv", "bin", "python")
+	if err := os.MkdirAll(filepath.Dir(venv), 0o755); err != nil {
+		t.Fatalf("mkdir venv: %v", err)
+	}
+	if err := os.WriteFile(venv, []byte("stub"), 0o755); err != nil {
+		t.Fatalf("write venv: %v", err)
+	}
+	t.Setenv(envPython, "")
+
+	for _, mode := range []string{"", "release"} {
+		t.Setenv(envHostMode, mode)
+		if got, err := Resolve(Spec{Backend: backend}); err == nil {
+			t.Fatalf("release mode %q resolved %q, want the named missing-interpreter error", mode, got.Python)
+		}
+	}
+	t.Setenv(envHostMode, "dev")
+	resolved, err := Resolve(Spec{Backend: backend})
+	if err != nil {
+		t.Fatalf("dev Resolve: %v", err)
+	}
+	if resolved.Python != venv {
+		t.Fatalf("dev Python = %q, want %q", resolved.Python, venv)
 	}
 }
 
@@ -177,7 +211,7 @@ func TestFindPythonPrefersPortableRuntime(t *testing.T) {
 	}
 
 	t.Setenv(envPython, "")
-	got, err := findPython(backend)
+	got, err := findPython(backend, true)
 	if err != nil {
 		t.Fatalf("findPython: %v", err)
 	}
@@ -186,7 +220,7 @@ func TestFindPythonPrefersPortableRuntime(t *testing.T) {
 	}
 
 	t.Setenv(envPython, `C:\given\python.exe`)
-	got, err = findPython(backend)
+	got, err = findPython(backend, false)
 	if err != nil {
 		t.Fatalf("findPython with %s: %v", envPython, err)
 	}
@@ -208,7 +242,7 @@ func TestFindPythonFallsBackToVenv(t *testing.T) {
 	}
 
 	t.Setenv(envPython, "")
-	got, err := findPython(backend)
+	got, err := findPython(backend, true)
 	if err != nil {
 		t.Fatalf("findPython: %v", err)
 	}
@@ -231,11 +265,51 @@ func TestFindPythonAcceptsTheInstallerLayout(t *testing.T) {
 	}
 
 	t.Setenv(envPython, "")
-	got, err := findPython(backend)
+	got, err := findPython(backend, false)
 	if err != nil {
 		t.Fatalf("findPython: %v", err)
 	}
 	if got != installed {
 		t.Fatalf("findPython picked %q, want the installer layout %q", got, installed)
+	}
+}
+
+// A release host has to fail closed: without its bundled runtime it must name
+// the missing interpreter instead of starting a developer `.venv` or whatever
+// Python happens to be on PATH. An explicit development host keeps the old
+// `.venv` then PATH fallback for source checkouts.
+func TestFindPythonReleaseNeverFallsBackToVenvOrPath(t *testing.T) {
+	backend := t.TempDir()
+	venv := filepath.Join(backend, ".venv", "bin", "python")
+	if err := os.MkdirAll(filepath.Dir(venv), 0o755); err != nil {
+		t.Fatalf("mkdir venv: %v", err)
+	}
+	if err := os.WriteFile(venv, []byte("stub"), 0o755); err != nil {
+		t.Fatalf("write venv: %v", err)
+	}
+	binDir := t.TempDir()
+	for _, name := range []string{"python3", "python", "python3.exe", "python.exe"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte("stub"), 0o755); err != nil {
+			t.Fatalf("write PATH interpreter %s: %v", name, err)
+		}
+	}
+
+	t.Setenv(envPython, "")
+	t.Setenv("PATH", binDir)
+	if got, err := findPython(backend, false); err == nil {
+		t.Fatalf("release findPython = %q, want the missing-bundled-runtime error", got)
+	} else if !strings.Contains(err.Error(), "python executable not found: set "+envPython) {
+		t.Fatalf("release findPython error = %q, want the named missing-interpreter error", err)
+	}
+	got, err := findPython(backend, true)
+	if err != nil || got != venv {
+		t.Fatalf("dev findPython = %q, %v; want %q", got, err, venv)
+	}
+	if err := os.RemoveAll(filepath.Join(backend, ".venv")); err != nil {
+		t.Fatalf("remove venv: %v", err)
+	}
+	got, err = findPython(backend, true)
+	if err != nil || !strings.HasPrefix(got, binDir) {
+		t.Fatalf("dev findPython PATH fallback = %q, %v; want an interpreter under %q", got, err, binDir)
 	}
 }

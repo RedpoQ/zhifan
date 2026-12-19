@@ -217,7 +217,7 @@ stage_order           gate@1 -> workbench@2 of 3 recorded states
 | 入口 | `bash scripts/verify-windows-vm.sh --doctor`（只读检查）、`--dry-run --journey smoke`（只打印计划）、`--journey smoke|business|acceptance`（真实执行） |
 | 安全与恢复 | 本地 flock 互斥；仅支持 originally `running` 或 `exited`，其他状态在 preflight 以 `BLOCKED` 结束；运行中但 bind mounts 失效同样 `BLOCKED`；本次启动的 VM 在失败路径也会尝试停止并核对回到 `exited`，原本 running 时不抢占；`--session` 与 `--timeout` 在进入路径/清理前校验；结果必须匹配同一 `runId`、候选 SHA、`journey` 与随机 `nonce`，旧 PASS 不会被复用；只清理本次请求与 stage 目录；`PASS` / `FAIL` / `BLOCKED` / `NOT RUN` 分开 |
 | 已覆盖 | `smoke`：release 构建真实 WebView2 窗口、workspace 可见、后端自动启动、**无自动化 socket**、精确停止；`business`：e2e 宿主 + `mygo-automation` 页面与桥、隔离数据目录、`import-batch` 导入 Markdown、笔记创建回读、只读 SQLite 核对、宿主重启后笔记与资料仍在、`provider_calls=0`；`acceptance`：18 项确定性检查（无模型阅读、笔记建改读、跨天复习与重开、教练两轮经过、手动题判定、图解工件/CSP/边界与保留、取消请求、worker 退出与恢复、无模型入口按名 503、`provider_calls=0`、隔离数据根、无残留 worker），路径与判据同 §8.1 |
-| 未覆盖 | 安装包/便携 Python/正式发布首次启动、DPI、输入法、原生文件选择器属 W3 人工发布清单或 CUA 后续范围（见 §4.3）；不能用交叉编译成功或 Linux dev 窗口结果冒充 |
+| 未覆盖 | 固定旅程本身不覆盖安装包/便携 Python/正式发布首次启动（W3 增量结果见 §4.3：W3-1/W3-2/W3-3 PASS，DPI/输入法 `NOT RUN`、真实模型冒烟 `BLOCKED`）；原生文件选择器属 CUA 后续范围；不能用交叉编译成功或 Linux dev 窗口结果冒充 |
 | 证据 | `.logs/verify-windows-vm/<runId>/result.json`、`run-meta.json`、`windows/` 下的检查、日志与截图；`--doctor` 不修改 VM、容器或共享目录状态。结果中的 `exitCode` 由固定旅程脚本写入，launcher 不再覆盖为进程退出码空值 |
 
 VM 内 Python 运行时当前来自 `C:\zf\app\python\python.exe`（可用 `ZHIFAN_WIN_PYTHON` 指定），WebView2 来自系统 EdgeWebView 运行时（本机实际检测到 159.0.4402.55）。
@@ -245,25 +245,34 @@ Linux MyGo 历史回读 PASS（开发态 HTTP，不是 Windows 发布路径）�
 心跳失活。恢复/重跑后得到上表三份有效 PASS 运行；失败运行保留在 `.logs/verify-windows-vm/` 未删除。
 同步最新 main 到 `d9db22b9` 后，三旅程与 Linux 桌面已按上表重新跑过。
 
-边界：W3 人工发布清单（安装包、便携 Python/运行时、DPI、中文输入法、真实模型冒烟）仍全部
-`NOT RUN`；12-13 后新增的功能面（定时自测、笔记草稿求助、线程疑问/收尾、换版回看、开放自评、
+边界：W2 固定 VM 旅程仍未覆盖 W3 发布清单；W3 已另在修复后候选 `440908d9` 上增量补跑安装、首次启动、卸载与便携运行时（§4.3：W3-1/W3-2/W3-3 PASS；W3-4/W3-5 `NOT RUN`、W3-6 `BLOCKED`）；12-13 后新增的功能面（定时自测、笔记草稿求助、线程疑问/收尾、换版回看、开放自评、
 教练纠错、教练卡、Agent 动作与目标工具、12-16~18 UX 改版）不在固定 VM 旅程检查中，仍为
-`PENDING ACCEPTANCE`；L3 真实模型不消耗额度，保持 `NOT RUN`。只验证 Markdown 导入。
+`PENDING ACCEPTANCE`；L3 真实模型在 Windows 安装版上仍未执行，保持 `NOT RUN`。只验证 Markdown 导入。
 
-### 4.3 W3 人工发布验收清单（当前全部 `NOT RUN`）
+### 4.3 W3 人工发布验收清单（2026-12-19 增量：修复后候选 `440908d9`）
 
-以下项目必须由用户在真实交互式 Windows 桌面验收；不自动调用付费模型，不改 Windows 安全策略/登录策略/UAC/Defender/防火墙。若使用现有 Omarchy VM，建议另建干净本地测试用户或使用隔离数据，不重置、不删除现有 VM 与数据。
+W2 固定 VM 旅程证据沿用 §4.2.1 / PR #974，本轮未重跑；本节只记录 W3 增量。环境：Omarchy Windows VM（Windows 11 Pro `10.0.26200` build `26200`，WebView2 `159.0.4402.55`，`1280x800`，100% 缩放，仅 `en-US` 输入法，无 Provider）。此前候选 `8c7940c5` 的增量验证暴露两个发布缺陷（后端 Python 启动出现可见控制台窗口、release 缺内置运行时仍回落 PATH 的 Python），分别由 `b069b0da`、`440908d9` 修复；本节数据来自含这两个修复的 Windows 安装包 `zhifan-setup-w3fix.exe`（`zhifan-setup-0.2.0-alpha.2-amd64.exe` 副本，161,968,122 B，sha256 `2a4a213cd4bc3c7aa3ae6e69a1af41ba6b0bb196a8efb8a5b525a5edb9175a24`），由 Linux 主机按 `desktop/scripts/package-installer.ps1` 的目录契约交叉组装（NSIS 3.13、python-build-standalone 20250409、Node `v24.14.1` win-x64、`@deepseek-ai/dsh@0.2.1-rc.5`）；未在 Windows 上运行 `package-installer.ps1` 本身。证据在宿主 `~/Windows/zhifan-verify/`（W3 安装/启动/运行时日志、旧缺陷截图与 OS 状态文件；安装/启动/运行时于 `w3/` 子目录，VM 共享 `\\host.lan\Data\zhifan-verify\w3`）。
 
-| # | 检查项 | 步骤与证据 | 当前状态 |
+| # | 检查项 | 本轮实测与证据 | 状态 |
 | --- | --- | --- | --- |
-| W3-1 | 安装包安装/卸载 | 在干净 Windows 桌面运行安装程序；记录安装路径、开始菜单/桌面入口、卸载后残留目录；保存安装日志与截图 | `NOT RUN` |
-| W3-2 | 正式发布首次启动 | 首次启动无 `e2e` tag 的发布包；确认窗口可见、无自动化 socket、后端自动启动；记录版本/提交与日志 | `NOT RUN` |
-| W3-3 | 便携 Python / 运行时策略 | 确认发布包是否自带 Python 运行时；若使用外部 `ZHIFAN_WIN_PYTHON`，记录路径与版本；确认缺运行时按名失败 | `NOT RUN` |
-| W3-4 | DPI 缩放 | 分别以 100%、125%、150% 启动；检查窗口几何、文字不截断、滚动与主要操作可用；保存截图 | `NOT RUN` |
-| W3-5 | 中文输入法 | 在笔记/搜索/输入框用中文输入法输入并提交，检查回读与保存；记录输入法名称与截图 | `NOT RUN` |
-| W3-6 | 最小真实模型冒烟（可选） | 仅在用户明确批准一次最小真实调用且提供运行时配置时执行；记录 `provider_calls` 与实际回复；否则保持 `L3 = NOT RUN` | `NOT RUN` |
+| W3-1 | 安装包安装/卸载 | `zhifan-setup-w3fix.exe`；`/S /D=C:\zf\w3-fix` 退出码 0（`out-install-fix.log`），装出 `知返.exe`（17,549,312 B，sha256 `292e56358576ecdb2a6a8676dc35567cdc0b288afde31c265b5094a1aa3482d4`）、`Uninstall.exe`、`VERSION.json`（`0.2.0-alpha.2` / `v0.2-alpha.2`）、`backend/portable-python/python.exe`、`runtime/dsh/node.exe`；开始菜单创建 `知返.lnk`，静默安装未创建桌面快捷方式；`Uninstall.exe /S` 退出码 0（`out-uninstall-fix.log`），安装目录、exe、卸载器、开始菜单快捷方式和 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.redpoq.zhifan` 均移除；`%APPDATA%\知返`、`%LOCALAPPDATA%\知返` 保留（用户数据/WebView2）。证据：`out-install-fix.log`、`out-uninstall-fix.log` | `PASS` |
+| W3-2 | 正式发布首次启动 | release `知返.exe` 首次启动（清空测试用 `%APPDATA%\知返`、`%LOCALAPPDATA%\知返`）：窗口标题 `今日学习台 · 知返`；WebView2 `159.0.4402.55`；子进程 `msedgewebview2.exe` 与 `backend\portable-python\python.exe -u -m app.ipc_worker`；`windowed_processes` 仅 `知返` 与测试脚本自身的 PowerShell，未见旧包出现的 `WindowsTerminal\|...portable-python\python.exe` 控制台窗口；日志 `process.start → setup.window.shown ok=true → backend.autostart.finished ok=true（约 4.4 s）→ frontend.settled ok=true requests=5`；`%TEMP%` 无自动化 socket；关闭主窗口后 `exited=True python_after=0`。修复：`desktop/internal/worker/spawn_windows.go` 与 `tree_spawner.go` 为子树子进程设置 `CREATE_NO_WINDOW`（符合 `MYGO_HOST_CONTRACT` P5）。证据：`out-first-launch-fix.log`、`w3-first-launch-fix.png`。冷启动观察：安装完成约 25 s 后立即启动曾在 15 s 前端启动预算内未完成就绪（该轮日志被后续重跑覆盖）；等待约 2 分钟后按同一路径重跑通过，疑为首次解压/Defender 扫描，未归因为代码缺陷 | `PASS`（带冷启动观察） |
+| W3-3 | 便携 Python / 运行时策略 | 发布包自带 `backend/portable-python`（Python `3.12.10`）与 `runtime/dsh`（Node `v24.14.1`，`node_modules` 存在）；实测 `deps-ok`、`worker-import-ok`；缺内置运行时（改名 `backend\portable-python`，系统 PATH 有 WindowsApps 的 `python.exe` 别名）时 `backend.autostart.finished ok=false` 立即失败、无 python 子进程；首屏「本地服务启动超时」，点「查看诊断」显示 `服务状态：error`、`最近错误：python executable not found: set ZHIFAN_PYTHON_PATH`。修复：`desktop/internal/worker/worker.go:findPython` 在 release（`ZHIFAN_HOST_MODE` 缺省/`release`）只解析显式 `ZHIFAN_PYTHON_PATH` 与内置 runtime，禁止回落 `.venv`/PATH；显式 `ZHIFAN_PYTHON`/`ZHIFAN_PYTHON_PATH` 仍生效；仅 `ZHIFAN_HOST_MODE=dev` 保留 `.venv`/PATH 回退。证据：`out-runtime-check-fix.log`、`out-runtime-missing-fix.log`、`out-diag-fix.log`、`w3-missing-runtime-fix.png`、`w3-diagnostic-fix.png` | `PASS` |
+| W3-4 | DPI 缩放 | VM 当前 `1280x800`、无 `LogPixels`/PerMonitor 覆盖（100%）；未切换 125%/150%：修改显示缩放需交互式系统设置/注销并可能中断 noVNC 会话，按用户同意的安全边界不改变 VM 系统设置，故本轮 `NOT RUN`。证据：`w3-os.txt`、`w3-state.txt` | `NOT RUN` |
+| W3-5 | 中文输入法 | VM 仅安装 `en-US\|0409:00000409`，`keyboard_layouts=` 为空；未安装中文输入法（需系统设置/注销），未做中文输入提交与回读，保持 `NOT RUN`。证据：`w3-os.txt` | `NOT RUN` |
+| W3-6 | 最小真实模型冒烟（可选） | 用户批准后尝试在 Docker/VM 专用网桥地址做临时转发：宿主 relay 仅监听 `172.18.0.1:3426`、容器侧仅监听 `172.30.0.1:3426` 并转发到宿主，但容器到宿主桥接地址 TCP 连接超时，Windows 无法访问 Magpie `127.0.0.1:3425`，未发起任何真实模型调用；已关闭并核实宿主与容器均无 `3426` 残余监听。Windows 安装版 `L3 = NOT RUN`；本机 Linux 真实模型流证据仍为 #970（11/11）。 | `BLOCKED` |
 
-清单结果写回发布交付报告：每项写 `PASS`/`FAIL`/`BLOCKED`/`NOT RUN`、Windows 版本、候选 SHA、截图/日志路径与操作者。W1（`smoke`/`business`）与 W2（`acceptance` 确定性路径）已在 VM 自动化覆盖；W3 不阻塞日常 PR，但正式发布前必须逐项处置。
+本轮发现与处置：
+
+- **W3-2 控制台窗口（已修复）**：候选 `8c7940c5` 的首次启动出现可见 Windows Terminal 控制台窗口（`WindowsTerminal\|2188\|C:\zf\w3-install-d\backend\portable-python\python.exe`），违反 [MYGO_HOST_CONTRACT](MYGO_HOST_CONTRACT.md) P5。根因是 `TreeSpawner` 子进程创建标志缺少 `CREATE_NO_WINDOW`；`b069b0da` 在 `desktop/internal/worker/spawn_windows.go`、`tree_spawner.go` 设置该标志并加 `spawn_windows_test.go`（Windows 测试已交叉编译通过）；修复包在 VM 复测无控制台窗口（W3-2 PASS）。
+- **W3-3 缺运行时回落（已修复）**：候选 `8c7940c5` 在 VM PATH 存在 `C:\zf\app\python` 时会回落到外部 Python 并报 `BACKEND_EXITED: backend worker exited`；`440908d9` 在 `desktop/internal/worker/worker.go` 按 `ZHIFAN_HOST_MODE` 限制开发回退（仅显式 `dev` 保留 `.venv`/PATH），release/缺省只接受显式变量或内置 runtime；`worker_test.go` 覆盖 release 禁回退与 dev 回退；修复包在 VM 复测按名失败并显示 `python executable not found: set ZHIFAN_PYTHON_PATH`（W3-3 PASS）。
+- **冷启动观察（未归因）**：安装后约 25 s 立即启动的一次运行在 15 s 前端预算内显示「本地服务启动超时」（该轮日志后来被重跑覆盖，未保留）；等待约 2 分钟后按同一路径重跑得到上表 PASS。未修改启动预算；后续可在新解压/Defender 扫描场景复核。
+- **卸载残留**：卸载器保留 `%APPDATA%\知返`、`%LOCALAPPDATA%\知返`（学习数据/WebView2）；测试机另有早期中断安装的 `%LOCALAPPDATA%\Programs\知返` 残留，与本轮安装器无关。
+- 以上 W3 证据与 W2 的 §4.2.1 / PR #974 证据分开；W2 未重跑，旧行引用 #974。
+
+以下项目必须由用户在真实交互式 Windows 桌面验收；不自动调用付费模型，不改 Windows 安全策略/登录策略/UAC/Defender/防火墙。本轮 W3-1/W3-2/W3-3 在 Omarchy VM 桌面完成；W3-4/W3-5 未执行，W3-6 因网桥隔离未执行。
+
+清单结果写回发布交付报告：每项写 `PASS`/`FAIL`/`BLOCKED`/`NOT RUN`、Windows 版本、候选 SHA、截图/日志路径与操作者。W1（`smoke`/`business`）与 W2（`acceptance` 确定性路径）已在 VM 自动化覆盖（§4.2.1，PR #974）；W3 本轮结果如上；W3 不阻塞日常 PR，但正式发布前必须逐项处置。
 
 ## 5. 隔离与生命周期
 
@@ -349,7 +358,7 @@ Linux MyGo 历史回读 PASS（开发态 HTTP，不是 Windows 发布路径）�
 | 10 | 后端异常恢复 | `acceptance-backend-exit-observed`、`acceptance-backend-start-after-exit`、`acceptance-backend-restart-healthy` | 有（`desktop/backend_test.go`） | **PASS**：杀 worker → `has_child=false`/`running=false`/`status=stopped`，业务调用 `BACKEND_EXITED`；`StartBackend` 单独可恢复（回归判据 `acceptance-backend-start-after-exit`），`StopBackend`+`StartBackend` 恢复 healthy 且业务 200 | 不需要 | **PASS** | `NOT RUN` |
 | 11 | 无模型已有能力 | `acceptance-nomodel-reading-available`、`acceptance-note-create-edit-readback`、`acceptance-review-clock-proxy-scheduled`、`acceptance-nomodel-model-gate`、`acceptance-provider-calls-zero` | 有 | **PASS**：资料/大纲/阅读、笔记、复习调度都不需要模型；`agent/runs`、模型出题、模型点评三个入口都按名 503；`provider_calls=0` | `NOT RUN`（本路径就是无模型档） | **PASS** | `NOT RUN` |
 
-`P`（发布产物）整列为 `NOT RUN`：安装器与便携运行时不在本 Skill 范围（§4、§10）。
+`P`（发布产物）整列仍按固定 VM 旅程口径记 `NOT RUN`：安装器与便携运行时不在本 Skill 范围；W3 人工发布清单增量另见 §4.3（2026-12-19 修复后候选 `440908d9`：W3-1/W3-2/W3-3 PASS，W3-4/W3-5 `NOT RUN`，W3-6 `BLOCKED`）。
 2026-12-18 在候选 `d9db22b9` 上重跑 Windows VM `acceptance`/`business`/`smoke` 全部 PASS，记录见 §4.2.1。
 `L3` 整列按用户裁决不消耗真实额度：凡是 L3 缺口都在上面写明缺哪个入口、实测到什么码，
 不写成「已验证」。
@@ -379,7 +388,7 @@ Windows venv Python 3.12.10；无 Provider；候选 `6e2d1d34`（工作树有未
 
 - **React 面无元素级覆盖**：`snapshot`/`input` 对 page 窗口 `unsupported`（§3 官方原文）。页面断言只有 `eval`。
 - **无 OS 输入**：输入法、Tab 顺序、真实指针拖拽不在覆盖内；页面输入是 DOM 事件。
-- **打包产物**：安装器、便携运行时、`mygo build` 的内嵌资源不在本 Skill 范围。
+- **打包产物**：安装器、便携运行时、`mygo build` 的内嵌资源不在本 Skill 的固定 VM 旅程范围；W3 人工发布清单增量见 §4.3（修复后候选 `440908d9`：W3-1/W3-2/W3-3 PASS、W3-4/W3-5 `NOT RUN`、W3-6 `BLOCKED`）。
 - **无 Provider**：模型讲解、教练回复、AI 出题不跑，`provider_calls` 必须为 0。
 - **导入格式**：只验证 Markdown；PDF/DOCX/PPTX `NOT RUN`。
 - **Windows 发布路径与 Linux 开发窗口分开**：当前 Omarchy Linux 已装 GTK4 与 `webkitgtk-6.0`，

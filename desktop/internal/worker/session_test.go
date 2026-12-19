@@ -52,6 +52,7 @@ func liveSpec(t *testing.T) Spec {
 	// uses; the host must never set it, which TestEnvironmentKeepsTheGuardArmed
 	// asserts.
 	t.Setenv("ZHIFAN_ALLOW_EMPTY_DATA", "1")
+	t.Setenv(envHostMode, "dev")
 	resolved, err := Resolve(Spec{DataDir: t.TempDir()})
 	if err != nil {
 		t.Skipf("no backend to run: %v", err)
