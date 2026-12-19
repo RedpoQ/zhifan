@@ -1,0 +1,75 @@
+name: coach-smoke
+
+# Manual smoke for the coach browser path. The browser runs inside an
+# ephemeral Rootless Podman container whose image installs the declared Python,
+# Node, Playwright Chromium and CJK font dependencies. Real-model scoring stays
+# off unless live_judge is explicitly requested; see docs/CI_SELF_HOSTED_RUNNERS.md.
+on:
+  workflow_dispatch:
+    inputs:
+      live_judge:
+        description: 'Run one live Judge call (requires the MAGPIE_JUDGE_KEY secret)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coach-smoke
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_BACKEND || '["self-hosted","zhifan-ci-fast"]') }}
+    timeout-minutes: 30
+    steps:
+      - name: Prepare Rootless Podman runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime="${RUNNER_TEMP}/xdg-runtime"
+          install -d -m 0700 "$runtime"
+          printf 'XDG_RUNTIME_DIR=%s\n' "$runtime" >> "$GITHUB_ENV"
+          test "$(XDG_RUNTIME_DIR="$runtime" podman info --format '{{.Host.Security.Rootless}}')" = true
+          test -f /sys/fs/cgroup/cgroup.controllers
+
+      # HTTPS to github.com is unusable from this runner pool. See
+      # docs/CI_SELF_HOSTED_RUNNERS.md and architecture-gate.yml.
+      - name: Route github.com over SSH
+        shell: bash
+        run: |
+          authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
+          case "$authenticated" in
+            *"successfully authenticated"*) ;;
+            *)
+              echo "::error::This runner cannot reach github.com over SSH, and HTTPS is"
+              echo "::error::measured unusable here. Provision ~/.ssh for the runner user"
+              echo "::error::or revert the transport step. Output was: $authenticated"
+              exit 1
+              ;;
+          esac
+          git config --global url."git@github.com:".insteadOf "https://github.com/"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-backend-runtime
+
+      - name: Check scoring contract with synthetic responses
+        run: backend/.venv/bin/python -m pytest -q backend/tests/test_coach_judge.py
+
+      - name: Create and reopen a study thread without a model
+        run: bash scripts/ci/coach/browser.sh
+
+      - name: Score a synthetic reply with the live Judge
+        if: inputs.live_judge
+        env:
+          MAGPIE_JUDGE_KEY: ${{ secrets.MAGPIE_JUDGE_KEY }}
+        run: |
+          backend/.venv/bin/python scripts/ci/coach/judge.py \
+            --case dev-06-consecutive-wrong-answers \
+            --live --model auto/deepseek-v4.1-flash \
+            --reply '从你连续两次的回答看，问题可能出在把前序和中序里根节点的位置对应反了：中序序列中根节点左侧才是左子树，不是右子树。我们先把根节点标出来，再按左侧区间重新核对左右子树的节点；这一步只说明当前这题的误解位置，不据此给你贴“没学会”或“已学会”的结论。'

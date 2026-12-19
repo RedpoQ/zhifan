@@ -134,6 +134,60 @@ Documentation checks run inside the `plan` job. They take under a second and the
 job already has a checkout and an interpreter, so a separate job bought a runner
 slot and a queue wait for no extra coverage.
 
+## Coach Podman smoke job
+
+`coach-smoke` is a manual (`workflow_dispatch`) job on `main` that checks the
+scoring contract in `backend/tests/test_coach_judge.py` and a real browser smoke
+that creates and reopens a study thread without a model. A live Judge call runs
+only when the dispatch input `live_judge` is explicitly enabled. The container image is defined by
+`scripts/ci/coach/Containerfile`; `scripts/ci/coach/browser.sh` archives `HEAD`,
+builds the image with `podman build --layers`, and runs an ephemeral container
+with `--network none --cap-drop=all --security-opt=no-new-privileges --cpus=2
+--memory=3g --shm-size=512m`. No host `node_modules`, `backend/.venv` or
+repository data is mounted into the container; the archived source is copied
+inside the container and `ZHIFAN_LLM_ENABLED=0` keeps the model runtime absent.
+
+Runner requirements and behaviour:
+
+- Rootless Podman with `crun`, `newuidmap`/`newgidmap`, and `/etc/subuid` plus
+  `/etc/subgid` entries for the runner account. They are already provisioned
+  for `ghrunner` on this host.
+- A cgroup v2 kernel with `/sys/fs/cgroup/cgroup.controllers` present. The job
+  creates `$RUNNER_TEMP/xdg-runtime` and exports `XDG_RUNTIME_DIR`, so the runner
+  service does not need an interactive login session or lingering user manager.
+  Without a user systemd session Podman falls back to its cgroupfs manager; CPU
+  and memory limits still apply.
+- The first run pulls the two pinned base images into the runner account's
+  rootless container storage and builds the Playwright layer. Later runs reuse
+  the cached image layers; the container runs with `--rm` and the temporary
+  checkout is removed by the script trap.
+- Runner labels default to `["self-hosted", "zhifan-ci-fast"]` and can be
+  overridden with the `ZHIFAN_CI_RUNNER_BACKEND` repository variable, matching
+  the backend job in `architecture-gate.yml`.
+
+The evaluation corpus in `backend/tests/evals/coach_cases.json` contains 32
+cases (22 dev, 10 holdout). Its materials are inline synthetic excerpts in
+`context.material.units`, so expanding the corpus never imports user documents
+or touches the database. The Judge prompt gives 1.0 / 0.5 / 0.0 anchors for each
+rubric item, and its observation reports weighted `teachingQuality` alongside
+the raw rubric scores.
+
+Real-model scoring is opt-in per run: the workflow's `live_judge` input defaults
+to `false`, and only when set to `true` does it run `scripts/ci/coach/judge.py`
+with `--live` and repository secret `MAGPIE_JUDGE_KEY` for model
+`auto/deepseek-v4.1-flash` (the recorded real call served
+`group/auto-deepseek-v4-1-flash`). Checked in 2026-12-19 with a short-lived
+budget-limited key and removed after the call. Use a budget-limited Magpie
+gateway key (restrict models, tokens and cost with `magpie gateway-key`) and
+never commit the key. The gateway is reached at `127.0.0.1:3425` on the same
+host; the same call can be run manually:
+
+```bash
+MAGPIE_JUDGE_KEY=... backend/.venv/bin/python scripts/ci/coach/judge.py \
+  --case dev-06-consecutive-wrong-answers \
+  --live --model auto/deepseek-v4.1-flash --reply '<synthetic coach reply>'
+```
+
 ## Package caches stay on the host
 
 `~/.npm` and `~/.cache/pip` live on the runner host and are shared across
