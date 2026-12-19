@@ -742,7 +742,7 @@ def _resolve_thread(
         note=None if gone else note,
         submission=(
             None
-            if not include_submission
+            if gone or not include_submission
             else project_thread_submission(
                 bundle.get("latestSubmission"), thread_id=owner_thread_id
             )

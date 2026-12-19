@@ -76,6 +76,7 @@ _SUBMISSION = re.compile(
     r"(?:我)?(?:已经|刚|刚刚|现在)(?:列出|列好|完成|提交|做好|跑出|得到)"
     r"(?:了)?[^。！？\n]{0,24}(?:文件|目录|列表|结果|第一步|测试目录)|"
     r"(?:列出|列好|完成|提交|做好|跑出|得到)了[^。！？\n]{0,24}(?:文件|目录|列表|结果|第一步|测试目录)|"
+    r"(?:我)?(?:列出|列好|完成|提交|做好|跑出|得到)[^。！？\n]{0,24}(?:文件|目录|列表|结果|第一步|测试目录)了|"
     r"(?:测试目录|文件列表|目录列表)[^。！？\n]{0,16}(?:有|包含|里是|如下|[:：])|"
     r"(?:结果|输出|文件列表)\s*[:：]|"
     r"(?:我)?把[^。！？\n]{0,20}(?:列出|贴|提交|写)[^。！？\n]{0,8}(?:来|出|了)",
@@ -84,7 +85,7 @@ _SUBMISSION = re.compile(
 _PLAN_ONLY_STEP = re.compile(
     r"^\s*(?:先|请|需要|下一步|接下来|待|建议|可以|尝试|去|要)"
 )
-_COMPLETED_STEP = re.compile(r"已|完成|了|得到|有|包含|如下|[:：]")
+_CLAUSE_SPLIT = re.compile(r"[，,。！？!?；;\n]+")
 
 
 def learner_history_messages(
@@ -119,7 +120,7 @@ def thread_recorded_steps(thread: Mapping[str, object] | None) -> tuple[str, ...
                 if not isinstance(value, str) or not value.strip():
                     continue
                 text = value.strip()
-                if _PLAN_ONLY_STEP.match(text) and not _COMPLETED_STEP.search(text):
+                if _PLAN_ONLY_STEP.match(text):
                     continue
                 steps.append(text)
     submission = thread.get("submission")
@@ -213,7 +214,14 @@ def _submitted(situation: TeachingSituation) -> bool:
         if text
     ):
         return True
-    return any(search_active(_SUBMISSION, text) for text in texts if text)
+    for text in texts:
+        for clause in _CLAUSE_SPLIT.split(text or ""):
+            cleaned = clause.strip()
+            if not cleaned or _PLAN_ONLY_STEP.match(cleaned):
+                continue
+            if search_active(_SUBMISSION, cleaned):
+                return True
+    return False
 
 
 def _inactive() -> PracticeStartDecision:

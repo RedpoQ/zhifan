@@ -519,8 +519,8 @@ def test_l2_cross_thread_and_revocation_filters_projection(
     )
     assert wire_a["continuityState"]["activeQuestion"] is None
     assert wire_a["checkpoints"] == []
-    assert wire_a["submission"]["answer"] == SAVED_ANSWER
-    for revoked in (QUESTION, BACKGROUND):
+    assert wire_a["submission"] is None
+    for revoked in (QUESTION, BACKGROUND, SAVED_ANSWER):
         assert revoked not in prompt_a
         assert revoked not in json.dumps(wire_a, ensure_ascii=False)
         assert revoked not in render_teaching_decision(decision_a)

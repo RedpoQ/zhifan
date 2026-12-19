@@ -118,9 +118,19 @@ def test_first_request_starts_minimal_read_only_task() -> None:
     assert "只列出测试目录" in prompt
 
 
-def test_planned_instruction_is_not_treated_as_submitted_result() -> None:
+@pytest.mark.parametrize(
+    "planned",
+    [
+        "先列出测试目录文件",
+        "先列出测试目录中有哪些文件",
+        "先完成第一步：列出测试目录文件",
+        "先确认测试目录里有几个文件",
+        "先列出测试目录文件：",
+    ],
+)
+def test_planned_instruction_is_not_treated_as_submitted_result(planned: str) -> None:
     asked = decide_teaching(
-        _situation(learner_message="带我做一个文件整理工具，先列出测试目录文件")
+        _situation(learner_message=f"带我做一个文件整理工具，{planned}")
     )
     assert asked.practice_start.phase is PracticeStartPhase.FIRST_STEP
     context = {
@@ -130,15 +140,22 @@ def test_planned_instruction_is_not_treated_as_submitted_result() -> None:
             "sourceState": "none",
             "noteState": "none",
             "checkpoints": [
-                {
-                    "checkpointSummary": "先列出测试目录文件",
-                    "nextAction": "先列出测试目录文件",
-                }
+                {"checkpointSummary": planned, "nextAction": planned}
             ],
         }
     }
     decided = decide_from_learning_context(context, learner_message="接下来做什么？")
     assert decided.practice_start.phase is PracticeStartPhase.FIRST_STEP
+
+
+@pytest.mark.parametrize(
+    "completed", ["我列出文件了", "我列出测试目录了", "列好目录了"]
+)
+def test_completed_object_with_le_is_still_recognized(completed: str) -> None:
+    decided = decide_teaching(
+        _situation(learner_message=f"带我做一个文件整理工具，{completed}")
+    )
+    assert decided.practice_start.phase is PracticeStartPhase.CLASSIFY
 
 
 @pytest.mark.parametrize(

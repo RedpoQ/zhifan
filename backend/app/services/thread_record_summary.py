@@ -406,7 +406,7 @@ def _pack_record(
     thread_id: str,
     row: sqlite3.Row,
     revoked_refs: frozenset[str],
-) -> dict[str, Any] | None:
+) -> dict[str, Any] | object | None:
     result = load_json(row["result_json"], None)
     if not isinstance(result, Mapping):
         return None
