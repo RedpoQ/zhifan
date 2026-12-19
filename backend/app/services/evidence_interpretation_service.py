@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from app.models.instrument_snapshot import read_instrument_snapshot
 from app.services.retrieval_contract import (
     APP_CONDITION, DELIVERY_FACTS, DIMENSION_BY_TASK_SCOPE, INTERPRETATION_VERSION,
     claim_scope, evaluate_text, retrieval_task, validate_criterion,
@@ -58,7 +59,8 @@ def _conditions(condition: dict, context: dict) -> tuple[str, list[dict]]:
 def interpret_attempt(*, objective: dict | None, question: dict, attempt: dict) -> dict:
     """Pure interpretation of detached frozen facts; never calls repair helpers."""
     context = _json(attempt.get("observation_context_json"), dict)
-    snapshot = _json(question.get("instrument_snapshot_json"), dict)
+    snapshot_read = read_instrument_snapshot(question.get("instrument_snapshot_json"))
+    snapshot = snapshot_read.data if snapshot_read.ok else None
     target_id = question.get("objective_version_id")
     kind = context.get("observationKind") if (
         context and type(context.get("formatVersion")) is int and context["formatVersion"] == 2
@@ -95,7 +97,9 @@ def interpret_attempt(*, objective: dict | None, question: dict, attempt: dict) 
         return stop("no_explicit_objective_target")
     output["mappingStatus"] = "invalid"
     if snapshot is None:
-        return stop("snapshot_missing" if not question.get("instrument_snapshot_json") else "snapshot_malformed")
+        if snapshot_read.state == "missing":
+            return stop("snapshot_missing")
+        return stop("snapshot_malformed")
     if snapshot.get("formatVersion") == 1:
         return stop("legacy_instrument_unsupported")
     version = snapshot.get("formatVersion")

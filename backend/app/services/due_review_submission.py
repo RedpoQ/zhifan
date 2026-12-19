@@ -12,6 +12,7 @@ from app.models.answer_submission import (
     EVIDENCE_HINT_DEPENDENCY,
     HINT_DEPENDENCY_MISSING_POINT,
 )
+from app.models.instrument_snapshot import read_instrument_snapshot
 from app.services.release_projection_service import review_card_eligible_in_connection
 from app.storage.attempt_outcome_repository import list_attempt_outcomes_for_learning_unit
 from app.storage.objective_review_repository import (
@@ -29,21 +30,9 @@ def variant_question_id(card_id: str, due_at: str) -> str:
     return "transfer-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
 
 
-def _json_object(value: object) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return value
-    if not value:
-        return {}
-    try:
-        parsed = json.loads(str(value))
-    except (TypeError, json.JSONDecodeError):
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
-
-
 def is_due_review_variant_question(row: object) -> bool:
-    snapshot = _json_object(row["instrument_snapshot_json"])
-    generation = _json_object(snapshot.get("generation"))
+    snapshot = read_instrument_snapshot(row["instrument_snapshot_json"])
+    generation = snapshot.generation
     return (
         str(row["id"]).startswith("transfer-")
         or generation.get("path") == TRANSFER_GENERATION_PATH
@@ -53,10 +42,9 @@ def is_due_review_variant_question(row: object) -> bool:
 def due_review_variant_matches_card(row: object, card_id: str, due_at: str) -> bool:
     if not is_due_review_variant_question(row):
         return True
-    snapshot = _json_object(row["instrument_snapshot_json"])
-    generation = _json_object(snapshot.get("generation"))
-    criterion = _json_object(snapshot.get("evaluationCriterion"))
-    transfer = _json_object(criterion.get("transfer"))
+    snapshot = read_instrument_snapshot(row["instrument_snapshot_json"])
+    generation = snapshot.generation
+    transfer = snapshot.mapping("evaluationCriterion", "transfer")
     return (
         str(row["id"]) == variant_question_id(card_id, due_at)
         and generation.get("path") == TRANSFER_GENERATION_PATH
