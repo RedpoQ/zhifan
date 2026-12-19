@@ -38,10 +38,7 @@ from app.services.agent.teaching import (
     COMPATIBLE_SKILLS,
     CORRECTION_SWITCH_APPROACHES,
     TeachingMode,
-    TeachingSkill,
-    compile_prompt,
     correction_approach_for,
-    make_plan,
     switch_approach_names,
 )
 from app.services.study_thread_challenge_feedback import transfer_question_id_for
@@ -284,16 +281,6 @@ def test_explanation_request_explains_first_instead_of_chaining_questions() -> N
         compatible=COMPATIBLE_SKILLS[TeachingMode.GUIDED],
     )
     assert route.selected == "guided-explanation"
-    prompt = compile_prompt(
-        make_plan(
-            mode=TeachingMode.GUIDED,
-            skill=TeachingSkill.GUIDED_EXPLANATION,
-            learner_request=request,
-        )
-    )
-    assert "先讲解" in prompt.system
-    assert "不要用连续反问换讲解" in prompt.system
-    assert request in prompt.user
 
 
 
@@ -311,14 +298,6 @@ def test_learner_before_the_first_step_gets_a_demonstrated_first_step() -> None:
 
     prefix = build_system_prompt()
     assert "学员说不知从哪开始就示范第一步并说明理由" in prefix
-    prompt = compile_prompt(
-        make_plan(
-            mode=TeachingMode.GUIDED,
-            skill=TeachingSkill.GUIDED_EXPLANATION,
-            learner_request=request,
-        )
-    )
-    assert "主动示范第一步" in prompt.system
 
 
 

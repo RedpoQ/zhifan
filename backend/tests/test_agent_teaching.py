@@ -1,7 +1,5 @@
 """Fixed contract samples; prompt assertions do not evaluate model output quality."""
 
-import itertools
-
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -33,7 +31,6 @@ from app.services.agent.teaching import (
     TeachingMode,
     TeachingSkill,
     effective_teaching_mode,
-    make_plan,
 )
 from tests.agent_support import default_profile, make_services
 
@@ -53,19 +50,19 @@ def test_compatibility_matrix_and_values_are_read_only() -> None:
 
 
 
-def test_mode_skill_matrix_accepts_only_defined_combinations() -> None:
-    mode, skill, objective, request = FIXED_CONFLICT_SAMPLE
-    with pytest.raises(ValueError, match="incompatible"):
-        make_plan(mode=mode, skill=skill, objective=objective, learner_request=request)
-
-    for mode, skill in itertools.product(TeachingMode, TeachingSkill):
-        if skill in COMPATIBLE_SKILLS[mode]:
-            assert make_plan(
-                mode=mode, skill=skill, objective="Objective", learner_request="Request",
-            ).skill is skill
-        else:
-            with pytest.raises(ValueError, match="incompatible"):
-                make_plan(mode=mode, skill=skill, objective="Objective", learner_request="Request")
+def test_mode_skill_matrix_declares_only_supported_combinations() -> None:
+    mode, skill, _objective, _request = FIXED_CONFLICT_SAMPLE
+    assert skill not in COMPATIBLE_SKILLS[mode]
+    assert {m: COMPATIBLE_SKILLS[m] for m in TeachingMode} == {
+        TeachingMode.DIRECT_ANSWER: frozenset({
+            TeachingSkill.GUIDED_EXPLANATION,
+            TeachingSkill.LEARNING_REFLECTION,
+        }),
+        TeachingMode.GUIDED: frozenset(TeachingSkill),
+        TeachingMode.INDEPENDENT_PRACTICE: frozenset({
+            TeachingSkill.RETRIEVAL_PRACTICE,
+        }),
+    }
 
 
 def test_the_prefix_names_the_persona_and_needs_no_objective_to_start() -> None:
@@ -97,10 +94,8 @@ def test_the_static_prefix_keeps_the_evidence_distinctions() -> None:
 def test_independent_practice_and_evidence_cautions_are_in_static_prompt() -> None:
     """#758 BLOCKER：练习轮开始前这两条规则就必须在 system 里，不能等按需加载。
 
-    它们以前随 ``independent_practice`` 的 mode 文案进 system（``MODE_INSTRUCTIONS``），
-    现在与 mode 无关地常驻；断言必须落在生产真正写出去的那段字节上
-    （``dsh_launch.prepare_launch`` → ``render_dsh_persona_patch(build_system_prompt())``），
-    不能落在生产已不再调用的 ``compile_prompt`` 上。
+    它们与 mode 无关地常驻；断言必须落在生产真正写出去的那段字节上，
+    不能落在独立拼装的提示词上。
     """
 
     prefix = build_system_prompt()

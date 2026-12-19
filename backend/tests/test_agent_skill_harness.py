@@ -148,10 +148,3 @@ def test_the_prefix_stays_out_of_the_user_prompt():
     assert "artifact_create" not in dsh_patch
     assert "personaPrefix: |-" in dsh_patch
 
-
-def test_pairwise_mode_skill_compatibility_still_rejects_conflicts():
-    from app.services.agent.teaching import make_plan
-
-    with pytest.raises(ValueError):
-        make_plan(mode=TeachingMode.INDEPENDENT_PRACTICE,
-                  skill=TeachingSkill.LEARNING_DIAGNOSIS, learner_request="x")

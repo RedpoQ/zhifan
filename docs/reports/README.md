@@ -22,6 +22,7 @@
 
 | 文件 | 内容 | 基线 |
 | --- | --- | --- |
+| [HARNESS_CONTRACTION_1033.md](HARNESS_CONTRACTION_1033.md) | 旧教学决策链分批收缩：重复规则单一所有者、无调用方旧编译切片删除、离线输入差异与保留边界（#1033） | `03fbeb49` |
 | [HARNESS_BENCHMARK_V1_2026-12-09.md](HARNESS_BENCHMARK_V1_2026-12-09.md) | 六场景 Harness 基线（只测量，不含优化）与优化候选 | `origin/main@13f31b0c` |
 | [HARNESS_SEMANTIC_EVAL_MATRIX_2026-12-16.md](HARNESS_SEMANTIC_EVAL_MATRIX_2026-12-16.md) | 确定性 Mock 模型的 Harness 四维语义/行为评测矩阵、真实所有者覆盖与未覆盖缺口（B02 #882） | `main@63f985b1` |
 | [B04_2D_SAMPLE_2026-12-17.md](B04_2D_SAMPLE_2026-12-17.md) | 受限模板 2D 固定小样、降级 reason 与修订/恢复复用证据（B04 #911） | `main@27973397` |
