@@ -303,12 +303,8 @@ class NativePythonRuntime:
             keyless=secret is None,
         )
         policy = request.tool_policy
-        include_artifacts = bool(
-            policy is not None and GRANT_FREE_WRITE_TOOL in policy.allowed_tools
-        )
         messages: list[dict[str, object]] = [
-            {"role": "system",
-             "content": build_system_prompt(include_artifacts=include_artifacts)},
+            {"role": "system", "content": build_system_prompt()},
             {"role": "user", "content": build_prompt(request)},
         ]
         tools_payload, tools_by_name = _tool_definitions(self._catalog, policy)

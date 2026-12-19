@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
+from app.services.agent.learner_turn import find_active
 from app.services.agent.skills.loader import skill_body
 
 
@@ -130,17 +131,20 @@ def make_plan(
 
 
 _DIRECT_ANSWER_REQUEST = re.compile(
-    r"(?:^|[，。！？,!?；;\n])\s*(?:(?:我想|我要|请|现在|还是|那就|可以)\s*){0,2}"
     r"(?:(?:退出|停止|结束)(?:独立)?练习(?:[，,]\s*)?(?:(?:并且?|然后)[，,]?\s*)?)?"
-    r"(?:(?:直接)?(?:告诉我|给我|给出|说出|给)(?:完整)?(?:的)?(?:答案|解答|解法)|"
-    r"give me the (?:full )?answer|show me the (?:full )?solution)",
+    r"(?:(?:直接|立刻|马上|现在就?)\s*(?:告诉我|给我说?|说出|给出)|"
+    r"(?:告诉我|给我|给出|说出|给)\s*(?:完整|最终)?(?:的)?\s*(?:答案|解答|解法|结果)|"
+    r"give me the (?:full |complete )?answer|"
+    r"show me the (?:full )?solution|"
+    r"(?:just )?tell me the (?:full |complete )?(?:answer|solution)|"
+    r"(?:just )?give me the (?:full |complete )?(?:answer|solution))",
     re.IGNORECASE,
 )
 
 
 def effective_teaching_mode(requested: TeachingMode, learner_request: str) -> TeachingMode:
     """A current, explicit request can end independent practice."""
-    if _DIRECT_ANSWER_REQUEST.search(learner_request):
+    if find_active(_DIRECT_ANSWER_REQUEST, learner_request):
         return TeachingMode.DIRECT_ANSWER
     return requested
 

@@ -677,6 +677,158 @@ describe('draft step local hint (V4 A12)', () => {
     expect(existingReads).toHaveLength(1)
   })
 
+
+  it('binds the selected version and explicitly confirmed expected/actual results into the isolated payload', async () => {
+    createRun.mockResolvedValue(
+      runView({ runId: 'run_hint_v2', conversationId: 'conv_hint_v2', state: 'running' }),
+    )
+    getRun.mockResolvedValue(
+      runView({
+        runId: 'run_hint_v2',
+        conversationId: 'conv_hint_v2',
+        state: 'completed',
+        finishReason: 'completed',
+      }),
+    )
+    listMessages.mockResolvedValue(
+      page([
+        {
+          id: 'msg_h_v2',
+          conversationId: 'conv_hint_v2',
+          seq: 2,
+          role: 'assistant',
+          content: '先核对常数项。',
+          refs: [],
+          createdAt: '2026-12-16T00:00:01Z',
+        },
+      ]),
+    )
+    const store = createAgentSessionStore()
+
+    const result = await store.askDraftStep({
+      noteId: 'note_1',
+      noteRevision: 2,
+      stepText: '第二步：展开 (x+1)^2',
+      question: '这一步为什么不对？',
+      expectedResult: '常数项应为 1',
+      actualResult: '算成了 0',
+    })
+
+    expect(result).toEqual({ ok: true })
+    const payload = createRun.mock.calls[0]![0]
+    expect(payload.input).toBe(
+      '这一步为什么不对？\n\n【选中的一步】\n第二步：展开 (x+1)^2' +
+        '\n\n【版本】\n2' +
+        '\n\n【预期结果】\n常数项应为 1' +
+        '\n\n【实际结果】\n算成了 0',
+    )
+    expect(payload.conversationId).toBeUndefined()
+    expect(payload.context).toBeUndefined()
+    await vi.waitFor(() =>
+      expect(store.getDraftHint()).toEqual({
+        status: 'reply',
+        noteId: 'note_1',
+        noteRevision: 2,
+        runId: 'run_hint_v2',
+        conversationId: 'conv_hint_v2',
+        text: '先核对常数项。',
+      }),
+    )
+  })
+
+  it('a late first-version reply never overwrites the second version reply', async () => {
+    const firstReply = deferred<MessagePage>()
+    listMessages.mockImplementation(async (conversationId: string) => {
+      if (conversationId === 'conv_v1') return firstReply.promise
+      return page([
+        {
+          id: 'msg_h_v2',
+          conversationId: 'conv_v2',
+          seq: 2,
+          role: 'assistant',
+          content: '第二版反馈',
+          refs: [],
+          createdAt: '2026-12-16T00:00:02Z',
+        },
+      ])
+    })
+    getRun.mockImplementation(async (runId: string) =>
+      runView({
+        runId,
+        conversationId: runId === 'run_v1' ? 'conv_v1' : 'conv_v2',
+        state: 'completed',
+        finishReason: 'completed',
+      }),
+    )
+    createRun
+      .mockResolvedValueOnce(
+        runView({ runId: 'run_v1', conversationId: 'conv_v1', state: 'running' }),
+      )
+      .mockResolvedValueOnce(
+        runView({ runId: 'run_v2', conversationId: 'conv_v2', state: 'running' }),
+      )
+    const store = createAgentSessionStore()
+
+    expect(
+      await store.askDraftStep({
+        noteId: 'note_1',
+        noteRevision: 1,
+        stepText: '第一版步骤',
+        question: '给点提示',
+      }),
+    ).toEqual({ ok: true })
+    await vi.waitFor(() => expect(store.getDraftHint().status).toBe('reading'))
+    expect(await store.stopDraftHint()).toEqual({ ok: true })
+    expect(store.getDraftHint()).toMatchObject({
+      status: 'stopped',
+      noteId: 'note_1',
+      noteRevision: 1,
+    })
+
+    expect(
+      await store.askDraftStep({
+        noteId: 'note_1',
+        noteRevision: 2,
+        stepText: '第二版步骤',
+        question: '再给点提示',
+      }),
+    ).toEqual({ ok: true })
+    await vi.waitFor(() =>
+      expect(store.getDraftHint()).toMatchObject({
+        status: 'reply',
+        noteId: 'note_1',
+        noteRevision: 2,
+        runId: 'run_v2',
+        text: '第二版反馈',
+      }),
+    )
+
+    firstReply.resolve(
+      page([
+        {
+          id: 'msg_h_v1',
+          conversationId: 'conv_v1',
+          seq: 2,
+          role: 'assistant',
+          content: '第一版迟到反馈',
+          refs: [],
+          createdAt: '2026-12-16T00:00:01Z',
+        },
+      ]),
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const hint = store.getDraftHint()
+    expect(hint).toMatchObject({
+      status: 'reply',
+      noteRevision: 2,
+      runId: 'run_v2',
+      text: '第二版反馈',
+    })
+    expect(JSON.stringify(hint)).not.toContain('第一版迟到反馈')
+  })
+
   it('does not send a bound study thread history or write into the bound thread', async () => {
     getLearningContext.mockResolvedValue(contextPreview('ctx-thread'))
     listMessages.mockImplementation(async (conversationId: string) => {

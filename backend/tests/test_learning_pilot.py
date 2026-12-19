@@ -458,3 +458,193 @@ def test_cli_analyze_prints_json_and_rejects_bad_csv(pilot, tmp_path):
     )
     assert rejected.returncode != 0
     assert "header" in rejected.stderr
+
+
+def test_preflight_lists_review_consent_anonymity_blinding_and_incomplete_gates(pilot):
+    gate = pilot.preflight()
+    assert gate["schema"] == pilot.PREFLIGHT_SCHEMA
+    assert gate["real_learning_effect"] == "NOT RUN"
+    assert gate["ready_for_recruitment"] is False
+    assert gate["same_conditions"]["time_budget_minutes"] == 30
+
+    review = gate["review_gate"]
+    assert review["required_independent_reviewers"] == 2
+    assert review["reviewers_must_be_independent_of_item_authors"] is True
+    assert review["requires_unanimous_agreement"] is True
+    assert review["requires_small_sample_difficulty_check"] is True
+    assert review["status"] == "NOT RUN"
+
+    assert gate["consent_and_withdrawal"]["withdrawal_anytime_without_penalty"] is True
+    assert gate["consent_and_withdrawal"]["status"] == "NOT RUN"
+    assert gate["anonymous_records"]["status"] == "NOT RUN"
+    assert gate["blind_scoring"]["scorer_sees_arm"] is False
+    assert gate["blind_scoring"]["reveal_after_scoring_frozen"] is True
+    assert gate["blind_scoring"]["status"] == "NOT RUN"
+    assert gate["answer_context_isolation"]["status"] == "PASS"
+
+    incomplete = gate["incomplete_prerequisites"]
+    ids = {item["id"] for item in incomplete}
+    assert {
+        "independent_item_review",
+        "small_sample_difficulty_check",
+        "preregistered_freeze_signoff",
+        "consent_and_withdrawal",
+        "anonymous_record_lifecycle",
+        "blind_scoring_operations",
+        "same_conditions_model_authorization",
+        "real_delay_retention_window",
+        "human_learning_effect",
+    } == ids
+    assert all(item["status"] == "NOT RUN" and item["blocking"] for item in incomplete)
+    assert set(gate["launch_blockers"]) == ids
+
+
+def test_assign_arms_is_deterministic_and_balanced_within_strata(pilot):
+    pre = {"p1": 100, "p2": 100, "p3": 60, "p4": 60, "p5": 20, "p6": 20}
+    first = pilot.assign_arms(pre)
+    second = pilot.assign_arms(dict(reversed(list(pre.items()))))
+    assert first == second
+    assert first["seed"] == pilot.GROUPING_SEED
+    assert set(first["assignments"]) == set(pre)
+    for stratum in first["strata"].values():
+        assert stratum["armCounts"] == {"A": 1, "B": 1}
+    assert list(first["assignments"].values()).count("A") == 3
+    assert list(first["assignments"].values()).count("B") == 3
+
+    with pytest.raises(pilot.PilotInputError, match="score"):
+        pilot.assign_arms({"p1": 101})
+    with pytest.raises(pilot.PilotInputError):
+        pilot.assign_arms({})
+
+
+def test_blind_scoring_sheet_hides_arm_and_unblinds_identically(pilot):
+    rows = _rows(pilot, participant="p1", arm="A") + _rows(
+        pilot, participant="p2", arm="B"
+    )
+    blind, mapping = pilot.build_blind_sheet(rows)
+    assert all("arm" not in row for row in blind)
+    assert all(set(row) == set(pilot.BLIND_FIELDS) for row in blind)
+    assert all(row["participant"].startswith("blind-") for row in blind)
+    assert {info["participant"] for info in mapping.values()} == {"p1", "p2"}
+    assert pilot.unblind_rows(blind, mapping) == rows
+    second_blind, second_mapping = pilot.build_blind_sheet(rows)
+    assert second_blind == blind
+    assert pilot.blind_mapping_digest(second_mapping) == pilot.blind_mapping_digest(
+        mapping
+    )
+    with pytest.raises(pilot.PilotInputError):
+        pilot.unblind_rows(blind, {})
+
+
+def test_rehearsal_covers_synthetic_paths_and_recomputes(pilot):
+    report = pilot.rehearse()
+    assert report["schema"] == pilot.REHEARSAL_SCHEMA
+    assert report["synthetic"] is True
+    assert report["humanData"] is False
+    assert report["realLearningEffect"] == "NOT RUN"
+    assert report["simulatedTimeCountsAsRetention"] is False
+    assert report["providerCalls"] == 0
+    assert report["recruited"] == 0
+    assert report["freezeVersion"] == pilot.freeze_version()
+    assert report["evidenceLevels"]["L1"] == "PASS"
+    assert report["evidenceLevels"]["L4"] == "NOT RUN"
+    assert report["preflight"] == pilot.preflight()
+
+    grouping = report["grouping"]
+    assert list(grouping["assignments"].values()).count("A") == 3
+    assert list(grouping["assignments"].values()).count("B") == 3
+
+    forms = report["forms"]
+    assert all(
+        forms[phase]["expectedAnswersIncluded"] is False
+        for phase in pilot.PHASES
+    )
+    assert all(
+        forms[phase]["itemCount"] == len(pilot.FORMS[phase])
+        for phase in pilot.PHASES
+    )
+
+    scoring = report["scoring"]
+    assert scoring["blind"] is True
+    assert scoring["blindSheetContainsArm"] is False
+    assert scoring["unblindMatchesRows"] is True
+    analysis = scoring["analysis"]
+    assert analysis["real_learning_effect"] == "NOT RUN"
+    people = {person["participant"]: person for person in analysis["people"]}
+    complete = people["syn-complete"]
+    assert complete["pre"] == 100.0
+    assert complete["post"] == 100.0
+    assert complete["d7"] == 100.0
+    assert complete["fork_solution"] == 100.0
+    assert complete["fork_reason"] < 100.0
+    assert analysis["counts"]["ineligible_reasons"]["assisted"] == 1
+    assert people["syn-hint"]["post"] is None
+    assert people["syn-withdraw"]["post"] is not None
+    assert people["syn-withdraw"]["d7"] is None
+    assert people["syn-withdraw"]["fork"] is None
+    assert "syn-withdraw" in analysis["incomplete_participants"]
+    assert people["syn-early"]["post"] == 100.0
+    assert people["syn-early"]["d7"] is None
+    assert "168" in people["syn-early"]["excluded"]["d7"]
+    assert people["syn-early"]["fork"] is None
+    assert people["syn-missing"]["d7"] is None
+    assert people["syn-missing"]["fork"] == 100.0
+    assert analysis["counts"]["ineligible_reasons"]["invalid_score"] == 1
+    assert analysis["summary"]["A"]["gain"]["median"] is None
+
+    absence = report["absenceHandling"]
+    assert absence["noImputation"] is True
+    assert absence["withdrawals"][0]["participant"] == "syn-withdraw"
+    assert absence["hints"][0]["participant"] == "syn-hint"
+    assert report["recomputation"]["recomputedMatches"] is True
+    assert pilot.rehearse() == report
+
+
+def test_rehearsal_cli_writes_recomputable_report_and_preflight(pilot, tmp_path):
+    out = tmp_path / "rehearsal"
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), "rehearse", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads((out / "rehearsal-report.json").read_text(encoding="utf-8"))
+    assert json.loads((out / "preflight.json").read_text(encoding="utf-8")) == (
+        pilot.preflight()
+    )
+    recomputed = subprocess.run(
+        [sys.executable, str(SCRIPT), "analyze", str(out / "rehearsal-records.csv")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert recomputed.returncode == 0, recomputed.stderr
+    assert json.loads(recomputed.stdout) == report["scoring"]["analysis"]
+
+    refused = subprocess.run(
+        [sys.executable, str(SCRIPT), "rehearse", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert refused.returncode == 2
+    assert "overwrite" in refused.stderr
+    forced = subprocess.run(
+        [sys.executable, str(SCRIPT), "rehearse", str(out), "--force"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert forced.returncode == 0, forced.stderr
+
+
+def test_committed_rehearsal_and_preflight_match_tool(pilot, tmp_path):
+    generated = tmp_path / "rehearsal"
+    pilot.write_rehearsal(generated)
+    for name in (
+        "preflight.json",
+        "rehearsal-records.csv",
+        "rehearsal-report.json",
+    ):
+        assert (FROZEN / name).read_bytes() == (generated / name).read_bytes()

@@ -290,6 +290,7 @@ class LaunchPlan:
     #: ``None`` for the convergence-only adapter (focused tests, rollback path):
     #: without a Learning Profile there is no roster for a model tool to leave.
     allowed_model_tools: frozenset[str] | None = None
+    published_skills: tuple[str, ...] = ()
 
 
 def resolve_launch_args(config: DshRuntimeConfig) -> tuple[str, ...]:
@@ -389,14 +390,13 @@ def prepare_launch(
     persona = home / "zhifan-teaching.yaml"
     write_private_text(
         persona,
-        render_dsh_persona_patch(
-            build_system_prompt(include_artifacts=include_artifacts)
-        ),
+        render_dsh_persona_patch(build_system_prompt()),
     )
     resolved_patches = (*resolved_patches, persona)
 
     receipt: Path | None = None
     mcp_receipt: Path | None = None
+    published_skills: tuple[str, ...] = ()
     allowed_model_tools = set(MODEL_TOOL_NAMES)
     if config.profile_root is not None:
         skills = home / "skills"
@@ -405,6 +405,7 @@ def prepare_launch(
         allowed_skills = publish_run_skills(
             request, skills, include_artifacts=include_artifacts
         )
+        published_skills = tuple(allowed_skills)
         profile_run_patch = home / "zhifan-learning-profile-run.json"
         write_private_text(
             profile_run_patch,
@@ -469,6 +470,7 @@ def prepare_launch(
         allowed_model_tools=(
             frozenset(allowed_model_tools) if config.profile_root is not None else None
         ),
+        published_skills=published_skills,
     )
 
 
@@ -531,7 +533,9 @@ def handshake(
                 "contentBlocks": [
                     {
                         "type": "text",
-                        "text": build_prompt(request),
+                        "text": build_prompt(
+                            request, published_skills=plan.published_skills
+                        ),
                     }
                 ],
             },

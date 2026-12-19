@@ -443,6 +443,8 @@ Every learning-model rule should be labeled internally as one of:
 
 Product feedback is not automatically learner Evidence. “This recommendation was annoying” is Policy/UX feedback; delayed novel-task performance is stronger evidence about learning effectiveness.
 
+十二项教学原则到学习困难解释、最小观察/帮助、可推翻结果及与现行规则冲突的研究配套材料见 [LEARNING_PRINCIPLES_AND_DIFFICULTIES.md](architecture/LEARNING_PRINCIPLES_AND_DIFFICULTIES.md)（`DRAFT`，不更改本模型定义）。
+
 ## 15. Anchor research sources
 
 These sources constrain the model; they do not directly prove that the full Zhifan architecture is optimal.

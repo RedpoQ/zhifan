@@ -8,17 +8,35 @@ and ``render_teaching_decision`` is the only renderer of the prompt section.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from app.models.hint_state import HINT_STATE_UNKNOWN, HINT_STATES
+from app.services.agent.learner_plan import comparable_help_records_from_sources
+from app.services.agent.practice_start import (
+    learner_history_messages,
+    thread_recorded_steps,
+)
+from app.services.agent.practice_submission import (
+    confirmed_practice_version,
+    practice_attempts_from_sources,
+    practice_hint_history_from_sources,
+)
+from app.services.agent.teaching_decision_render import render_teaching_decision
 from app.services.agent.teaching_decision_rules import decide_teaching
-from app.services.agent.teaching_decision_signals import detect_learner_control
+from app.services.agent.teaching_decision_signals import (
+    detect_learner_control,
+    explanation_is_actionable,
+    explanation_switch_is_actionable,
+)
 from app.services.agent.teaching_decision_types import (
     BLOCKAGE_CAUSE_LABELS,
     BLOCKAGE_MINIMAL_QUESTION,
     CURRENT_EXPLICIT_EVIDENCE_PRIORITY,
     DEPTH_LABELS,
     DIRECTION_MINIMAL_QUESTION,
+    HELP_LEVEL_LABELS,
+    HELP_LEVELS,
+    HELP_VISIBILITY_LABELS,
     HISTORY_CLUE_ROLE,
     INTENT_LABELS,
     INTERVENTION_LABELS,
@@ -27,32 +45,60 @@ from app.services.agent.teaching_decision_types import (
     PERSPECTIVES,
     SAME_THREAD_WRONG_IS_NOT_SAME_CONCEPT,
     SECTION_TEACHING_DECISION,
-    WHITESPACE_JOIN,
     AnalogyDecision,
     AttemptFact,
     BlockageCause,
     BlockageDecision,
     BlockageEvidence,
+    ComparableHelpRecordFact,
     DepthDecision,
     DepthLevel,
     DirectionDecision,
     EvidenceFact,
+    ExplanationCheckDecision,
     GoalFact,
+    HelpDecision,
+    HelpLevel,
+    HelpRecordComparison,
+    HelpRecordComparisonEntry,
+    HelpRecordStatus,
+    HelpVisibility,
     HypothesisFact,
+    ImmediateConstraint,
     ImmediateIntent,
     InterestRoute,
     Intervention,
     InterventionDecision,
     LearnerControl,
+    LearnerPlanDecision,
+    LearnerPlanPhase,
     LocalGuidance,
     PerformanceDecision,
     PersonalizationDecision,
     Perspective,
+    PracticeAttemptFact,
+    PracticeBlockageDecision,
+    PracticeBlockageOutcome,
+    PracticeBlockerCause,
+    PracticeDomain,
+    PracticeStartDecision,
+    PracticeStartPhase,
     PrerequisiteFact,
     PriorKnowledgeFact,
+    ProgressFeedbackDecision,
+    ProgressTrend,
+    RecordEvidenceStatus,
+    RemediationOutcome,
     RevisionDecision,
+    SocraticTutoringDecision,
+    SocraticTutoringState,
     TeachingDecision,
     TeachingSituation,
+    TemporaryPrerequisiteDecision,
+    TransferRecordEntry,
+    TransferRecordKind,
+    TransferTask,
+    TransferVerificationDecision,
 )
 
 
@@ -74,6 +120,78 @@ def _text(value: object) -> str | None:
     return stripped or None
 
 
+_PRIOR_FACT_PREFIXES = (
+    "用户已确认的学习记录（不等于已掌握前置知识）：",
+    "用户纠正：",
+    "用户自报的外部学习记录（未核实）：",
+)
+
+
+def _authorized_fact_text(item: Mapping[str, object]) -> str | None:
+    authorization = item.get("authorization")
+    if not isinstance(authorization, Mapping):
+        return None
+    basis = authorization.get("basis")
+    if basis == "explicit_grant":
+        return _text(item.get("text"))
+    if basis == "scope" and authorization.get("inScope") is True:
+        return _text(item.get("text"))
+    return None
+
+
+def _strip_prior_prefix(text: str) -> str:
+    for prefix in _PRIOR_FACT_PREFIXES:
+        if text.startswith(prefix):
+            return text[len(prefix) :].strip()
+    if text.startswith("用户相关笔记「") and "」：" in text:
+        return text.split("」：", 1)[1].strip()
+    return text
+
+
+def _prior_knowledge_from_personal_facts(
+    personal_facts: Mapping[str, object] | None, target: str
+) -> tuple[PriorKnowledgeFact, ...]:
+    if not isinstance(personal_facts, Mapping):
+        return ()
+    facts: list[PriorKnowledgeFact] = []
+    seen: set[str] = set()
+    allowed_background = {"linked_note", "external_practice_report"}
+    groups = (
+        ("prerequisites", None),
+        ("background", allowed_background),
+        ("corrections", None),
+    )
+    for group_name, allowed_kinds in groups:
+        group = _mapping(personal_facts, group_name)
+        items = _list(group.get("items")) if group is not None else []
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            kind = _text(item.get("kind"))
+            if allowed_kinds is not None and kind not in allowed_kinds:
+                continue
+            text = _authorized_fact_text(item)
+            if text is None:
+                continue
+            familiar = _strip_prior_prefix(text)
+            if not familiar or familiar in seen:
+                continue
+            seen.add(familiar)
+            facts.append(
+                PriorKnowledgeFact(
+                    domain="已授权旧经验",
+                    familiar_concept=familiar,
+                    target_concept=target,
+                    shared_property="当前动作需要的那一步关联或匹配",
+                    non_transferable=(
+                        "旧经验的一对一或唯一匹配假设",
+                        "一对多场景的结果行数、重复与唯一性差异",
+                    ),
+                )
+            )
+    return tuple(facts)
+
+
 def _attempt_fact(item: Mapping[str, object], index: int) -> AttemptFact:
     hint_view = item.get("hintState")
     hint_state = HINT_STATE_UNKNOWN
@@ -81,6 +199,11 @@ def _attempt_fact(item: Mapping[str, object], index: int) -> AttemptFact:
         state = hint_view.get("state")
         if isinstance(state, str) and state in HINT_STATES:
             hint_state = state
+    hint_source = None
+    hint_reason = None
+    if isinstance(hint_view, Mapping):
+        hint_source = _text(hint_view.get("source"))
+        hint_reason = _text(hint_view.get("reason"))
     return AttemptFact(
         attempt_id=str(item.get("attemptId") or f"attempt-{index}"),
         question_id=_text(item.get("questionId")),
@@ -92,11 +215,17 @@ def _attempt_fact(item: Mapping[str, object], index: int) -> AttemptFact:
         result=str(item.get("result") or "unknown"),
         hint_state=hint_state,
         occurred_at=_text(item.get("occurredAt")) or _text(item.get("timestamp")),
+        hint_source=hint_source,
+        hint_reason=hint_reason,
+        help_level=_text(item.get("helpLevel")),
     )
 
 
 def situation_from_learning_context(
-    learning_context: Mapping[str, object] | None, *, learner_message: str = ""
+    learning_context: Mapping[str, object] | None,
+    *,
+    learner_message: str = "",
+    history: Sequence[Mapping[str, str]] | None = None,
 ) -> TeachingSituation:
     """Lift existing frozen context facts into the decision contract's input.
 
@@ -261,6 +390,98 @@ def situation_from_learning_context(
                     for counter in matches
                 ]
                 break
+    review_hint_state = None
+    review_hint_source = None
+    if observed is not None:
+        review = _mapping(observed, "review")
+        hint_view = _mapping(review, "lastAnswerHintState") if review else None
+        if hint_view is not None:
+            state = hint_view.get("state")
+            if isinstance(state, str) and state in HINT_STATES:
+                review_hint_state = state
+            review_hint_source = _text(hint_view.get("source"))
+    thread_problem = None
+    active_stem = None
+    submission_attempt = None
+    return_position = None
+    if thread is not None:
+        thread_problem = _text(thread.get("problemStatement")) or _text(
+            thread.get("title")
+        )
+        thread_id = _text(thread.get("id"))
+        revision = thread.get("revision")
+        next_action_text = _text(thread.get("nextAction"))
+        if thread_id:
+            return_position = f"线程 {thread_id} 修订 {revision}"
+            if next_action_text:
+                return_position += f"，下一步：{next_action_text}"
+        submission = _mapping(thread, "submission")
+        if submission is not None and submission.get("state") == "ready":
+            response_id = _text(submission.get("responseId")) or "已保存作答"
+            verdict = _text(submission.get("verdict")) or "未判定"
+            answer_text = _text(submission.get("answer"))
+            submission_attempt = f"作答 {response_id}（判定：{verdict}"
+            if answer_text:
+                submission_attempt += f"，原话：{answer_text[:80]}"
+            submission_attempt += "）"
+    if observed is not None:
+        challenge = _mapping(observed, "activeChallenge")
+        if challenge is not None:
+            active_stem = _text(challenge.get("stem"))
+    latest_attempt = max(
+        attempts,
+        key=lambda item: (
+            item.occurred_at or "",
+            item.question_id or "",
+            item.result,
+            item.hint_state,
+            item.user_answer or "",
+            item.stem or "",
+            item.unit_id or "",
+            item.thread_id or "",
+            item.concept_id or "",
+        ),
+        default=None,
+    )
+    original_question = (
+        thread_problem
+        or (latest_attempt.stem if latest_attempt and latest_attempt.stem else None)
+        or active_stem
+        or thread_task
+    )
+    original_attempt = None
+    if latest_attempt is not None:
+        original_attempt = (
+            f"作答 {latest_attempt.attempt_id}（结果：{latest_attempt.result}"
+        )
+        if latest_attempt.user_answer:
+            original_attempt += f"，原话：{latest_attempt.user_answer[:80]}"
+        original_attempt += "）"
+    elif submission_attempt is not None:
+        original_attempt = submission_attempt
+    target_concept = (
+        thread_task
+        or thread_problem
+        or material_topic
+        or learner_message
+        or "当前任务"
+    )
+    prior_knowledge = _prior_knowledge_from_personal_facts(
+        personal, target_concept
+    )
+    confirmed_version, version_label = confirmed_practice_version(context)
+    learner_history = learner_history_messages(history)
+    recorded_steps = thread_recorded_steps(thread)
+    practice_attempts = practice_attempts_from_sources(
+        learning_context=context,
+        learner_message=learner_message,
+        history=history,
+    )
+    practice_hint_history = practice_hint_history_from_sources(
+        learning_context=context,
+        learner_message=learner_message,
+        history=history,
+    )
     return TeachingSituation(
         learner_message=learner_message,
         goals=tuple(goals),
@@ -270,170 +491,48 @@ def situation_from_learning_context(
         material_topic=material_topic,
         unread_range=unread_range,
         attempts=tuple(attempts),
+        prior_knowledge=prior_knowledge,
         previous_hypothesis=previous_hypothesis,
         current_evidence=tuple(current_evidence),
         history_clues=tuple(history_clues),
+        history_learner_messages=learner_history,
+        thread_recorded_steps=recorded_steps,
         lesson_topic=material_topic or (_text(thread.get("title")) if thread else None),
         mainline=thread_task or material_topic,
         attempts_window_truncated=attempts_window_truncated,
         attempts_window_complete=attempts_window_complete,
         attempts_window_count=attempts_window_count,
         attempts_window_wrong=attempts_window_wrong,
+        original_question=original_question,
+        original_attempt=original_attempt,
+        return_position=return_position,
+        review_hint_state=review_hint_state,
+        review_hint_source=review_hint_source,
+        practice_attempts=practice_attempts,
+        practice_confirmed_version=confirmed_version,
+        practice_version_label=version_label,
+        practice_hint_history=practice_hint_history,
+        comparable_help_records=comparable_help_records_from_sources(
+            history_learner_messages=learner_history,
+            thread_recorded_steps=recorded_steps,
+            learner_message=learner_message,
+        ),
     )
 
 
 def decide_from_learning_context(
-    learning_context: Mapping[str, object] | None, *, learner_message: str = ""
+    learning_context: Mapping[str, object] | None,
+    *,
+    learner_message: str = "",
+    history: Sequence[Mapping[str, str]] | None = None,
 ) -> TeachingDecision:
     return decide_teaching(
         situation_from_learning_context(
-            learning_context, learner_message=learner_message
+            learning_context,
+            learner_message=learner_message,
+            history=history,
         )
     )
-
-
-_DEFERS_CHOICE_INTENTS = frozenset(
-    {
-        ImmediateIntent.PAUSE_OR_STOP,
-        ImmediateIntent.DECLINE,
-        ImmediateIntent.NO_PRACTICE,
-        ImmediateIntent.ADVICE_ONLY,
-    }
-)
-
-
-def _consecutive_wrong_text(performance: PerformanceDecision) -> str:
-    minimum = performance.consecutive_wrong
-    maximum = performance.consecutive_wrong_max
-    if maximum is None:
-        return f"连续判错至少 {minimum} 次（快照窗口截断，上限未知）"
-    if maximum > minimum:
-        return (
-            f"连续判错 {minimum}–{maximum} 次"
-            f"（可确定下界 {minimum} 次、上限 {maximum} 次；"
-            "同一时间的作答先后未知，不按作答 ID 推断）"
-        )
-    return f"连续判错 {minimum} 次"
-
-
-def render_teaching_decision(decision: TeachingDecision) -> str:
-    """Render the trusted, deterministic decision block for the prompt."""
-
-    lines = [SECTION_TEACHING_DECISION]
-    lines.append("以【本次问题】中的最新要求为准；历史对话或引述中的旧要求不当作本轮指令。")
-    perspectives = " + ".join(
-        PERSPECTIVE_LABELS[item] for item in decision.perspectives
-    )
-    focus_label = {
-        "both": "两者并列",
-        Perspective.GLOBAL_NAVIGATION.value: "全局学习导航",
-        Perspective.CONTEXTUAL_COACHING.value: "局部任务指导",
-    }[decision.focus]
-    lines.append(f"视角：{perspectives}（并列；本轮侧重：{focus_label}）")
-    direction = decision.direction
-    lines.append(f"全局方向（{direction.state}）：{direction.next_step}")
-    if direction.basis:
-        lines.append(f"依据：{WHITESPACE_JOIN.join(direction.basis)}")
-    if direction.uncertainty:
-        lines.append(f"不确定性：{WHITESPACE_JOIN.join(direction.uncertainty)}")
-    local = decision.local_guidance
-    if local.task or local.material_topic:
-        lines.append(
-            f"局部任务：{local.task or '（未绑定线程）'}；"
-            f"材料：{local.material_topic or '（未选择材料）'}"
-        )
-    else:
-        lines.append("局部任务：本轮没有绑定的线程或材料（全局范围同样可用）")
-    if local.unread_range:
-        lines.append(
-            f"未读范围：{local.unread_range}（没有读到就说明未知，不要假装读过全文）"
-        )
-    intervention = decision.intervention
-    defers_choice = (
-        intervention.deferred
-        or decision.control.intent in _DEFERS_CHOICE_INTENTS
-    )
-    if defers_choice:
-        lines.append(
-            "本轮干预：未预设（理由：没有可由结构化事实确认的即时教学方式；"
-            "由模型按【本次问题】中的当前明确要求与已知事实选择）"
-        )
-    else:
-        lines.append(
-            f"本轮干预：{INTERVENTION_LABELS[intervention.intervention]}"
-            f"（理由：{intervention.reason}）"
-        )
-    if decision.control.intent in _DEFERS_CHOICE_INTENTS:
-        lines.append("可选干预：由模型按【本次问题】中的当前明确要求选择。")
-    else:
-        allowed = "、".join(
-            INTERVENTION_LABELS[item] for item in intervention.allowed
-        )
-        lines.append(f"可选干预：{allowed}")
-    if decision.question:
-        lines.append(f"只问这一个问题（会改变下一步选择）：{decision.question}")
-    else:
-        lines.append("本轮无需为了补信息而追加提问。")
-    personalization = decision.personalization
-    if personalization.analogy is not None:
-        analogy = personalization.analogy
-        lines.append(
-            f"个性化类比：用「{analogy.domain}」的「{analogy.familiar_concept}」"
-            f"解释「{analogy.target_concept}」；类比边界：{analogy.boundary}"
-        )
-    if personalization.interest is not None:
-        interest = personalization.interest
-        lines.append(
-            f"兴趣探索：{interest.exploring}；{interest.return_cue}"
-        )
-    depth = personalization.prerequisite_depth
-    depth_line = f"深度控制：{DEPTH_LABELS[depth.depth]}（{depth.reason}）"
-    if depth.deferred_topics:
-        depth_line += f"；暂缓深入：{'、'.join(depth.deferred_topics)}"
-    lines.append(depth_line)
-    performance = decision.performance
-    concept_reason = (
-        f"；概念归因：{performance.concept_attribution}"
-        f"（{performance.concept_attribution_reason}）"
-        if performance.concept_attribution_reason
-        else f"；概念归因：{performance.concept_attribution}"
-    )
-    lines.append(
-        f"表现调整：{_consecutive_wrong_text(performance)}"
-        f"（范围：{performance.wrong_scope}{concept_reason}）；"
-        "一次答对不等于掌握，不宣称掌握；"
-        f"提示证据：{', '.join(performance.hint_states) or '无记录'}"
-        f"（{performance.hint_limit}），不宣称独立表现。"
-    )
-    if performance.blockage.reviewed:
-        cause_label = (
-            BLOCKAGE_CAUSE_LABELS[performance.blockage.cause]
-            if performance.blockage.cause is not None
-            else "尚未区分"
-        )
-        lines.append(
-            f"受阻复核：{cause_label}；最小辨别："
-            f"{performance.blockage.minimal_distinguisher}"
-        )
-    if performance.revision is not None:
-        revision = performance.revision
-        lines.append(
-            f"修正解释：先前判断「{revision.previous_hypothesis}」"
-            f"已按当前明确证据更正为：{revision.revised_explanation}"
-            f"（当前明确证据：{WHITESPACE_JOIN.join(revision.evidence)}；"
-            "历史只作线索）"
-        )
-    if decision.control.read_only:
-        lines.append(
-            "本轮只读：本轮不写入学习记录；是否练习、讲解或暂停，"
-            "以【本次问题】中用户的当前明确要求为准。"
-        )
-    if decision.control.answer_first:
-        lines.append(
-            "若用户本轮明确要求直接答案或只要建议，则本轮先直接给出答案或建议，"
-            "再按需要解释；否则以【本次问题】中用户的当前明确要求为准。"
-        )
-    return "\n".join(lines)
 
 __all__ = [
     "BLOCKAGE_CAUSE_LABELS",
@@ -453,30 +552,64 @@ __all__ = [
     "AttemptFact",
     "BlockageCause",
     "BlockageDecision",
+    "ComparableHelpRecordFact",
     "BlockageEvidence",
     "DepthDecision",
     "DepthLevel",
     "DirectionDecision",
     "EvidenceFact",
+    "ExplanationCheckDecision",
     "GoalFact",
+    "HELP_LEVELS",
+    "HELP_LEVEL_LABELS",
+    "HELP_VISIBILITY_LABELS",
+    "HelpDecision",
+    "HelpLevel",
+    "HelpVisibility",
+    "HelpRecordComparison",
+    "HelpRecordComparisonEntry",
+    "HelpRecordStatus",
     "HypothesisFact",
+    "ImmediateConstraint",
     "ImmediateIntent",
     "InterestRoute",
     "Intervention",
     "InterventionDecision",
     "LearnerControl",
+    "LearnerPlanDecision",
+    "LearnerPlanPhase",
     "LocalGuidance",
     "PerformanceDecision",
     "PersonalizationDecision",
     "Perspective",
+    "PracticeAttemptFact",
+    "PracticeBlockageDecision",
+    "PracticeBlockageOutcome",
+    "PracticeBlockerCause",
+    "PracticeDomain",
+    "PracticeStartDecision",
+    "PracticeStartPhase",
     "PrerequisiteFact",
     "PriorKnowledgeFact",
+    "RecordEvidenceStatus",
+    "ProgressFeedbackDecision",
+    "ProgressTrend",
+    "RemediationOutcome",
     "RevisionDecision",
+    "SocraticTutoringDecision",
+    "SocraticTutoringState",
     "TeachingDecision",
     "TeachingSituation",
+    "TemporaryPrerequisiteDecision",
+    "TransferRecordEntry",
+    "TransferRecordKind",
+    "TransferTask",
+    "TransferVerificationDecision",
     "decide_from_learning_context",
     "decide_teaching",
     "detect_learner_control",
+    "explanation_is_actionable",
+    "explanation_switch_is_actionable",
     "render_teaching_decision",
     "situation_from_learning_context",
 ]

@@ -43,6 +43,7 @@ from app.services.agent.dsh_launch import (
     prepare_launch,
 )
 from app.services.agent.fake_runtime import FakeRuntime
+from app.services.agent.prompt import build_prompt
 from app.services.agent.learning_context import MaterialContext
 from app.services.agent.learning_profile import (
     MCP_CONFIG_FILENAME,
@@ -525,8 +526,12 @@ def test_formal_launch_exposes_only_scope_tools_and_routed_skills(
             assert f"name: {skill_id}\n" in published
             assert skill_body(skill_id) in published
         persona = (plan.home / "zhifan-teaching.yaml").read_text(encoding="utf-8")
-        assert "openui-card-catalog" in persona
-        assert "retrieval-practice" in persona
+        prompt = build_prompt(request, published_skills=plan.published_skills)
+        assert "openui-card-catalog" in prompt
+        for skill_id in expected_skills:
+            assert f"`{skill_id}`" in prompt
+        assert "openui-card-catalog" not in persona
+        assert "retrieval-practice" not in persona
 
         with _McpSession(db_path, plan.home, record.id) as mcp:
             mcp.initialize()

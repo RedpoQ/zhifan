@@ -119,7 +119,10 @@ def parity_report(request: RuntimeStartRequest) -> dict:
     checks["nativeContainsContract"] = contract in native
     for move in ("讲解：", "诊断：", "追问与费曼：", "练习："):
         checks[f"contractHas{_MOVE_KEYS[move]}"] = move in contract
-    checks["contractHasProcedureDirectory"] = "- `retrieval-practice`" in contract
+    checks["contractHasNoPerRunSkillDirectory"] = (
+        "- `retrieval-practice`" not in contract
+        and "- `openui-card-catalog`" not in contract
+    )
     checks["contractExcludesSkillBodies"] = "Ask for unaided recall" not in contract
     checks["contractExcludesCatalogSpec"] = "交互卡 Catalog v2" not in contract
     for name, value in checks.items():
@@ -160,7 +163,7 @@ def test_native_system_prompt_carries_the_teaching_contract() -> None:
     report = parity_report(default_request())
     for name in ("nativeHasPersona", "nativeContainsContract", "contractHasExplanation",
                  "contractHasDiagnosis", "contractHasElicitation", "contractHasPractice",
-                 "contractHasProcedureDirectory", "contractExcludesSkillBodies",
+                 "contractHasNoPerRunSkillDirectory", "contractExcludesSkillBodies",
                  "contractExcludesCatalogSpec"):
         assert report["checks"][name] is True, name
     assert report["contractChars"] > 500
@@ -192,10 +195,8 @@ def test_contract_composer_is_the_single_owner_when_present() -> None:
         assert contract in native
     else:
         assert native == f"{PRODUCT_PERSONA}\n\n{contract}"
-        # The artifact-card guidance is an append, never a second teaching copy.
-        if "include_artifacts" in inspect.signature(BUILD_TEACHING_CONTRACT).parameters:
-            without_artifacts = BUILD_TEACHING_CONTRACT(include_artifacts=False)
-            assert without_artifacts == contract or contract.startswith(without_artifacts)
+        # The resident contract is run-independent; no artifact-card variant remains.
+        assert BUILD_TEACHING_CONTRACT() == contract
 
     # The data turn never repeats trusted text, in either protocol.
     assert contract not in build_prompt(request)
@@ -210,17 +211,13 @@ def test_contract_composer_is_the_single_owner_when_present() -> None:
     render_patch = getattr(prompt_module, "render_dsh_persona_patch", None)
     if render_patch is None:  # pragma: no cover - very old build
         pytest.skip("此版本既没有 user-turn 投递也没有 DSH persona 渲染")
-    trustable = ("include_artifacts"
-                 in inspect.signature(build_system_prompt).parameters)
-    if not trustable:  # pragma: no cover - intermediate build without the flag
-        pytest.skip("此版本没有 include_artifacts 开关，无法分离可信层")
-    patch = render_patch(build_system_prompt(include_artifacts=False))
+    patch = render_patch(build_system_prompt())
     body = "\n".join(line[6:] for line in patch.splitlines() if line.startswith("      "))
-    expected = BUILD_TEACHING_CONTRACT(include_artifacts=False)
+    expected = BUILD_TEACHING_CONTRACT()
     assert PRODUCT_PERSONA in body
     assert expected in body
     # The card guidance stays out of the trusted overlay: it is a capability, not
     # a trust decision, and must not be re-delivered as if it were part of the
     # teaching contract the persona guarantees.
     assert "交互卡 Catalog v2" not in body
-    assert teaching_contract_text(request) not in body
+    assert teaching_contract_text(request) == expected

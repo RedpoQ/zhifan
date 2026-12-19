@@ -5,11 +5,12 @@ prompt on every run, whether or not that run produced a card. That made the
 prefix — the one part every turn of every session shares — the largest variable
 part of a run, and it grew the prompt a learner paid for before saying anything.
 
-So the spec is a *document*, not a prefix. The system prompt keeps one directory
-line naming it and its trigger; the body arrives as a tool result when the model
-loads it with the ``skill`` tool, before it writes a card. A run that never
-writes a card never pays for it, and the prefix stays byte-identical across
-turns (``test_coach_prefix_stability.py``).
+So the spec is a *document*, not a prefix. A run that can write cards publishes
+it into the run's skill directory, and the per-turn prompt directory names it;
+the body arrives as a tool result when the model loads it with the ``skill``
+tool, before it writes a card. A run that never writes a card never pays for it,
+and the prefix stays byte-identical across turns
+(``test_coach_prefix_stability.py``).
 
 What must not drift: this table is what the frontend catalog accepts, and
 ``test_openui_catalog_consistency.py`` parses ``frontend/.../catalog.ts`` and

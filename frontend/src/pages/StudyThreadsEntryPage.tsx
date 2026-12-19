@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, BookOpen, Calendar, Plus } from 'lucide-react'
 
 import { SourcePicker } from '@/components/study-thread/SourcePicker'
+import { ThreadRecordSummaryView } from '@/components/study-thread/ThreadRecordSummaryView'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { PageHeader } from '@/components/ui/page-header'
@@ -239,7 +240,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
             {threads.map((item) => {
               const due = formatDue(item.schedule?.dueAt ?? null)
               return (
-                <li key={item.id} className="py-1 first:pt-0 last:pb-0">
+                <li key={item.id} className="py-2 first:pt-0 last:pb-0">
                   <Link
                     to={studyThreadPath(item.id)}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-card px-3 py-3 transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
@@ -265,6 +266,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
                       <Icon icon={ArrowRight} className="text-[var(--primary)]" />
                     </div>
                   </Link>
+                  {item.recordSummary && <ThreadRecordSummaryView summary={item.recordSummary} />}
                 </li>
               )
             })}

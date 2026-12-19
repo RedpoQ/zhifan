@@ -28,6 +28,7 @@ import argparse
 import hashlib
 import json
 import random
+import re
 import sqlite3
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -444,10 +445,13 @@ def _configuration_view(
     with_strategy = configuration == "strategy"
     request = _request(case, matrix, with_strategy=with_strategy)
     mode, route, _deterministic = _strategy_route(case)
-    user_prompt = prompt_owner.build_prompt(request)
     publication = _publish_attempt(request, directory)
+    user_prompt = prompt_owner.build_prompt(
+        request,
+        published_skills=publication["published"] if with_strategy else (),
+    )
     system_prompt = (
-        prompt_owner.build_system_prompt(include_artifacts=False) if with_strategy else ""
+        prompt_owner.build_system_prompt() if with_strategy else ""
     )
     patch = json.loads(
         learning_profile.run_skill_patch_text(
@@ -473,6 +477,9 @@ def _configuration_view(
         "publishRefusal": publication["refused"],
         "toolSkillEnabled": tool_skill_enabled,
         "skillsMatchFiles": publication["files"] == expected_files,
+        "skillDirectoryIds": sorted(
+            re.findall(r"- `([a-z-]+)`：", user_prompt)
+        ),
         "hasTeachingContract": prompt_owner.ADAPTIVE_TEACHING_CONTRACT in system_prompt,
         "hasSkillCandidates": bool(publication["published"]),
         "scriptedOutput": None,
@@ -1035,6 +1042,14 @@ def _input_fact_evidence(
     return list(dict.fromkeys(evidence))
 
 
+def _without_procedure_directory(prompt: str) -> str:
+    marker = prompt_owner.PROCEDURE_DIRECTORY_HEADER
+    sections = prompt.split("\n\n")
+    return "\n\n".join(
+        section for section in sections if not section.startswith(marker)
+    )
+
+
 def _fact_integrity(
     case: Mapping[str, Any], matrix: Mapping[str, Any],
     facts_only: Mapping[str, Any], strategy: Mapping[str, Any],
@@ -1043,6 +1058,7 @@ def _fact_integrity(
     user_input = str(case["userInput"])
     facts_only_prompt = str(facts_only["userPrompt"])
     strategy_prompt = str(strategy["userPrompt"])
+    strategy_data_prompt = _without_procedure_directory(strategy_prompt)
     contract = prompt_owner.ADAPTIVE_TEACHING_CONTRACT
     strategy_clean = contract not in strategy_prompt and contract not in facts_only_prompt
     facts_only_missing = [
@@ -1052,7 +1068,7 @@ def _fact_integrity(
         f"{label}::{value}" for label, value in evidence if value not in strategy_prompt
     ]
     observed = {
-        "equalUserPrompt": facts_only_prompt == strategy_prompt,
+        "equalUserPrompt": facts_only_prompt == strategy_data_prompt,
         "factsOnlyMissing": facts_only_missing,
         "strategyMissing": strategy_missing,
         "questionCountFactsOnly": facts_only_prompt.count(user_input),
@@ -1128,7 +1144,7 @@ def evaluate_comparison(
         strategy = _configuration_view(case, matrix, "strategy", base_dir)
         declared = case.get("expect", {}).get("comparison")
         integrity = _fact_integrity(case, matrix, facts_only, strategy)
-        owner_prefix = prompt_owner.build_system_prompt(include_artifacts=False)
+        owner_prefix = prompt_owner.build_system_prompt()
         rows = [
             _row(
                 case_id=str(case["id"]), dimension="context",
@@ -1171,6 +1187,8 @@ def evaluate_comparison(
                     and strategy["hasSkillCandidates"] == bool(strategy["publishedSkills"])
                     and strategy["publishedSkills"] == strategy["routeCandidates"]
                     and strategy["skillsMatchFiles"]
+                    and strategy["skillDirectoryIds"] == strategy["publishedSkills"]
+                    and facts_only["skillDirectoryIds"] == []
                     and strategy["toolSkillEnabled"] == bool(strategy["routeCandidates"])
                 ),
                 observed={
@@ -1178,6 +1196,7 @@ def evaluate_comparison(
                         "hasSkillCandidates": facts_only["hasSkillCandidates"],
                         "publishRefusal": facts_only["publishRefusal"],
                         "skillFiles": facts_only["skillFiles"],
+                        "skillDirectoryIds": facts_only["skillDirectoryIds"],
                         "toolSkillEnabled": facts_only["toolSkillEnabled"],
                     },
                     "strategy": {
@@ -1185,6 +1204,7 @@ def evaluate_comparison(
                         "publishedSkills": strategy["publishedSkills"],
                         "routeCandidates": strategy["routeCandidates"],
                         "skillFiles": strategy["skillFiles"],
+                        "skillDirectoryIds": strategy["skillDirectoryIds"],
                         "toolSkillEnabled": strategy["toolSkillEnabled"],
                     },
                 },
@@ -1847,7 +1867,7 @@ def evaluate_invariants(
             "app/services/agent/learning_profile.py:publish_run_skills + teaching_decision.py:decide_from_learning_context",
         )
     )
-    owner_prefix = prompt_owner.build_system_prompt(include_artifacts=False)
+    owner_prefix = prompt_owner.build_system_prompt()
     owner_prefix_hash = hashlib.sha256(owner_prefix.encode("utf-8")).hexdigest()
     prefix_hashes = sorted({str(entry.get("strategyPrefixHash")) for entry in comparison})
     prefix_ok = bool(comparison) and prefix_hashes == [owner_prefix_hash]

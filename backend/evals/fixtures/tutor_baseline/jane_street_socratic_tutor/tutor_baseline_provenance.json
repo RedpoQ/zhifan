@@ -1,0 +1,24 @@
+{
+  "schema": "tutor-baseline-official-source/v1",
+  "repository": "janestreet/agent_skills",
+  "repositoryUrl": "https://github.com/janestreet/agent_skills",
+  "skillPath": "socratic-tutor/SKILL.md",
+  "skillUrl": "https://github.com/janestreet/agent_skills/blob/45a7e47ad18b692e0df94df5619bc38b482f3d51/socratic-tutor/SKILL.md",
+  "pinnedCommit": "45a7e47ad18b692e0df94df5619bc38b482f3d51",
+  "pinnedCommitDate": "2026-11-30T15:10:45Z",
+  "lastSkillCommit": "7c6715c29548a3b39d4a9545c698ee4fd17a7213",
+  "lastSkillCommitDate": "2026-11-03T17:53:45Z",
+  "license": "MIT",
+  "licensePath": "LICENSE.md",
+  "licenseUrl": "https://github.com/janestreet/agent_skills/blob/45a7e47ad18b692e0df94df5619bc38b482f3d51/LICENSE.md",
+  "licenseCopyright": "Copyright (c) 2026 Jane Street Group, LLC <opensource-contacts@janestreet.com>",
+  "skillBlobSha": "93bb7befeb73c41b4354175f9ef765547d4f3506",
+  "licenseBlobSha": "cb7afe58fa6a98b61f7a572e3318b98c28f91955",
+  "skillSha256": "9190b68440ad99be4d865c63b87939f23a362efac0776c5a67c93d1498bb5e37",
+  "licenseSha256": "92cd3e89e1331afd684eef3d4e98c3e53259f572cc57667b63da223f61ecbc84",
+  "vendoredFiles": [
+    "SKILL.md",
+    "LICENSE.md"
+  ],
+  "usageBoundary": "原版仅作隔离评测的指令文本，不接入知返产品路由、学习状态或生产提示词。"
+}

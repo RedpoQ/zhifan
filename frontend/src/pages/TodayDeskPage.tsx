@@ -145,7 +145,38 @@ function threadCheckpointLine(thread: StudyThreadSummary): string {
   if (thread.title && thread.problemStatement && thread.title !== thread.problemStatement) {
     return thread.problemStatement
   }
-  return '继续上次学习'
+  return '还没有记录断点或下一步'
+}
+
+function threadActionBasis(thread: StudyThreadSummary | undefined): string {
+  const checkpoint = thread?.checkpointSummary?.trim()
+  if (checkpoint) return `上次断点：${checkpoint}`
+  const next = thread?.nextAction?.trim()
+  if (next) return `线程里写下的下一步：${next}`
+  return '这条学习记录还没有断点或下一步。'
+}
+
+function threadActionCompletion(thread: StudyThreadSummary | undefined): string {
+  const next = thread?.nextAction?.trim()
+  if (next) return `完成这一步：${next}`
+  return '打开这条学习记录，写下新的进展或下一步。'
+}
+
+function practiceActionCompletion(
+  progress: PracticePackProgress | null,
+  fallback: string,
+): string {
+  if (!progress) return fallback
+  if (progress.completed) {
+    return `本组 ${progress.totalItems} 题都已提交作答；可查看小结。`
+  }
+  const remaining = progress.totalItems - progress.answeredCount
+  return `提交剩余 ${remaining} 题；已提交 ${progress.answeredCount} / ${progress.totalItems}，草稿、跳过或延后不计为已作答。`
+}
+
+function dueReviewActionBasis(item: TodayReviews['items'][number] | undefined): string {
+  if (!item) return '今日复习队列里有到期卡。'
+  return `今日复习队列里的到期卡（${localDateLabel(item.dueAt)} 到期）。`
 }
 
 const GROUP_TITLE = 'pl-1 text-sm font-semibold text-[var(--secondary)]'
@@ -460,7 +491,20 @@ export function TodayDeskPage() {
   const dueChecks = queue.dueChecks
   const sessions = queue.unscheduledSessions
   const otherChecks = queue.otherChecks
-  const threads = threadState.status === 'ready' ? threadState.items : []
+  const recentThreads = threadState.status === 'ready' ? threadState.items : []
+  const threads: StudyThreadSummary[] = []
+  const withdrawnSessions = new Set<string>()
+  for (const thread of recentThreads) {
+    if (thread.recordSummary?.state === 'withdrawn') {
+      if (thread.reviewSessionId) withdrawnSessions.add(thread.reviewSessionId)
+    } else if (
+      thread.recordSummary?.state !== 'no_records' ||
+      thread.checkpointSummary?.trim() || thread.nextAction?.trim() || thread.schedule
+    ) {
+      threads.push(thread)
+    }
+  }
+  const resumableSessions = sessions.filter((session) => !withdrawnSessions.has(session.id))
   const reviewCount = queue.totalCount
   const checkFailed = checkState.status === 'error' || (checkState.status === 'ready' && queue.checkSourceFailed)
   const reviewFailed = reviewState.status === 'error' || (reviewState.status === 'ready' && queue.sessionSourceFailed)
@@ -478,7 +522,7 @@ export function TodayDeskPage() {
   const firstUse = reviewsReady && threadState.status === 'ready' && !threads.length &&
     reviewCount === 0 && !recoverable.length && !otherChecks.length && !deferred
 
-  // 与「现在」共用优先级和时间估算。工作区会话必须经 openContent 打开。
+  // 与「现在」共用优先级。工作区会话必须经 openContent 打开。
   const plan = buildNowPlan({
     dueReviews: due,
     todayChecks: dueChecks.filter((item) => item.threadId),
@@ -491,37 +535,64 @@ export function TodayDeskPage() {
   const choices: {
     title: string
     detail: string
-    estimate: string
+    basis: string
+    completion: string
     label: string
     threadId?: string
     start: () => void
-  }[] = suggestedActions.map((action) => ({
-    title: action.title,
-    detail: action.detail,
-    estimate: `约 ${action.minutes} 分钟`,
-    label: action.kind === 'continue-thread' ? '继续学习' : '开始复习',
-    threadId: threadIdByPath.get(action.to),
-    start: () => { void navigate(action.to, action.kind === 'due-review' ? { state: reviewStart } : {}) },
-  }))
+  }[] = suggestedActions.map((action) => {
+    const threadId = threadIdByPath.get(action.to)
+    const thread = threadId ? threads.find((item) => item.id === threadId) : undefined
+    const dueCard = due.find((item) => dueReviewPath(item.cardId) === action.to)
+    const check = dueChecks.find((item) => `check:${item.scheduleId}` === action.id)
+    const basis = action.kind === 'due-review'
+      ? dueReviewActionBasis(dueCard)
+      : action.kind === 'continue-thread'
+        ? threadActionBasis(thread)
+        : check
+          ? `你安排的手动复查已到期（${localDateLabel(check.dueAt)}）。`
+          : '今天的学习安排。'
+    const completion = action.kind === 'due-review'
+      ? '提交这张卡的作答；跳过或延后不会记为已作答。'
+      : action.kind === 'continue-thread'
+        ? threadActionCompletion(thread)
+        : check
+          ? '完成这次手动复查并保存回答；跳过或延后不会记为已作答。'
+          : '完成这项学习安排。'
+    return {
+      title: action.title,
+      detail: action.detail,
+      basis,
+      completion,
+      label: action.kind === 'continue-thread' ? '继续学习' : '开始复习',
+      threadId,
+      start: () => { void navigate(action.to, action.kind === 'due-review' ? { state: reviewStart } : {}) },
+    }
+  })
   const sessionCheck = dueChecks.find((item) => !item.threadId)
   if (sessionCheck) {
     choices.push({
       title: scopeLabel(sessionCheck), detail: '你安排的复习已到期。',
-      estimate: '', label: '开始复习', start: () => openTodayCheck(sessionCheck),
+      basis: `你安排的手动复查已到期（${localDateLabel(sessionCheck.dueAt)}）。`,
+      completion: '完成这次复习并保存回答；跳过或延后不会记为已作答。',
+      label: '开始复习', start: () => openTodayCheck(sessionCheck),
     })
   }
-  if (sessions.length) {
-    const session = sessions.find((item) => item.state === 'active') ?? sessions[0]
+  if (resumableSessions.length) {
+    const session = resumableSessions.find((item) => item.state === 'active') ?? resumableSessions[0]
     choices.push({
       title: scopeLabel(session), detail: REVIEW_SESSION_STATE_LABELS[session.state],
-      estimate: '', label: '继续复习', start: () => openReviewSession(session.id),
+      basis: `你有一个「${REVIEW_SESSION_STATE_LABELS[session.state]}」的复习会话。`,
+      completion: '完成这一轮复习并结束会话；跳过不会记为已作答。',
+      label: '继续复习', start: () => openReviewSession(session.id),
     })
   }
   if (threads.length && !plan.actions.some((action) => action.kind === 'continue-thread')) {
     const thread = threads[0]
     choices.push({
       title: thread.title || thread.problemStatement, detail: threadCheckpointLine(thread),
-      estimate: '', label: '继续学习', threadId: thread.id, start: () => { void navigate(studyThreadPath(thread.id)) },
+      basis: threadActionBasis(thread), completion: threadActionCompletion(thread),
+      label: '继续学习', threadId: thread.id, start: () => { void navigate(studyThreadPath(thread.id)) },
     })
   }
   const suggestion = loading ? undefined : choices[choice] ?? choices[0]
@@ -599,19 +670,30 @@ export function TodayDeskPage() {
       <PageHeader title="今天" actions={<span className={META}>{date}</span>} />
       {suggestion && (
         <section aria-label="现在先做" className={`${SURFACE_GROUP} mb-4! space-y-4 p-5 @[560px]:p-6`}>
-          <div className="flex items-center justify-between text-xs leading-5 text-[var(--muted)]">
-            <span>现在先做</span>
-            <span>{suggestion.estimate}</span>
-          </div>
-          <div className="space-y-2">
-            <h2 className="text-xl font-semibold" aria-live="polite">{suggestion.title}</h2>
-            <p className="whitespace-pre-wrap text-sm leading-6 text-[var(--secondary)]">{suggestion.detail}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium text-[var(--primary)]">现在先做</p>
             {progressLine && (
-              <p data-testid="today-suggestion-progress" className="text-sm font-medium tabular-nums text-[var(--ink)]">
+              <p data-testid="today-suggestion-progress" className="rounded-control bg-[var(--surface-soft)] px-3 py-1 text-sm font-medium tabular-nums text-[var(--ink)]">
                 {progressLine}
               </p>
             )}
           </div>
+          <div className="space-y-1">
+            <h2 className="text-xl font-semibold leading-7 text-[var(--ink)]" aria-live="polite">{suggestion.title}</h2>
+            <p className="whitespace-pre-wrap text-base leading-6 text-[var(--ink)]">{suggestion.detail}</p>
+          </div>
+          <dl className="space-y-2 border-t border-[var(--border-soft)] pt-4 text-sm leading-6">
+            <div className="grid gap-x-4 @[420px]:grid-cols-[5rem_1fr]" data-testid="today-suggestion-basis">
+              <dt className="font-medium text-[var(--secondary)]">依据</dt>
+              <dd className="min-w-0 text-[var(--secondary)]">{suggestion.basis}</dd>
+            </div>
+            <div className="grid gap-x-4 @[420px]:grid-cols-[5rem_1fr]" data-testid="today-suggestion-completion">
+              <dt className="font-medium text-[var(--ink)]">完成标准</dt>
+              <dd className="min-w-0 text-[var(--ink)]">
+                {practiceActionCompletion(suggestion.threadId ? resumeProgress : null, suggestion.completion)}
+              </dd>
+            </div>
+          </dl>
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="primary"
@@ -704,11 +786,11 @@ export function TodayDeskPage() {
         {quickStartError && <p role="alert" className="text-sm text-[var(--error-text)]">{quickStartError}</p>}
       </section>
 
-      {(firstUse || threadState.status !== 'ready' || continueThreads.length > 0) && (
+      {(firstUse || threadState.status !== 'ready' || continueThreads.length > 0 || recentThreads.length > threads.length) && (
         <section aria-labelledby="today-continue-heading" data-testid="today-continue-card">
           <div className="mb-1 flex min-h-10 items-center justify-between gap-3">
-            <h2 id="today-continue-heading" className={firstUse ? 'sr-only' : GROUP_TITLE}>
-              {firstUse ? '学习记录' : '接着上次'}
+            <h2 id="today-continue-heading" className={firstUse || !continueThreads.length ? 'sr-only' : GROUP_TITLE}>
+              {firstUse || !continueThreads.length ? '学习记录' : '接着上次'}
             </h2>
             <Button asChild variant="ghost" className="min-h-8 gap-2 px-3 text-xs font-medium text-[var(--secondary)]">
               <Link to="/threads">全部记录<Icon icon={ArrowRight} className="size-4" iconClassName="size-3.5" /></Link>
@@ -834,7 +916,9 @@ export function TodayDeskPage() {
                   <button type="button" className={ROW} onClick={() => openReviewSession(session.id)}
                     title="在中央工作区打开这次复习">
                     <span aria-hidden className={DOT} />
-                    <span className="min-w-0 flex-1 font-medium">{scopeLabel(session)}</span>
+                    <span className="min-w-0 flex-1 font-medium">
+                      {withdrawnSessions.has(session.id) ? '复习会话（关联线程已撤回）' : scopeLabel(session)}
+                    </span>
                     <span className={META}>{REVIEW_SESSION_STATE_LABELS[session.state]}</span>
                     <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3" />
                   </button>
