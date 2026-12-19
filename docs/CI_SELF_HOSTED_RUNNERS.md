@@ -136,10 +136,10 @@ slot and a queue wait for no extra coverage.
 
 ## Coach Podman smoke job
 
-`coach-smoke` is a manual (`workflow_dispatch`) job on `main` that checks two
-things from the checked-out commit: the scoring contract in
-`backend/tests/test_coach_judge.py`, and a real browser smoke that creates and
-reopens a study thread without a model. The container image is defined by
+`coach-smoke` is a manual (`workflow_dispatch`) job on `main` that checks the
+scoring contract in `backend/tests/test_coach_judge.py` and a real browser smoke
+that creates and reopens a study thread without a model. A live Judge call runs
+only when the dispatch input `live_judge` is explicitly enabled. The container image is defined by
 `scripts/ci/coach/Containerfile`; `scripts/ci/coach/browser.sh` archives `HEAD`,
 builds the image with `podman build --layers`, and runs an ephemeral container
 with `--network none --cap-drop=all --security-opt=no-new-privileges --cpus=2
@@ -165,15 +165,20 @@ Runner requirements and behaviour:
   overridden with the `ZHIFAN_CI_RUNNER_BACKEND` repository variable, matching
   the backend job in `architecture-gate.yml`.
 
-Real-model scoring is deliberately opt-in and is not part of the workflow. It
-requires `--live`, a `MAGPIE_JUDGE_KEY` environment secret, a chosen `--model`,
-and an approved model budget. Use a budget-limited Magpie gateway key (restrict
-models, tokens and cost with `magpie gateway-key`) and never commit the key.
-The gateway is reached at `127.0.0.1:3425` on the same host:
+Real-model scoring is opt-in per run: the workflow's `live_judge` input defaults
+to `false`, and only when set to `true` does it run `scripts/ci/coach/judge.py`
+with `--live` and repository secret `MAGPIE_JUDGE_KEY` for model
+`auto/deepseek-v4.1-flash` (the recorded real call served
+`group/auto-deepseek-v4-1-flash`). Checked in 2026-12-19 with a short-lived
+budget-limited key and removed after the call. Use a budget-limited Magpie
+gateway key (restrict models, tokens and cost with `magpie gateway-key`) and
+never commit the key. The gateway is reached at `127.0.0.1:3425` on the same
+host; the same call can be run manually:
 
 ```bash
 MAGPIE_JUDGE_KEY=... backend/.venv/bin/python scripts/ci/coach/judge.py \
-  --live --model <provider/model> --reply '<synthetic coach reply>'
+  --case dev-06-consecutive-wrong-answers \
+  --live --model auto/deepseek-v4.1-flash --reply '<synthetic coach reply>'
 ```
 
 ## Package caches stay on the host

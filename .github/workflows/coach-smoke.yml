@@ -1,10 +1,16 @@
 name: coach-smoke
 
-# Manual offline smoke for the coach browser path. The browser runs inside an
+# Manual smoke for the coach browser path. The browser runs inside an
 # ephemeral Rootless Podman container whose image installs the declared Python,
-# Node, Playwright Chromium and CJK font dependencies. Real-model scoring is
-# deliberately not part of this job; see docs/CI_SELF_HOSTED_RUNNERS.md.
-on: workflow_dispatch
+# Node, Playwright Chromium and CJK font dependencies. Real-model scoring stays
+# off unless live_judge is explicitly requested; see docs/CI_SELF_HOSTED_RUNNERS.md.
+on:
+  workflow_dispatch:
+    inputs:
+      live_judge:
+        description: 'Run one live Judge call (requires the MAGPIE_JUDGE_KEY secret)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -57,3 +63,13 @@ jobs:
 
       - name: Create and reopen a study thread without a model
         run: bash scripts/ci/coach/browser.sh
+
+      - name: Score a synthetic reply with the live Judge
+        if: inputs.live_judge
+        env:
+          MAGPIE_JUDGE_KEY: ${{ secrets.MAGPIE_JUDGE_KEY }}
+        run: |
+          backend/.venv/bin/python scripts/ci/coach/judge.py \
+            --case dev-06-consecutive-wrong-answers \
+            --live --model auto/deepseek-v4.1-flash \
+            --reply '从你连续两次的回答看，问题可能出在把前序和中序里根节点的位置对应反了：中序序列中根节点左侧才是左子树，不是右子树。我们先把根节点标出来，再按左侧区间重新核对左右子树的节点；这一步只说明当前这题的误解位置，不据此给你贴“没学会”或“已学会”的结论。'
