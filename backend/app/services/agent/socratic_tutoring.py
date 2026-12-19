@@ -52,17 +52,27 @@ _SOCRATIC_EXIT = re.compile(
 )
 
 
-def _inactive() -> SocraticTutoringDecision:
+def _decision(
+    state: SocraticTutoringState,
+    *,
+    active: bool,
+    branch: str | None = None,
+    resumed: bool = False,
+) -> SocraticTutoringDecision:
     return SocraticTutoringDecision(
-        state=SocraticTutoringState.INACTIVE,
-        active=False,
-        branch=None,
-        resumed=False,
+        state=state,
+        active=active,
+        branch=branch,
+        resumed=resumed,
         direct_answer_allowed=True,
         exit_allowed=True,
         forced_diagnostic=False,
         writes_levels_or_schedule=False,
     )
+
+
+def _inactive() -> SocraticTutoringDecision:
+    return _decision(SocraticTutoringState.INACTIVE, active=False)
 
 
 def _history_ends_tutoring(message: str) -> bool:
@@ -99,16 +109,7 @@ def decide_socratic_tutoring(
     was_active = started_before and not ended_after_start
     if current_exit:
         if session_started or was_active:
-            return SocraticTutoringDecision(
-                state=SocraticTutoringState.PAUSED_OR_STOPPED,
-                active=False,
-                branch=None,
-                resumed=False,
-                direct_answer_allowed=True,
-                exit_allowed=True,
-                forced_diagnostic=False,
-                writes_levels_or_schedule=False,
-            )
+            return _decision(SocraticTutoringState.PAUSED_OR_STOPPED, active=False)
         return _inactive()
     active = current_start or was_active or (
         current_continue and started_before
@@ -117,15 +118,8 @@ def decide_socratic_tutoring(
         return _inactive()
     resumed = bool(current_continue and started_before)
     if control.answer_first:
-        return SocraticTutoringDecision(
-            state=SocraticTutoringState.PAUSED_DIRECT_ANSWER,
-            active=False,
-            branch=None,
-            resumed=resumed,
-            direct_answer_allowed=True,
-            exit_allowed=True,
-            forced_diagnostic=False,
-            writes_levels_or_schedule=False,
+        return _decision(
+            SocraticTutoringState.PAUSED_DIRECT_ANSWER, active=False, resumed=resumed
         )
     if search_active(_SOCRATIC_TRANSFER, message):
         branch = "transfer"
@@ -137,15 +131,8 @@ def decide_socratic_tutoring(
         branch = "predict"
     else:
         branch = None
-    return SocraticTutoringDecision(
-        state=SocraticTutoringState.ACTIVE,
-        active=True,
-        branch=branch,
-        resumed=resumed,
-        direct_answer_allowed=True,
-        exit_allowed=True,
-        forced_diagnostic=False,
-        writes_levels_or_schedule=False,
+    return _decision(
+        SocraticTutoringState.ACTIVE, active=True, branch=branch, resumed=resumed
     )
 
 

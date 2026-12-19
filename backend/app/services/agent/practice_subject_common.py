@@ -9,6 +9,7 @@ from fractions import Fraction
 
 from app.services.agent.learner_turn import find_active
 from app.services.agent.teaching_decision_types import (
+    PracticeAttemptFact,
     PracticeBlockerCause,
     PracticeDomain,
 )
@@ -102,6 +103,20 @@ def versions_match(submitted: str | None, confirmed: str | None) -> bool:
     if submitted is None or confirmed is None:
         return False
     return normalize_version(submitted) == normalize_version(confirmed)
+
+
+def version_display(attempt: PracticeAttemptFact, fallback: str = "较早提交") -> str:
+    if attempt.version:
+        return f"版本 {attempt.version}"
+    return fallback
+
+
+def domain_for_project(project: str | None) -> PracticeDomain:
+    if project == MATH_PROJECT:
+        return PracticeDomain.MATH_DERIVATION
+    if project == EXCEL_PROJECT:
+        return PracticeDomain.EXCEL_FORMULA
+    return PracticeDomain.FILE_CLASSIFICATION
 
 
 def truncate(value: str, limit: int = 120) -> str:
@@ -251,6 +266,7 @@ __all__ = [
     "MATH_PROJECT",
     "AttemptDiagnosis",
     "detect_practice_domain",
+    "domain_for_project",
     "equation_vector",
     "eval_expression",
     "normalize_symbols",
@@ -263,5 +279,6 @@ __all__ = [
     "text_value",
     "to_python_expr",
     "truncate",
+    "version_display",
     "versions_match",
 ]

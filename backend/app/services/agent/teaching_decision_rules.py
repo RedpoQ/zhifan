@@ -19,6 +19,7 @@ from app.services.agent.socratic_tutoring import decide_socratic_tutoring
 from app.services.agent.teaching_decision_signals import (
     GOAL_NAME_KEY,
     asks_direction_for,
+    attempt_order_key,
     decide_performance,
     detect_learner_control,
     explanation_switch_is_actionable,
@@ -78,18 +79,10 @@ def _decide_direction(
     blockage_question: str | None,
     performance: PerformanceDecision,
 ) -> DirectionDecision:
-    if control.intent in {
-        ImmediateIntent.PAUSE_OR_STOP,
-        ImmediateIntent.DECLINE,
-    }:
-        return DirectionDecision(
-            state="unclear",
-            next_step="按【本次问题】中用户当前原话回应；教学方式由模型根据当前原话判断。",
-            basis=("本轮不写入学习事实；用户当前原话以外的旧要求不作为本轮要求。",),
-            uncertainty=("不从关键词或旧对话推断学习方向或下一步。",),
-            question=None,
-        )
-    if control.read_only:
+    if (
+        control.intent in {ImmediateIntent.PAUSE_OR_STOP, ImmediateIntent.DECLINE}
+        or control.read_only
+    ):
         return DirectionDecision(
             state="unclear",
             next_step="按【本次问题】中用户当前原话回应；教学方式由模型根据当前原话判断。",
@@ -303,24 +296,10 @@ def _decide_analogy(
     )
 
 
-def _attempt_stable_key(attempt) -> tuple[str, ...]:
-    return (
-        attempt.occurred_at or "",
-        attempt.question_id or "",
-        attempt.result,
-        attempt.hint_state,
-        attempt.user_answer or "",
-        attempt.stem or "",
-        attempt.unit_id or "",
-        attempt.thread_id or "",
-        attempt.concept_id or "",
-    )
-
-
 def _latest_attempt(situation: TeachingSituation):
     if not situation.attempts:
         return None, False
-    ordered = sorted(situation.attempts, key=_attempt_stable_key)
+    ordered = sorted(situation.attempts, key=attempt_order_key)
     latest = ordered[-1]
     latest_time = latest.occurred_at or ""
     ambiguous = (
