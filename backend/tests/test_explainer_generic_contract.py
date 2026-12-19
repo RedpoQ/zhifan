@@ -596,6 +596,15 @@ def test_generation_prompt_carries_the_selection_contract() -> None:
     assert "SQL/事务或缓存状态迁移" in GENERIC_GENERATION_PROMPT
 
 
+def test_generation_prompt_requires_fenced_code_inside_summary_markdown() -> None:
+    from app.services.explainer_generic_generation import GENERIC_GENERATION_PROMPT
+
+    assert "外层 JSON 不使用 Markdown 代码围栏" in GENERIC_GENERATION_PROMPT
+    assert "summaryMarkdown 里的代码示例或算法代码必须写成" in GENERIC_GENERATION_PROMPT
+    assert "```语言 围栏代码块并闭合围栏" in GENERIC_GENERATION_PROMPT
+    assert "不得写成缩进段落或行内文本" in GENERIC_GENERATION_PROMPT
+
+
 def test_relation_curve_clips_out_of_range_without_flat_top_line() -> None:
     path = relation_curve_path(
         "x^2", "x", {}, {"xMin": -8.0, "xMax": 8.0, "yMin": -8.0, "yMax": 8.0}

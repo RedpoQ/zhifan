@@ -25,11 +25,18 @@ from app.services.explainer_generic_contract import (
 _TITLE_LENGTH = 200
 _SUMMARY_LENGTH = 4000
 
+CODE_FENCE_RULE = (
+    "外层 JSON 不使用 Markdown 代码围栏；"
+    "summaryMarkdown 里的代码示例或算法代码必须写成 ```语言 围栏代码块并闭合围栏，"
+    "不得写成缩进段落或行内文本。"
+)
+
 GENERIC_GENERATION_PROMPT = (
     "你在为一份学习讲解选择可视化形态并给出声明式场景数据。"
     "只返回一个 JSON 对象，不要写 HTML/CSS/JS，不要解释。"
     '形状：{"title": ..., "summaryMarkdown": ..., "scene": {"kind": ...}}。'
     + GENERIC_CONTRACT_PROMPT
+    + CODE_FENCE_RULE
 )
 
 

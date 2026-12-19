@@ -647,7 +647,7 @@ _ANSWER_RULES = (
     "complexity：涉及计算/算法/参数/边界变化用 interactive，"
     "纯定义/概念辨析用 static_card。"
     "steps：1..8 条步进或要点；label 简短，text 是讲解，page 是来源页码（无则 null）。"
-    "演示里的 label/note 同样用中文，只写步骤、交互与状态本身，不要写解释性段落。summaryMarkdown 只能描述实际会渲染的内容，不得声称存在演示里没有的滑块、动画播放、多条曲线、图例、交点标注或侧边独立面板。图解数据实际声明了多条曲线、图例、交点、process modes 或 vector 时才可以描述它们；没有时间动画或拖拽时不得声称有动画或拖拽。"
+    "演示里的 label/note 同样用中文，只写步骤、交互与状态本身，不要写解释性段落。summaryMarkdown 只能描述实际会渲染的内容，不得声称存在演示里没有的滑块、动画播放、多条曲线、图例、交点标注或侧边独立面板。图解数据实际声明了多条曲线、图例、交点、process modes 或 vector 时才可以描述它们；没有时间动画或拖拽时不得声称有动画或拖拽。" + explainer_generic_generation.CODE_FENCE_RULE
 )
 _MODEL_PROMPT = _MODEL_PROMPT_INTRO + _RESPONSE_SHAPE + _ANSWER_RULES
 
@@ -665,8 +665,8 @@ _NO_MATERIAL_RESPONSE_SHAPE = (
 )
 _NO_MATERIAL_ANSWER_RULES = (
     "title：简短标题（<=200 字）。summaryMarkdown：讲解正文，"
-    "可以举例，但不得声称来自资料。"
-    "summaryMarkdown 只能描述演示实际提供的滑块、动画、曲线、图例、交点或面板。"
+    "可以举例，但不得声称来自资料。" + explainer_generic_generation.CODE_FENCE_RULE
+    + "summaryMarkdown 只能描述演示实际提供的滑块、动画、曲线、图例、交点或面板。"
     "complexity：涉及计算/算法/参数/边界变化用 interactive，"
     "纯定义/概念辨析用 static_card。"
     "steps：1..8 条步进或可视化要点；label 简短，text 是讲解，page 必须为 null。"
@@ -677,8 +677,8 @@ _NO_MATERIAL_MODEL_PROMPT = (
 )
 
 _SHORTER_ANSWER_TAIL = (
-    "mechanism 演示：participants 2 个、messages 3 条、states 2 条、verdicts 最多 1 条，"
-    "note<=40 字，label/note 只写步骤、交互与状态本身。"
+    "mechanism 演示：participants 2 个、messages 3 条、states 2 条、verdicts 最多 1 条，" + explainer_generic_generation.CODE_FENCE_RULE
+    + "note<=40 字，label/note 只写步骤、交互与状态本身。"
     "只输出一个 JSON 对象：第一个字符是 {，最后一个字符是 }；"
     "不要代码围栏，不要在 JSON 前后加文字；不得承诺演示没有的滑块、动画或曲线。"
 )
