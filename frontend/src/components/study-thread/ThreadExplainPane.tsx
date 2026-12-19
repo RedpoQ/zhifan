@@ -107,6 +107,7 @@ function ExplainerArticle({
   provenance,
   noMaterial,
   demoFallbackReason = null,
+  visualization = null,
   onAppendToNote,
   onRegenerate,
   iframeRef,
@@ -121,6 +122,7 @@ function ExplainerArticle({
   provenance: string
   noMaterial: boolean
   demoFallbackReason?: string | null
+  visualization?: ExplainerArtifact['visualization']
   onAppendToNote: (text: string) => void
   onRegenerate?: () => void
   iframeRef?: RefObject<HTMLIFrameElement | null>
@@ -136,6 +138,11 @@ function ExplainerArticle({
           ? 'mx-auto w-full min-w-0 max-w-[56rem] space-y-4'
           : 'mx-auto w-full max-w-[68ch] space-y-4'
       }
+      data-visualization-needed={
+        visualization ? String(visualization.needed) : undefined
+      }
+      data-visualization-genre={visualization?.genre}
+      data-visualization-medium={visualization?.medium}
     >
       {generating && (
         <p
@@ -777,6 +784,7 @@ export function ThreadExplainPane({
             fallbackBlocks={selectedState.artifact.fallbackBlocks}
             provenance={selectedState.artifact.provenance}
             demoFallbackReason={selectedState.artifact.demoFallbackReason}
+            visualization={selectedState.artifact.visualization}
             noMaterial={false}
             iframeRef={activeIframeRef}
             onAppendToNote={onAppendToNote}
@@ -884,6 +892,7 @@ export function ThreadExplainPane({
           fallbackBlocks={doc.fallbackBlocks}
           provenance={doc.provenance}
           demoFallbackReason={doc.demoFallbackReason ?? null}
+          visualization={doc.visualization ?? null}
           noMaterial={noMaterial}
           iframeRef={activeIframeRef}
           onAppendToNote={onAppendToNote}

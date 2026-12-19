@@ -299,3 +299,106 @@ describe('iframe 嵌入的 srcDoc（#788）', () => {
     expect(interactiveFrameSrcDoc(headless)).toBe(headless)
   })
 })
+
+const TREE_SVG_PLAN = {
+  needed: true,
+  type: 'inline_svg',
+  medium: 'inline_svg',
+  genre: '树/层级关系图',
+  rationale: '二叉树结构用节点连线更清楚。',
+  learningIntent: '看懂根结点与左右子树的关系。',
+}
+
+describe('模型显性可视化计划与静态 SVG（#1017/#1026）', () => {
+  it('从 document.visualization 解码计划元数据，缺失或畸形时为 null', () => {
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        ...INTERACTIVE.document,
+        demoShape: 'svg',
+        visualization: TREE_SVG_PLAN,
+      },
+    })
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.visualization).toEqual(TREE_SVG_PLAN)
+
+    const legacy = decodeExplainerArtifact(INTERACTIVE)
+    expect(legacy.ok && legacy.artifact.visualization).toBeNull()
+
+    const malformed = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        ...INTERACTIVE.document,
+        visualization: { needed: 'yes', type: 'svg' },
+      },
+    })
+    expect(malformed.ok && malformed.artifact.visualization).toBeNull()
+  })
+
+  it('树/层级 SVG 按 interactive HTML 保留并附带计划元数据', () => {
+    const svgHtml = TEMPLATE_HTML.replace(
+      '<div class="explainer">',
+      '<div class="explainer"><div class="panel" role="img" aria-label="二叉树"><svg viewBox="0 0 720 420"><rect x="290" y="20" width="140" height="44"/><text x="360" y="48">根结点 8</text></svg></div>',
+    )
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      revision: 2,
+      document: {
+        ...INTERACTIVE.document,
+        demoShape: 'svg',
+        html: svgHtml,
+        visualization: TREE_SVG_PLAN,
+      },
+    })
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.complexity).toBe('interactive')
+    expect(decoded.artifact.html).toContain('<svg viewBox="0 0 720 420">')
+    expect(decoded.artifact.html).toContain('根结点 8')
+    expect(decoded.artifact.visualization?.genre).toBe('树/层级关系图')
+    expect(decoded.artifact.demoFallbackReason).toBeNull()
+  })
+
+  it('模型选择不做图时保留 needed=false 的理由，并按静态文字讲解渲染', () => {
+    const noVisualPlan = {
+      needed: false,
+      type: 'none',
+      medium: 'none',
+      genre: '纯文字定义',
+      rationale: '只有一条定义，文字已经足够说明。',
+      learningIntent: '记住定义本身。',
+    }
+    const decoded = decodeExplainerArtifact({
+      ...STATIC,
+      document: {
+        ...STATIC.document,
+        demoShape: 'steps',
+        visualization: noVisualPlan,
+      },
+    })
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.complexity).toBe('static_card')
+    expect(decoded.artifact.html).toBe('')
+    expect(decoded.artifact.visualization).toEqual(noVisualPlan)
+  })
+
+  it('非法 SVG 载荷降级为文字讲解时仍可读且不保留 SVG 计划', () => {
+    const decoded = decodeExplainerArtifact({
+      ...STATIC,
+      document: {
+        ...STATIC.document,
+        demoShape: 'steps',
+        demoFallbackReason: 'svg:rejected',
+        visualization: null,
+      },
+    })
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.complexity).toBe('static_card')
+    expect(decoded.artifact.html).toBe('')
+    expect(decoded.artifact.demoFallbackReason).toBe('svg:rejected')
+    expect(decoded.artifact.visualization).toBeNull()
+  })
+})

@@ -51,6 +51,7 @@
 | 跨线程记忆的选择策略、作用域规则与 DSH 压缩边界（#148 设计交付物） | [architecture/LONGTERM_MEMORY_CONTRACT.md](architecture/LONGTERM_MEMORY_CONTRACT.md) | `DRAFT`（未裁决，不得当验收依据） |
 | 桌面诊断日志 | [DIAGNOSTIC_LOGS.md](DIAGNOSTIC_LOGS.md) | ACTIVE |
 | 生成式 HTML 预览边界 | [EXPLAINER_HTML_EXPORT.md](EXPLAINER_HTML_EXPORT.md) | ACTIVE |
+| 模型显性可视化计划与静态 SVG 图解合同 | [EXPLAINER_SVG_VISUALIZATION.md](EXPLAINER_SVG_VISUALIZATION.md) | ACTIVE |
 | 开发环境与解释器 | [DEVELOPMENT_ENVIRONMENT.md](DEVELOPMENT_ENVIRONMENT.md) + [TEST_GATE](TEST_GATE.md) | ACTIVE |
 | 开发成本与 Agent 用量观测 | [DEVELOPMENT_METRICS.md](DEVELOPMENT_METRICS.md) | ACTIVE |
 | CI 自托管 Runner 的设计、安装、运维与回滚 | [CI_SELF_HOSTED_RUNNERS.md](CI_SELF_HOSTED_RUNNERS.md) | ACTIVE（本机 WSL runner 池） |

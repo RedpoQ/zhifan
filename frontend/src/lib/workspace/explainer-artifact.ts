@@ -17,6 +17,16 @@ export type ExplainerRegenerateTarget =
   | { studyThreadId: string }
   | { learningUnitId: string }
 
+/** 模型显性给出的可视化计划（服务端持久化在 document.visualization）。 */
+export type ExplainerVisualizationPlan = {
+  needed: boolean
+  type: string
+  medium: string
+  genre: string
+  rationale: string
+  learningIntent: string
+}
+
 /** 解码后可用于渲染的讲解。 */
 export type ExplainerArtifact = {
   artifactId: string
@@ -31,6 +41,8 @@ export type ExplainerArtifact = {
   provenance: string
   /** 请求的演示形态没能渲染时服务端记录的原因；没有降级则为 `null`。 */
   demoFallbackReason: string | null
+  /** 模型显性给出的可视化计划；旧工件或字段不完整时为 `null`。 */
+  visualization: ExplainerVisualizationPlan | null
   /** 服务端 `sources` 记录的线程或章节身份；存在时工作区标签也可直接重新生成。 */
   regenerateTarget: ExplainerRegenerateTarget | null
 }
@@ -93,6 +105,18 @@ function decodeRegenerateTarget(sources: unknown): ExplainerRegenerateTarget | n
     if (kind === 'learning_unit' && learningUnitId === null) learningUnitId = id
   }
   return learningUnitId ? { learningUnitId } : null
+}
+
+function decodeVisualizationPlan(value: unknown): ExplainerVisualizationPlan | null {
+  if (!isRecord(value)) return null
+  if (typeof value.needed !== 'boolean') return null
+  const type = text(value.type).trim() || text(value.medium).trim()
+  const medium = text(value.medium).trim() || type
+  const genre = text(value.genre).trim()
+  const rationale = text(value.rationale).trim()
+  const learningIntent = text(value.learningIntent).trim()
+  if (!type || !medium || !genre || !rationale || !learningIntent) return null
+  return { needed: value.needed, type, medium, genre, rationale, learningIntent }
 }
 
 function decodeFallbackBlocks(value: unknown): { kind: string; text: string }[] {
@@ -232,6 +256,7 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
       fallbackBlocks,
       provenance: text(document.provenance),
       demoFallbackReason,
+      visualization: decodeVisualizationPlan(document.visualization),
       regenerateTarget: decodeRegenerateTarget(raw.sources),
     },
   }

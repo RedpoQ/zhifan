@@ -506,3 +506,63 @@ describe('讲解标签页：动态高度、降级前置与容器自适应（#884
     expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent('降级前保留内容')
   })
 })
+
+const SVG_TREE_HTML = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>.explainer{}</style>
+</head>
+<body>
+<div class="explainer">
+<h1 id="title"></h1>
+<p class="summary" id="summary"></p>
+<div class="panel" role="img" aria-label="二叉搜索树">
+<svg class="flow" viewBox="0 0 720 420" width="100%"><rect x="290" y="20" width="140" height="44"></rect><text x="360" y="48">根结点 8</text></svg>
+</div>
+</div>
+<script type="application/json" id="explainer-data">{"shape":"svg_visualization","title":"二叉搜索树","summary":"根结点与左右子树。","snapshotTemplate":"## {title}"}</script>
+<script>window.__svgBridge = true</script>
+</body>
+</html>`
+
+const SVG_TREE_PLAN = {
+  needed: true,
+  type: 'inline_svg',
+  medium: 'inline_svg',
+  genre: '树/层级关系图',
+  rationale: '节点连线比纯文字更适合展示层级。',
+  learningIntent: '看懂根结点与左右子树。',
+}
+
+describe('讲解标签页：模型显性 SVG 图解（#1017）', () => {
+  it('树/层级 SVG 走同一沙箱 iframe 并保留计划元数据', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      title: '二叉搜索树',
+      revision: 2,
+      document: {
+        ...ARTIFACT.document,
+        title: '二叉搜索树',
+        summaryMarkdown: '根结点 8 分出左右子树。',
+        html: SVG_TREE_HTML,
+        demoShape: 'svg',
+        visualization: SVG_TREE_PLAN,
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 2 })
+
+    const view = await screen.findByTestId('explainer-view')
+    expect(view).toHaveAttribute('data-visualization-needed', 'true')
+    expect(view).toHaveAttribute('data-visualization-genre', '树/层级关系图')
+    expect(view).toHaveAttribute('data-visualization-medium', 'inline_svg')
+
+    const frame = screen.getByTestId('explainer-view-frame') as HTMLIFrameElement
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.getAttribute('sandbox')).not.toContain('allow-same-origin')
+    expect(frame.getAttribute('srcdoc')).toContain('<svg class="flow" viewBox="0 0 720 420"')
+    expect(frame.getAttribute('srcdoc')).toContain('根结点 8')
+    expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent('根结点 8 分出左右子树。')
+  })
+})

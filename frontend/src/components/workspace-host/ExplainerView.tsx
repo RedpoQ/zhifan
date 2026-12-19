@@ -222,6 +222,11 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
       data-artifact-id={artifact.artifactId}
       data-revision={artifact.revision}
       data-complexity={artifact.complexity}
+      data-visualization-needed={
+        artifact.visualization ? String(artifact.visualization.needed) : undefined
+      }
+      data-visualization-genre={artifact.visualization?.genre}
+      data-visualization-medium={artifact.visualization?.medium}
       className="h-full min-h-0 overflow-y-auto bg-[var(--panel-bg)] px-4 py-4 sm:px-5 sm:py-5"
     >
       <div

@@ -40,6 +40,19 @@ export interface UnitExplainerDocument {
   provenance: string
   /** 生成时把请求的演示形态降级为文字/步骤的稳定原因；正常渲染时为空。 */
   demoFallbackReason?: string | null
+  /** 模型回应选择的受信形态（steps/mechanism/param/process/trace/relation/vector/svg）。 */
+  demoShape?: string
+  /** 生成时的形态契约版本。 */
+  demoShapeVersion?: number
+  /** 模型显性给出的可视化计划；旧工件缺失。 */
+  visualization?: {
+    needed: boolean
+    type: string
+    medium: string
+    genre: string
+    rationale: string
+    learningIntent: string
+  } | null
 }
 
 export interface UnitExplainerResponse {
