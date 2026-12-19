@@ -116,6 +116,72 @@ describe('StudyThreadsEntryPage (#157 & #154)', () => {
     expect(primaryButtons).toHaveLength(1)
   })
 
+  it('shows the read-only record summary inside each existing learning record entry (#1006)', async () => {
+    const summaryItem = {
+      threadId: 'thread-1006',
+      taskKey: 'question:q-1',
+      taskLabel: '第 1 题：求网络地址',
+      category: 'independent' as const,
+      categoryLabel: '独立完成',
+      bucket: 'progress' as const,
+      basis: '正式作答 attempt-1 结果正确，作答前应用内未展示提示',
+      limitations: ['应用内记录不能证明外部无辅助，明确未记录不等于完全独立'],
+      occurredAt: '2026-01-01T00:00:00+00:00',
+      record: {
+        kind: 'challenge',
+        id: 'response-1',
+        threadId: 'thread-1006',
+        attemptId: 'attempt-1',
+        promptId: 'prompt-1',
+        responseId: 'response-1',
+        documentId: 'doc-1',
+      },
+      recordId: 'response-1',
+    }
+    listThreadsMock.mockResolvedValue({
+      threads: [
+        {
+          id: 'thread-1006',
+          title: '子网划分复习',
+          problemStatement: '讲清子网掩码如何改变同网判断',
+          revision: 3,
+          sourceRef: null,
+          noteId: null,
+          conversationId: null,
+          reviewSessionId: null,
+          objectiveVersionId: null,
+          createdAt: '2026-01-01T00:00:00+00:00',
+          updatedAt: '2026-01-01T00:00:00+00:00',
+          checkpointSummary: '能区分网络地址',
+          nextAction: '做一道新题',
+          schedule: null,
+          recordSummary: {
+            version: 'thread_record_summary_v1',
+            threadId: 'thread-1006',
+            state: 'ready',
+            items: [summaryItem],
+            progress: [summaryItem],
+            needsHelp: [],
+            toVerify: [],
+            withdrawnCount: 0,
+            counts: { progress: 1, needsHelp: 0, toVerify: 0 },
+            limitations: ['只展示已有记录，不代表长期能力或掌握结论'],
+          },
+        },
+      ],
+      nextCursor: null,
+    })
+    render(
+      <MemoryRouter>
+        <StudyThreadsEntryPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('有依据的进展 1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看记录摘要（1 条）' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /子网划分复习/ })).toHaveAttribute('href', '/threads/thread-1006')
+  })
+
   it('unifies card hierarchy across form and thread list, removes engineering jargon, and balances title/source row', async () => {
     const { container } = render(
       <MemoryRouter>

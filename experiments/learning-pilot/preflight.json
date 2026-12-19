@@ -1,0 +1,142 @@
+{
+  "anonymous_records": {
+    "csv_fields": [
+      "participant",
+      "arm",
+      "phase",
+      "utc",
+      "minutes",
+      "item",
+      "first",
+      "unaided",
+      "unseen",
+      "answer",
+      "reason"
+    ],
+    "participant_id": "化名或匿名编号，不含真实姓名、联系方式、学校、雇主或精确地址",
+    "separate_identity_mapping": "如需联系信息，单独保存在协调者位置，不进入产品数据库或 CSV",
+    "status": "NOT RUN"
+  },
+  "answer_context_isolation": {
+    "answers_rubric_and_forms_excluded_from_coach_context": true,
+    "executes_participant_input": false,
+    "forms_exclude_expected_answers": true,
+    "status": "PASS",
+    "tool_imports_agent_or_prompt": false,
+    "tool_reads_product_data": false
+  },
+  "blind_scoring": {
+    "disagreement_review": "分歧复核；无法判定留空，不填零",
+    "reveal_after_scoring_frozen": true,
+    "scorer_sees_arm": false,
+    "seed": "learning-pilot-1011-v1",
+    "status": "NOT RUN"
+  },
+  "consent_and_withdrawal": {
+    "informed_consent_required_before_collection": true,
+    "on_exit": "立即停止采集；按参与者选择导出后删除或直接删除；不追问原因细节、不回填缺失",
+    "status": "NOT RUN",
+    "withdrawal_anytime_without_penalty": true
+  },
+  "incomplete_prerequisites": [
+    {
+      "blocking": true,
+      "id": "independent_item_review",
+      "requirement": "两名未参与出题的独立审题者逐题审查范围、认知操作、题数、分值、rubric 与难度层级，全部一致通过",
+      "status": "NOT RUN"
+    },
+    {
+      "blocking": true,
+      "id": "small_sample_difficulty_check",
+      "requirement": "招募前完成并记录小样难度检查；未完成或未通过不得发卷",
+      "status": "NOT RUN"
+    },
+    {
+      "blocking": true,
+      "id": "preregistered_freeze_signoff",
+      "requirement": "题卷、rubric、freeze_version、协议与预注册分析计划在招募前由协调者与产品负责人确认并冻结",
+      "status": "NOT RUN"
+    },
+    {
+      "blocking": true,
+      "id": "consent_and_withdrawal",
+      "requirement": "知情同意与无惩罚退出/删除流程获批并对参与者执行；退出后停止采集、不影响已同意的匿名汇总，且不回填缺失",
+      "status": "NOT RUN"
+    },
+    {
+      "blocking": true,
+      "id": "anonymous_record_lifecycle",
+      "requirement": "匿名记录与身份映射分离；本机研究数据目录、导出与删除演练获批，不复用正式学习库",
+      "status": "NOT RUN"
+    },
+    {
+      "blocking": true,
+      "id": "blind_scoring_operations",
+      "requirement": "确定盲评评分者、分歧复核者与评分冻结后解盲流程；评分前组别对评分者隐藏",
+      "status": "NOT RUN"
+    },
+    {
+      "blocking": true,
+      "id": "same_conditions_model_authorization",
+      "requirement": "A/B 同资料、同模型与版本、同一 30 分钟时间预算；真实 Provider 若使用须另行授权账户、数据与上限",
+      "status": "NOT RUN"
+    },
+    {
+      "blocking": true,
+      "id": "real_delay_retention_window",
+      "requirement": "真实延迟保持须实际经过至少 168 小时；模拟时间戳不计入真实保持",
+      "status": "NOT RUN"
+    },
+    {
+      "blocking": true,
+      "id": "human_learning_effect",
+      "requirement": "真人学习效果须真实招募、采集与独立审阅；本轮为 NOT RUN",
+      "status": "NOT RUN"
+    }
+  ],
+  "launch_blockers": [
+    "independent_item_review",
+    "small_sample_difficulty_check",
+    "preregistered_freeze_signoff",
+    "consent_and_withdrawal",
+    "anonymous_record_lifecycle",
+    "blind_scoring_operations",
+    "same_conditions_model_authorization",
+    "real_delay_retention_window",
+    "human_learning_effect"
+  ],
+  "ready_for_recruitment": false,
+  "real_learning_effect": "NOT RUN",
+  "review_gate": {
+    "required_independent_reviewers": 2,
+    "required_item_checks": [
+      "范围",
+      "认知操作",
+      "题数",
+      "分值",
+      "rubric",
+      "难度层级"
+    ],
+    "requires_small_sample_difficulty_check": true,
+    "requires_unanimous_agreement": true,
+    "reviewers_must_be_independent_of_item_authors": true,
+    "status": "NOT RUN"
+  },
+  "same_conditions": {
+    "active_minutes_source": "仅 post 阶段记录实际有效主动学习分钟",
+    "material": "A/B 使用同一资料与同一冻结题卷",
+    "model": "A/B 使用同一模型与版本；准备与演练不选择也不调用 Provider",
+    "provider_calls_authorized": 0,
+    "provider_calls_made": 0,
+    "time_budget_minutes": 30
+  },
+  "schema": "learning-pilot-preflight-1",
+  "tool_checks": {
+    "anonymous_csv_template_available": true,
+    "blind_scoring_sheet_rehearsed": true,
+    "frozen_forms_and_rubric_available": true,
+    "real_user_data_read": false,
+    "recruitment_performed": false,
+    "synthetic_rehearsal_available": true
+  }
+}

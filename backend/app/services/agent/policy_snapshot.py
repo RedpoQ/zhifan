@@ -336,6 +336,20 @@ class ToolPolicySnapshot:
         )
 
 
+def tools_for_turn(catalog: ToolCatalog, *, read_only: bool) -> tuple[str, ...]:
+    """Restrict a read-only turn to read tools; the caller owns why."""
+
+    if not read_only:
+        return catalog.names()
+    from app.services.agent.tools.spec import ToolRisk
+
+    return tuple(
+        spec.name
+        for spec in catalog.all()
+        if spec.risk is ToolRisk.READ and spec.name != THREAD_PRACTICE_TOOL
+    )
+
+
 def create_tool_policy_snapshot(
     catalog: ToolCatalog,
     *,
@@ -428,4 +442,5 @@ __all__ = [
     "ToolPolicyReason",
     "ToolPolicySnapshot",
     "create_tool_policy_snapshot",
+    "tools_for_turn",
 ]

@@ -105,11 +105,10 @@ def test_incompatible_pairs_are_rejected_before_any_prompt(mode, skill):
 
 
 def test_build_system_prompt_cannot_vary_per_run():
-    """前缀不可能随 run 变化：它收不到 request，只有能力开关。"""
+    """前缀不可能随 run 变化：它收不到 request，也没有能力开关。"""
 
     parameters = inspect.signature(build_system_prompt).parameters
-    assert set(parameters) == {"include_artifacts"}
-    assert parameters["include_artifacts"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert set(parameters) == set()
 
 
 @pytest.mark.parametrize("skill", SKILLS, ids=[s.value for s in SKILLS])

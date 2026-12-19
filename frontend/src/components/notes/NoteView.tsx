@@ -471,9 +471,10 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
 
       {view.status === 'ready' ? (
         <NoteDraftWorkPanel
-          key={`${view.note.id}:${view.note.revision}`}
+          key={view.note.id}
           noteId={view.note.id}
           noteRevision={view.note.revision}
+          focusEditor={() => textareaRef.current?.focus()}
           readSelectedStep={readSelectedStep}
         />
       ) : null}

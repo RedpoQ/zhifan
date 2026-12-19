@@ -52,7 +52,8 @@ def correction_question(
     else:
         approach_rule = (
             f"- approach：这是连续第 {consecutive_wrong} 次答错，必须换一种讲解方式："
-            f'本次写 "{expected_approach}"（{label}），不要重复上一次的讲法。'
+            f'本次写 "{expected_approach}"（{label}），不要重复上一次的讲法；'
+            "先指出上一种解释的局限（没解决哪一步），再用新角度，并让学习者预测新结果。"
         )
     if transfer_bindable:
         kinds = "、".join(

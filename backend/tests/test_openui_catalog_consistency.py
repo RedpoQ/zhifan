@@ -199,8 +199,8 @@ def test_v2_guidance_maps_three_topic_classes_to_trusted_graphics() -> None:
         assert token in guidance
 
 
-def test_the_system_prefix_names_the_catalog_and_carries_none_of_it() -> None:
-    """#758：v1 段删除，v2 只留目录行——前缀不再为“可能画卡”付费。"""
+def test_the_system_prefix_carries_none_of_the_catalog() -> None:
+    """#774：稳定前缀不再列按需规程；目录随每轮实际发布上下文出现。"""
 
     system = build_system_prompt()
     guidance = render_openui_catalog_v2_guidance()
@@ -212,9 +212,8 @@ def test_the_system_prefix_names_the_catalog_and_carries_none_of_it() -> None:
     assert "输出与交互工作区要求" not in system
     assert "Catalog v2" not in system
     assert "artifact_create" not in system
-    assert f"`{SKILL_ID}`" in system
-    assert "中央工作区" in system
-    assert f"`{SKILL_ID}`" not in build_system_prompt(include_artifacts=False)
+    assert f"`{SKILL_ID}`" not in system
+    assert "中央工作区" not in system
 
 
 def test_runtime_never_reads_skill_files_from_disk() -> None:

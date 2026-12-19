@@ -1,8 +1,8 @@
 """QA-COACH-EVAL-02 · L2 DSH 可信层：per-run ``personaPrefix`` overlay。
 
 协议方向（协调方 2026-11-24，2026-12-14 按 #758 收敛）：DSH 每次 Run 起新进程，
-启动前写一个**私有** personaPrefix overlay，内容只允许：产品 persona + 常驻教学契约 +
-重型规程目录。用户输入、资料、历史、日常教学方法正文、交互卡规范一律留在
+启动前写一个**私有** personaPrefix overlay，内容只允许：产品 persona + 常驻教学契约。
+用户输入、资料、历史、日常教学方法正文、每轮可加载规程目录、交互卡规范一律留在
 ``session/prompt``（不可信数据层）或按需加载层。
 
 因此证据必须分两层读，不能只看 user turn 或只看 flag：
@@ -138,10 +138,11 @@ def test_per_run_persona_overlay_carries_persona_mode_and_selected_skill_only(
     )
     overlay = overlay_of_run(overlays)
     assert ADAPTIVE_TEACHING_CONTRACT in overlay
-    assert PROCEDURE_DIRECTORY_HEADER in overlay
+    assert PROCEDURE_DIRECTORY_HEADER not in overlay
     for other in ("guided-explanation", "retrieval-practice", "learning-reflection",
                   SELECTED_SKILL):
         assert skill_body(other) not in overlay, other
+        assert f"`{other}`" not in overlay, other
 
     for forbidden in FORBIDDEN_IN_OVERLAY:
         assert forbidden not in overlay, f"trusted overlay leaked: {forbidden!r}"

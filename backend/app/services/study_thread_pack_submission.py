@@ -216,6 +216,7 @@ def submission_receipt(
     weakness_item_id: str | None,
     weakness_evidence: object,
     observation_id: str | None,
+    attempt_id: str | None = None,
     review: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     """The committed receipt of one item submission.
@@ -276,6 +277,7 @@ def submission_receipt(
         "weaknessItemId": weakness_item_id,
         "weaknessEvidence": weakness_evidence,
         "observationId": observation_id,
+        "attemptId": attempt_id,
         "noteTakeaway": item.get("noteTakeaway"),
         "wrongOrHint": (result == "wrong" or hint_used is True)
         and not is_short_answer,

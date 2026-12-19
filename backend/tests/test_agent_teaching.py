@@ -170,7 +170,7 @@ class NativeDshFake(FakeRuntime):
 
     def start(self, request, callbacks):
         self.persona_patch = render_dsh_persona_patch(
-            build_system_prompt(include_artifacts=False)
+            build_system_prompt()
         )
         return super().start(request, callbacks)
 

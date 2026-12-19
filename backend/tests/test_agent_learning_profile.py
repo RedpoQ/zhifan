@@ -27,6 +27,7 @@ from app.services.agent.learning_profile import (
     validate_profile_receipt,
 )
 from app.services.agent.policy_snapshot import ToolPolicySnapshot
+from app.services.agent.prompt import build_prompt
 from app.services.agent.runtime_adapter import (
     RuntimeConfigSnapshot,
     RuntimeStartError,
@@ -186,7 +187,10 @@ def test_dsh_publishes_learner_turn_control_with_optional_guidance(tmp_path, wit
     assert "本轮明确要求优先" in persona
     assert "不布置练习" in persona and "不追加追问或下一步建议" in persona
     assert "仅在学员愿意继续时邀请回应" in guided
-    assert ("openui-card-catalog" in persona) is with_artifacts
+    prompt = build_prompt(run, published_skills=plan.published_skills)
+    assert ("openui-card-catalog" in persona) is False
+    assert ("openui-card-catalog" in prompt) is with_artifacts
+    assert "`guided-explanation`" in prompt
     assert ("bindSliderId" in persona) is False
     assert (plan.home / "skills" / "openui-card-catalog.md").exists() is with_artifacts
     assert "skill" in plan.allowed_model_tools

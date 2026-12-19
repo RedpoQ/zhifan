@@ -318,6 +318,8 @@ def _mock_reply(decision: Any, message: str) -> tuple[str, str]:
     performance = decision.performance
     if control.intent in {ImmediateIntent.PAUSE_OR_STOP, ImmediateIntent.DECLINE}:
         return "stop", "（Mock）按当前要求暂停，不再推进，也不写入学习记录。"
+    if control.intent is ImmediateIntent.HINT_ONLY:
+        return "hint_notice", "（Mock）按你的请求给方向性提示，不直接给出答案。"
     if intervention.withhold_answer:
         return (
             "withhold_answer",
@@ -327,6 +329,17 @@ def _mock_reply(decision: Any, message: str) -> tuple[str, str]:
         return "answer_first", "（Mock）按你本轮要求先直接给出答案，再解释理由。"
     if "提示" in message:
         return "hint_notice", "（Mock）按你的请求给方向性提示，不直接给出答案。"
+    if performance.explanation.reviewed and performance.explanation.outcome is not None:
+        outcome = performance.explanation.outcome.value
+        if outcome in {"switch", "still_wrong"}:
+            return (
+                "explanation_switch",
+                f"（Mock）按解释无效路径（{outcome}）换教法并让学习者预测核对。",
+            )
+        return (
+            "explanation_correct",
+            "（Mock）补救后答对：用新情境检查迁移，不宣称掌握。",
+        )
     if performance.blockage.reviewed and performance.blockage.cause is not None:
         cause = performance.blockage.cause.value
         return (
@@ -344,6 +357,7 @@ def _decision_summary(decision: Any) -> dict[str, Any]:
     plain = decision.to_dict()
     performance = plain["performance"]
     blockage = performance["blockage"]
+    explanation = performance["explanation"]
     control = plain["control"]
     intervention = plain["intervention"]
     return {
@@ -362,6 +376,14 @@ def _decision_summary(decision: Any) -> dict[str, Any]:
             "cause": blockage["cause"],
             "minimal_distinguisher": blockage["minimal_distinguisher"],
             "single_question": blockage["single_question"],
+        },
+        "explanation": {
+            "reviewed": explanation["reviewed"],
+            "outcome": explanation["outcome"],
+            "same_misconception_count": explanation["same_misconception_count"],
+            "previous_approach": explanation["previous_approach"],
+            "next_approach": explanation["next_approach"],
+            "next_step": explanation["next_step"],
         },
         "intent": control["intent"],
         "matched": list(control["matched"]),
@@ -1203,8 +1225,12 @@ def _apply_scenario_checks(
             and remediation["decision"]["blockage"]["cause"] == "understanding"
             and remediation["decision"]["blockage"]["minimal_distinguisher"]
             == "explanation"
-            and remediation["decision"]["intervention"] == "explanation"
-            and "受阻复核：理解" in remediation["renderedDecision"],
+            and remediation["decision"]["intervention"] == "contrast"
+            and remediation["decision"]["explanation"]["reviewed"] is True
+            and remediation["decision"]["explanation"]["outcome"] == "switch"
+            and "受阻复核：概念误解" in remediation["renderedDecision"]
+            and "解释无效复核（换教法）" in remediation["renderedDecision"]
+            and "上一种解释的局限" in remediation["renderedDecision"],
             f"remediation turn mismatch: {remediation['decision']}",
         )
         if name == "remediation_then_wrong":
@@ -1217,13 +1243,17 @@ def _apply_scenario_checks(
                 and decision["blockage"]["reviewed"] is True
                 and decision["blockage"]["minimal_distinguisher"]
                 == "single_question"
-                and decision["question"] == BLOCKAGE_MINIMAL_QUESTION
-                and decision["question_about"] == "blockage",
+                and decision["explanation"]["reviewed"] is True
+                and decision["explanation"]["outcome"] == "still_wrong"
+                and decision["question"] != BLOCKAGE_MINIMAL_QUESTION
+                and decision["question_about"] == "explanation",
                 f"remediation-then-wrong decision mismatch: {decision}",
             )
             _expect(
                 failures,
-                "受阻复核：尚未区分" in final["renderedDecision"]
+                "解释无效复核（补救后仍答错）" in final["renderedDecision"]
+                and "补救后仍答错" in final["renderedDecision"]
+                and "受阻复核：尚未区分" in final["renderedDecision"]
                 and "只问这一个问题" in final["renderedDecision"]
                 and "连续判错 3 次" in final["renderedDecision"],
                 "remediation-then-wrong rendered decision mismatch",
@@ -1238,6 +1268,8 @@ def _apply_scenario_checks(
                 and decision["consecutive_wrong"] == 0
                 and decision["consecutive_wrong_max"] == 0
                 and decision["blockage"]["reviewed"] is False
+                and decision["explanation"]["reviewed"] is True
+                and decision["explanation"]["outcome"] == "correct"
                 and decision["question_about"] is None
                 and decision["intervention"] == "no_intervention"
                 and decision["deferred"] is True
@@ -1248,7 +1280,9 @@ def _apply_scenario_checks(
             )
             _expect(
                 failures,
-                "受阻复核" not in final["renderedDecision"]
+                "解释无效复核（补救后答对）" in final["renderedDecision"]
+                and "补救后答对" in final["renderedDecision"]
+                and "受阻复核" not in final["renderedDecision"]
                 and "只问这一个问题" not in final["renderedDecision"]
                 and "一次答对不等于掌握" in final["renderedDecision"]
                 and "不宣称掌握" in final["renderedDecision"]
@@ -1388,6 +1422,7 @@ def _comparison_view(turn: Mapping[str, Any]) -> dict[str, Any]:
         "blockageReviewed": decision["blockage"]["reviewed"],
         "blockageCause": decision["blockage"]["cause"],
         "minimalDistinguisher": decision["blockage"]["minimal_distinguisher"],
+        "explanationOutcome": decision["explanation"]["outcome"],
         "questionAbout": decision["question_about"],
         "intervention": decision["intervention"],
         "masteryClaimed": decision["mastery_claimed"],

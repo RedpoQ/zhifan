@@ -24,6 +24,7 @@ export type DraftStepSelectionOutcome =
   | { status: 'none' }
   | { status: 'empty' }
   | { status: 'cross-step' }
+  | { status: 'out-of-range' }
   | { status: 'too-long'; length: number; limit: number }
 
 /** 按空行切出步骤范围；行尾换行保留在偏移里，但空白步骤不算一步。 */
@@ -76,8 +77,19 @@ export function readDraftStepSelection(
   selection: DraftStepRange | null,
 ): DraftStepSelectionOutcome {
   if (!selection) return { status: 'none' }
-  const start = Math.max(0, Math.min(Math.trunc(selection.start), text.length))
-  const end = Math.max(0, Math.min(Math.trunc(selection.end), text.length))
+  if (
+    !Number.isFinite(selection.start) ||
+    !Number.isFinite(selection.end) ||
+    selection.start < 0 ||
+    selection.end < 0 ||
+    selection.start > text.length ||
+    selection.end > text.length ||
+    selection.end < selection.start
+  ) {
+    return { status: 'out-of-range' }
+  }
+  const start = Math.trunc(selection.start)
+  const end = Math.trunc(selection.end)
   if (end <= start) return { status: 'empty' }
   const raw = text.slice(start, end)
   if (!raw.trim()) return { status: 'empty' }
@@ -110,6 +122,8 @@ export function draftStepSelectionError(outcome: DraftStepSelectionOutcome): str
       return '先在草稿正文里选中推导的一步（同一段内）。'
     case 'cross-step':
       return '选区跨了多个步骤，请只选中其中一步。'
+    case 'out-of-range':
+      return '选区超出了草稿范围，请重新选择这一步。'
     case 'too-long':
       return `选中的一步超过 ${outcome.limit} 字上限，请缩小选区后重试。`
   }

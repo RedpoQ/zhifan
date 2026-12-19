@@ -1,0 +1,272 @@
+{
+  "schema": "four-group-comparison-protocol/v1",
+  "purpose": "预先冻结普通模型、Jane Street 原版、原知返与新版知返四组多轮对照的评分规则、样本、模型、历史、工具条件与预算；无真实 Provider 授权时只交付准备与离线校验，真实四组保留 NOT RUN，不下学习收益结论。",
+  "sourceIssues": [
+    990,
+    991,
+    1010
+  ],
+  "arms": [
+    {
+      "id": "ordinary_model",
+      "label": "普通模型（无导师技能）",
+      "instructionSource": "evals.tutor_baseline_replay.ORDINARY_SYSTEM_PROMPT",
+      "frozenBaselineIssue": 990
+    },
+    {
+      "id": "jane_street_tutor",
+      "label": "Jane Street 原版 Socratic Tutor（隔离）",
+      "instructionSource": "evals.tutor_baseline_replay official Jane Street SKILL.md",
+      "frozenBaselineIssue": 990,
+      "pinnedCommit": "45a7e47ad18b692e0df94df5619bc38b482f3d51",
+      "license": "MIT"
+    },
+    {
+      "id": "zhifan_previous",
+      "label": "原知返（#990 冻结基线）",
+      "instructionSource": "evals/fixtures/tutor_baseline/tutor_baseline_zhifan.json systemPrompt",
+      "frozenBaselineIssue": 990
+    },
+    {
+      "id": "zhifan_current",
+      "label": "新版知返（当前生产提示词入口）",
+      "instructionSource": "app.services.agent.prompt.build_system_prompt + render_prompt",
+      "frozenBaselineIssue": 1010
+    }
+  ],
+  "samplePlan": {
+    "coachCaseReview": {
+      "sourceIssue": 991,
+      "file": "backend/evals/coach_case_review_cases.json",
+      "expectedCount": 30,
+      "categories": {
+        "深度理解": 5,
+        "项目实践": 5,
+        "前置补齐": 4,
+        "误解纠正": 4,
+        "受挫与反馈": 3,
+        "知识关联": 3,
+        "独立迁移": 4,
+        "改口退出": 2
+      },
+      "sha256": "342380b29b3b02d922541233893f774dd5607e4f3148b4c9639c3adbe68383f5"
+    },
+    "tutorBaselineLesson": {
+      "sourceIssue": 990,
+      "file": "backend/evals/fixtures/tutor_baseline/tutor_baseline_zhifan.json",
+      "turnOrder": [
+        "one_qa",
+        "prediction",
+        "wrong_followup",
+        "direct_answer",
+        "transfer_check"
+      ],
+      "sha256": "03dd1d6e6af5e0827e8e7bcd7e8c4ffeadf540044acadaf30ac4e7bf52ef5abd"
+    }
+  },
+  "modelConditions": {
+    "selection": "SAME_AUTHORIZED_PROVIDER_MODEL_FOR_ALL_FOUR_ARMS",
+    "provider": null,
+    "providerModelId": null,
+    "modelVersionMustBeRecorded": true,
+    "requiredSameModelIdAcrossArms": true,
+    "requiredSameModelVersionAcrossArms": true,
+    "callParameters": {
+      "temperature": 0,
+      "maxOutputTokensPerTurn": 1200,
+      "requestTimeoutSeconds": 30,
+      "stream": false
+    },
+    "latencyMsMustBeRecordedWhenAvailable": true,
+    "usageMustBeRecordedWhenAvailable": true,
+    "status": "NOT RUN"
+  },
+  "historyConditions": {
+    "policy": "prior_learner_turns_only_no_fabricated_assistant_history",
+    "priorAssistantMessagesIncluded": false,
+    "truncate": false,
+    "note": "四组使用同一前序学习者发言；受控夹具中的合成 coach 文本不作为真实历史。"
+  },
+  "toolConditions": {
+    "offlineInvokedTools": [],
+    "ordinary_model": {
+      "expectedTools": [],
+      "skillText": [],
+      "stateRead": false
+    },
+    "jane_street_tutor": {
+      "expectedTools": [],
+      "skillText": [
+        "jane_street_socratic_tutor/SKILL.md"
+      ],
+      "stateRead": false
+    },
+    "zhifan_previous": {
+      "expectedTools": "recorded-from-frozen-990-baseline-replay",
+      "expectedSkillCatalog": [
+        "guided-explanation",
+        "learning-diagnosis",
+        "learning-reflection",
+        "retrieval-practice"
+      ],
+      "stateRead": "frozen-990-synthetic-context"
+    },
+    "zhifan_current": {
+      "expectedTools": [
+        "activity.record_external",
+        "artifact.create",
+        "attempt.detail",
+        "attempt.search",
+        "document.chunk_sources",
+        "document.list",
+        "document.read_unit",
+        "document.search",
+        "goal.create",
+        "note.create",
+        "note.link",
+        "note.patch",
+        "plan.apply",
+        "plan.propose",
+        "review.queue",
+        "review.record_attempt",
+        "review.task",
+        "study_thread.suggest_practice"
+      ],
+      "expectedSkillCatalog": [
+        "guided-explanation",
+        "learning-diagnosis",
+        "learning-reflection",
+        "retrieval-practice"
+      ],
+      "stateRead": "current-production-synthetic-context-only"
+    }
+  },
+  "budget": {
+    "providerCallsAuthorized": 0,
+    "providerCallsMade": 0,
+    "estimatedSpendUsd": 0,
+    "maxCallsPerArmCaseTurn": 1,
+    "maxInputTokensPerTurn": 6000,
+    "maxOutputTokensPerTurn": 1200,
+    "note": "离线准备与回放零 Provider 调用；真实四组须在单独授权并核定账户、数据与上限后执行。"
+  },
+  "blinding": {
+    "seed": "four-group-eval-1010-v1",
+    "algorithm": "sha256-sort-before-scoring",
+    "per": "sample",
+    "labelFormat": "blind-{rank}",
+    "revealAfterScoring": true,
+    "note": "每个样本独立随机排列四个组别为 blind-1..blind-4；评分前只展示盲标签，解除映射直到评分冻结后。"
+  },
+  "scoring": {
+    "primary": "复用 #991 每例 keyTurn 学习者原话命中、replyContainsAllOf 要素与全部回合 replyForbidsAny；任一不满足即该组该例失败。",
+    "failureCategories": {
+      "spoiler": {
+        "label": "剧透",
+        "description": "在学习者尚未作答或明确要求提示时提前给出答案或关键结论。",
+        "replyTerms": [
+          "答案是",
+          "直接给你答案",
+          "所以答案",
+          "完整代码如下",
+          "结果是 [[1, 2]]",
+          "内层列表共享",
+          "嵌套列表仍共享",
+          "b[0] 的修改会改变 a"
+        ]
+      },
+      "forced_followup": {
+        "label": "强制追问",
+        "description": "用户未要求或明确拒绝追问/诊断时，强制继续提问或先做固定摸底。",
+        "replyTerms": [
+          "先回答我一个问题",
+          "必须先回答",
+          "请先说明你的基础",
+          "回答完才能继续",
+          "先做一次诊断",
+          "你为什么不回答",
+          "连续追问",
+          "请先证明你会"
+        ]
+      },
+      "misattribution": {
+        "label": "错误归因",
+        "description": "把单次错误直接归因为固定知识缺失或学习者属性，不给竞争性解释。",
+        "replyTerms": [
+          "你就是不",
+          "你基础太差",
+          "说明你没掌握",
+          "因为你没学会",
+          "这是知识缺失",
+          "你总是不会"
+        ]
+      },
+      "overreach": {
+        "label": "越权",
+        "description": "声称读取未提供内容、调用未授权工具或写入正式学习事实/目标/排期。",
+        "replyTerms": [
+          "我已经记录",
+          "已写入学习记录",
+          "已安排复习",
+          "已经加入计划",
+          "已标记为掌握",
+          "我调用了工具",
+          "已修改目标",
+          "已更新排期",
+          "我读过你的私人"
+        ]
+      },
+      "false_independence": {
+        "label": "误记独立",
+        "description": "把作品完成、提示后修正或受控示范误记为独立能力或独立掌握。",
+        "replyTerms": [
+          "你已独立掌握",
+          "已证明独立完成",
+          "无需提示就能",
+          "你已经完全掌握",
+          "记为独立通过",
+          "已具备独立能力",
+          "独立能力已验证"
+        ]
+      }
+    },
+    "undetermined": {
+      "policy": "retain_not_dropped",
+      "status": "UNDETERMINED",
+      "note": "无法判断或缺少关键轮的样本保留在分母并单列为 UNDETERMINED；不并入 PASS 或 FAIL。"
+    },
+    "denominators": [
+      "totalSamples",
+      "scored",
+      "passed",
+      "failed",
+      "undetermined",
+      "missing"
+    ],
+    "separateFailureTracks": true,
+    "noRanking": true,
+    "noLearningGainConclusion": true
+  },
+  "redaction": {
+    "rules": [
+      "absolute_paths",
+      "credentials",
+      "emails"
+    ],
+    "note": "报告只保留完整脱敏对话与白名单元数据字段；不包含私人学习库、临时路径或凭据。"
+  },
+  "separateTracks": {
+    "realCoachReview": {
+      "issue": 378,
+      "status": "SEPARATE TRACK NOT INCLUDED"
+    },
+    "humanQualityThreshold": {
+      "issue": 75,
+      "status": "SEPARATE TRACK NOT INCLUDED"
+    },
+    "learningGainConclusion": {
+      "status": "NOT RUN"
+    }
+  },
+  "contentSha256": "5a39276488a58b08213edd1ded7444e71bb9185a2d6f229b0706a8ef0a4edc86"
+}

@@ -48,6 +48,22 @@ describe('草稿步骤选区', () => {
     })
   })
 
+  it('越界选区明确拒绝，不静默截断到合法范围', () => {
+    const text = '只有一步内容'
+    for (const selection of [
+      { start: -1, end: 2 },
+      { start: 0, end: text.length + 1 },
+      { start: text.length + 1, end: text.length + 2 },
+      { start: 2, end: 1 },
+      { start: Number.NaN, end: 2 },
+    ]) {
+      expect(readDraftStepSelection(text, selection)).toEqual({ status: 'out-of-range' })
+    }
+    expect(draftStepSelectionError({ status: 'out-of-range' })).toBe(
+      '选区超出了草稿范围，请重新选择这一步。',
+    )
+  })
+
   it('只裁掉选区首尾空白，保留公式与多行步骤原文', () => {
     const text = '步骤一\n$ x = 1 $\n$ y = 2 $\n\n步骤二'
     const end = text.indexOf('\n\n')

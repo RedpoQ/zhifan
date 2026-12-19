@@ -91,11 +91,11 @@ def test_the_resident_contract_covers_the_four_daily_teaching_moves() -> None:
     assert "不输出等级或分数" in ADAPTIVE_TEACHING_CONTRACT
 
 
-def test_the_prefix_lists_heavy_procedures_as_a_directory_only() -> None:
+def test_the_stable_prefix_carries_no_per_run_skill_directory() -> None:
     prefix = build_system_prompt()
 
-    assert PROCEDURE_DIRECTORY_HEADER in prefix
-    assert "`retrieval-practice`" in prefix
-    assert "`openui-card-catalog`" in prefix
+    assert PROCEDURE_DIRECTORY_HEADER not in prefix
+    assert "`retrieval-practice`" not in prefix
+    assert "`openui-card-catalog`" not in prefix
     assert render_openui_catalog_v2_guidance() not in prefix
     assert "bindSliderId" not in prefix

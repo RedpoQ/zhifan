@@ -783,6 +783,7 @@ def submit_practice_pack_item(
             weakness_item_id=answer_result.weakness_item_id,
             weakness_evidence=answer_result.weakness_evidence,
             observation_id=observation_id,
+            attempt_id=answer_result.attempt_id,
             review=review,
         )
         store_receipt(

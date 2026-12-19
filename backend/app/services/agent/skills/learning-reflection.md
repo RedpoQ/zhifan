@@ -12,3 +12,4 @@ Dialogue and reflection alone are not independent performance.
 - 学员提出与当前题不同的新问题时，**先回答新问题**；原来那道没做完的题保持未完成状态，
   不清空、不记为已作答、不替换。
 - 注意：Dialogue and reflection alone are not independent performance。聊得再透也不算验证过。
+- 带教会话里也保留随时直答或退出权：当前要求直接答案、暂停或结束时立即停止追问；之后学习者明确说继续时才恢复。中途直答不等于掌握证据，也不终止整课记录。

@@ -319,8 +319,16 @@ def test_remediation_then_wrong_vs_correct_changes_context_decision_and_prompt(
     assert remediation["decision"]["blockage"]["reviewed"] is True
     assert remediation["decision"]["blockage"]["cause"] == "understanding"
     assert remediation["decision"]["blockage"]["minimal_distinguisher"] == "explanation"
-    assert remediation["decision"]["intervention"] == "explanation"
-    assert "受阻复核：理解" in remediation["renderedDecision"]
+    assert remediation["decision"]["intervention"] == "contrast"
+    assert remediation["decision"]["explanation"]["reviewed"] is True
+    assert remediation["decision"]["explanation"]["outcome"] == "switch"
+    assert "受阻复核：概念误解" in remediation["renderedDecision"]
+    assert "解释无效复核（换教法）" in remediation["renderedDecision"]
+    assert "上一种解释的局限" in remediation["renderedDecision"]
+    assert "对象关系对照" in remediation["renderedDecision"]
+    assert "反例" in remediation["renderedDecision"]
+    assert "小实验" in remediation["renderedDecision"]
+    assert "预测" in remediation["renderedDecision"]
 
     wrong_final = wrong["turns"][3]
     correct_final = correct["turns"][3]
@@ -335,9 +343,12 @@ def test_remediation_then_wrong_vs_correct_changes_context_decision_and_prompt(
     assert wrong_decision["consecutive_wrong"] == 3
     assert wrong_decision["blockage"]["reviewed"] is True
     assert wrong_decision["blockage"]["minimal_distinguisher"] == "single_question"
-    assert wrong_decision["question"] == BLOCKAGE_MINIMAL_QUESTION
-    assert wrong_decision["question_about"] == "blockage"
+    assert wrong_decision["explanation"]["outcome"] == "still_wrong"
+    assert wrong_decision["question"] != BLOCKAGE_MINIMAL_QUESTION
+    assert wrong_decision["question_about"] == "explanation"
     assert "受阻复核：尚未区分" in wrong_final["renderedDecision"]
+    assert "解释无效复核（补救后仍答错）" in wrong_final["renderedDecision"]
+    assert "补救后仍答错" in wrong_final["renderedDecision"]
     assert "只问这一个问题" in wrong_final["renderedDecision"]
     assert "连续判错 3 次" in wrong_final["renderedDecision"]
 
@@ -345,12 +356,16 @@ def test_remediation_then_wrong_vs_correct_changes_context_decision_and_prompt(
     assert correct_decision["consecutive_wrong"] == 0
     assert correct_decision["consecutive_wrong_max"] == 0
     assert correct_decision["blockage"]["reviewed"] is False
+    assert correct_decision["explanation"]["outcome"] == "correct"
     assert correct_decision["question_about"] is None
     assert correct_decision["intervention"] == "no_intervention"
     assert correct_decision["deferred"] is True
     assert correct_decision["mastery_claimed"] is False
     assert correct_decision["single_correct_is_mastery"] is False
     assert correct_decision["independence_claimed"] is False
+    assert "解释无效复核（补救后答对）" in correct_final["renderedDecision"]
+    assert "补救后答对" in correct_final["renderedDecision"]
+    assert "补救后仍答错" not in correct_final["renderedDecision"]
     assert "受阻复核" not in correct_final["renderedDecision"]
     assert "只问这一个问题" not in correct_final["renderedDecision"]
     assert "一次答对不等于掌握" in correct_final["renderedDecision"]

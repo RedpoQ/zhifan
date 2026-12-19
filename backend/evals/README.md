@@ -50,3 +50,125 @@ Both datasets contain synthetic educational passages and answers authored for th
 - 30 generation samples and 36 grading samples can reveal large regressions, but are usually underpowered for small improvements. Paired intervals and tests summarize these samples; they do not prove an effect generalizes.
 - The grading dataset does not ask the model to grade. It compares hand-labelled expectations with the product's deterministic grader.
 - The deterministic grader matches literal substrings, so a correct paraphrase that does not contain a reference point's leading text is still reported as `incorrect` (the grading dataset records `grade-025` and `grade-026` as this known gap). Prefix negation around a literal reference phrase can also match; tightening that needs a rule change outside this corpus calibration.
+
+## Tutor baseline replay (#990)
+
+Run from the repository root:
+
+```bash
+scripts/backend-python.sh -m evals.tutor_baseline_replay
+```
+
+The command writes `backend/evals/out/tutor-baseline/report.json` (override with
+`--out`) and makes zero Provider or network calls. It freezes three
+same-condition arms for the same synthetic nested-list shallow-copy lesson:
+ordinary model, the official Jane Street `socratic-tutor` skill in isolation,
+and the frozen current-Zhifan baseline. Each arm records five redacted learner
+turns (`one_qa`, `prediction`, `wrong_followup`, `direct_answer`,
+`transfer_check`) plus model, material, history, tool, budget and version
+differences. Model outputs stay `NOT RUN`; the report does not rank arms or
+claim learning gains.
+
+Frozen current-Zhifan inputs live in
+`backend/evals/fixtures/tutor_baseline/tutor_baseline_zhifan.json`, including the old
+rendered system prompt, context and per-turn prompts from base `2edd8c54` with
+a pinned content digest. The replay uses those frozen inputs independently of
+current production. Later prompt changes (for example #774 prefix changes) are reported under
+`baseline.currentProduction.differences` without failing the old arm; only
+tampering with missing or corrupt frozen inputs fails integrity. The comparison
+covers the stable system prefix and resident contract. Run-specific published
+skill directories are assembled by the launch path and are not part of this
+frozen-input diff. The offline detectors use explicit phrase lists; they are
+not a general semantic grader, and real model outputs remain `NOT RUN`.
+
+The official Jane Street source is vendored under
+`backend/evals/fixtures/tutor_baseline/jane_street_socratic_tutor/` with its MIT
+`LICENSE.md` and `tutor_baseline_provenance.json` (commit
+`45a7e47ad18b692e0df94df5619bc38b482f3d51`, skill commit
+`7c6715c29548a3b39d4a9545c698ee4fd17a7213`, recorded blob and SHA-256 values).
+It is isolated evaluation text only and is not routed into the product.
+
+`tutor_baseline_controlled_replay.json` contains synthetic fixture replies (explicitly not
+model output) that prove the detector checks for premature answer leakage before
+a learner attempt and for more than one question in one reply. The report
+separates L1 deterministic checks, L2 controlled detector fixtures, L3 real
+model quality `NOT RUN`, and L4 human learning outcome `NOT RUN`.
+
+## Socratic tutoring replay (#997)
+
+Run from the repository root:
+
+```bash
+scripts/backend-python.sh -m evals.socratic_tutor_replay
+```
+
+The command writes `backend/evals/out/socratic-tutor/report.json` (override with
+`--out`) and makes zero Provider or network calls. Every turn goes through the
+real production owners (`teaching_decision.decide_from_learning_context`,
+`render_teaching_decision` and `prompt.render_prompt`). The lesson arm runs
+seven synthetic shallow-copy turns: explicit request `带我真正理解浅拷贝`,
+wrong prediction, right answer with wrong reason, blocked, mid-way direct
+answer, explicit resume with transfer check, and exit right. The one-off arm
+asks `什么是浅拷贝` and proves the Socratic strategy is not forced into ordinary
+Q&A or a diagnostic questionnaire.
+
+Controlled coach replies are synthetic fixtures (explicitly not model output)
+checked by the existing offline single-question and premature-leak detectors.
+The report records deterministic rule differences from the pinned official
+Jane Street Socratic Tutor (`intent_guard`, `placement`, `turn_rhythm`,
+`user_control`, `mastery_and_schedule`, `tool_and_state_boundary`); this is not
+a model comparison, not an arm ranking, and does not claim levels, mastery or
+schedule writes. L3 real-model quality and the four-group comparison remain
+`NOT RUN`; L4 human learning outcomes remain `NOT RUN`.
+
+## Same-thread resume replay (#998)
+
+Run from the repository root:
+
+```bash
+scripts/backend-python.sh -m evals.same_thread_resume_replay --out report.json
+```
+
+The command builds an isolated temporary database and drives the real study
+thread commands, `resolve_learning_context` and `start_conversation_run` with a
+scripted FakeRuntime through pause, reopen, reopen again, a direction change,
+cross-thread isolation and revocation. The report records each controlled step
+and its prompt facts, makes zero Provider or network calls, reads no user data,
+and leaves real-provider and human learning outcomes `NOT RUN`.
+
+## Four-group comparison preparation (#1010)
+
+Run from the repository root:
+
+```bash
+scripts/backend-python.sh -m evals.four_group_comparison --out report.json
+scripts/backend-python.sh -m evals.four_group_comparison --out report.json --unblind-out unblind.json
+```
+
+The command writes `backend/evals/out/four-group-comparison/report.json`
+(override with `--out`) and makes zero Provider or network calls. It reuses the
+#990 three frozen arms plus the current-Zhifan production prompt owner as the
+fourth arm (`ordinary_model`, `jane_street_tutor`, `zhifan_previous`,
+`zhifan_current`) over the #991 thirty-case multi-turn library and the #990
+five-turn shallow-copy lesson. All four arms share the frozen sample set,
+prior-learner history policy, tool conditions, budget and model conditions; the
+protocol fixture `backend/evals/fixtures/four_group_comparison/protocol.json`
+has a pinned content digest.
+
+Scoring reuses the #991 visible-reply criteria and keeps separate failure
+tracks for spoiler, forced follow-up, misattribution, overreach and false
+independence; undetermined samples stay in the denominator instead of being
+dropped. Group labels are randomized per sample with a fixed seed and hidden
+until scoring is frozen; the main report only carries the assignment digest and
+blind labels, while `--unblind-out` writes the sealed mapping separately.
+Reports record the redacted complete dialogue, sample denominators, missing and
+failed entries, model version, latency and usage when available. Controlled
+replay fixtures are synthetic and explicitly not model output.
+
+The report separates L1 deterministic checks (frozen rules, samples, integrity,
+budget and blinding), L2 controlled replay (all 30 cases across four arms plus
+positive/negative failure, retained-undetermined, missing-arm, latency/usage and
+redaction controls), L3 real four-group comparison `NOT RUN` (requires separate
+authorization and budget) and L4 human learning outcomes `NOT RUN`. #378 real
+coach review and #75 human quality thresholds remain separate tracks, and the
+preparation makes no arm ranking or learning-gain conclusion.

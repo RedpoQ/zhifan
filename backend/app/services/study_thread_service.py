@@ -21,6 +21,7 @@ from app.services import (
     study_thread_challenge as challenge_service,
     study_thread_challenge_feedback as challenge_feedback_service,
     study_thread_practice_pack as practice_pack,
+    thread_record_summary as record_summary,
 )
 from app.services.agent_store_sqlite import create_conversation_in_tx
 from app.services.study_thread_bundle import build_thread_bundle, schedule_projection
@@ -171,6 +172,7 @@ def list_threads(
             summary["dueItems"] = due["dueItems"]
             summary["nextDueAt"] = due["nextDueAt"]
             threads.append(summary)
+        record_summary.attach_record_summaries(conn, visible, threads, db_path=db_path)
     return {
         "threads": threads,
         "nextCursor": _encode_cursor(visible[-1]) if has_more and visible else None,
@@ -630,8 +632,7 @@ def append_checkpoint(
     )
     if entry_kind not in ENTRY_KINDS:
         raise StudyThreadError(
-            "INVALID_CHECKPOINT",
-            f"不支持的经过类型：{entry_kind}。",
+            "INVALID_CHECKPOINT", f"不支持的经过类型：{entry_kind}。"
         )
     quote = optional_text(
         learner_quote,
@@ -673,9 +674,7 @@ def append_checkpoint(
     if note is not None:
         if note.get("confirmed") is not True:
             raise StudyThreadError(
-                "CONFIRMATION_REQUIRED",
-                "追加笔记需要用户显式确认。",
-                422,
+                "CONFIRMATION_REQUIRED", "追加笔记需要用户显式确认。", 422
             )
         if note.get("expectedRevision") is None:
             raise StudyThreadError(
