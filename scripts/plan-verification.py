@@ -95,6 +95,10 @@ VALIDATION_TOOLS = (
         "scripts/ci/coach/*",
         (*BASELINE_VALIDATION_TESTS, "tests/test_coach_judge.py"),
     ),
+    ValidationTool(
+        "scripts/ci/offline-teaching-eval.py",
+        (*BASELINE_VALIDATION_TESTS, "tests/test_offline_teaching_eval_ci.py"),
+    ),
     ValidationTool("scripts/ci/*", (*BASELINE_VALIDATION_TESTS, "tests/test_ci_cleanup_workspaces.py")),
     ValidationTool("scripts/perf/*", BASELINE_VALIDATION_TESTS),
     ValidationTool(

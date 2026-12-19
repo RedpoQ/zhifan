@@ -72,7 +72,7 @@ flag themselves, so Tier 2 still contains the host stage there.
 | Changed surface | Required validation |
 | --- | --- |
 | Documentation, governance, or non-verification skills only | Documentation checks. No product suite. |
-| CI workflow, backend setup composite action, verifier (`scripts/verify*.sh`), planner, backend and frontend wrappers, `scripts/verification-evidence.py`, runner infrastructure (`scripts/ci/`; `scripts/ci/coach/` also runs `tests/test_coach_judge.py`), `TEST_GATE.md`, or a verification skill | Documentation checks, `tests/test_verification_plan.py`, and `tests/test_verify_script.py`, with architecture gates once. See `--integrate` above for changes to CI execution. |
+| CI workflow, backend setup composite action, verifier (`scripts/verify*.sh`), planner, backend and frontend wrappers, `scripts/verification-evidence.py`, runner infrastructure (`scripts/ci/`; `scripts/ci/coach/` also runs `tests/test_coach_judge.py`; `scripts/ci/offline-teaching-eval.py` also runs `tests/test_offline_teaching_eval_ci.py`), `TEST_GATE.md`, or a verification skill | Documentation checks, `tests/test_verification_plan.py`, and `tests/test_verify_script.py`, with architecture gates once. See `--integrate` above for changes to CI execution. |
 | Browser driver (`.claude/skills/verify/scripts/`) or `scripts/verify-backend-flow.sh` | Also run `tests/test_browser_journey_contract.py`. It uses Node and jq to exercise the driver and result checks without launching a browser. Run the actual two-chapter journey separately with `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`. |
 | Verification-map checker (`scripts/check_verify_skill.py`) | Documentation checks and `tests/test_verify_skill_check.py`, with architecture gates once. |
 | Feature Map driver (`scripts/drive.py`, `scripts/drive`) | Documentation checks, `tests/test_drive_feature_entries.py`, and `tests/test_drive_preview_and_errors.py`, with architecture gates once. |
@@ -391,6 +391,20 @@ and starts backend, frontend, and desktop jobs as selected.
 
 The workflow defines jobs, not branch-protection requirements. Required checks
 remain a GitHub repository setting.
+
+`.github/workflows/offline-teaching-eval.yml` adds a zero-cost teaching-evaluation
+job for relevant pull requests: changes under `backend/evals/`, the harness owners
+under `backend/app/services/agent/`, the offline evaluation CI entry or its
+regression test, the evaluation docs, or the workflow itself. It runs the same
+local #1025/#1028/#1029 modules through `scripts/ci/offline-teaching-eval.py`
+and uploads `report.json` and `report.md` as the
+`offline-teaching-eval-report` artifact. The report carries per-case IDs,
+denominators, failure types, and separate L1/L2/L3/L4 evidence states: synthetic
+fixed-reply replay is marked `notModelOutput`, L3 real-model quality stays
+`NOT RUN`, and L4 human learning outcomes stay `NOT RUN`. The job makes no model,
+Provider, network, or formal-database calls, and it does not change the
+`architecture-gate` plan or job selection (`scripts/verify.sh changed` remains
+the Tier 1/2 gate).
 
 ## Environment and worktree isolation
 

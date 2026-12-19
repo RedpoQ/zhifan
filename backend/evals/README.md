@@ -319,3 +319,35 @@ Provider/network/formal-write budget, and keep L1/L2 deterministic checks
 separate from L3 real-model behaviour and L4 human learning outcomes, both
 `NOT RUN`. This report is synthetic input auditing only; it is not model output,
 an arm ranking or a learning-gain claim.
+
+## Offline teaching-eval CI entry (#1030)
+
+Run from the repository root:
+
+```bash
+bash scripts/backend-python.sh ../scripts/ci/offline-teaching-eval.py \
+  --out-dir backend/evals/out/offline-teaching-eval
+```
+
+`scripts/ci/offline-teaching-eval.py` is the zero-cost CI composition entry. It
+reuses `evals.harness_input_diff` (#1025), `evals.teaching_behavior_eval`
+(#1028) and `evals.teaching_behavior_scorer` (#1029); it adds no second scoring
+rule, dataset, or model caller. Each run executes the input-difference / fact and
+permission equivalence audit, public evaluation-set validation, fixed synthetic
+reply replay over the 17 calibration entries, and scorer regression. It writes
+`report.json` and `report.md` under the chosen output directory (default
+`backend/evals/out/offline-teaching-eval`, Git-ignored).
+
+Both reports state per-case IDs, denominators, failure types and the four
+evidence layers separately: L1 deterministic checks, L2 synthetic controlled
+replay, L3 real-model teaching quality `NOT RUN`, and L4 human learning outcomes
+`NOT RUN`. Fixed replies are marked `synthetic`, `notModelOutput` and
+`notHumanLearningOutcome`; the report never presents them as real model output,
+and the run makes zero Provider, network or formal-database calls.
+
+`.github/workflows/offline-teaching-eval.yml` runs the same command for relevant
+pull requests and uploads both reports as the `offline-teaching-eval-report`
+artifact, including on failure so a failed report can be downloaded. The
+architecture-gate Tier 1/2 selection rules are unchanged. Its regression test is
+`backend/tests/test_offline_teaching_eval_ci.py`:
+`bash scripts/verify.sh backend --test tests/test_offline_teaching_eval_ci.py`.
