@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NoteView } from './NoteView'
+import { NoteDraftWorkPanel } from './NoteDraftWorkPanel'
 import { listReviewSessions } from '@/lib/clients/review'
 import type { DraftHintSnapshot } from '@/lib/agent/session-store'
 import { createNoteViewAdapter, noteDraftStore } from '@/lib/notes/editor-adapter'
@@ -366,6 +367,7 @@ describe('轻量草稿与局部求助', () => {
     await waitFor(() => expect(askDraftStepMock).toHaveBeenCalledTimes(1))
     expect(askDraftStepMock).toHaveBeenCalledWith({
       noteId: NOTE.id,
+      noteRevision: 1,
       stepText: '第二步：展开 $(x+1)^2 = x^2 + 2x + 1$',
       question: expect.stringContaining('提示'),
     })
@@ -878,4 +880,202 @@ describe('轻量草稿与局部求助', () => {
     expect(screen.queryByTestId('draft-hint-error')).toBeNull()
     expect(askDraftStepMock).toHaveBeenCalledTimes(1)
   })
+  it('越界选区在面板给出明确提示，不打开预览也不发送', async () => {
+    stubBackend()
+    render(
+      <NoteDraftWorkPanel
+        noteId={NOTE.id}
+        noteRevision={2}
+        readSelectedStep={() => ({ status: 'out-of-range' })}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    expect(await screen.findByTestId('draft-hint-error')).toHaveTextContent(
+      '选区超出了草稿范围',
+    )
+    expect(screen.queryByTestId('draft-hint-preview')).toBeNull()
+    expect(askDraftStepMock).not.toHaveBeenCalled()
+  })
+
+  it('只发送选中片段与明确填写的预期/实际结果：脱敏核对发出内容、版本回执与重开状态', async () => {
+    const { calls, sessions } = stubBackend()
+    const { view, editor } = await renderNote()
+    const secretDraft = [
+      '第一步：私有密钥 sk-secret-should-never-leave',
+      '',
+      '第二步：公开推导：把 (x+1)^2 展开',
+    ].join('\n')
+    fireEvent.input(editor, { target: { value: secretDraft } })
+    const stepStart = secretDraft.indexOf('第二步')
+    editor.setSelectionRange(stepStart, secretDraft.length)
+    fireEvent.change(screen.getByTestId('draft-attempt-body'), {
+      target: { value: '我先展开再比较常数项' },
+    })
+    fireEvent.change(screen.getByTestId('draft-attempt-expected'), {
+      target: { value: '常数项应为 1' },
+    })
+    fireEvent.change(screen.getByTestId('draft-attempt-actual'), {
+      target: { value: '算成了 0' },
+    })
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+
+    expect(await screen.findByTestId('draft-hint-version')).toHaveTextContent('草稿修订 1')
+    expect(screen.getByTestId('draft-hint-quote')).toHaveTextContent('第二步：公开推导')
+    expect(screen.getByTestId('draft-hint-preview-expected')).toHaveTextContent('常数项应为 1')
+    expect(screen.getByTestId('draft-hint-preview-actual')).toHaveTextContent('算成了 0')
+    const preview = screen.getByTestId('draft-hint-preview')
+    expect(preview).not.toHaveTextContent('sk-secret-should-never-leave')
+    expect(askDraftStepMock).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await waitFor(() => expect(askDraftStepMock).toHaveBeenCalledTimes(1))
+    expect(askDraftStepMock).toHaveBeenCalledWith({
+      noteId: NOTE.id,
+      noteRevision: 1,
+      stepText: '第二步：公开推导：把 (x+1)^2 展开',
+      question: expect.stringContaining('提示'),
+      expectedResult: '常数项应为 1',
+      actualResult: '算成了 0',
+    })
+    expect(JSON.stringify(askDraftStepMock.mock.calls[0])).not.toContain(
+      'sk-secret-should-never-leave',
+    )
+    expect(JSON.stringify(askDraftStepMock.mock.calls[0])).not.toContain('第一步')
+
+    act(() => {
+      agentSessionMock.setDraftHint({
+        status: 'reply',
+        noteId: NOTE.id,
+        noteRevision: 1,
+        runId: 'run_hint',
+        conversationId: 'conv_hint',
+        text: '先核对展开后的常数项。',
+      })
+    })
+    const reply = await screen.findByTestId('draft-hint-reply')
+    expect(reply).toHaveAttribute('data-note-revision', '1')
+    expect(reply).toHaveTextContent('对应草稿修订 1')
+    expect(screen.queryByTestId('draft-hint-version-mismatch')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+    await screen.findByTestId('draft-attempt-saved')
+    const responseBody = sessions[0]?.responses[0]?.body ?? ''
+    expect(responseBody).toContain('尝试：我先展开再比较常数项')
+    expect(responseBody).toContain('预期结果：常数项应为 1')
+    expect(responseBody).toContain('实际结果：算成了 0')
+    expect(responseBody).not.toContain('sk-secret-should-never-leave')
+    expect(calls.some((call) => call.path.startsWith('/api/questions'))).toBe(false)
+    expect(calls.some((call) => call.path.startsWith('/api/agent'))).toBe(false)
+
+    view.unmount()
+    noteDraftStore.clear(REF)
+    await renderNote()
+    const reopened = await screen.findByTestId('draft-attempt-item')
+    expect(reopened).toHaveTextContent('预期结果：常数项应为 1')
+    expect(reopened).toHaveTextContent('实际结果：算成了 0')
+    expect(reopened).toHaveTextContent('草稿修订 1')
+    expect(screen.getByTestId('draft-hint-reply')).toHaveTextContent('对应草稿修订 1')
+  })
+
+  it('保存两个草稿版本：旧版回复标明对应修订，不冒充当前版本', async () => {
+    const { calls } = stubBackend()
+    const { editor } = await renderNote()
+    const firstStepStart = NOTE_BODY.indexOf('第二步')
+    const firstStepEnd = NOTE_BODY.indexOf('第三步') - 2
+    editor.setSelectionRange(firstStepStart, firstStepEnd)
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    await screen.findByTestId('draft-hint-preview')
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await waitFor(() => expect(askDraftStepMock).toHaveBeenCalledTimes(1))
+    act(() => {
+      agentSessionMock.setDraftHint({
+        status: 'reply',
+        noteId: NOTE.id,
+        noteRevision: 1,
+        runId: 'run_v1',
+        conversationId: 'conv_v1',
+        text: '这是第一版的反馈。',
+      })
+    })
+
+    fireEvent.input(editor, {
+      target: { value: `${NOTE_BODY}\n\n第四步：代入 $x=1$ 验证。` },
+    })
+    fireEvent.click(screen.getByTestId('note-save'))
+    await waitFor(() =>
+      expect(screen.getByTestId('note-view')).toHaveAttribute('data-note-revision', '2'),
+    )
+    const reply = await screen.findByTestId('draft-hint-reply')
+    expect(reply).toHaveTextContent('对应草稿修订 1')
+    expect(screen.getByTestId('draft-hint-version-mismatch')).toHaveTextContent(
+      '不是当前修订 2',
+    )
+
+    const reopenedEditor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
+    const stepStart = reopenedEditor.value.indexOf('第四步')
+    reopenedEditor.setSelectionRange(stepStart, reopenedEditor.value.length)
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    expect(await screen.findByTestId('draft-hint-version')).toHaveTextContent('草稿修订 2')
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await waitFor(() => expect(askDraftStepMock).toHaveBeenCalledTimes(2))
+    expect(askDraftStepMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ noteRevision: 2 }),
+    )
+    act(() => {
+      agentSessionMock.setDraftHint({
+        status: 'reply',
+        noteId: NOTE.id,
+        noteRevision: 2,
+        runId: 'run_v2',
+        conversationId: 'conv_v2',
+        text: '这是第二版的反馈。',
+      })
+    })
+    expect(await screen.findByTestId('draft-hint-reply')).toHaveTextContent('第二版的反馈')
+    expect(screen.queryByTestId('draft-hint-version-mismatch')).toBeNull()
+    expect(calls.some((call) => call.path.startsWith('/api/questions'))).toBe(false)
+  })
+
+  it('取消或失败保留草稿与预期/实际输入，并能用同一内容重试', async () => {
+    stubBackend()
+    const { editor } = await renderNote()
+    fireEvent.change(screen.getByTestId('draft-attempt-expected'), {
+      target: { value: '预期：分类后两类各有 2 个文件' },
+    })
+    fireEvent.change(screen.getByTestId('draft-attempt-actual'), {
+      target: { value: '实际：全部进了同一类' },
+    })
+    const stepStart = NOTE_BODY.indexOf('第二步')
+    const stepEnd = NOTE_BODY.indexOf('第三步') - 2
+    editor.setSelectionRange(stepStart, stepEnd)
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    await screen.findByTestId('draft-hint-preview')
+    fireEvent.click(screen.getByTestId('draft-hint-cancel'))
+    expect(screen.queryByTestId('draft-hint-preview')).toBeNull()
+    expect(editor.value).toContain('第二步：展开')
+    expect(screen.getByTestId('draft-attempt-expected')).toHaveValue(
+      '预期：分类后两类各有 2 个文件',
+    )
+    expect(screen.getByTestId('draft-attempt-actual')).toHaveValue('实际：全部进了同一类')
+
+    askDraftStepMock.mockResolvedValueOnce({
+      ok: false,
+      message: '这次请求没有开始：模型尚未配置。',
+    })
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    await screen.findByTestId('draft-hint-preview')
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    expect(await screen.findByTestId('draft-hint-error')).toHaveTextContent('模型尚未配置')
+    expect(screen.getByTestId('draft-hint-preview')).toBeInTheDocument()
+    expect(screen.getByTestId('draft-hint-preview-expected')).toHaveTextContent(
+      '分类后两类各有 2 个文件',
+    )
+    expect(editor.value).toContain('第二步：展开')
+
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await waitFor(() => expect(askDraftStepMock).toHaveBeenCalledTimes(2))
+    expect(askDraftStepMock.mock.calls[0]).toEqual(askDraftStepMock.mock.calls[1])
+    await screen.findByTestId('draft-hint-sent')
+  })
+
 })

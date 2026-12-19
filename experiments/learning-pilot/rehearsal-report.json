@@ -1,0 +1,622 @@
+{
+  "absenceHandling": {
+    "hints": [
+      {
+        "effect": "辅助作答按 assisted 排除，不计入独立后测",
+        "item": 1,
+        "participant": "syn-hint",
+        "phase": "post",
+        "recordedField": "unaided",
+        "recordedValue": "0"
+      }
+    ],
+    "incompleteParticipants": [
+      "syn-hint",
+      "syn-withdraw",
+      "syn-early",
+      "syn-missing"
+    ],
+    "ineligibleReasons": {
+      "assisted": 1,
+      "invalid_score": 1
+    },
+    "missingAndExcluded": {
+      "syn-early": {
+        "d7": "delay window from post is shorter than 168 hours",
+        "fork": "delay window from post is shorter than 168 hours"
+      },
+      "syn-hint": {
+        "d7": "post missing, delay window unavailable",
+        "fork": "post missing, delay window unavailable",
+        "post": "missing or ineligible records"
+      },
+      "syn-missing": {
+        "d7": "missing or ineligible records"
+      },
+      "syn-withdraw": {
+        "d7": "missing or ineligible records",
+        "fork": "missing or ineligible records"
+      }
+    },
+    "noImputation": true,
+    "withdrawals": [
+      {
+        "afterPhase": "post",
+        "consentWithdrawn": true,
+        "handling": "停止采集；不追问、不回填；缺失阶段不计 0",
+        "missingPhasesNotZero": true,
+        "participant": "syn-withdraw",
+        "recordsAfterWithdrawal": 0
+      }
+    ]
+  },
+  "conditions": {
+    "active_minutes_source": "仅 post 阶段记录实际有效主动学习分钟",
+    "material": "A/B 使用同一资料与同一冻结题卷",
+    "model": "A/B 使用同一模型与版本；准备与演练不选择也不调用 Provider",
+    "provider_calls_authorized": 0,
+    "provider_calls_made": 0,
+    "time_budget_minutes": 30
+  },
+  "evidenceLevels": {
+    "L1": "PASS",
+    "L2": "PASS synthetic rehearsal",
+    "L3": "NOT RUN",
+    "L4": "NOT RUN"
+  },
+  "forms": {
+    "d7": {
+      "expectedAnswersIncluded": false,
+      "itemCount": 5,
+      "sha256": "1baa650f93d8b2114e34a0113c2255f2fe431561d90c0c047901ba079eaecbac"
+    },
+    "fork": {
+      "expectedAnswersIncluded": false,
+      "itemCount": 3,
+      "sha256": "dacb32ca347a9bee96a51b3e53da9c95a981f5271b64922ca3d971bd51519848"
+    },
+    "post": {
+      "expectedAnswersIncluded": false,
+      "itemCount": 5,
+      "sha256": "2d224b94db90076e74ec034ffd3c04affd45122e77deb3867e1b5e07583f2293"
+    },
+    "pre": {
+      "expectedAnswersIncluded": false,
+      "itemCount": 5,
+      "sha256": "d466120d1f8193975c5e577bac041084fbfb469e5be0ccac28b275eebdffaa46"
+    }
+  },
+  "freezeVersion": "d2dac04ae65d7701fbbb54a1551cedda5dbd6eac916eae714203b71ae10556fd",
+  "grouping": {
+    "assignments": {
+      "syn-complete": "A",
+      "syn-early": "A",
+      "syn-hint": "B",
+      "syn-low": "A",
+      "syn-missing": "B",
+      "syn-withdraw": "B"
+    },
+    "balancedWithinEvenStrata": true,
+    "preScores": {
+      "syn-complete": 100.0,
+      "syn-early": 60.0,
+      "syn-hint": 100.0,
+      "syn-low": 20.0,
+      "syn-missing": 20.0,
+      "syn-withdraw": 60.0
+    },
+    "seed": "learning-pilot-1011-v1",
+    "strata": {
+      "100": {
+        "armCounts": {
+          "A": 1,
+          "B": 1
+        },
+        "participants": [
+          "syn-hint",
+          "syn-complete"
+        ]
+      },
+      "20": {
+        "armCounts": {
+          "A": 1,
+          "B": 1
+        },
+        "participants": [
+          "syn-missing",
+          "syn-low"
+        ]
+      },
+      "60": {
+        "armCounts": {
+          "A": 1,
+          "B": 1
+        },
+        "participants": [
+          "syn-early",
+          "syn-withdraw"
+        ]
+      }
+    }
+  },
+  "humanData": false,
+  "limitations": [
+    "合成演练只验证分组、发卷、盲评、缺席处理与复算流程，不构成真实学习收益。",
+    "模拟时间戳只验证延迟记录校验，不算真实保持；真实延迟须实际经过至少 168 小时。",
+    "未独立审题、未招募、未收集真人数据；真人学习效果 NOT RUN。"
+  ],
+  "networkRequests": 0,
+  "preflight": {
+    "anonymous_records": {
+      "csv_fields": [
+        "participant",
+        "arm",
+        "phase",
+        "utc",
+        "minutes",
+        "item",
+        "first",
+        "unaided",
+        "unseen",
+        "answer",
+        "reason"
+      ],
+      "participant_id": "化名或匿名编号，不含真实姓名、联系方式、学校、雇主或精确地址",
+      "separate_identity_mapping": "如需联系信息，单独保存在协调者位置，不进入产品数据库或 CSV",
+      "status": "NOT RUN"
+    },
+    "answer_context_isolation": {
+      "answers_rubric_and_forms_excluded_from_coach_context": true,
+      "executes_participant_input": false,
+      "forms_exclude_expected_answers": true,
+      "status": "PASS",
+      "tool_imports_agent_or_prompt": false,
+      "tool_reads_product_data": false
+    },
+    "blind_scoring": {
+      "disagreement_review": "分歧复核；无法判定留空，不填零",
+      "reveal_after_scoring_frozen": true,
+      "scorer_sees_arm": false,
+      "seed": "learning-pilot-1011-v1",
+      "status": "NOT RUN"
+    },
+    "consent_and_withdrawal": {
+      "informed_consent_required_before_collection": true,
+      "on_exit": "立即停止采集；按参与者选择导出后删除或直接删除；不追问原因细节、不回填缺失",
+      "status": "NOT RUN",
+      "withdrawal_anytime_without_penalty": true
+    },
+    "incomplete_prerequisites": [
+      {
+        "blocking": true,
+        "id": "independent_item_review",
+        "requirement": "两名未参与出题的独立审题者逐题审查范围、认知操作、题数、分值、rubric 与难度层级，全部一致通过",
+        "status": "NOT RUN"
+      },
+      {
+        "blocking": true,
+        "id": "small_sample_difficulty_check",
+        "requirement": "招募前完成并记录小样难度检查；未完成或未通过不得发卷",
+        "status": "NOT RUN"
+      },
+      {
+        "blocking": true,
+        "id": "preregistered_freeze_signoff",
+        "requirement": "题卷、rubric、freeze_version、协议与预注册分析计划在招募前由协调者与产品负责人确认并冻结",
+        "status": "NOT RUN"
+      },
+      {
+        "blocking": true,
+        "id": "consent_and_withdrawal",
+        "requirement": "知情同意与无惩罚退出/删除流程获批并对参与者执行；退出后停止采集、不影响已同意的匿名汇总，且不回填缺失",
+        "status": "NOT RUN"
+      },
+      {
+        "blocking": true,
+        "id": "anonymous_record_lifecycle",
+        "requirement": "匿名记录与身份映射分离；本机研究数据目录、导出与删除演练获批，不复用正式学习库",
+        "status": "NOT RUN"
+      },
+      {
+        "blocking": true,
+        "id": "blind_scoring_operations",
+        "requirement": "确定盲评评分者、分歧复核者与评分冻结后解盲流程；评分前组别对评分者隐藏",
+        "status": "NOT RUN"
+      },
+      {
+        "blocking": true,
+        "id": "same_conditions_model_authorization",
+        "requirement": "A/B 同资料、同模型与版本、同一 30 分钟时间预算；真实 Provider 若使用须另行授权账户、数据与上限",
+        "status": "NOT RUN"
+      },
+      {
+        "blocking": true,
+        "id": "real_delay_retention_window",
+        "requirement": "真实延迟保持须实际经过至少 168 小时；模拟时间戳不计入真实保持",
+        "status": "NOT RUN"
+      },
+      {
+        "blocking": true,
+        "id": "human_learning_effect",
+        "requirement": "真人学习效果须真实招募、采集与独立审阅；本轮为 NOT RUN",
+        "status": "NOT RUN"
+      }
+    ],
+    "launch_blockers": [
+      "independent_item_review",
+      "small_sample_difficulty_check",
+      "preregistered_freeze_signoff",
+      "consent_and_withdrawal",
+      "anonymous_record_lifecycle",
+      "blind_scoring_operations",
+      "same_conditions_model_authorization",
+      "real_delay_retention_window",
+      "human_learning_effect"
+    ],
+    "ready_for_recruitment": false,
+    "real_learning_effect": "NOT RUN",
+    "review_gate": {
+      "required_independent_reviewers": 2,
+      "required_item_checks": [
+        "范围",
+        "认知操作",
+        "题数",
+        "分值",
+        "rubric",
+        "难度层级"
+      ],
+      "requires_small_sample_difficulty_check": true,
+      "requires_unanimous_agreement": true,
+      "reviewers_must_be_independent_of_item_authors": true,
+      "status": "NOT RUN"
+    },
+    "same_conditions": {
+      "active_minutes_source": "仅 post 阶段记录实际有效主动学习分钟",
+      "material": "A/B 使用同一资料与同一冻结题卷",
+      "model": "A/B 使用同一模型与版本；准备与演练不选择也不调用 Provider",
+      "provider_calls_authorized": 0,
+      "provider_calls_made": 0,
+      "time_budget_minutes": 30
+    },
+    "schema": "learning-pilot-preflight-1",
+    "tool_checks": {
+      "anonymous_csv_template_available": true,
+      "blind_scoring_sheet_rehearsed": true,
+      "frozen_forms_and_rubric_available": true,
+      "real_user_data_read": false,
+      "recruitment_performed": false,
+      "synthetic_rehearsal_available": true
+    }
+  },
+  "providerCalls": 0,
+  "realLearningEffect": "NOT RUN",
+  "recomputation": {
+    "analysisSha256": "0c650670c6c7c3b9803b043fe108503f3bfda79f749d094dc29ebd434659e425",
+    "command": "python scripts/learning_pilot.py analyze rehearsal-records.csv",
+    "recomputedMatches": true,
+    "recordsFieldOrder": [
+      "participant",
+      "arm",
+      "phase",
+      "utc",
+      "minutes",
+      "item",
+      "first",
+      "unaided",
+      "unseen",
+      "answer",
+      "reason"
+    ],
+    "recordsSha256": "bdae94f948a71394d28270dc316a120441108dccc63ce3a9b5caf50f9fccf55f"
+  },
+  "recruited": 0,
+  "schema": "learning-pilot-rehearsal-1",
+  "scoring": {
+    "analysis": {
+      "counts": {
+        "eligible_rows": 98,
+        "ineligible_reasons": {
+          "assisted": 1,
+          "invalid_score": 1
+        },
+        "ineligible_rows": 2,
+        "rows_total": 100
+      },
+      "delay_hours": 168,
+      "freeze_version": "d2dac04ae65d7701fbbb54a1551cedda5dbd6eac916eae714203b71ae10556fd",
+      "incomplete_participants": [
+        "syn-hint",
+        "syn-withdraw",
+        "syn-early",
+        "syn-missing"
+      ],
+      "ineligible_rows": 2,
+      "limitations": [
+        "少于 5 人不报告汇总中位数或 IQR，小样本不作因果结论",
+        "缺失不填零；有效学习分钟为 0 时不计算每有效小时收益",
+        "d7 与 fork 距 post 不足 168 小时不计入延迟/迁移成绩",
+        "真实学习收益 NOT RUN：未独立审题、未招募、未收集真人数据"
+      ],
+      "min_reportable_n": 5,
+      "people": [
+        {
+          "arm": "A",
+          "change_since_post": 0.0,
+          "d7": 100.0,
+          "excluded": {},
+          "fork": 83.33333333333333,
+          "fork_reason": 66.66666666666667,
+          "fork_solution": 100.0,
+          "gain": 0.0,
+          "gain_hour": 0.0,
+          "minutes": 30.0,
+          "participant": "syn-complete",
+          "post": 100.0,
+          "pre": 100.0,
+          "retained_gain": 0.0
+        },
+        {
+          "arm": "B",
+          "change_since_post": null,
+          "d7": null,
+          "excluded": {
+            "d7": "post missing, delay window unavailable",
+            "fork": "post missing, delay window unavailable",
+            "post": "missing or ineligible records"
+          },
+          "fork": null,
+          "fork_reason": null,
+          "fork_solution": null,
+          "gain": null,
+          "gain_hour": null,
+          "minutes": null,
+          "participant": "syn-hint",
+          "post": null,
+          "pre": 100.0,
+          "retained_gain": null
+        },
+        {
+          "arm": "B",
+          "change_since_post": null,
+          "d7": null,
+          "excluded": {
+            "d7": "missing or ineligible records",
+            "fork": "missing or ineligible records"
+          },
+          "fork": null,
+          "fork_reason": null,
+          "fork_solution": null,
+          "gain": -30.0,
+          "gain_hour": -60.0,
+          "minutes": 30.0,
+          "participant": "syn-withdraw",
+          "post": 30.0,
+          "pre": 60.0,
+          "retained_gain": null
+        },
+        {
+          "arm": "A",
+          "change_since_post": null,
+          "d7": null,
+          "excluded": {
+            "d7": "delay window from post is shorter than 168 hours",
+            "fork": "delay window from post is shorter than 168 hours"
+          },
+          "fork": null,
+          "fork_reason": null,
+          "fork_solution": null,
+          "gain": 40.0,
+          "gain_hour": 80.0,
+          "minutes": 30.0,
+          "participant": "syn-early",
+          "post": 100.0,
+          "pre": 60.0,
+          "retained_gain": null
+        },
+        {
+          "arm": "B",
+          "change_since_post": null,
+          "d7": null,
+          "excluded": {
+            "d7": "missing or ineligible records"
+          },
+          "fork": 100.0,
+          "fork_reason": 100.0,
+          "fork_solution": 100.0,
+          "gain": 80.0,
+          "gain_hour": 160.0,
+          "minutes": 30.0,
+          "participant": "syn-missing",
+          "post": 100.0,
+          "pre": 20.0,
+          "retained_gain": null
+        },
+        {
+          "arm": "A",
+          "change_since_post": 0.0,
+          "d7": 50.0,
+          "excluded": {},
+          "fork": 50.0,
+          "fork_reason": 0.0,
+          "fork_solution": 100.0,
+          "gain": 30.0,
+          "gain_hour": 60.0,
+          "minutes": 30.0,
+          "participant": "syn-low",
+          "post": 50.0,
+          "pre": 20.0,
+          "retained_gain": 30.0
+        }
+      ],
+      "real_learning_effect": "NOT RUN",
+      "schema_version": "learning-pilot-1",
+      "scoring_version": "pilot-rubric-1",
+      "summary": {
+        "A": {
+          "change_since_post": {
+            "iqr": null,
+            "median": null,
+            "missing": 1,
+            "n": 2,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "d7": {
+            "iqr": null,
+            "median": null,
+            "missing": 1,
+            "n": 2,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "fork": {
+            "iqr": null,
+            "median": null,
+            "missing": 1,
+            "n": 2,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "fork_reason": {
+            "iqr": null,
+            "median": null,
+            "missing": 1,
+            "n": 2,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "fork_solution": {
+            "iqr": null,
+            "median": null,
+            "missing": 1,
+            "n": 2,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "gain": {
+            "iqr": null,
+            "median": null,
+            "missing": 0,
+            "n": 3,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "gain_hour": {
+            "iqr": null,
+            "median": null,
+            "missing": 0,
+            "n": 3,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "participants": 3,
+          "post": {
+            "iqr": null,
+            "median": null,
+            "missing": 0,
+            "n": 3,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "pre": {
+            "iqr": null,
+            "median": null,
+            "missing": 0,
+            "n": 3,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "retained_gain": {
+            "iqr": null,
+            "median": null,
+            "missing": 1,
+            "n": 2,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          }
+        },
+        "B": {
+          "change_since_post": {
+            "iqr": null,
+            "median": null,
+            "missing": 3,
+            "n": 0,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "d7": {
+            "iqr": null,
+            "median": null,
+            "missing": 3,
+            "n": 0,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "fork": {
+            "iqr": null,
+            "median": null,
+            "missing": 2,
+            "n": 1,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "fork_reason": {
+            "iqr": null,
+            "median": null,
+            "missing": 2,
+            "n": 1,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "fork_solution": {
+            "iqr": null,
+            "median": null,
+            "missing": 2,
+            "n": 1,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "gain": {
+            "iqr": null,
+            "median": null,
+            "missing": 1,
+            "n": 2,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "gain_hour": {
+            "iqr": null,
+            "median": null,
+            "missing": 1,
+            "n": 2,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "participants": 3,
+          "post": {
+            "iqr": null,
+            "median": null,
+            "missing": 1,
+            "n": 2,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "pre": {
+            "iqr": null,
+            "median": null,
+            "missing": 0,
+            "n": 3,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          },
+          "retained_gain": {
+            "iqr": null,
+            "median": null,
+            "missing": 3,
+            "n": 0,
+            "note": "样本不足（n<5），不报告汇总中位数或 IQR，不作因果结论"
+          }
+        }
+      }
+    },
+    "blind": true,
+    "blindFields": [
+      "participant",
+      "phase",
+      "utc",
+      "minutes",
+      "item",
+      "first",
+      "unaided",
+      "unseen",
+      "answer",
+      "reason"
+    ],
+    "blindSheetContainsArm": false,
+    "mappingDigest": "776beeb08d2c5ba30cfa67b4ac7d5b6117657c1fa814ec1d1f10efd9f49c0844",
+    "unblindMatchesRows": true
+  },
+  "simulatedTimeCountsAsRetention": false,
+  "synthetic": true
+}

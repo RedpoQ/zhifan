@@ -129,6 +129,12 @@ from app.services.agent.global_learning_state import (
 from app.services.agent.learning_state_projection import (
     unit_weaknesses as unit_weaknesses,
 )
+from app.services.agent.thread_context_projection import (
+    MAX_THREAD_QUOTE_CHARS as MAX_THREAD_QUOTE_CHARS,
+    THREAD_QUOTE_TRUNCATION_MARK as THREAD_QUOTE_TRUNCATION_MARK,
+    project_continuity_state,
+    project_due_review,
+)
 from app.services.agent.thread_submission import (
     ThreadSubmission,
     project_thread_submission,
@@ -154,7 +160,6 @@ MAX_THREAD_PROBLEM_CHARS = 600
 MAX_THREAD_NOTE_CHARS = 2_400
 THREAD_NOTE_HEAD_CHARS = 800
 THREAD_NOTE_TAIL_CHARS = 1_600
-MAX_THREAD_QUOTE_CHARS = 240
 MAX_THREAD_CHECKPOINTS = 4
 #: Long-term-memory recall budgets (``docs/architecture/LONGTERM_MEMORY_CONTRACT.md``
 #: §4.2). Deliberately their own constants: recall spans several owners where the
@@ -171,7 +176,6 @@ GOAL_DESCRIPTION_TRUNCATION_MARK = "…（目标说明已截断）"
 #: The middle of a truncated artifact note: ``{omitted}`` is the exact character
 #: count the model cannot see, so "there is more" is never a vague claim.
 THREAD_NOTE_TRUNCATION_MARK = "\n\n…（此处省略 {omitted} 字，作品开头与结尾已保留）…\n\n"
-THREAD_QUOTE_TRUNCATION_MARK = "…（已截断）"
 THREAD_PROBLEM_TRUNCATION_MARK = "…（题目已截断）"
 
 
@@ -356,6 +360,7 @@ class ThreadContext:
     accepted_explanation: str | None = None
     active_challenge: Mapping[str, object] | None = None
     due_review: Mapping[str, object] | None = None
+    continuity_state: Mapping[str, object] | None = None
 
     def to_wire(self) -> dict[str, object]:
         wire: dict[str, object] = {
@@ -384,6 +389,8 @@ class ThreadContext:
             wire["acceptedExplanation"] = self.accepted_explanation
         if self.referenced_submission is not None:
             wire["referencedSubmission"] = self.referenced_submission
+        if self.continuity_state is not None:
+            wire["continuityState"] = dict(self.continuity_state)
         return wire
 
 
@@ -698,7 +705,39 @@ def _resolve_thread(
         if note_pointer is None
         else (note.state if note is not None else _note_state_hint(note_status))
     )
+    from app.services.agent.memory_control import read_global_revoked_refs
+    revoked_refs = read_global_revoked_refs(db_path=db_path)
+    owner_thread_id = str(raw_thread.get("id") or thread_id)
+    if f"study_threads:{owner_thread_id}" in revoked_refs:
+        return ThreadContext(
+            id=owner_thread_id,
+            revision=_int_or_none(raw_thread.get("revision")) or 0,
+            updated_at=None,
+            conversation_id=None,
+            title=None,
+            problem_statement=None,
+            checkpoint_summary=None,
+            next_action=None,
+            source_state="none",
+            source=None,
+            note_id=None,
+            note_state="none",
+            note=None,
+            checkpoints=(),
+            omitted_checkpoints=0,
+            submission=(
+                None
+                if not include_submission
+                else project_thread_submission(
+                    bundle.get("latestSubmission"), thread_id=owner_thread_id
+                )
+            ),
+            continuity_state=project_continuity_state(
+                bundle.get("continuityState"), revoked=True
+            ),
+        )
     checkpoints, omitted = _thread_checkpoints(bundle.get("checkpoints"))
+    continuity_state = project_continuity_state(bundle.get("continuityState"))
     problem_statement = _text(raw_thread.get("problemStatement"))
     if (
         problem_statement is not None
@@ -709,7 +748,6 @@ def _resolve_thread(
             + THREAD_PROBLEM_TRUNCATION_MARK
         )
     revision = raw_thread.get("revision")
-    owner_thread_id = str(raw_thread.get("id") or thread_id)
     return ThreadContext(
         id=owner_thread_id,
         revision=_int_or_none(revision) or 0,
@@ -736,31 +774,9 @@ def _resolve_thread(
         checkpoints=checkpoints,
         omitted_checkpoints=omitted,
         active_challenge=_as_mapping(bundle.get("activeChallenge")),
-        due_review=_bundle_due_review(bundle),
+        due_review=project_due_review(bundle),
+        continuity_state=continuity_state,
     )
-
-
-def _bundle_due_review(
-    bundle: Mapping[str, object],
-) -> dict[str, object] | None:
-    """The bundle's due answer, copied field by field, or ``None`` when absent.
-
-    The count is not defaulted to 0: a bundle that carries no due answer is a
-    fact this adapter does not have, and a real zero is only a zero when the
-    owner said so.
-    """
-
-    count = bundle.get("dueReviewCount")
-    if not isinstance(count, int) or isinstance(count, bool):
-        return None
-    items = bundle.get("dueItems")
-    return {
-        "dueReviewCount": count,
-        "dueItems": [
-            dict(item) for item in items if isinstance(item, Mapping)
-        ] if isinstance(items, list) else [],
-        "nextDueAt": _text(bundle.get("nextDueAt")),
-    }
 
 
 def _thread_scope(
@@ -1036,10 +1052,6 @@ def _typed_read_errors() -> Iterator[None]:
             "读取学习状态失败（数据库不可用），本次请求没有发送。",
             detail={"reason": "storage_unavailable"},
         ) from exc
-
-
-
-
 #: Stamp fields that must match exactly: they name *which* goal, material, note
 #: or thread is sent, and no drift may silently change that identity.
 _STRICT_STAMP_FIELDS = (

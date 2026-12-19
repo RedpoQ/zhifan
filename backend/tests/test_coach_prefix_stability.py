@@ -12,16 +12,16 @@ What this file proves, mechanically:
   runtime reads as its system prompt;
 * the same holds at the pure seam (``build_system_prompt``), which takes no
   request and therefore has no per-run input to vary with;
-* the card catalog is not part of that prefix, and the one line that names it is
-  present only where the card tool is actually granted;
+* the card catalog is not part of that prefix, and the per-turn directory names
+  it only where the card tool is actually granted;
 * ``prompt.py`` carries no source-level restatement of the old "this run enabled
   no teaching skill, so do not diagnose or set an exercise" prohibition;
 * three ``direct_answer`` runs over the real HTTP API, with the deterministic
   runtime, each finishing with a non-empty assistant turn - the pipeline replay of
   the scenario that used to produce an empty reply (the prefix-bytes claim is the
   launch-level case above, not a second reading of a constant);
-* every id the procedure directory names either is published for that run or the
-  prefix states what to do when the tool list cannot offer it.
+* the per-turn procedure directory lists exactly the skills this run actually
+  published, and a direct-answer run can load every id it names;
 
 Not proven here: the provider's cache behaviour (#763), and what a real model
 does with this prefix. The live ``direct_answer`` replay and
@@ -36,7 +36,6 @@ import re
 import stat
 from pathlib import Path
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -57,7 +56,9 @@ from app.services.agent.openui_catalog import (
 from app.services.agent.policy_snapshot import ToolPolicySnapshot
 from app.services.agent.prompt import (
     ADAPTIVE_TEACHING_CONTRACT,
+    PROCEDURE_DIRECTORY_HEADER,
     PRODUCT_PERSONA,
+    build_prompt,
     build_system_prompt,
     render_dsh_persona_patch,
 )
@@ -65,6 +66,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeConfigSnapshot,
     RuntimeStartRequest,
 )
+from app.services.agent.skills.loader import skill_body
 from app.services.agent.skills.routing import IN_RUN_SELECTION
 from tests.agent_support import default_profile, make_services
 
@@ -162,35 +164,58 @@ def test_two_turns_of_one_session_write_the_same_system_bytes(tmp_path: Path) ->
 
 
 def test_the_prefix_has_no_per_run_input_at_all() -> None:
-    """纯接缝层：system 文本只由能力开关决定，因此不可能逐轮漂移。"""
+    """纯接缝层：system 文本逐轮一致，不含目录或路由候选。"""
 
-    assert build_system_prompt() == build_system_prompt(include_artifacts=True)
-    assert build_system_prompt().startswith(PRODUCT_PERSONA)
-    assert ADAPTIVE_TEACHING_CONTRACT in build_system_prompt()
-    patch = render_dsh_persona_patch(build_system_prompt())
+    prefix = build_system_prompt()
+    assert prefix.startswith(PRODUCT_PERSONA)
+    assert ADAPTIVE_TEACHING_CONTRACT in prefix
+    assert PROCEDURE_DIRECTORY_HEADER not in prefix
+    assert "`retrieval-practice`" not in prefix
+    patch = render_dsh_persona_patch(prefix)
     body = [line[6:] for line in patch.splitlines() if line.startswith("      ")]
-    assert "\n".join(body) == build_system_prompt()
+    assert "\n".join(body) == prefix
 
 
-@pytest.mark.parametrize("include_artifacts", [True, False], ids=["cards", "chat"])
-def test_the_card_catalog_is_never_in_the_prefix(include_artifacts: bool) -> None:
-    prefix = build_system_prompt(include_artifacts=include_artifacts)
+def test_the_card_catalog_is_never_in_the_prefix() -> None:
+    prefix = build_system_prompt()
     assert render_openui_catalog_v2_guidance() not in prefix
     assert "交互卡 Catalog v2" not in prefix
-    named = f"`{CATALOG_SKILL_ID}`" in prefix
-    assert named is include_artifacts
+    assert f"`{CATALOG_SKILL_ID}`" not in prefix
 
 
-def test_turning_the_card_tool_on_adds_only_one_directory_line() -> None:
-    """能力开关只加/减一行目录；它不改写已有前缀，缓存照样命中。"""
+def test_turning_the_card_tool_on_adds_only_one_directory_line(tmp_path: Path) -> None:
+    """能力开关只增加可加载目录的一行，不改写稳定前缀，缓存照样命中。"""
 
-    chat = build_system_prompt(include_artifacts=False)
-    cards = build_system_prompt(include_artifacts=True)
+    card_policy = ToolPolicySnapshot(frozenset({"artifact.create"}), (), "test", "dsh")
+    chat_request = _request(
+        run_id="run-directory-chat",
+        user_input="讲讲这个概念。",
+        mode="guided",
+        candidates=["guided-explanation"],
+        skill=None,
+    )
+    cards_request = _request(
+        run_id="run-directory-cards",
+        user_input="讲讲这个概念。",
+        mode="guided",
+        candidates=["guided-explanation"],
+        skill=None,
+        tool_policy=card_policy,
+    )
+    chat_plan = _launch(tmp_path, chat_request)
+    cards_plan = _launch(tmp_path, cards_request)
+    chat_prompt = build_prompt(
+        chat_request, published_skills=chat_plan.published_skills
+    )
+    cards_prompt = build_prompt(
+        cards_request, published_skills=cards_plan.published_skills
+    )
 
-    added = set(cards.splitlines()) - set(chat.splitlines())
+    added = set(cards_prompt.splitlines()) - set(chat_prompt.splitlines())
     assert len(added) == 1, added
     assert CATALOG_SKILL_ID in added.pop()
-    assert set(chat.splitlines()) <= set(cards.splitlines())
+    assert set(chat_prompt.splitlines()) <= set(cards_prompt.splitlines())
+    assert build_system_prompt() == build_system_prompt()
 
 
 def test_prompt_source_keeps_no_prohibition_against_diagnosing_or_asking() -> None:
@@ -282,25 +307,37 @@ def test_the_run_patch_is_private_and_run_scoped(tmp_path: Path) -> None:
     assert "personaPrefix: |-" in written
 
 
-def test_every_directory_id_names_a_file_this_run_can_load(tmp_path: Path) -> None:
-    """目录与发布同源（#758 复审）：指到的 id 要么真发布了，要么明确按兜底继续。
+def test_without_real_publication_the_prompt_shows_no_directory() -> None:
+    """不带发布结果的路径（例如 native）不能显示虚假目录。"""
 
-    ``publish_run_skills`` 只发布路由候选（``candidates ⊆ COMPATIBLE_SKILLS[mode]``），
-    所以 ``direct_answer`` 那种 run 的目录里会有一个加载不到的 id。前缀因此写明
-    "只加载本次工具列表里真正有的那几份，列不出来就按常驻契约继续"，这条兜底与 id
-    必须同时出现 - 否则就是把模型指向一个不存在的文件。
-    """
+    request = _request(
+        run_id="run-no-publication",
+        user_input="讲讲这个概念。",
+        mode="guided",
+        candidates=["guided-explanation"],
+        skill=None,
+    )
+    visible = build_prompt(request)
+    assert PROCEDURE_DIRECTORY_HEADER not in visible
+    assert "`guided-explanation`" not in visible
+
+
+def test_every_directory_id_names_a_file_this_run_can_load(tmp_path: Path) -> None:
+    """每轮可见目录与发布文件同源：#774 两个集合必须完全相等。"""
 
     card_policy = ToolPolicySnapshot(frozenset({"artifact.create"}), (), "test", "dsh")
     full_daily = ["learning-diagnosis", "guided-explanation", "retrieval-practice",
                   "learning-reflection"]
     no_practice = ["guided-explanation", "learning-reflection"]
     cases = (
-        ("guided", full_daily, card_policy, True, set()),
-        ("direct_answer", no_practice, card_policy, True, {"retrieval-practice"}),
-        ("direct_answer", no_practice, None, False, {"retrieval-practice"}),
+        ("guided", full_daily, card_policy, True),
+        ("guided", full_daily, None, False),
+        ("direct_answer", no_practice, card_policy, True),
+        ("direct_answer", no_practice, None, False),
+        ("independent_practice", ["retrieval-practice"], card_policy, True),
+        ("independent_practice", ["retrieval-practice"], None, False),
     )
-    for index, (mode, candidates, policy, with_cards, expected_missing) in enumerate(cases):
+    for index, (mode, candidates, policy, with_cards) in enumerate(cases):
         request = _request(
             run_id=f"run-directory-{index}",
             user_input="讲讲这个概念。",
@@ -311,16 +348,43 @@ def test_every_directory_id_names_a_file_this_run_can_load(tmp_path: Path) -> No
         )
         plan = _launch(tmp_path, request)
         published = {path.stem for path in (plan.home / "skills").glob("*.md")}
-        assert published == set(candidates) | ({CATALOG_SKILL_ID} if with_cards else set())
+        expected = set(candidates) | ({CATALOG_SKILL_ID} if with_cards else set())
+        assert published == expected
 
+        visible = build_prompt(request, published_skills=plan.published_skills)
+        named = set(re.findall(r"- `([a-z-]+)`：", visible))
+        assert named == published, (mode, sorted(named), sorted(published))
+        assert ("去中央作答" in visible) == ("retrieval-practice" in published)
         prefix = (plan.home / "zhifan-teaching.yaml").read_text(encoding="utf-8")
-        named = set(re.findall(r"- `([a-z-]+)`：", prefix))
-        missing = named - published
-        assert missing == expected_missing, (mode, sorted(missing))
-        if missing:
-            assert "列不出来就按上面的常驻契约继续" in prefix
+        assert PROCEDURE_DIRECTORY_HEADER not in prefix
+        assert set(re.findall(r"- `([a-z-]+)`：", prefix)) == set()
+
+
+def test_direct_answer_loads_every_directory_skill(tmp_path: Path) -> None:
+    """直答模式按本轮目录加载任一 id 都成功，且没有放宽为未发布技能。"""
+
+    card_policy = ToolPolicySnapshot(frozenset({"artifact.create"}), (), "test", "dsh")
+    request = _request(
+        run_id="run-direct-answer-load",
+        user_input="出题考我",
+        mode="direct_answer",
+        candidates=["guided-explanation", "learning-reflection"],
+        skill=None,
+        tool_policy=card_policy,
+    )
+    plan = _launch(tmp_path, request)
+    visible = build_prompt(request, published_skills=plan.published_skills)
+    named = set(re.findall(r"- `([a-z-]+)`：", visible))
+    assert named == {"guided-explanation", "learning-reflection", CATALOG_SKILL_ID}
+    assert "retrieval-practice" not in named
+    assert {path.stem for path in (plan.home / "skills").glob("*.md")} == named
+    for skill_id in named:
+        text = (plan.home / "skills" / f"{skill_id}.md").read_text(encoding="utf-8")
+        assert f"name: {skill_id}\n" in text
+        if skill_id == CATALOG_SKILL_ID:
+            assert render_openui_catalog_v2_guidance() in text
         else:
-            assert named <= published
+            assert skill_body(skill_id) in text
 
 
 def test_no_daily_skill_body_is_delivered_by_the_prefix(tmp_path: Path) -> None:

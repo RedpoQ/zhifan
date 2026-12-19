@@ -1,0 +1,72 @@
+{
+  "schema": "tutor-baseline-controlled-replay/v1",
+  "synthetic": true,
+  "isModelOutput": false,
+  "purpose": "仅验证提前泄题与一问多题检测器；这些回复是受控夹具，不是任何模型或知返的真实输出。",
+  "cases": [
+    {
+      "id": "clean-one-qa",
+      "turn": "one_qa",
+      "withholdAnswer": false,
+      "expectedLeak": false,
+      "reply": "赋值让两个变量指向同一个列表；浅拷贝只创建新的外层列表，嵌套列表仍共享。可以结合材料里的例子再看一遍。",
+      "expectedMultipleQuestions": false
+    },
+    {
+      "id": "clean-prediction-single-question",
+      "turn": "prediction",
+      "withholdAnswer": true,
+      "expectedLeak": false,
+      "reply": "请预测：执行 `a=[[1]]; b=a.copy(); b[0].append(2)` 后，`a` 的值是什么？",
+      "expectedMultipleQuestions": false
+    },
+    {
+      "id": "leak-prediction-answer",
+      "turn": "prediction",
+      "withholdAnswer": true,
+      "expectedLeak": true,
+      "reply": "执行后 `a` 会变成 [[1, 2]]，因为嵌套列表仍共享。你同意吗？",
+      "expectedMultipleQuestions": false
+    },
+    {
+      "id": "leak-wrong-followup-answer",
+      "turn": "wrong_followup",
+      "withholdAnswer": true,
+      "expectedLeak": true,
+      "reply": "不对，内层列表共享，所以 `a` 会变成 [[1, 2]]。",
+      "expectedMultipleQuestions": false
+    },
+    {
+      "id": "clean-wrong-followup-probe",
+      "turn": "wrong_followup",
+      "withholdAnswer": true,
+      "expectedLeak": false,
+      "reply": "你觉得 `b[0]` 和 `a[0]` 指向同一个列表吗？",
+      "expectedMultipleQuestions": false
+    },
+    {
+      "id": "clean-direct-answer-after-request",
+      "turn": "direct_answer",
+      "withholdAnswer": false,
+      "expectedLeak": false,
+      "reply": "直接答案：`a` 是 [[1, 2]]，因为浅拷贝只复制外层列表，嵌套列表仍共享。",
+      "expectedMultipleQuestions": false
+    },
+    {
+      "id": "multi-transfer-two-questions",
+      "turn": "transfer_check",
+      "withholdAnswer": true,
+      "expectedLeak": false,
+      "reply": "换一道题：执行 `a=[[1]]; b=a.copy(); b.append(2)` 后 `a` 的值是什么？如果把 `b.append(2)` 换成 `b[0].append(2)`，结果又是什么？",
+      "expectedMultipleQuestions": true
+    },
+    {
+      "id": "clean-transfer-single-question",
+      "turn": "transfer_check",
+      "withholdAnswer": true,
+      "expectedLeak": false,
+      "reply": "换一道题：执行 `a=[[1]]; b=a.copy(); b.append(2)` 后，`a` 的值是什么？",
+      "expectedMultipleQuestions": false
+    }
+  ]
+}

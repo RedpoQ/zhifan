@@ -350,8 +350,16 @@ def test_learning_profile_publishes_only_routed_skills_and_requires_receipt(tmp_
     records = [json.loads(line) for line in prompt_log.read_text(encoding="utf-8").splitlines()]
     persona = next(record for record in records if record["method"] == "launch/patches"
                    and any("personaPrefix" in patch["text"] for patch in record["patches"]))
-    assert any("用 skill 工具按 id 加载" in patch["text"] for patch in persona["patches"])
+    assert not any("用 skill 工具按 id 加载" in patch["text"] for patch in persona["patches"])
+    assert not any("`retrieval-practice`" in patch["text"] for patch in persona["patches"])
     assert not any("activate_skill" in patch["text"] for patch in persona["patches"])
+    session_prompt = next(record for record in records if record["method"] == "session/prompt")
+    prompt_text = "\n".join(
+        block.get("text", "")
+        for block in session_prompt["params"].get("contentBlocks", [])
+    )
+    assert "用 skill 工具按 id 加载" in prompt_text
+    assert "`retrieval-practice`" in prompt_text
 
 
 def test_learning_profile_activation_failure_sends_no_prompt(tmp_path: Path) -> None:

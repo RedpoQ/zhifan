@@ -47,8 +47,59 @@ export type StudyThread = {
   updatedAt: string
 }
 
+export type ThreadRecordCategory = 'independent' | 'assisted' | 'self_reported' | 'unknown'
+
+export type ThreadRecordBucket = 'progress' | 'needs_help' | 'to_verify'
+
+export type ThreadRecordRef = {
+  kind: 'challenge' | 'practice_pack' | 'checkpoint' | string
+  id: string | null
+  threadId: string
+  attemptId?: string | null
+  promptId?: string | null
+  responseId?: string | null
+  questionId?: string | null
+  checkpointId?: string | null
+  documentId?: string | null
+  learningUnitId?: string | null
+  observationId?: string | null
+}
+
+export type ThreadRecordSummaryItem = {
+  threadId: string
+  taskKey: string
+  taskLabel: string
+  category: ThreadRecordCategory
+  categoryLabel: string
+  bucket: ThreadRecordBucket
+  basis: string
+  limitations: string[]
+  occurredAt: string | null
+  record: ThreadRecordRef
+  recordId: string
+  earlierRecordCount?: number
+}
+
+export type ThreadRecordSummary = {
+  version: string
+  threadId: string
+  state: 'ready' | 'no_records' | 'withdrawn' | string
+  items: ThreadRecordSummaryItem[]
+  progress: ThreadRecordSummaryItem[]
+  needsHelp: ThreadRecordSummaryItem[]
+  toVerify: ThreadRecordSummaryItem[]
+  withdrawnCount: number
+  counts: {
+    progress: number
+    needsHelp: number
+    toVerify: number
+  }
+  limitations: string[]
+}
+
 export type StudyThreadSummary = StudyThread & {
   schedule: StudyThreadScheduleProjection | null
+  recordSummary?: ThreadRecordSummary | null
 }
 
 export type StudyThreadListResponse = {

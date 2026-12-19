@@ -696,7 +696,8 @@ def test_get_practice_pack_returns_committed_item_submissions(
 
     assert fetched["submissions"] == {tf["itemId"]: submitted}
     with _conn(db_path) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM answer_attempts").fetchone()[0] == 1
+        attempt = conn.execute("SELECT id FROM answer_attempts").fetchone()
+    assert attempt is not None and submitted["attemptId"] == attempt[0]
 
 
 def test_new_key_cannot_submit_an_active_pack_item_twice(

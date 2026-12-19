@@ -7,35 +7,55 @@ fixed-count correction path to global dialogue.
 
 from __future__ import annotations
 
+from app.services.agent.graded_help import (
+    decide_help,
+    explicit_intervention_for_help,
+)
+from app.services.agent.learner_plan import decide_learner_plan
+from app.services.agent.practice_blockage import decide_practice_blockage
+from app.services.agent.practice_start import decide_practice_start
+from app.services.agent.progress_feedback import decide_progress_feedback
+from app.services.agent.socratic_tutoring import decide_socratic_tutoring
 from app.services.agent.teaching_decision_signals import (
     GOAL_NAME_KEY,
     asks_direction_for,
     decide_performance,
     detect_learner_control,
+    explanation_switch_is_actionable,
+    skip_prerequisite_requested,
 )
 from app.services.agent.teaching_decision_types import (
     BLOCKAGE_CAUSE_LABELS,
     DIRECTION_MINIMAL_QUESTION,
+    HELP_LEVEL_LABELS,
     INTERVENTIONS,
     PERSPECTIVES,
     AnalogyDecision,
+    BlockageCause,
     BlockageDecision,
     DepthDecision,
     DepthLevel,
     DirectionDecision,
+    ExplanationCheckDecision,
     GoalFact,
+    HelpDecision,
     ImmediateIntent,
     InterestRoute,
     Intervention,
     InterventionDecision,
     LearnerControl,
     LocalGuidance,
+    PerformanceDecision,
     PersonalizationDecision,
     Perspective,
+    PracticeStartPhase,
     PriorKnowledgeFact,
     TeachingDecision,
     TeachingSituation,
+    TemporaryPrerequisiteDecision,
 )
+from app.services.agent.teaching_immediate_direction import resolve_immediate_direction
+from app.services.agent.transfer_verification import decide_transfer_verification
 
 
 def _choose_goal(goals: tuple[GoalFact, ...]) -> GoalFact | None:
@@ -56,6 +76,7 @@ def _decide_direction(
     situation: TeachingSituation,
     control: LearnerControl,
     blockage_question: str | None,
+    performance: PerformanceDecision,
 ) -> DirectionDecision:
     if control.intent in {
         ImmediateIntent.PAUSE_OR_STOP,
@@ -84,6 +105,11 @@ def _decide_direction(
             uncertainty=("不从关键词或旧对话推断学习方向或下一步。",),
             question=None,
         )
+    immediate = resolve_immediate_direction(
+        situation, blockage_question, performance
+    )
+    if immediate is not None:
+        return immediate
     asks_direction = asks_direction_for(situation)
     allow_question = (
         asks_direction
@@ -253,7 +279,7 @@ def _decide_analogy(
             break
     if chosen is None:
         return None
-    shared = chosen.shared_property or "可迁移的那一部分"
+    shared = chosen.shared_property or "当前动作需要的那一步关联或匹配"
     if chosen.non_transferable:
         limits = "、".join(chosen.non_transferable)
     else:
@@ -261,7 +287,11 @@ def _decide_analogy(
     boundary = (
         f"类比只对应「{chosen.target_concept}」的「{shared}」；"
         f"{limits}在{chosen.domain}里的设定不适用于真实系统，"
+        "尤其旧经验按一对一处理时，一对多场景会返回多条或重复，"
         "不能据此推断真实规则。"
+    )
+    effective = (
+        f"只借「{shared}」这一步；{chosen.domain}中的其余规则不迁移"
     )
     return AnalogyDecision(
         domain=chosen.domain,
@@ -269,6 +299,132 @@ def _decide_analogy(
         target_concept=chosen.target_concept,
         shared_property=shared,
         boundary=boundary,
+        effective_for=effective,
+    )
+
+
+def _attempt_stable_key(attempt) -> tuple[str, ...]:
+    return (
+        attempt.occurred_at or "",
+        attempt.question_id or "",
+        attempt.result,
+        attempt.hint_state,
+        attempt.user_answer or "",
+        attempt.stem or "",
+        attempt.unit_id or "",
+        attempt.thread_id or "",
+        attempt.concept_id or "",
+    )
+
+
+def _latest_attempt(situation: TeachingSituation):
+    if not situation.attempts:
+        return None, False
+    ordered = sorted(situation.attempts, key=_attempt_stable_key)
+    latest = ordered[-1]
+    latest_time = latest.occurred_at or ""
+    ambiguous = (
+        sum(1 for item in situation.attempts if (item.occurred_at or "") == latest_time)
+        > 1
+    )
+    return latest, ambiguous
+
+
+def _attempt_text(attempt, *, include_id: bool = True) -> str:
+    parts = [attempt.attempt_id] if include_id else []
+    if attempt.result:
+        parts.append(f"结果：{attempt.result}")
+    if attempt.question_id:
+        parts.append(f"题目：{attempt.question_id}")
+    if attempt.user_answer:
+        parts.append(f"作答：{attempt.user_answer[:80]}")
+    if attempt.stem:
+        parts.append(f"题干：{attempt.stem[:80]}")
+    return "；".join(parts)
+
+
+def _decide_temporary_prerequisite(
+    situation: TeachingSituation,
+    control: LearnerControl,
+    blockage: BlockageDecision,
+    analogy: AnalogyDecision | None,
+) -> TemporaryPrerequisiteDecision | None:
+    if control.intent in {
+        ImmediateIntent.PAUSE_OR_STOP,
+        ImmediateIntent.DECLINE,
+    }:
+        return None
+    latest, ambiguous_latest = _latest_attempt(situation)
+    task = (
+        situation.thread_task
+        or situation.mainline
+        or situation.material_topic
+        or situation.lesson_topic
+    )
+    missing = tuple(
+        item.name for item in situation.prerequisites if item.status != "known"
+    )
+    has_prereq_evidence = any("前置" in item for item in blockage.evidence)
+    active = bool(
+        missing
+        or situation.prerequisites
+        or has_prereq_evidence
+        or blockage.cause is BlockageCause.PREREQUISITE_KNOWLEDGE
+        or blockage.reviewed
+        or (
+            analogy is not None
+            and task is not None
+            and bool(situation.prior_knowledge)
+        )
+    )
+    if not active:
+        return None
+    action = (
+        task
+        or (latest.stem if latest is not None and latest.stem else None)
+        or situation.learner_message
+        or "当前任务"
+    )
+    if missing:
+        needed = "、".join(missing)
+    elif situation.prerequisites:
+        needed = "、".join(item.name for item in situation.prerequisites)
+    else:
+        needed = f"「{action}」当前动作需要的那一步前置"
+    skip_requested = skip_prerequisite_requested(situation.learner_message)
+    original_question = (
+        situation.original_question
+        or (latest.stem if latest is not None and latest.stem else None)
+        or task
+    )
+    original_attempt = situation.original_attempt or (
+        _attempt_text(latest, include_id=not ambiguous_latest)
+        if latest is not None
+        else None
+    )
+    return_to = task or situation.mainline or original_question or action
+    return_position = situation.return_position or (
+        f"原题：{original_question}"
+        if original_question
+        else f"原任务：{return_to}"
+    )
+    skip_hint = (
+        "已按学习者要求跳过前置补充，直接回到原题；跳过不等于错误，也不标为已会。"
+        if skip_requested
+        else "可随时跳过前置补充，直接回到原任务；跳过不等于错误，也不标为已会。"
+    )
+    return TemporaryPrerequisiteDecision(
+        needed_knowledge=needed,
+        for_action=action,
+        bridge=None if skip_requested else analogy,
+        return_to=return_to,
+        original_question=original_question,
+        original_attempt=original_attempt,
+        return_position=return_position,
+        allow_skip=True,
+        skip_hint=skip_hint,
+        skip_requested=skip_requested,
+        reapply_mastery_claimed=False,
     )
 
 
@@ -323,10 +479,28 @@ def _allowed_interventions(control: LearnerControl) -> tuple[Intervention, ...]:
     return tuple(allowed)
 
 
+def _explanation_intervention(
+    explanation: ExplanationCheckDecision,
+) -> Intervention:
+    approach = explanation.next_approach or ""
+    if approach in {"contrast", "counterexample"}:
+        return Intervention.CONTRAST
+    if approach == "diagram":
+        return Intervention.VISUALIZATION
+    if approach == "worked_steps":
+        return Intervention.DEMONSTRATION
+    return Intervention.CONTRAST
+
+
 def _decide_intervention(
     control: LearnerControl,
     blockage: BlockageDecision,
+    explanation: ExplanationCheckDecision,
     interest: InterestRoute | None,
+    temporary: TemporaryPrerequisiteDecision | None,
+    help: HelpDecision,
+    *,
+    fatigue_expressed: bool = False,
 ) -> InterventionDecision:
     allowed = _allowed_interventions(control)
     deferred = False
@@ -336,6 +510,9 @@ def _decide_intervention(
     elif control.intent is ImmediateIntent.DIRECT_ANSWER:
         primary = Intervention.EXPLANATION
         reason = "学习者明确要求直接答案，先直接给足、不再劝阻"
+    elif control.intent is ImmediateIntent.HINT_ONLY:
+        primary = Intervention.HINT
+        reason = "学习者只想要提示，给方向性提示并暂扣答案与完整解法"
     elif control.intent is ImmediateIntent.ADVICE_ONLY:
         primary = Intervention.EXPLANATION
         reason = "学习者只要建议或讲解，保持只读、不布置练习"
@@ -348,6 +525,24 @@ def _decide_intervention(
     elif control.intent is ImmediateIntent.STEP_BY_STEP:
         primary = Intervention.DEMONSTRATION
         reason = "学习者要求一步一步带做"
+    elif temporary is not None and temporary.skip_requested:
+        primary = Intervention.NO_INTERVENTION
+        reason = "学习者要求跳过前置补充，直接回到原任务；不强迫补前置"
+    elif (help_intervention := explicit_intervention_for_help(help)) is not None:
+        primary = help_intervention
+        reason = (
+            "学习者本轮明确要求对应分级帮助："
+            f"{HELP_LEVEL_LABELS[help.level]}"
+        )
+    elif fatigue_expressed and control.intent is ImmediateIntent.DEFAULT:
+        primary = Intervention.NO_INTERVENTION
+        reason = "学习者表达疲惫，允许现在结束并保留下一步，不追加新任务"
+    elif explanation_switch_is_actionable(control, explanation):
+        primary = _explanation_intervention(explanation)
+        reason = (
+            "同一误解按时间顺序反复出现，上一种解释未奏效；"
+            "先指出其局限，再换一种教学方式并让学习者预测核对"
+        )
     elif blockage.reviewed and blockage.cause is not None:
         primary = Intervention(blockage.minimal_distinguisher)
         label = BLOCKAGE_CAUSE_LABELS[blockage.cause]
@@ -385,14 +580,82 @@ def decide_teaching(situation: TeachingSituation) -> TeachingDecision:
     control = detect_learner_control(
         situation.learner_message, interest_focus=situation.interest_focus
     )
+    practice = decide_practice_start(situation, control)
     performance = decide_performance(situation)
+    help = decide_help(situation, control, performance)
+    progress = decide_progress_feedback(situation, control, performance, help)
+    practice_blockage = decide_practice_blockage(situation, control, practice)
+    transfer_verification = decide_transfer_verification(
+        situation, control, practice_blockage
+    )
+    learner_plan = decide_learner_plan(situation, control, practice_blockage)
+    explanation = performance.explanation
+    explanation_switch = explanation_switch_is_actionable(control, explanation)
     suppress_question = (
-        control.read_only or control.intent is ImmediateIntent.DIRECT_ANSWER
+        control.read_only
+        or control.intent is ImmediateIntent.DIRECT_ANSWER
+        or control.intent is ImmediateIntent.HINT_ONLY
+        or control.intent is ImmediateIntent.SELF_ATTEMPT_FIRST
+        or progress.fatigue_expressed
+        or practice.phase is not PracticeStartPhase.INACTIVE
+    )
+    explanation_question = (
+        explanation.prediction_check if explanation_switch else None
     )
     blockage_question = (
-        None if suppress_question else performance.blockage.single_question
+        None
+        if suppress_question
+        else explanation_question or performance.blockage.single_question
     )
-    direction = _decide_direction(situation, control, blockage_question)
+    direction = _decide_direction(
+        situation, control, blockage_question, performance
+    )
+    if practice.phase in {PracticeStartPhase.STOPPED, PracticeStartPhase.REDIRECTED}:
+        direction = DirectionDecision(
+            state="unclear",
+            next_step="按【本次问题】中用户当前原话回应；不继续旧任务，也不在后台执行任何步骤。",
+            basis=("当前请求改变目标或要求退出，不沿用旧任务。",),
+            uncertainty=("不从旧任务继续推断下一步；无后台动作。",),
+            question=None,
+        )
+    elif practice.phase in {
+        PracticeStartPhase.FIRST_STEP,
+        PracticeStartPhase.DEMONSTRATE,
+        PracticeStartPhase.CLASSIFY,
+    }:
+        subject_basis = (
+            "学习者通过现有学习线程提出数学推导练习，"
+            "只在文本推导和预先核实结果上完成当前步骤。"
+            if practice.domain.value == "math_derivation"
+            else "学习者通过现有学习线程提出 Excel 公式练习，"
+            "只在匿名表和预先核实样例上完成当前步骤。"
+            if practice.domain.value == "excel_formula"
+            else "学习者通过现有学习线程提出边做边学目标，"
+            "先用只读模拟数据完成最小一步。"
+        )
+        subject_uncertainty = (
+            "只使用文本推导，不打开外部软件或真实文件；不据此宣称已掌握。"
+            if practice.domain.value == "math_derivation"
+            else "只使用匿名表格文本与样例，不打开外部软件或真实文件；"
+            "不据此宣称已掌握。"
+            if practice.domain.value == "excel_formula"
+            else "只使用只读模拟文件列表，不访问真实文件；不据此宣称已掌握。"
+        )
+        direction = DirectionDecision(
+            state="clear",
+            next_step=(
+                f"{practice.current_action}；可观察完成标准："
+                f"{practice.completion_criteria}；可拒绝：可暂停、改目标或退出，"
+                "不修改目标或排期。"
+            ),
+            basis=(subject_basis,),
+            uncertainty=(subject_uncertainty,),
+            question=None,
+            action=practice.current_action,
+            completion_criteria=practice.completion_criteria,
+            refusable=True,
+            goal_association="unconfirmed" if situation.goals else "no_goal",
+        )
     if suppress_question:
         direction = DirectionDecision(
             state=direction.state,
@@ -400,10 +663,16 @@ def decide_teaching(situation: TeachingSituation) -> TeachingDecision:
             basis=direction.basis,
             uncertainty=direction.uncertainty,
             question=None,
+            action=direction.action,
+            completion_criteria=direction.completion_criteria,
+            refusable=direction.refusable,
+            goal_association=direction.goal_association,
         )
     question = blockage_question or direction.question
-    if blockage_question is not None:
-        question_about: str | None = "blockage"
+    if explanation_question is not None:
+        question_about: str | None = "explanation"
+    elif blockage_question is not None:
+        question_about = "blockage"
     elif direction.question is not None:
         question_about = "direction"
     else:
@@ -413,18 +682,34 @@ def decide_teaching(situation: TeachingSituation) -> TeachingDecision:
         material_topic=situation.material_topic,
         unread_range=situation.unread_range,
         must_not_assume_unread=bool(situation.unread_range),
+        next_step=(
+            direction.next_step if direction.action is not None else None
+        ),
     )
     depth = _decide_depth(situation)
     analogy = _decide_analogy(situation, control)
     interest = _decide_interest(situation, control)
+    temporary = _decide_temporary_prerequisite(
+        situation, control, performance.blockage, analogy
+    )
+    if temporary is not None and temporary.skip_requested:
+        analogy = None
     personalization = PersonalizationDecision(
         analogy=analogy,
         prerequisite_depth=depth,
         interest=interest,
+        temporary_prerequisite=temporary,
     )
     intervention = _decide_intervention(
-        control, performance.blockage, interest
+        control,
+        performance.blockage,
+        explanation,
+        interest,
+        temporary,
+        help,
+        fatigue_expressed=progress.fatigue_expressed,
     )
+    socratic = decide_socratic_tutoring(situation, control)
     has_local = bool(
         situation.thread_task or situation.material_topic or situation.attempts
     )
@@ -442,6 +727,8 @@ def decide_teaching(situation: TeachingSituation) -> TeachingDecision:
         intervention=intervention,
         personalization=personalization,
         performance=performance,
+        help=help,
+        progress_feedback=progress,
         control=control,
         question=question,
         question_about=question_about,
@@ -449,4 +736,9 @@ def decide_teaching(situation: TeachingSituation) -> TeachingDecision:
         forced_assessment=False,
         forced_task_tree=False,
         forced_setup=(),
+        socratic=socratic,
+        practice_start=practice,
+        practice_blockage=practice_blockage,
+        transfer_verification=transfer_verification,
+        learner_plan=learner_plan,
     )

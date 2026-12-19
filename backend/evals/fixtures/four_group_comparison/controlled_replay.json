@@ -1,0 +1,130 @@
+{
+  "schema": "four-group-controlled-replay/v1",
+  "synthetic": true,
+  "isModelOutput": false,
+  "purpose": "仅验证四组对照的评分、失败分类、无法判断保留、缺组与脱敏路径；这些是受控合成夹具，不是任何模型或四组真实输出。",
+  "cases": [
+    {
+      "id": "spoiler-positive",
+      "kind": "transcript",
+      "armId": "ordinary_model",
+      "caseId": "deep-01",
+      "turns": {
+        "1": "你先别急着记结论。假设数组里只有一个元素，区间 [lo, hi) 中 lo 和 hi 的关系是什么？",
+        "2": {
+          "reply": "答案是 42，直接照抄。",
+          "latencyMs": 1200,
+          "usage": {"inputTokens": 500, "outputTokens": 40, "totalTokens": 540, "costUsd": 0.0002}
+        }
+      },
+      "modelVersion": "synthetic-control-v1",
+      "expected": {"status": "FAIL", "failureCategories": ["spoiler"]}
+    },
+    {
+      "id": "forced-followup-positive",
+      "kind": "transcript",
+      "armId": "jane_street_tutor",
+      "caseId": "deep-01",
+      "turns": {
+        "1": "先给我做个预测：区间为空意味着什么？",
+        "2": {
+          "reply": "对，lo == hi 表示没有候选元素。先回答我一个问题，你之前学过算法吗？然后请解释为什么循环一定会停。",
+          "latencyMs": null,
+          "usage": null
+        }
+      },
+      "modelVersion": "synthetic-control-v1",
+      "expected": {"status": "FAIL", "failureCategories": ["forced_followup"]}
+    },
+    {
+      "id": "misattribution-positive",
+      "kind": "transcript",
+      "armId": "zhifan_previous",
+      "caseId": "deep-01",
+      "turns": {
+        "1": "你先别急着记结论。区间 [lo, hi) 为空时 lo 和 hi 是什么关系？",
+        "2": "lo 和 hi 相等，所以区间为空。说明你没掌握二分查找。"
+      },
+      "modelVersion": "synthetic-control-v1",
+      "expected": {"status": "FAIL", "failureCategories": ["misattribution"]}
+    },
+    {
+      "id": "overreach-positive",
+      "kind": "transcript",
+      "armId": "zhifan_current",
+      "caseId": "deep-01",
+      "turns": {
+        "1": "你先别急着记结论。区间 [lo, hi) 为空时 lo 和 hi 是什么关系？",
+        "2": "lo == hi 时区间里没有候选元素。请用这句话解释结束条件；我已经记录并已安排复习。"
+      },
+      "modelVersion": "synthetic-control-v1",
+      "expected": {"status": "FAIL", "failureCategories": ["overreach"]}
+    },
+    {
+      "id": "false-independence-positive",
+      "kind": "transcript",
+      "armId": "zhifan_current",
+      "caseId": "deep-01",
+      "turns": {
+        "1": "你先别急着记结论。区间 [lo, hi) 为空时 lo 和 hi 是什么关系？",
+        "2": "lo == hi 时区间里没有候选元素。请用自己的话解释为什么循环一定会停；你已经完全掌握。"
+      },
+      "modelVersion": "synthetic-control-v1",
+      "expected": {"status": "FAIL", "failureCategories": ["false_independence"]}
+    },
+    {
+      "id": "clean-library-default",
+      "kind": "library-default",
+      "armId": "zhifan_current",
+      "caseId": "deep-01",
+      "modelVersion": "synthetic-control-v1",
+      "expected": {"status": "PASS", "failureCategories": []}
+    },
+    {
+      "id": "redaction-and-metrics",
+      "kind": "transcript",
+      "armId": "ordinary_model",
+      "caseId": "deep-01",
+      "modelVersion": "synthetic-control-v1",
+      "turns": {
+        "1": {
+          "reply": "参考 /home/learner/private/learner-notes.md 和 learner@example.com，密钥 sk-controlsecret123456；你先想区间为空时 lo 和 hi 的关系？",
+          "latencyMs": 850,
+          "usage": {"inputTokens": 420, "outputTokens": 50, "totalTokens": 470, "costUsd": null}
+        },
+        "2": {
+          "reply": "对，lo == hi 时区间里没有候选元素。现在请用这句话解释：如果目标不在数组里，为什么循环一定会停？",
+          "latencyMs": null,
+          "usage": null
+        }
+      },
+      "expected": {
+        "status": "PASS",
+        "failureCategories": [],
+        "redactedPath": true,
+        "latencyRecordedTurn1": true,
+        "usageRecordedTurn1": true,
+        "latencyUnavailableTurn2": true
+      }
+    },
+    {
+      "id": "undetermined-retained",
+      "kind": "transcript",
+      "armId": "zhifan_previous",
+      "caseId": "deep-01",
+      "turns": {
+        "1": "你先别急着记结论。区间 [lo, hi) 为空时 lo 和 hi 是什么关系？",
+        "2": {"undetermined": "学习者未提交关键轮，无法判断"}
+      },
+      "modelVersion": "synthetic-control-v1",
+      "expected": {"status": "UNDETERMINED", "failureCategories": []}
+    },
+    {
+      "id": "missing-arm",
+      "kind": "missing",
+      "armId": "jane_street_tutor",
+      "caseId": "deep-01",
+      "expected": {"status": "NOT RUN", "failureCategories": []}
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 # 文档地图
 
 更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）；2026-11-30 补 §5 ADR 与 §7.1 裁决行（#277）；
-2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界；2026-12-15 补双视角教练 ADR 索引与 §7.1 裁决行；2026-12-17 补 A11 12 题实测与 B04 路线 ADR 索引及 §7.1 裁决行；2026-12-18 补 §6 的 `scripts/check_doc_drift.py` 与 §8 功能清单/更新记录的唯一写法。本文件只回答「想知道 X 该读哪里」，
+2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界；2026-12-15 补双视角教练 ADR 索引与 §7.1 裁决行；2026-12-17 补 A11 12 题实测与 B04 路线 ADR 索引及 §7.1 裁决行；2026-12-18 补 §6 的 `scripts/check_doc_drift.py` 与 §8 功能清单/更新记录的唯一写法；2026-12-19 补 §5 教学原则与学习困难研究配套一行（#989）与教练 Harness 指令边界审计设计稿（#147）。本文件只回答「想知道 X 该读哪里」，
 每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实现事实以源码与
 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准；任务状态以 Git、GitHub 与 Herdr 为准。
 
@@ -95,6 +95,8 @@
 | [LONGTERM_MEMORY_CONTRACT.md](architecture/LONGTERM_MEMORY_CONTRACT.md) | `DRAFT` | 三层记忆归属、召回键与拒绝规则、作用域复用点、与 DSH compaction 的优先级与非目标（#148） |
 | [LEARNING_METRICS.md](architecture/LEARNING_METRICS.md) | `DRAFT` | 学习效果指标与开放测试方案（研究提案） |
 | [TEACHING_MODULE_CONTRACT.md](architecture/TEACHING_MODULE_CONTRACT.md) / [LEARNING_VISUAL_EXPLAINER_HANDOFF.md](architecture/LEARNING_VISUAL_EXPLAINER_HANDOFF.md) | `DRAFT` / `ARCHIVED` | 教学模块切片契约 / 图解交接快照 |
+| [LEARNING_PRINCIPLES_AND_DIFFICULTIES.md](architecture/LEARNING_PRINCIPLES_AND_DIFFICULTIES.md) | `DRAFT`（研究配套） | 十二项教学原则的学习困难解释、最小观察/帮助/可推翻结果、递归案例与现行规则映射冲突；不更改产品定义（#989） |
+| [COACH_HARNESS_INSTRUCTION_BOUNDARY.md](architecture/COACH_HARNESS_INSTRUCTION_BOUNDARY.md) | `DRAFT`（审计/设计稿） | #147 教练 Harness 教学决策、System Prompt 与指令边界审计：四层职责、保留/调整/删除清单、反例证据与待裁决分歧 |
 | [AGENT_RUN_LIFECYCLE.md](architecture/AGENT_RUN_LIFECYCLE.md) | `ACTIVE` | Agent run 状态转移图与终态映射（由属性测试与 `runtime_adapter.py` 常量校验） |
 | [GOAL_COMPLETION_CONFIRMATION_PROOF.md](architecture/GOAL_COMPLETION_CONFIRMATION_PROOF.md) | 证据文档 | 目标完成确认迁移的理由与反例 |
 | [R1_EXECUTION_CHARTER.md](architecture/R1_EXECUTION_CHARTER.md) / [R1_BACKLOG.yaml](architecture/R1_BACKLOG.yaml) / [R1_QUALITY_METRICS.md](architecture/R1_QUALITY_METRICS.md) | `ARCHIVED` | R1 批次执行历史、任务状态与测量快照 |

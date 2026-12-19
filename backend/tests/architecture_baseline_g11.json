@@ -2,7 +2,7 @@
   "app/api/agent.py": 1183,
   "app/services/agent/action_dispatcher.py": 997,
   "app/services/agent/dsh_runtime.py": 496,
-  "app/services/agent/learning_context.py": 1329,
+  "app/services/agent/learning_context.py": 1318,
   "app/services/agent/provider_service.py": 1491,
   "app/services/agent/run_service.py": 794,
   "app/services/agent_store_sqlite.py": 814,
@@ -15,7 +15,7 @@
   "app/services/note_service.py": 1390,
   "app/services/question_service.py": 819,
   "app/services/review_session_service.py": 1616,
-  "app/services/study_thread_service.py": 883,
+  "app/services/study_thread_service.py": 882,
   "app/storage/database.py": 854,
   "app/storage/note_repository.py": 842,
   "app/storage/repositories.py": 884

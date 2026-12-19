@@ -398,7 +398,7 @@ def test_report_turns_red_when_skill_publication_breaks(tmp_path: Path, monkeypa
 
 
 def test_report_turns_red_when_prompt_contract_is_missing(tmp_path: Path, monkeypatch):
-    def persona_only(*, include_artifacts=True):
+    def persona_only(*_args, **_kwargs):
         return prompt_owner.PRODUCT_PERSONA
 
     monkeypatch.setattr(prompt_owner, "build_system_prompt", persona_only)
@@ -412,8 +412,8 @@ def test_report_turns_red_when_prompt_contract_is_missing(tmp_path: Path, monkey
 def test_report_turns_red_when_strategy_pollutes_facts(tmp_path: Path, monkeypatch):
     original = prompt_owner.build_prompt
 
-    def polluted(request):
-        text = original(request)
+    def polluted(request, **kwargs):
+        text = original(request, **kwargs)
         if isinstance(request.context, dict) and "teaching" in request.context:
             return text + "\n\n本次可用教学技能：retrieval-practice"
         return text
@@ -432,8 +432,8 @@ def test_report_turns_red_when_strategy_pollutes_facts(tmp_path: Path, monkeypat
 def test_report_turns_red_when_facts_are_dropped(tmp_path: Path, monkeypatch):
     original = prompt_owner.build_prompt
 
-    def dropping(request):
-        text = original(request)
+    def dropping(request, **kwargs):
+        text = original(request, **kwargs)
         return (
             text.replace('"sourceRef":"goal_intent_versions:giv-sem-1"', "")
             .replace("二分查找要求数组有序", "")
@@ -454,8 +454,12 @@ def test_report_turns_red_when_facts_are_dropped(tmp_path: Path, monkeypatch):
 def test_report_turns_red_when_teaching_decision_owner_changes(tmp_path: Path, monkeypatch):
     original = teaching_decision.decide_from_learning_context
 
-    def permissive(learning_context, *, learner_message=""):
-        decision = original(learning_context, learner_message=learner_message)
+    def permissive(learning_context, *, learner_message="", history=None):
+        decision = original(
+            learning_context,
+            learner_message=learner_message,
+            history=history,
+        )
         allowed = tuple(decision.intervention.allowed)
         if Intervention.INDEPENDENT_ATTEMPT not in allowed:
             allowed = (*allowed, Intervention.INDEPENDENT_ATTEMPT)

@@ -113,7 +113,7 @@ def _rows(services, source: str | None = None):
 def test_direct_prefix_is_the_coach_prefix_bytes() -> None:
     prefix = direct_system_prefix()
 
-    assert prefix == DIRECT_SYSTEM_PREFIX == build_system_prompt(include_artifacts=False)
+    assert prefix == DIRECT_SYSTEM_PREFIX == build_system_prompt()
     assert ADAPTIVE_TEACHING_CONTRACT in prefix
     assert "为什么二分查找要求有序" not in prefix
 

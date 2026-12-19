@@ -74,7 +74,24 @@ type AttemptSaveOutcome =
 
 type AttemptSource = 'independent' | 'after_hint'
 
-type HintPreview = { quote: string; question: string }
+type HintPreview = {
+  quote: string
+  question: string
+  noteRevision: number
+  expectedResult: string
+  actualResult: string
+}
+
+function formatAttemptBody(
+  attempt: string,
+  expectedResult: string,
+  actualResult: string,
+): string {
+  const lines = [`尝试：${attempt}`]
+  if (expectedResult) lines.push(`预期结果：${expectedResult}`)
+  if (actualResult) lines.push(`实际结果：${actualResult}`)
+  return lines.join('\n')
+}
 
 function errorMessage(reason: unknown, fallback: string): string {
   return reason instanceof Error && reason.message ? reason.message : fallback
@@ -219,6 +236,8 @@ export function NoteDraftWorkPanel({
   const hintBusy =
     hint.status === 'sending' || hint.status === 'running' || hint.status === 'reading'
   const [attemptBody, setAttemptBody] = useState('')
+  const [attemptExpected, setAttemptExpected] = useState('')
+  const [attemptActual, setAttemptActual] = useState('')
   const [attemptSource, setAttemptSource] = useState<AttemptSource>(() =>
     readHintRequested(noteId) ? 'after_hint' : 'independent',
   )
@@ -285,8 +304,14 @@ export function NoteDraftWorkPanel({
       setHintError(error ?? '先在草稿正文里选中推导的一步（同一段内）。')
       return
     }
-    setHintPreview({ quote: outcome.selection.quote, question: DEFAULT_HINT_QUESTION })
-  }, [readSelectedStep])
+    setHintPreview({
+      quote: outcome.selection.quote,
+      question: DEFAULT_HINT_QUESTION,
+      noteRevision,
+      expectedResult: attemptExpected.trim(),
+      actualResult: attemptActual.trim(),
+    })
+  }, [attemptActual, attemptExpected, noteRevision, readSelectedStep])
 
   const sendHint = useCallback(async () => {
     if (!hintPreview || hintSending || hintBusy) return
@@ -299,7 +324,14 @@ export function NoteDraftWorkPanel({
     setHintSending(true)
     setHintError(null)
     try {
-      const result = await agentSession.askDraftStep({ noteId, stepText: quote, question })
+      const result = await agentSession.askDraftStep({
+        noteId,
+        noteRevision: hintPreview.noteRevision,
+        stepText: quote,
+        question,
+        ...(hintPreview.expectedResult ? { expectedResult: hintPreview.expectedResult } : {}),
+        ...(hintPreview.actualResult ? { actualResult: hintPreview.actualResult } : {}),
+      })
       if (!result.ok) {
         const current = agentSession.getDraftHint()
         const reportedOnHint =
@@ -341,8 +373,18 @@ export function NoteDraftWorkPanel({
       setSave({ status: 'error', message: '先写下这次尝试的内容。' })
       return
     }
+    const expected = attemptExpected.trim()
+    const actual = attemptActual.trim()
+    const savedBody = formatAttemptBody(body, expected, actual)
     const hintUsed = attemptSource === 'after_hint'
-    const intent = JSON.stringify([noteId, noteRevision, body, hintUsed])
+    const intent = JSON.stringify([
+      noteId,
+      noteRevision,
+      body,
+      expected,
+      actual,
+      hintUsed,
+    ])
     const gate = gateRef.current
     if (!gate || save.status === 'saving') return
     setSave({ status: 'saving' })
@@ -375,7 +417,7 @@ export function NoteDraftWorkPanel({
             }
             try {
               await recordReviewResponse(session.id, {
-                body,
+                body: savedBody,
                 sourceType: 'user_report',
                 hintUsed,
                 dedupeKey: `${attemptKey}:response`,
@@ -415,6 +457,8 @@ export function NoteDraftWorkPanel({
       gate.retire('draft-attempt-save', intent)
       setSave({ status: 'saved', hintUsed })
       setAttemptBody('')
+      setAttemptExpected('')
+      setAttemptActual('')
       setReloadToken((token) => token + 1)
     } catch (reason) {
       // 已把废弃会话收尾时，下一次重试需要新键重新建一条可保存的会话；
@@ -422,7 +466,7 @@ export function NoteDraftWorkPanel({
       if (abandoned) gate.retire('draft-attempt-save', intent)
       setSave({ status: 'error', message: errorMessage(reason, '保存尝试失败，请重试。') })
     }
-  }, [attemptBody, attemptSource, noteId, noteRevision, save.status])
+  }, [attemptActual, attemptBody, attemptExpected, attemptSource, noteId, noteRevision, save.status])
 
   const attempts = attemptsLoad.status === 'ready' ? attemptsLoad.items : []
   const attemptsMayHaveOlder =
@@ -519,9 +563,21 @@ export function NoteDraftWorkPanel({
       {ownHint?.status === 'reply' ? (
         <div
           data-testid="draft-hint-reply"
+          data-note-revision={ownHint.noteRevision ?? ''}
           className="space-y-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3"
         >
-          <p className="font-semibold text-[var(--ink)]">教练的提示（只针对你选中的这一步）</p>
+          <p className="font-semibold text-[var(--ink)]">
+            教练的提示（只针对你选中的这一步
+            {ownHint.noteRevision !== undefined
+              ? ` · 对应草稿修订 ${ownHint.noteRevision}`
+              : ''}
+            ）
+          </p>
+          {ownHint.noteRevision !== undefined && ownHint.noteRevision !== noteRevision ? (
+            <p role="status" data-testid="draft-hint-version-mismatch">
+              这条反馈对应草稿修订 {ownHint.noteRevision}，不是当前修订 {noteRevision}。
+            </p>
+          ) : null}
           <p className="whitespace-pre-wrap text-[var(--ink)]">{ownHint.text}</p>
         </div>
       ) : null}
@@ -543,13 +599,25 @@ export function NoteDraftWorkPanel({
           data-testid="draft-hint-preview"
           className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3"
         >
-          <p>将只把下面这段发送给教练（不发送整份草稿）：</p>
+          <p data-testid="draft-hint-version">
+            将只把下面这些发送给教练（对应草稿修订 {hintPreview.noteRevision}，不发送整份草稿）：
+          </p>
           <pre
             data-testid="draft-hint-quote"
             className="max-h-24 overflow-auto whitespace-pre-wrap rounded bg-[var(--surface-soft)] p-2 font-mono text-[var(--ink)]"
           >
             {hintPreview.quote}
           </pre>
+          {hintPreview.expectedResult ? (
+            <p data-testid="draft-hint-preview-expected" className="whitespace-pre-wrap">
+              预期结果：{hintPreview.expectedResult}
+            </p>
+          ) : null}
+          {hintPreview.actualResult ? (
+            <p data-testid="draft-hint-preview-actual" className="whitespace-pre-wrap">
+              实际结果：{hintPreview.actualResult}
+            </p>
+          ) : null}
           <label className="block space-y-1">
             <span>要问教练的话</span>
             <textarea
@@ -645,6 +713,28 @@ export function NoteDraftWorkPanel({
             value={attemptBody}
             onChange={(event) => setAttemptBody(event.target.value)}
             rows={3}
+            className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-[var(--ink)]"
+          />
+        </label>
+        <label className="block space-y-1">
+          <span>预期结果（可选；求提示时随选中的一步一起发送，并在发送前确认）</span>
+          <textarea
+            data-testid="draft-attempt-expected"
+            aria-label="预期结果"
+            value={attemptExpected}
+            onChange={(event) => setAttemptExpected(event.target.value)}
+            rows={2}
+            className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-[var(--ink)]"
+          />
+        </label>
+        <label className="block space-y-1">
+          <span>实际结果（可选；求提示时随选中的一步一起发送，并在发送前确认）</span>
+          <textarea
+            data-testid="draft-attempt-actual"
+            aria-label="实际结果"
+            value={attemptActual}
+            onChange={(event) => setAttemptActual(event.target.value)}
+            rows={2}
             className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-[var(--ink)]"
           />
         </label>

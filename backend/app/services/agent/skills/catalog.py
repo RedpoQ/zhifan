@@ -58,7 +58,10 @@ SKILL_SPECS: tuple[SkillSpec, ...] = (
     SkillSpec(
         id="retrieval-practice",
         version="1",
-        summary="先让学员独立回忆或应用，再给反馈；错答给错因与纠正，再错换法，并给可判定的迁移题。",
+        summary=(
+            "当前线程出正式练习或引导「去中央作答」前加载。"
+            "先独立回忆或应用再反馈，错答给错因与纠正，再错换法，并给可判定的迁移题。"
+        ),
         applies_when=("learner_wants_check", "has_reliable_evidence"),
         excludes_when=("learner_requested_direct_answer",),
         context_requires=(),

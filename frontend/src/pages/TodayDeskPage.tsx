@@ -145,7 +145,38 @@ function threadCheckpointLine(thread: StudyThreadSummary): string {
   if (thread.title && thread.problemStatement && thread.title !== thread.problemStatement) {
     return thread.problemStatement
   }
-  return '继续上次学习'
+  return '还没有记录断点或下一步'
+}
+
+function threadActionBasis(thread: StudyThreadSummary | undefined): string {
+  const checkpoint = thread?.checkpointSummary?.trim()
+  if (checkpoint) return `上次断点：${checkpoint}`
+  const next = thread?.nextAction?.trim()
+  if (next) return `线程里写下的下一步：${next}`
+  return '这条学习记录还没有断点或下一步。'
+}
+
+function threadActionCompletion(thread: StudyThreadSummary | undefined): string {
+  const next = thread?.nextAction?.trim()
+  if (next) return `完成这一步：${next}`
+  return '打开这条学习记录，写下新的进展或下一步。'
+}
+
+function practiceActionCompletion(
+  progress: PracticePackProgress | null,
+  fallback: string,
+): string {
+  if (!progress) return fallback
+  if (progress.completed) {
+    return `本组 ${progress.totalItems} 题都已提交作答；可查看小结。`
+  }
+  const remaining = progress.totalItems - progress.answeredCount
+  return `提交剩余 ${remaining} 题；已提交 ${progress.answeredCount} / ${progress.totalItems}，草稿、跳过或延后不计为已作答。`
+}
+
+function dueReviewActionBasis(item: TodayReviews['items'][number] | undefined): string {
+  if (!item) return '今日复习队列里有到期卡。'
+  return `今日复习队列里的到期卡（${localDateLabel(item.dueAt)} 到期）。`
 }
 
 const GROUP_TITLE = 'pl-1 text-sm font-semibold text-[var(--secondary)]'
@@ -491,22 +522,48 @@ export function TodayDeskPage() {
   const choices: {
     title: string
     detail: string
+    basis: string
+    completion: string
     estimate: string
     label: string
     threadId?: string
     start: () => void
-  }[] = suggestedActions.map((action) => ({
-    title: action.title,
-    detail: action.detail,
-    estimate: `约 ${action.minutes} 分钟`,
-    label: action.kind === 'continue-thread' ? '继续学习' : '开始复习',
-    threadId: threadIdByPath.get(action.to),
-    start: () => { void navigate(action.to, action.kind === 'due-review' ? { state: reviewStart } : {}) },
-  }))
+  }[] = suggestedActions.map((action) => {
+    const threadId = threadIdByPath.get(action.to)
+    const thread = threadId ? threads.find((item) => item.id === threadId) : undefined
+    const dueCard = due.find((item) => dueReviewPath(item.cardId) === action.to)
+    const check = dueChecks.find((item) => `check:${item.scheduleId}` === action.id)
+    const basis = action.kind === 'due-review'
+      ? dueReviewActionBasis(dueCard)
+      : action.kind === 'continue-thread'
+        ? threadActionBasis(thread)
+        : check
+          ? `你安排的手动复查已到期（${localDateLabel(check.dueAt)}）。`
+          : '今天的学习安排。'
+    const completion = action.kind === 'due-review'
+      ? '提交这张卡的作答；跳过或延后不会记为已作答。'
+      : action.kind === 'continue-thread'
+        ? threadActionCompletion(thread)
+        : check
+          ? '完成这次手动复查并保存回答；跳过或延后不会记为已作答。'
+          : '完成这项学习安排。'
+    return {
+      title: action.title,
+      detail: action.detail,
+      basis,
+      completion,
+      estimate: `约 ${action.minutes} 分钟`,
+      label: action.kind === 'continue-thread' ? '继续学习' : '开始复习',
+      threadId,
+      start: () => { void navigate(action.to, action.kind === 'due-review' ? { state: reviewStart } : {}) },
+    }
+  })
   const sessionCheck = dueChecks.find((item) => !item.threadId)
   if (sessionCheck) {
     choices.push({
       title: scopeLabel(sessionCheck), detail: '你安排的复习已到期。',
+      basis: `你安排的手动复查已到期（${localDateLabel(sessionCheck.dueAt)}）。`,
+      completion: '完成这次复习并保存回答；跳过或延后不会记为已作答。',
       estimate: '', label: '开始复习', start: () => openTodayCheck(sessionCheck),
     })
   }
@@ -514,6 +571,8 @@ export function TodayDeskPage() {
     const session = sessions.find((item) => item.state === 'active') ?? sessions[0]
     choices.push({
       title: scopeLabel(session), detail: REVIEW_SESSION_STATE_LABELS[session.state],
+      basis: `你有一个「${REVIEW_SESSION_STATE_LABELS[session.state]}」的复习会话。`,
+      completion: '完成这一轮复习并结束会话；跳过不会记为已作答。',
       estimate: '', label: '继续复习', start: () => openReviewSession(session.id),
     })
   }
@@ -521,6 +580,7 @@ export function TodayDeskPage() {
     const thread = threads[0]
     choices.push({
       title: thread.title || thread.problemStatement, detail: threadCheckpointLine(thread),
+      basis: threadActionBasis(thread), completion: threadActionCompletion(thread),
       estimate: '', label: '继续学习', threadId: thread.id, start: () => { void navigate(studyThreadPath(thread.id)) },
     })
   }
@@ -606,11 +666,15 @@ export function TodayDeskPage() {
           <div className="space-y-2">
             <h2 className="text-xl font-semibold" aria-live="polite">{suggestion.title}</h2>
             <p className="whitespace-pre-wrap text-sm leading-6 text-[var(--secondary)]">{suggestion.detail}</p>
+            <p data-testid="today-suggestion-basis" className={META}>依据：{suggestion.basis}</p>
             {progressLine && (
               <p data-testid="today-suggestion-progress" className="text-sm font-medium tabular-nums text-[var(--ink)]">
                 {progressLine}
               </p>
             )}
+            <p data-testid="today-suggestion-completion" className={META}>
+              完成标准：{practiceActionCompletion(suggestion.threadId ? resumeProgress : null, suggestion.completion)}
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button

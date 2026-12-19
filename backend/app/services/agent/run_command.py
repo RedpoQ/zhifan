@@ -40,6 +40,7 @@ from app.services.agent.learning_context import (
     MaterialContext,
     ThreadContext,
 )
+from app.services.agent.policy_snapshot import tools_for_turn
 from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.runtime_adapter import RuntimeAdapter
 from app.services.agent.settings_service import (
@@ -53,6 +54,7 @@ from app.services.agent.teaching import (
     TeachingMode,
     effective_teaching_mode,
 )
+from app.services.agent.teaching_decision_signals import detect_learner_control
 from app.services.agent.usage_service import ProfileNotConfigured
 from app.services.agent.wiring import AgentServices
 
@@ -109,6 +111,7 @@ def start_conversation_run(
 
     requested_mode = TeachingMode(teaching_mode or TeachingMode.GUIDED)
     effective_mode = effective_teaching_mode(requested_mode, user_input)
+    learner_control = detect_learner_control(user_input)
     runtime_kind = str(getattr(adapter, "kind", "unknown"))
     supports_native_skills = bool(getattr(adapter, "supports_native_skills", False))
     skill_route = route_skill(
@@ -168,7 +171,10 @@ def start_conversation_run(
         context=run_context,
         selected_tools=()
         if runtime_kind == "dsh" and not supports_native_skills
-        else services.catalog.names(),
+        else tools_for_turn(
+            services.catalog,
+            read_only=not learner_control.practice_allowed,
+        ),
         authorized_material=_authorized_material(learning),
         authorized_thread_id=None if thread is None else thread.id,
         authorized_thread_revision=None if thread is None else thread.revision,

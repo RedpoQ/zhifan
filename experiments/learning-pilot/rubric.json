@@ -1,4 +1,15 @@
 {
+  "anonymity": "记录只用化名或匿名编号；真实身份/联系方式单独保管，不进入产品库或 CSV。",
+  "answer_context_isolation": "主持人答案、rubric 与正式题卷不得进入教练上下文或产品数据。",
+  "blind_scoring": "评分者看不到组别；评分冻结后才可解除盲法；分歧复核，无法判定留空。",
+  "conditions": {
+    "provider_calls_authorized": 0,
+    "provider_calls_made": 0,
+    "same_material": true,
+    "same_model_and_version": true,
+    "time_budget_minutes": 30
+  },
+  "consent_and_withdrawal": "采集前取得知情同意；可随时无惩罚退出，停止采集并按选择删除或导出后删除；缺失不追问、不回填、不填零。",
   "delay_window_hours": 168,
   "eligibility": {
     "delay": "d7 与 fork 距 post 至少 168 小时才计入",
@@ -142,11 +153,26 @@
       "max_score": 100
     }
   },
-  "freeze_version": "70a6730b517fd931ee93c4bc3bd48db8cd8927b63e60883deae1e29db16f4039",
-  "independent_review_note": "正式招募前须由未参与出题的独立审题者逐题审题并做小样难度检查；审核前不得发卷或冻结招募样本。",
+  "freeze_version": "d2dac04ae65d7701fbbb54a1551cedda5dbd6eac916eae714203b71ae10556fd",
+  "independent_review_note": "正式招募前须由两名未参与出题的独立审题者逐题审题并做小样难度检查；审核前不得发卷或冻结招募样本。",
   "independent_review_required": true,
   "min_reportable_n": 5,
   "real_learning_effect": "NOT RUN",
+  "review_gate": {
+    "required_independent_reviewers": 2,
+    "required_item_checks": [
+      "范围",
+      "认知操作",
+      "题数",
+      "分值",
+      "rubric",
+      "难度层级"
+    ],
+    "requires_small_sample_difficulty_check": true,
+    "requires_unanimous_agreement": true,
+    "reviewers_must_be_independent_of_item_authors": true,
+    "status": "NOT RUN"
+  },
   "schema_version": "learning-pilot-1",
   "scoring": {
     "answer": "0/1 或留空；留空为无效记录，不按 0 分处理",

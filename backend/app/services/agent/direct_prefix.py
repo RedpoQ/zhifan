@@ -4,15 +4,15 @@ The coach prefix is already run-independent (#758): :func:`build_system_prompt`
 depends on nothing a turn carries. The explainer, practice-pack and commentary
 direct calls send those same bytes as their system message and keep every
 per-turn instruction and datum in the user tail, so a provider cache can reuse
-the prefix across turns. Direct calls grant no artifact tool, so the directory
-line is the chat variant.
+the prefix across turns. Direct calls publish no run skill directory, so the
+prefix carries no directory lines.
 """
 
 from __future__ import annotations
 
 from app.services.agent.prompt import build_system_prompt
 
-DIRECT_SYSTEM_PREFIX = build_system_prompt(include_artifacts=False)
+DIRECT_SYSTEM_PREFIX = build_system_prompt()
 
 
 def direct_system_prefix() -> str:

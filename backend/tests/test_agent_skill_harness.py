@@ -140,7 +140,7 @@ def test_the_prefix_stays_out_of_the_user_prompt():
 
     system = build_system_prompt()
     user_prompt = build_prompt(request)
-    dsh_patch = render_dsh_persona_patch(build_system_prompt(include_artifacts=False))
+    dsh_patch = render_dsh_persona_patch(build_system_prompt())
     assert system.startswith(PRODUCT_PERSONA)
     assert ADAPTIVE_TEACHING_CONTRACT in system
     assert ADAPTIVE_TEACHING_CONTRACT not in user_prompt

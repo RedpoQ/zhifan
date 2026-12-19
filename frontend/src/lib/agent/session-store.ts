@@ -180,9 +180,15 @@ export type AskDraftStepResult = AskSelectionResult
 export type AskDraftStepInput = {
   /** 发起提示的笔记 id：面板只显示属于同一篇笔记的提示状态。 */
   noteId: string
+  /** 这次求助对应的草稿修订（版本）；回复按它标明对应哪一版。 */
+  noteRevision?: number
   /** 用户选中的那一步（只发这一段，不发整份私有草稿）。 */
   stepText: string
   question: string
+  /** 用户明确填写的预期结果（可选，与选中的一步一起交给教练）。 */
+  expectedResult?: string
+  /** 用户明确填写的实际结果（可选，与选中的一步一起交给教练）。 */
+  actualResult?: string
 }
 
 /**
@@ -195,10 +201,11 @@ export type AskDraftStepInput = {
  */
 export type DraftHintSnapshot =
   | { status: 'idle' }
-  | { status: 'sending'; noteId: string }
+  | { status: 'sending'; noteId: string; noteRevision?: number }
   | {
       status: 'running'
       noteId: string
+      noteRevision?: number
       runId: string
       conversationId: string
       /** 服务端运行状态（事实）；还没到终态。 */
@@ -211,12 +218,14 @@ export type DraftHintSnapshot =
   | {
       status: 'reading'
       noteId: string
+      noteRevision?: number
       runId: string
       conversationId: string
     }
   | {
       status: 'reply'
       noteId: string
+      noteRevision?: number
       runId: string
       conversationId: string
       /** 已随终态落盘的教练回复正文（非空）。 */
@@ -225,6 +234,7 @@ export type DraftHintSnapshot =
   | {
       status: 'stopped'
       noteId: string
+      noteRevision?: number
       /**
        * 发送期就被停止/中止时为 null：客户端请求已经中止，但服务端可能还没
        * 返回过运行标识。
@@ -236,6 +246,7 @@ export type DraftHintSnapshot =
   | {
       status: 'failed'
       noteId: string
+      noteRevision?: number
       /** 创建 run 就失败时为 null（服务端从未建出运行）。 */
       runId: string | null
       message: string
@@ -993,6 +1004,10 @@ export function createAgentSessionStore(): AgentSessionStore {
     )
   }
 
+  function hintRevision(noteRevision: number | undefined): { noteRevision?: number } {
+    return noteRevision === undefined ? {} : { noteRevision }
+  }
+
   function emit(): void {
     for (const listener of listeners) listener()
   }
@@ -1227,9 +1242,15 @@ export function createAgentSessionStore(): AgentSessionStore {
    * 它不碰 `state`（当前对话/消息/`sending`/`error`/`activeReviewBasis`），
    * 所以既不会把提示写进面板当前对话，也不会在面板换作用域时丢掉回复。
    */
-  function adoptHintRun(run: RunView, noteId: string, epoch: number): void {
+  function adoptHintRun(
+    run: RunView,
+    noteId: string,
+    epoch: number,
+    noteRevision?: number,
+  ): void {
     stopHintTracker()
     let settled = false
+    const revisionField = hintRevision(noteRevision)
     const next = new AgentRunTracker(AGENT_RUN_SOURCE, run.runId, run)
     hintTracker = next
     unsubscribeHintTracker = next.subscribe((snapshot) => {
@@ -1238,6 +1259,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         patchHint({
           status: 'running',
           noteId,
+          ...revisionField,
           runId: run.runId,
           conversationId: run.conversationId,
           runState: snapshot.state,
@@ -1252,6 +1274,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         patchHint({
           status: 'stopped',
           noteId,
+          ...revisionField,
           runId: run.runId,
           conversationId: run.conversationId,
           runState: snapshot.state,
@@ -1262,6 +1285,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         patchHint({
           status: 'failed',
           noteId,
+          ...revisionField,
           runId: run.runId,
           message:
             snapshot.run?.errorMessage?.trim() ||
@@ -1275,11 +1299,13 @@ export function createAgentSessionStore(): AgentSessionStore {
       patchHint({
         status: 'reading',
         noteId,
+        ...revisionField,
         runId: run.runId,
         conversationId: run.conversationId,
       })
       void readHintReply({
         noteId,
+        noteRevision,
         runId: run.runId,
         conversationId: run.conversationId,
         epoch,
@@ -1290,15 +1316,18 @@ export function createAgentSessionStore(): AgentSessionStore {
 
   async function readHintReply({
     noteId,
+    noteRevision,
     runId,
     conversationId,
     epoch,
   }: {
     noteId: string
+    noteRevision?: number
     runId: string
     conversationId: string
     epoch: number
   }): Promise<void> {
+    const revisionField = hintRevision(noteRevision)
     try {
       const messages = await readAllMessages(conversationId)
       if (epoch !== hintEpoch) return
@@ -1311,17 +1340,26 @@ export function createAgentSessionStore(): AgentSessionStore {
         patchHint({
           status: 'failed',
           noteId,
+          ...revisionField,
           runId,
           message: '这次提示完成了，但没有取到回复内容；可以重新发送。',
         })
         return
       }
-      patchHint({ status: 'reply', noteId, runId, conversationId, text: reply })
+      patchHint({
+        status: 'reply',
+        noteId,
+        ...revisionField,
+        runId,
+        conversationId,
+        text: reply,
+      })
     } catch (reason) {
       if (epoch !== hintEpoch) return
       patchHint({
         status: 'failed',
         noteId,
+        ...revisionField,
         runId,
         message: `取回提示回复失败：${describeRunError(reason)}`,
       })
@@ -2400,7 +2438,14 @@ export function createAgentSessionStore(): AgentSessionStore {
       return { ok: true }
     },
 
-    async askDraftStep({ noteId, stepText, question }) {
+    async askDraftStep({
+      noteId,
+      noteRevision,
+      stepText,
+      question,
+      expectedResult,
+      actualResult,
+    }) {
       if (state.sending || runBlocksSending(state.run)) {
         return {
           ok: false,
@@ -2417,15 +2462,27 @@ export function createAgentSessionStore(): AgentSessionStore {
       const step = stepText.trim()
       if (!scopeId) return { ok: false, message: '这篇笔记还没有可用的标识，没有发送求助。' }
       if (!step) return { ok: false, message: '先选中草稿里的一步。' }
+      const revision =
+        typeof noteRevision === 'number' &&
+        Number.isInteger(noteRevision) &&
+        noteRevision >= 1
+          ? noteRevision
+          : undefined
+      const revisionField = hintRevision(revision)
+      const expected = expectedResult?.trim() ?? ''
+      const actual = actualResult?.trim() ?? ''
       const lead =
         question.trim() ||
         '只针对我选中的这一步，给我一个下一步思路提示，不要直接给出完整推导。'
-      const messageInput = `${lead}\n\n【选中的一步】\n${step}`
+      let messageInput = `${lead}\n\n【选中的一步】\n${step}`
+      if (revision !== undefined) messageInput += `\n\n【版本】\n${revision}`
+      if (expected) messageInput += `\n\n【预期结果】\n${expected}`
+      if (actual) messageInput += `\n\n【实际结果】\n${actual}`
       const epoch = ++hintEpoch
       stopHintTracker()
       const controller = new AbortController()
       hintAbort = controller
-      patchHint({ status: 'sending', noteId: scopeId })
+      patchHint({ status: 'sending', noteId: scopeId, ...revisionField })
       let run: RunView
       try {
         // 隔离的提示请求：不传既有 `conversationId`（服务端新建干净对话，历史为空），
@@ -2445,7 +2502,7 @@ export function createAgentSessionStore(): AgentSessionStore {
           : reason instanceof Error && reason.message.startsWith('请求超时')
             ? '发送超时：已中止这次请求；服务端可能已经启动了这次提示，但本界面没有拿到运行标识，不会自动重试。'
             : describeRunError(reason)
-        patchHint({ status: 'failed', noteId: scopeId, runId: null, message })
+        patchHint({ status: 'failed', noteId: scopeId, ...revisionField, runId: null, message })
         return { ok: false, message }
       }
       if (hintAbort === controller) hintAbort = null
@@ -2457,7 +2514,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         })
         return { ok: false, message: '这次求助已停止，没有发送。' }
       }
-      adoptHintRun(run, scopeId, epoch)
+      adoptHintRun(run, scopeId, epoch, revision)
       return { ok: true }
     },
 
@@ -2477,6 +2534,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       // 运行即使建出来也会立刻取消，不会留下没有停止入口的孤儿。
       if (hintState.status === 'sending') {
         const noteId = hintState.noteId
+        const revisionField = hintRevision(hintState.noteRevision)
         hintEpoch += 1
         const controller = hintAbort
         hintAbort = null
@@ -2484,9 +2542,29 @@ export function createAgentSessionStore(): AgentSessionStore {
         patchHint({
           status: 'stopped',
           noteId,
+          ...revisionField,
           runId: null,
           conversationId: null,
           runState: null,
+        })
+        return { ok: true }
+      }
+      if (hintState.status === 'reading') {
+        // 运行已到终态、还在取回助手回复：用户点停止同样作废这一次取回，
+        // 迟到的回复不得写回，立刻允许带着草稿重试。
+        const noteId = hintState.noteId
+        const revisionField = hintRevision(hintState.noteRevision)
+        const runId = hintState.runId
+        const conversationId = hintState.conversationId
+        hintEpoch += 1
+        stopHintTracker()
+        patchHint({
+          status: 'stopped',
+          noteId,
+          ...revisionField,
+          runId,
+          conversationId,
+          runState: 'completed',
         })
         return { ok: true }
       }

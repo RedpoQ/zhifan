@@ -14,7 +14,13 @@ from app.models.hint_state import (
     HINT_STATE_UNKNOWN,
     HINT_STATES,
 )
-from app.services.agent.teaching import TeachingMode, effective_teaching_mode
+from app.services.agent.learner_turn import current_utterance, search_active
+from app.services.agent.teaching import (
+    CORRECTION_APPROACH_LABELS,
+    TeachingMode,
+    correction_approach_for,
+    effective_teaching_mode,
+)
 from app.services.agent.teaching_decision_types import (
     BLOCKAGE_MINIMAL_QUESTION,
     CURRENT_EXPLICIT_EVIDENCE_PRIORITY,
@@ -25,10 +31,12 @@ from app.services.agent.teaching_decision_types import (
     BlockageCause,
     BlockageDecision,
     BlockageEvidence,
+    ExplanationCheckDecision,
     ImmediateIntent,
     Intervention,
     LearnerControl,
     PerformanceDecision,
+    RemediationOutcome,
     RevisionDecision,
     TeachingSituation,
 )
@@ -40,23 +48,51 @@ _SELF_ATTEMPT_FIRST = re.compile(
     r"(?:(?:先)?让我自己(?:试|尝试|做|想|来)|"
     r"我先(?:自己)?(?:试|尝试)|"
     r"我自己(?:来|试)|"
-    r"我想(?:先)?自己(?:先)?(?:试|尝试|来)|"
+    r"我想(?:先)?自己(?:先)?(?:试|尝试|来|想)|"
+    r"我自己(?:先)?(?:想|试)|"
     r"我想(?:先)?自己(?:先)?做"
     r"(?=$|[，。！？,!?；;\s]|吧|啊|呢|这|那|题|练习|一下|看)|"
-    r"let me try)",
+    r"let me try|let me (?:work on it|solve it)|"
+    r"(?:i(?:'ll| will| want to)\s+)?(?:try|solve)\s+(?:it\s+)?myself|"
+    r"(?:try|solve)\s+(?:it\s+)?on my own)",
+    re.I,
+)
+_ATTEMPT_WITHHOLD = re.compile(
+    r"答案.{0,4}(?:先)?(?:捂着|藏着|留着|别说|不给|先不给|不要给|别给)|"
+    r"(?:先)?别(?:告诉我|透露|说)(?:答案|结果|解法)|"
+    r"(?:先)?(?:不要|别给|不用给|不需要)(?:我)?(?:答案|结果|解法)|"
+    r"(?:写完|做完|答完|试完|想完|算完).{0,10}(?:再|才).{0,10}"
+    r"(?:挑错|检查|批改|核对|看|反馈|说)|"
+    r"(?:leave|hold)\s+(?:the\s+)?answer|"
+    r"(?:finish|write|try).{0,24}(?:then|before)\s+(?:you\s+)?"
+    r"(?:check|review|grade)",
+    re.I,
+)
+_HINT_REQUEST = re.compile(
+    r"(?:给|来|来点|给点|给个|要|想要|需要|求|提供|给一点|透露一点)"
+    r"\s*(?:我)?\s*(?:一个|一点|个|点|下)?\s*(?:方向性?|思路)?\s*(?:提示|hint|方向|思路)|"
+    r"(?:只要|只需|仅要|只想|只需要)\s*(?:一个|个|点)?\s*提示|"
+    r"(?:提示|hint)\s*(?:一下|下|一点|一点点|吗|吧)|"
+    r"(?:give|get|need|want|just)\s+(?:me\s+)?(?:a\s+)?hint\b|"
+    r"\bhint\s+only\b",
     re.I,
 )
 _NO_HINTS = re.compile(
-    r"(?:暂时)?(?:不要|别|先别|不用|不需要)(?:给)?提示|不许提示|no hints?",
+    r"(?:暂时)?(?:不要|别|先别|不用|不需要)(?:再)?(?:给|对我)?(?:我)?(?:任何)?提示|"
+    r"不许提示|"
+    r"(?:do not|don't|no|without)\s+(?:give\s+me\s+)?(?:any\s+)?hints?",
     re.I,
 )
 _ADVICE_ONLY = re.compile(
-    r"只要建议|只给建议|给点建议|只问建议|advice only|只要讲解|直接讲解|只讲解",
+    r"只要建议|只给建议|给点建议|只问建议|advice only|只要讲解|直接讲解|只讲解|"
+    r"just advice|only advice",
     re.I,
 )
 _NO_PRACTICE = re.compile(
     r"不做题|不要做题|别让我做题|不要出题|别出题|不要练习|不想练习|"
-    r"别考我|不要考我|no practice|不要提问",
+    r"不想做题|不想做练习|不想练|不做了|不练了|别考我|不要考我|"
+    r"no practice|no quiz|"
+    r"(?:don't|do not)\s+(?:quiz|test) me|不要提问",
     re.I,
 )
 _PAUSE_OR_STOP = re.compile(
@@ -64,7 +100,11 @@ _PAUSE_OR_STOP = re.compile(
     r"先不用教|pause|stop",
     re.I,
 )
-_DECLINE = re.compile(r"不想(?:学|做|练|被教)|拒绝|别教我|不用你教|no thanks", re.I)
+_DECLINE = re.compile(
+    r"不想(?:学|继续学|被教)|拒绝|别教我|不用你教|no thanks|"
+    r"i\s+don't\s+want\s+to\s+learn",
+    re.I,
+)
 _ASKS_DIRECTION = re.compile(
     r"下一步|接下来(?:学|做)|该学什么|该做什么|学什么好|先学什么|"
     r"从哪(?:里)?开始|学习方向|怎么安排|方向不明|"
@@ -84,14 +124,29 @@ _MESSAGE_BLOCKAGE = {
         r"前置|基础.{0,4}(?:不会|忘了|不牢)|还没学"
     ),
     BlockageCause.UNDERSTANDING: re.compile(
-        r"听不懂|不理解|看不懂(?:讲解|概念)|讲不明白|没明白"
+        r"听不懂|不理解|没理解|看不懂(?:讲解|概念)|讲不明白|没明白|"
+        r"概念.{0,4}(?:不懂|没懂|误解|混淆)|理解偏了"
     ),
     BlockageCause.EXECUTION: re.compile(
         r"知道(?:怎么做|思路).{0,8}(?:但|却|还是).{0,6}(?:错|算错|写错|手滑|执行)|"
-        r"步骤.{0,4}写错"
+        r"步骤.{0,4}写错|操作.{0,4}(?:出错|受阻|不会)"
+    ),
+    BlockageCause.RETRIEVAL: re.compile(
+        r"学过.{0,10}(?:想不起来|忘了|提取不出|回忆不起来|答不上来)|"
+        r"闭卷.{0,8}(?:想不起来|记不起|答不出|不会|空白)|"
+        r"开卷.{0,8}会.{0,8}闭卷|"
+        r"记得.{0,8}(?:但|却).{0,8}(?:说不出|写不出|想不起来)|"
+        r"提取.{0,4}困难"
     ),
 }
-_BLOCKED = re.compile(r"卡住|不会做|做不下去|又错了|还是不会|连续.{0,4}错")
+_BLOCKED = re.compile(r"卡住|不会做|做不下去|又错了|还是不会|连续.{0,4}错|还是错")
+_SKIP_PREREQUISITE = re.compile(
+    r"跳过.{0,8}(?:前置|基础|补)|先不补|不用补|不补前置|直接回到|先回到(?:刚才|原)"
+)
+
+
+def skip_prerequisite_requested(learner_message: str) -> bool:
+    return bool(_SKIP_PREREQUISITE.search(learner_message or ""))
 
 
 def detect_learner_control(
@@ -106,35 +161,41 @@ def detect_learner_control(
     """
 
     message = learner_message or ""
+    scope = current_utterance(message)
     matched: list[ImmediateIntent] = []
     direct = effective_teaching_mode(TeachingMode.GUIDED, message)
     if direct is TeachingMode.DIRECT_ANSWER:
         matched.append(ImmediateIntent.DIRECT_ANSWER)
-    if _STEP_BY_STEP.search(message):
+    if search_active(_STEP_BY_STEP, message):
         matched.append(ImmediateIntent.STEP_BY_STEP)
-    if _SELF_ATTEMPT_FIRST.search(message):
+    if search_active(_SELF_ATTEMPT_FIRST, message) or search_active(
+        _ATTEMPT_WITHHOLD, message
+    ):
         matched.append(ImmediateIntent.SELF_ATTEMPT_FIRST)
-    if _NO_HINTS.search(message):
+    if search_active(_HINT_REQUEST, message):
+        matched.append(ImmediateIntent.HINT_ONLY)
+    if search_active(_NO_HINTS, message):
         matched.append(ImmediateIntent.NO_HINTS)
-    if _ADVICE_ONLY.search(message):
+    if search_active(_ADVICE_ONLY, message):
         matched.append(ImmediateIntent.ADVICE_ONLY)
-    if _NO_PRACTICE.search(message):
+    if search_active(_NO_PRACTICE, message):
         matched.append(ImmediateIntent.NO_PRACTICE)
-    if _PAUSE_OR_STOP.search(message):
+    if search_active(_PAUSE_OR_STOP, message):
         matched.append(ImmediateIntent.PAUSE_OR_STOP)
-    if _DECLINE.search(message):
+    if search_active(_DECLINE, message):
         matched.append(ImmediateIntent.DECLINE)
     detected_focus = interest_focus
-    if _INTEREST_CUE.search(message):
+    if search_active(_INTEREST_CUE, message):
         matched.append(ImmediateIntent.EXPLORE_INTEREST)
         if not detected_focus:
-            found = _INTEREST_TOPIC.search(message)
+            found = _INTEREST_TOPIC.search(scope)
             if found:
                 detected_focus = found.group(1).strip()
     precedence = (
         ImmediateIntent.PAUSE_OR_STOP,
         ImmediateIntent.DECLINE,
         ImmediateIntent.DIRECT_ANSWER,
+        ImmediateIntent.HINT_ONLY,
         ImmediateIntent.ADVICE_ONLY,
         ImmediateIntent.NO_PRACTICE,
         ImmediateIntent.SELF_ATTEMPT_FIRST,
@@ -188,10 +249,10 @@ def detect_learner_control(
 def asks_direction_for(situation: TeachingSituation) -> bool:
     if situation.asks_for_direction is not None:
         return situation.asks_for_direction
-    return bool(_ASKS_DIRECTION.search(situation.learner_message or ""))
+    return search_active(_ASKS_DIRECTION, situation.learner_message or "")
 
 def _blockage_evidence(situation: TeachingSituation) -> BlockageEvidence:
-    message = situation.learner_message or ""
+    message = current_utterance(situation.learner_message or "")
     detected = BlockageEvidence(
         problem_statement_unclear=bool(
             _MESSAGE_BLOCKAGE[BlockageCause.PROBLEM_STATEMENT].search(message)
@@ -206,6 +267,9 @@ def _blockage_evidence(situation: TeachingSituation) -> BlockageEvidence:
             _MESSAGE_BLOCKAGE[BlockageCause.EXECUTION].search(message)
         ),
         learner_blocked=bool(_BLOCKED.search(message)),
+        retrieval_difficulty=bool(
+            _MESSAGE_BLOCKAGE[BlockageCause.RETRIEVAL].search(message)
+        ),
     )
     given = situation.blockage_evidence
     if given is None:
@@ -218,6 +282,9 @@ def _blockage_evidence(situation: TeachingSituation) -> BlockageEvidence:
         understanding_gap=given.understanding_gap or detected.understanding_gap,
         execution_slip=given.execution_slip or detected.execution_slip,
         learner_blocked=given.learner_blocked or detected.learner_blocked,
+        retrieval_difficulty=(
+            given.retrieval_difficulty or detected.retrieval_difficulty
+        ),
     )
 
 
@@ -235,7 +302,7 @@ def _attempt_order_key(attempt: AttemptFact) -> tuple[str, ...]:
     )
 
 
-def _ordered_attempts(attempts: tuple[AttemptFact, ...]) -> list[AttemptFact]:
+def ordered_attempts(attempts: tuple[AttemptFact, ...]) -> list[AttemptFact]:
     return sorted(attempts, key=_attempt_order_key, reverse=True)
 
 
@@ -334,6 +401,30 @@ def _concept_attribution(
     return "unknown", "no_explicit_concept_evidence"
 
 
+_BLOCKAGE_NEXT_STEPS = {
+    BlockageCause.PROBLEM_STATEMENT: (
+        "先复述题意并确认题目要求，不先归因于能力；"
+        "题意含糊时先用正反例澄清再继续"
+    ),
+    BlockageCause.PREREQUISITE_KNOWLEDGE: (
+        "先用极小普通函数演示函数返回的小示范：参数传入、返回值与调用返回点，"
+        "只补缺的那一步，再回到原任务"
+    ),
+    BlockageCause.UNDERSTANDING: (
+        "换场景应用：换一个同构但不同的场景应用（改任务或条件），"
+        "检查是否只会套原例题；不重学已确认的前置"
+    ),
+    BlockageCause.RETRIEVAL: (
+        "先闭卷做一次短提取回忆再给纠错反馈，逐步减少提示；"
+        "不误判成没学过或要求重学"
+    ),
+    BlockageCause.EXECUTION: (
+        "检查具体操作步骤，指出实际出错的那一步并给局部提示，"
+        "不重讲概念"
+    ),
+}
+
+
 def decide_blockage(
     situation: TeachingSituation,
     evidence: BlockageEvidence,
@@ -357,13 +448,17 @@ def decide_blockage(
         facts.append("概念理解尚未到位")
     if evidence.execution_slip:
         causes.append(BlockageCause.EXECUTION)
-        facts.append("理解但执行步骤出错")
+        facts.append("知道思路但操作步骤出错")
+    if evidence.retrieval_difficulty:
+        causes.append(BlockageCause.RETRIEVAL)
+        facts.append("学过但提取或回忆困难")
     explicit_flags = (
         evidence.learner_blocked
         or evidence.problem_statement_unclear
         or evidence.prerequisite_gap
         or evidence.understanding_gap
         or evidence.execution_slip
+        or evidence.retrieval_difficulty
     )
     repeated = proven_wrong >= 2
     reviewed = explicit_flags or repeated
@@ -379,8 +474,7 @@ def decide_blockage(
     missing_prerequisites = [
         item.name for item in situation.prerequisites if item.status != "known"
     ]
-    if missing_prerequisites and BlockageCause.PREREQUISITE_KNOWLEDGE not in causes:
-        causes.append(BlockageCause.PREREQUISITE_KNOWLEDGE)
+    if missing_prerequisites:
         facts.append(f"前置知识未确认：{'、'.join(missing_prerequisites)}")
     if repeated:
         if upper_wrong is None:
@@ -403,6 +497,7 @@ def decide_blockage(
             BlockageCause.PROBLEM_STATEMENT: Intervention.CONTRAST,
             BlockageCause.PREREQUISITE_KNOWLEDGE: Intervention.DEMONSTRATION,
             BlockageCause.UNDERSTANDING: Intervention.EXPLANATION,
+            BlockageCause.RETRIEVAL: Intervention.INDEPENDENT_ATTEMPT,
             BlockageCause.EXECUTION: Intervention.HINT,
         }[cause]
         return BlockageDecision(
@@ -412,6 +507,7 @@ def decide_blockage(
             minimal_distinguisher=action.value,
             single_question=None,
             evidence=tuple(facts),
+            next_step=_BLOCKAGE_NEXT_STEPS[cause],
         )
     return BlockageDecision(
         reviewed=True,
@@ -420,7 +516,182 @@ def decide_blockage(
         minimal_distinguisher="single_question",
         single_question=BLOCKAGE_MINIMAL_QUESTION,
         evidence=tuple(facts),
+        next_step=(
+            "先问一个最小辨别问题确认卡在哪一步，保留未知，"
+            "不先归因或重讲整章"
+        ),
     )
+
+def _misconception_key(attempt: AttemptFact) -> str | None:
+    if attempt.question_id:
+        return f"question:{attempt.question_id}"
+    if attempt.concept_id:
+        return f"concept:{attempt.concept_id}"
+    return None
+
+
+def _ordered_misconception_events(
+    attempts: tuple[AttemptFact, ...],
+) -> dict[str, list[AttemptFact]]:
+    per_key: dict[str, list[AttemptFact]] = {}
+    blocked: set[str] = set()
+    for timestamp, batch in _attempt_batches(attempts):
+        if not timestamp:
+            for attempt in batch:
+                key = _misconception_key(attempt)
+                if key:
+                    blocked.add(key)
+            continue
+        by_key: dict[str, list[AttemptFact]] = {}
+        for attempt in batch:
+            key = _misconception_key(attempt)
+            if key:
+                by_key.setdefault(key, []).append(attempt)
+        for key, items in by_key.items():
+            if len(items) != 1:
+                blocked.add(key)
+                continue
+            per_key.setdefault(key, []).append(items[0])
+    return {
+        key: events
+        for key, events in per_key.items()
+        if key not in blocked and events
+    }
+
+
+def _explanation_limitation(previous_approach: str) -> str:
+    label = CORRECTION_APPROACH_LABELS.get(previous_approach, previous_approach)
+    return (
+        f"上一种解释的局限：只重复了「{label}」的结论或术语，"
+        "没有让学习者核对对象与引用关系如何导致结果；原样重复不会改变理解"
+    )
+
+
+def _explanation_next_step(
+    outcome: RemediationOutcome, previous_approach: str, next_approach: str
+) -> tuple[str, str | None]:
+    previous_label = CORRECTION_APPROACH_LABELS.get(
+        previous_approach, previous_approach
+    )
+    next_label = CORRECTION_APPROACH_LABELS.get(next_approach, next_approach)
+    if outcome is RemediationOutcome.SWITCH:
+        return (
+            f"换教法：不再重复「{previous_label}」，改用「{next_label}」"
+            "（可选对象关系对照、反例或小实验），先指出上一种解释的局限，"
+            "再让学习者预测一个新结果并核对；可复用已有对照/步骤讲解工件，"
+            "不强制建卡",
+            "请学习者先预测一个新输入的结果，再观察或做小实验核对，不先给答案",
+        )
+    if outcome is RemediationOutcome.STILL_WRONG:
+        return (
+            f"补救后仍答错：不重复「{previous_label}」，改用「{next_label}」"
+            "或更小的反例/小实验，先让学习者预测一个更具体的新结果并核对差异，"
+            "保留未知，不连续堆讲解，也不强制建卡",
+            "请学习者预测一个更小、更具体的新结果，核对后指出差异，保留不确定",
+        )
+    return (
+        f"补救后答对：说清这次是借助「{next_label}」答对，不宣称掌握；"
+        "下一步用同知识点的新情境让学习者再预测一次，检查是否迁移，不重复原题",
+        None,
+    )
+
+
+def _explanation_decision(
+    attempts: tuple[AttemptFact, ...],
+) -> ExplanationCheckDecision:
+    candidates: list[tuple[int, int, str, str, RemediationOutcome, int]] = []
+    for key, events in _ordered_misconception_events(attempts).items():
+        newest = events[0]
+        if newest.result == "wrong":
+            count = 0
+            for event in events:
+                if event.result != "wrong":
+                    break
+                count += 1
+            if count >= 2:
+                outcome = (
+                    RemediationOutcome.SWITCH
+                    if count == 2
+                    else RemediationOutcome.STILL_WRONG
+                )
+                candidates.append(
+                    (1, count, newest.occurred_at or "", key, outcome, count)
+                )
+        elif newest.result == "correct":
+            count = 0
+            for event in events[1:]:
+                if event.result != "wrong":
+                    break
+                count += 1
+            if count >= 2:
+                candidates.append(
+                    (
+                        0,
+                        count,
+                        newest.occurred_at or "",
+                        key,
+                        RemediationOutcome.CORRECT,
+                        count,
+                    )
+                )
+    if not candidates:
+        return ExplanationCheckDecision(
+            reviewed=False,
+            outcome=None,
+            misconception_key=None,
+            same_misconception_count=0,
+            previous_approach=None,
+            next_approach=None,
+            limitation=None,
+            next_step=None,
+            prediction_check=None,
+        )
+    candidates.sort(key=lambda item: (item[0], item[2], item[3], item[1]), reverse=True)
+    _, _, _, key, outcome, count = candidates[0]
+    if outcome is RemediationOutcome.CORRECT:
+        previous_approach = correction_approach_for(count)
+        next_approach = previous_approach
+        limitation = None
+    else:
+        previous_approach = correction_approach_for(count - 1)
+        next_approach = correction_approach_for(count)
+        limitation = _explanation_limitation(previous_approach)
+    next_step, prediction_check = _explanation_next_step(
+        outcome, previous_approach, next_approach
+    )
+    return ExplanationCheckDecision(
+        reviewed=True,
+        outcome=outcome,
+        misconception_key=key,
+        same_misconception_count=count,
+        previous_approach=previous_approach,
+        next_approach=next_approach,
+        limitation=limitation,
+        next_step=next_step,
+        prediction_check=prediction_check,
+    )
+
+
+def explanation_is_actionable(
+    control: LearnerControl, explanation: ExplanationCheckDecision
+) -> bool:
+    return (
+        explanation.reviewed
+        and explanation.outcome is not None
+        and control.intent is ImmediateIntent.DEFAULT
+        and not control.read_only
+        and not control.answer_first
+    )
+
+
+def explanation_switch_is_actionable(
+    control: LearnerControl, explanation: ExplanationCheckDecision
+) -> bool:
+    return explanation_is_actionable(control, explanation) and explanation.outcome in {
+        RemediationOutcome.SWITCH,
+        RemediationOutcome.STILL_WRONG,
+    }
+
 
 def decide_revision(situation: TeachingSituation) -> RevisionDecision | None:
     current = [
@@ -447,7 +718,7 @@ def decide_revision(situation: TeachingSituation) -> RevisionDecision | None:
 def decide_performance(
     situation: TeachingSituation,
 ) -> PerformanceDecision:
-    ordered = _ordered_attempts(situation.attempts)
+    ordered = ordered_attempts(situation.attempts)
     wrong_prefix, minimum_wrong, maximum_wrong = _wrong_streak_bounds(situation)
     wrong = list(wrong_prefix)
     scope = _wrong_scope(wrong)
@@ -476,6 +747,7 @@ def decide_performance(
         hint_limit = "in_app_record_only_not_independence_proof"
     else:
         hint_limit = "no_attempt_record"
+    explanation = _explanation_decision(situation.attempts)
     revision = decide_revision(situation)
     return PerformanceDecision(
         consecutive_wrong=minimum_wrong,
@@ -489,6 +761,7 @@ def decide_performance(
         hint_states=tuple(hint_states),
         hint_limit=hint_limit,
         blockage=blockage,
+        explanation=explanation,
         revision=revision,
         evidence_priority=CURRENT_EXPLICIT_EVIDENCE_PRIORITY,
     )

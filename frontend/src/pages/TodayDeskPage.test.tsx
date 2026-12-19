@@ -181,6 +181,9 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(await screen.findByRole('heading', { name: '今天' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: '想先弄懂什么？' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '现在先做' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('today-suggestion-basis')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('today-suggestion-completion')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('today-suggestion-progress')).not.toBeInTheDocument()
     expect(screen.queryByTestId('today-review-card')).not.toBeInTheDocument()
     expect(screen.queryByText('接着上次')).not.toBeInTheDocument()
     expect(screen.queryByText('还没有进行中的学习记录。')).not.toBeInTheDocument()
@@ -1180,6 +1183,19 @@ describe('首页推荐线程续学进度与落点（#949）', () => {
     vi.mocked(getUnitsPolicy).mockResolvedValue({ onDemand: false })
   })
 
+  it('does not invent a recent record for a thread with no checkpoint or next action', async () => {
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [makeSummaryThread('t-empty', { checkpointSummary: null, nextAction: null })],
+      nextCursor: null,
+    })
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    expect(hero.textContent).toContain('这条学习记录还没有断点或下一步。')
+    expect(hero.textContent).not.toContain('来自最近的一条学习记录')
+  })
+
   it('shows real answered progress for the hero thread and lands on the truly unanswered item (answered 1&3 -> item-2)', async () => {
     listStudyThreadsMock.mockResolvedValue({
       threads: [makeSummaryThread('t-1')],
@@ -1450,5 +1466,142 @@ describe('首页推荐线程续学进度与落点（#949）', () => {
     expect(screen.getByTestId('route-probe')).toHaveTextContent(
       '/threads/t-b?tab=challenge&item=item-b2',
     )
+  })
+
+  it('同时有到期复习和未完成实践时先给有依据的到期行动，再按用户选择回到真正未答题', async () => {
+    window.localStorage.setItem(
+      'zhifan.practice-draft:v1:local:thread:t-1:pack-home-949',
+      JSON.stringify({ version: 1, picks: { 'item-2': ['A'] }, texts: {} }),
+    )
+    getTodayReviewsMock.mockResolvedValue({
+      items: [{
+        cardId: 'card-due-1', targetKind: 'unit', learningUnitId: 'lu-1',
+        objectiveVersionId: null, unitTitle: '到期复查卡片',
+        dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
+      }],
+      remainingToday: 1, deferredReason: null, recoverableItems: [],
+    })
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [makeSummaryThread('t-1', {
+        title: '分类练习',
+        checkpointSummary: '已确认分类规则',
+        nextAction: '补做剩余分类题',
+        sourceRef: null,
+        objectiveVersionId: null,
+      })],
+      nextCursor: null,
+    })
+    getPracticePackMock.mockResolvedValue(
+      readyPackResponse('t-1', ['item-1', 'item-2', 'item-3'], {
+        'item-1': makeSubmitted('item-1'),
+      }),
+    )
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    expect(hero).toHaveTextContent('到期复查卡片')
+    expect(within(hero).getByTestId('today-suggestion-basis')).toHaveTextContent(/到期/)
+    expect(within(hero).getByTestId('today-suggestion-completion')).toHaveTextContent(/提交这张卡/)
+    expect(within(hero).getByTestId('today-suggestion-completion')).toHaveTextContent(/跳过或延后/)
+    expect(within(hero).queryByTestId('today-suggestion-progress')).toBeNull()
+    expect(getPracticePackMock).not.toHaveBeenCalled()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+    expect(within(screen.getByTestId('today-due-list')).getByText('到期复查卡片')).toBeInTheDocument()
+
+    fireEvent.click(within(hero).getByRole('button', { name: '换个安排' }))
+    await waitFor(() => expect(hero).toHaveTextContent('分类练习'))
+    await waitFor(() =>
+      expect(within(hero).getByTestId('today-suggestion-progress')).toHaveTextContent('已作答 1 / 3 题'),
+    )
+    expect(within(hero).getByTestId('today-suggestion-basis')).toHaveTextContent('上次断点：已确认分类规则')
+    expect(within(hero).getByTestId('today-suggestion-completion')).toHaveTextContent('提交剩余 2 题')
+    expect(within(hero).getByTestId('today-suggestion-completion')).toHaveTextContent(/草稿、跳过或延后不计为已作答/)
+    expect(getPracticePackMock).toHaveBeenCalledTimes(1)
+    expect(getPracticePackMock).toHaveBeenCalledWith('t-1', expect.any(AbortSignal))
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+    expect(within(screen.getByTestId('today-due-list')).getByText('到期复查卡片')).toBeInTheDocument()
+
+    fireEvent.click(within(hero).getByRole('button', { name: '继续学习' }))
+    expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/t-1?tab=challenge&item=item-2')
+  })
+
+  it('没有目标或可用题包时仍给出真实断点与完成标准，不生成题包', async () => {
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [makeSummaryThread('t-zero', {
+        title: '整理测试目录',
+        checkpointSummary: '已列出测试目录文件',
+        nextAction: '按扩展名分类文件',
+        objectiveVersionId: null,
+        sourceRef: null,
+      })],
+      nextCursor: null,
+    })
+    getPracticePackMock.mockResolvedValue({
+      threadId: 't-zero',
+      unitId: null,
+      status: 'missing',
+      pack: null,
+      reason: 'not_generated',
+      submissions: {},
+    })
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    await waitFor(() => expect(getPracticePackMock).toHaveBeenCalledTimes(1))
+    expect(hero).toHaveTextContent('整理测试目录')
+    expect(within(hero).getByTestId('today-suggestion-basis')).toHaveTextContent('上次断点：已列出测试目录文件')
+    expect(within(hero).getByTestId('today-suggestion-completion')).toHaveTextContent('完成这一步：按扩展名分类文件')
+    expect(within(hero).queryByTestId('today-suggestion-progress')).toBeNull()
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
+    fireEvent.click(within(hero).getByRole('button', { name: '继续学习' }))
+    expect(screen.getByTestId('route-probe').textContent).toBe('/threads/t-zero')
+  })
+
+  it('延后的到期卡保持延后，不冒充已作答或其他进度', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: [], remainingToday: 2, deferredReason: 'daily_limit', recoverableItems: [],
+    })
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [makeSummaryThread('t-defer', { title: '复习线程', nextAction: '再做一题' })],
+      nextCursor: null,
+    })
+    getPracticePackMock.mockResolvedValue(
+      readyPackResponse('t-defer', ['a', 'b'], { a: makeSubmitted('a') }),
+    )
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    await waitFor(() =>
+      expect(within(hero).getByTestId('today-suggestion-progress')).toHaveTextContent('已作答 1 / 2 题'),
+    )
+    expect(within(hero).getByTestId('today-suggestion-completion')).toHaveTextContent('提交剩余 1 题')
+    expect(screen.getByTestId('today-due-preview-note')).toHaveTextContent(/其余延后/)
+    expect(hero.textContent).not.toMatch(/全部作答|已完成/)
+  })
+
+  it('刷新后只重读主推荐线程的已有题包，不生成也不逐线程读取', async () => {
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [makeSummaryThread('t-1'), makeSummaryThread('t-2'), makeSummaryThread('t-3')],
+      nextCursor: null,
+    })
+    getPracticePackMock.mockResolvedValue(
+      readyPackResponse('t-1', ['item-1', 'item-2'], {
+        'item-1': makeSubmitted('item-1'),
+      }),
+    )
+
+    const first = renderTodayDesk()
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    await waitFor(() => expect(getPracticePackMock).toHaveBeenCalledTimes(1))
+    expect(within(hero).getByTestId('today-suggestion-progress')).toHaveTextContent('已作答 1 / 2 题')
+    first.unmount()
+
+    renderTodayDesk()
+    await waitFor(() => expect(getPracticePackMock).toHaveBeenCalledTimes(2))
+    expect(getPracticePackMock.mock.calls.map((call) => call[0])).toEqual(['t-1', 't-1'])
+    expect(generatePracticePackMock).not.toHaveBeenCalled()
   })
 })

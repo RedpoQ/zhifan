@@ -233,17 +233,10 @@ def materialize_learning_profile(root: Path) -> LearningProfileAssets:
     return LearningProfileAssets(root.resolve(), plugin.resolve(), skills.resolve(), patch.resolve())
 
 
-def publish_run_skills(
-    request: RuntimeStartRequest, directory: Path, *, include_artifacts: bool = True,
+def published_run_skill_ids(
+    request: RuntimeStartRequest, *, include_artifacts: bool = True,
 ) -> tuple[str, ...]:
-    """Publish the server-routed candidates, and the on-demand card catalog.
-
-    The catalog is not a teaching method and is not routed: it is the component
-    spec a run loads only when it writes a card (#758). Publishing it here is what
-    lets the L0 prefix carry one directory line instead of the whole spec, and it
-    reuses the ``skill`` tool the model already has, so no new tool, endpoint or
-    prefix rewrite is involved.
-    """
+    """The exact skill ids one run publishes, in the order it publishes them."""
 
     teaching = request.context.get("teaching")
     route = teaching.get("route") if isinstance(teaching, Mapping) else None
@@ -275,19 +268,37 @@ def publish_run_skills(
             )
         if value not in selected:
             selected.append(value)
+    if include_artifacts:
+        selected.append(openui_catalog.SKILL_ID)
+    return tuple(selected)
 
+
+def publish_run_skills(
+    request: RuntimeStartRequest, directory: Path, *, include_artifacts: bool = True,
+) -> tuple[str, ...]:
+    """Publish the server-routed candidates, and the on-demand card catalog.
+
+    The catalog is not a teaching method and is not routed: it is the component
+    spec a run loads only when it writes a card (#758). Publishing it here is what
+    lets the per-turn directory name it instead of the whole spec, and it reuses
+    the ``skill`` tool the model already has, so no new tool, endpoint or prefix
+    rewrite is involved.
+    """
+
+    selected = published_run_skill_ids(request, include_artifacts=include_artifacts)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
     for skill_id in selected:
+        if skill_id == openui_catalog.SKILL_ID:
+            openui_catalog.publish(directory)
+            continue
         spec = CATALOG[skill_id]
         text = (
             f"---\nname: {spec.id}\ndescription: {spec.summary}\n---\n"
             f"{skill_body(skill_id)}\n"
         )
         write_private_text(directory / f"{spec.id}.md", text)
-    if include_artifacts:
-        selected.append(openui_catalog.publish(directory))
-    return tuple(selected)
+    return selected
 
 
 def validate_profile_receipt(path: Path) -> None:
@@ -334,6 +345,7 @@ __all__ = [
     "mcp_patch_text",
     "mcp_public_tool_name",
     "publish_run_skills",
+    "published_run_skill_ids",
     "run_skill_patch_text",
     "validate_mcp_receipt",
     "validate_profile_receipt",
