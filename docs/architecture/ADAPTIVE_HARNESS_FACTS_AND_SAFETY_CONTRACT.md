@@ -2,7 +2,8 @@
 
 > 状态：`ACTIVE`（事实分层、来源/时间窗/未知状态与安全边界已冻结）。
 > 执行状态：合同与纯本地验证已建立；生产默认 Harness **未切换**，没有接入真实运行入口；
-> #1025 输入差异与 #1026 可视化 `NOT RUN`。真实模型教学行为 L3 与真人学习效果 L4 按
+> #1025 输入差异 L1/L2 合成输入检查已建立（`backend/evals/harness_input_diff.py`，报告不调用真实模型）；
+> #1026 可视化 `NOT RUN`。真实模型教学行为 L3 与真人学习效果 L4 按
 > [学习效果评测协议](../LEARNING_EVALUATION_PROTOCOL.md) 仍为 `NOT RUN`。
 
 本文件是 Adaptive Harness（未来接替/并存于 Legacy 运行路径的可验证执行壳）在**模型可见事实**
