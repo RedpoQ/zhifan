@@ -2168,6 +2168,47 @@ def test_model_prompts_carry_the_mechanism_example_and_the_judgement() -> None:
         assert "2..8" in prompt
 
 
+def test_every_explainer_prompt_requires_fenced_code_inside_summary_markdown() -> None:
+    prompts = (
+        explainer._MODEL_PROMPT,
+        explainer._NO_MATERIAL_MODEL_PROMPT,
+        explainer._SHORT_MODEL_PROMPT,
+        explainer._SHORT_NO_MATERIAL_MODEL_PROMPT,
+        explainer._STEPS_ONLY_PROMPT,
+        explainer._STEPS_ONLY_NO_MATERIAL_PROMPT,
+    )
+    for prompt in prompts:
+        assert "外层 JSON 不使用 Markdown 代码围栏" in prompt
+        assert "summaryMarkdown 里的代码示例或算法代码必须写成" in prompt
+        assert "```语言 围栏代码块并闭合围栏" in prompt
+        assert "不得写成缩进段落或行内文本" in prompt
+
+
+def test_fenced_code_in_summary_markdown_survives_generation_unchanged(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fenced = (
+        "## 二叉树遍历\n\n"
+        "```python\n"
+        "def inorder(root):\n"
+        "    if root is None:\n"
+        "        return []\n"
+        "    return inorder(root.left) + [root.val] + inorder(root.right)\n"
+        "```"
+    )
+    response = {**STATIC_RESPONSE, "summaryMarkdown": fenced}
+    _stub_model(monkeypatch, [response])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["status"] == "generated"
+    document = result["artifact"]["document"]
+    assert document["summaryMarkdown"] == fenced
+    assert "```python" in document["summaryMarkdown"]
+
+
 def test_demo_shape_is_part_of_the_cache_key(db_path: Path) -> None:
     binding = explainer._resolve_binding(
         learning_unit_id=UNIT_ID, study_thread_id=None, db_path=db_path
