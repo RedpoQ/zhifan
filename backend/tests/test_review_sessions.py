@@ -1832,6 +1832,116 @@ def test_today_checks_points_back_at_the_thread_that_owns_the_session(
     assert all(item["sourceStatus"] == "ready" for item in payload["items"])
 
 
+def test_today_checks_folds_duplicate_scheduled_rows_for_same_session(
+    db_path: Path,
+) -> None:
+    session_due = _active(db_path)
+    earlier_due = review_session_service.schedule_next_check(
+        session_due["id"], db_path=db_path, due_at="2026-01-02T09:00:00+08:00"
+    )["schedule"]
+    review_session_service.schedule_next_check(
+        session_due["id"], db_path=db_path, due_at="2026-01-02T02:00:00+00:00"
+    )
+    review_session_service.schedule_next_check(
+        session_due["id"], db_path=db_path, due_at="2026-01-05T09:00:00+00:00"
+    )
+    review_session_service.schedule_next_check(session_due["id"], db_path=db_path)
+
+    session_future = _active(db_path)
+    future_row = review_session_service.schedule_next_check(
+        session_future["id"], db_path=db_path, due_at="2026-01-04T09:00:00+00:00"
+    )["schedule"]
+    review_session_service.schedule_next_check(session_future["id"], db_path=db_path)
+
+    session_tie = _active(db_path)
+    with closing(database.get_connection(db_path)) as conn:
+        for row_id, rev, created in (
+            ("sch-tie-old", 1, "2026-01-01T08:00:00+00:00"),
+            ("sch-tie-rev", 3, "2026-01-01T07:00:00+00:00"),
+            ("sch-tie-new", 2, "2026-01-01T09:00:00+00:00"),
+        ):
+            insert_schedule(
+                conn,
+                id=row_id,
+                session_id=session_tie["id"],
+                scope_kind="note",
+                scope_json=json.dumps({"noteId": NOTE_ID}),
+                due_at="2026-01-02T03:00:00+00:00",
+                state="scheduled",
+                reason="explicit_due_at",
+                evidence_json="{}",
+                revision=rev,
+                dedupe_key=row_id,
+                request_fingerprint="1" * 64,
+                created_at=created,
+                updated_at=created,
+            )
+        for orphan_id, due_at in (
+            ("sch-orphan-1", "2026-01-02T03:30:00+00:00"),
+            ("sch-orphan-2", "2026-01-02T03:45:00+00:00"),
+        ):
+            insert_schedule(
+                conn,
+                id=orphan_id,
+                session_id=None,
+                scope_kind="note",
+                scope_json=json.dumps({"noteId": NOTE_ID}),
+                due_at=due_at,
+                state="scheduled",
+                reason="explicit_due_at",
+                evidence_json="{}",
+                revision=1,
+                dedupe_key=orphan_id,
+                request_fingerprint="2" * 64,
+                created_at=_now(),
+                updated_at=_now(),
+            )
+        conn.commit()
+
+    payload = review_schedule_projection.read_today_checks(
+        db_path=db_path, now=datetime(2026, 1, 2, 9, 0, tzinfo=UTC)
+    )
+
+    assert [
+        (item["scheduleId"], item["sessionId"], item["dueStatus"])
+        for item in payload["items"]
+    ] == [
+        (earlier_due["id"], session_due["id"], "due"),
+        ("sch-tie-rev", session_tie["id"], "due"),
+        ("sch-orphan-1", None, "due"),
+        ("sch-orphan-2", None, "due"),
+        (future_row["id"], session_future["id"], "future"),
+    ]
+
+
+def test_today_checks_folds_before_applying_limit(db_path: Path) -> None:
+    session_a = _active(db_path)
+    first_a = review_session_service.schedule_next_check(
+        session_a["id"], db_path=db_path, due_at="2026-01-02T08:00:00+00:00"
+    )["schedule"]
+    review_session_service.schedule_next_check(
+        session_a["id"], db_path=db_path, due_at="2026-01-02T08:01:00+00:00"
+    )
+    review_session_service.schedule_next_check(
+        session_a["id"], db_path=db_path, due_at="2026-01-02T08:02:00+00:00"
+    )
+    session_b = _active(db_path)
+    only_b = review_session_service.schedule_next_check(
+        session_b["id"], db_path=db_path, due_at="2026-01-02T09:00:00+00:00"
+    )["schedule"]
+
+    payload = review_schedule_projection.read_today_checks(
+        db_path=db_path,
+        now=datetime(2026, 1, 2, 10, 0, tzinfo=UTC),
+        limit=2,
+    )
+
+    assert [(item["scheduleId"], item["sessionId"]) for item in payload["items"]] == [
+        (first_a["id"], session_a["id"]),
+        (only_b["id"], session_b["id"]),
+    ]
+
+
 def test_a_teaching_segment_can_only_be_closed_through_its_own_session(db_path: Path) -> None:
     """D-14: the close route must not reach another session's segment."""
     owner = _active(db_path)

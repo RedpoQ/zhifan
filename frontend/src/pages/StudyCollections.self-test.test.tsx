@@ -1023,4 +1023,149 @@ describe('练习页优先级、进度文案与练习方式（#950）', () => {
       expectedOrder.indexOf(screen.getByRole('link', { name: '开始练习' })),
     )
   })
+
+  it('produces the same deduplicated queue and badge count for duplicate schedules, scopes, and overlapping unit cards', async () => {
+    vi.mocked(getTodayReviews).mockResolvedValue({
+      ...emptyToday,
+      items: [{
+        cardId: 'card-u1',
+        targetKind: 'unit',
+        learningUnitId: 'u-1',
+        objectiveVersionId: null,
+        unitTitle: '单元一到期卡',
+        dueAt: '2026-12-18T00:00:00Z',
+        coverage: null,
+        materialState: 'current',
+      }],
+      remainingToday: 1,
+    })
+    vi.mocked(listTodayChecks).mockResolvedValue([
+      {
+        scheduleId: 'sch-future',
+        sessionId: 'rs-check',
+        dueAt: '2026-12-20T00:00:00Z',
+        dueStatus: 'future',
+        state: 'scheduled',
+        revision: 1,
+        scopeKind: 'note',
+        scope: { noteId: 'note-c', title: '排期概念' },
+        title: '排期概念',
+        sessionState: 'active',
+        sourceStatus: 'ready',
+        threadId: null,
+        mastery: null,
+        capabilityConclusion: null,
+      },
+      {
+        scheduleId: 'sch-due',
+        sessionId: 'rs-check',
+        dueAt: '2026-12-18T00:00:00Z',
+        dueStatus: 'due',
+        state: 'scheduled',
+        revision: 1,
+        scopeKind: 'note',
+        scope: { noteId: 'note-c', title: '排期概念' },
+        title: '排期概念',
+        sessionState: 'active',
+        sourceStatus: 'ready',
+        threadId: null,
+        mastery: null,
+        capabilityConclusion: null,
+      },
+      {
+        scheduleId: 'sch-u1',
+        sessionId: 'rs-u1',
+        dueAt: '2026-12-18T00:00:00Z',
+        dueStatus: 'due',
+        state: 'scheduled',
+        revision: 1,
+        scopeKind: 'resource_section',
+        scope: { documentId: 'doc-1', unitId: 'u-1', title: '单元一重复排期' },
+        title: '单元一重复排期',
+        sessionState: 'active',
+        sourceStatus: 'ready',
+        threadId: null,
+        mastery: null,
+        capabilityConclusion: null,
+      },
+      {
+        scheduleId: 'sch-later-only',
+        sessionId: 'rs-later-only',
+        dueAt: '2026-12-21T00:00:00Z',
+        dueStatus: 'future',
+        state: 'scheduled',
+        revision: 1,
+        scopeKind: 'note',
+        scope: { noteId: 'note-l', title: '未来排期会话' },
+        title: '未来排期会话',
+        sessionState: 'prepared',
+        sourceStatus: 'ready',
+        threadId: null,
+        mastery: null,
+        capabilityConclusion: null,
+      },
+    ])
+    vi.mocked(listReviewSessions).mockResolvedValue([
+      {
+        id: 'rs-later-only',
+        title: '未来排期会话',
+        scopeKind: 'note',
+        scope: { noteId: 'note-l', title: '未来排期会话' },
+        state: 'prepared',
+        revision: 1,
+        createdAt: '2026-12-18T00:00:00Z',
+        updatedAt: '2026-12-18T00:00:00Z',
+      } as ReviewSession,
+      {
+        id: 'rs-u1-open',
+        title: '单元一重复会话',
+        scopeKind: 'resource_section',
+        scope: { documentId: 'doc-1', unitId: 'u-1', title: '单元一重复会话' },
+        state: 'prepared',
+        revision: 1,
+        createdAt: '2026-12-18T00:00:00Z',
+        updatedAt: '2026-12-18T00:00:00Z',
+      } as ReviewSession,
+      {
+        id: 'rs-dup-prep',
+        title: '重复笔记旧',
+        scopeKind: 'note',
+        scope: { noteId: 'note-dup', title: '重复笔记' },
+        state: 'prepared',
+        revision: 1,
+        createdAt: '2026-12-18T00:00:00Z',
+        updatedAt: '2026-12-19T00:00:00Z',
+      } as ReviewSession,
+      {
+        id: 'rs-dup-active',
+        title: '重复笔记进行中',
+        scopeKind: 'note',
+        scope: { noteId: 'note-dup', title: '重复笔记' },
+        state: 'active',
+        revision: 1,
+        createdAt: '2026-12-18T00:00:00Z',
+        updatedAt: '2026-12-18T00:00:00Z',
+      } as ReviewSession,
+    ])
+    const { result } = renderHook(useReviewCount)
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getAllByRole('link')).toHaveLength(1)
+    expect(within(due).getByRole('link', { name: /单元一到期卡/ })).toBeInTheDocument()
+    const actions = within(due).getAllByRole('button')
+    expect(actions).toHaveLength(2)
+    expect(actions[0]).toHaveTextContent('排期概念')
+    expect(actions[1]).toHaveTextContent('重复笔记进行中')
+    expect(due).not.toHaveTextContent('未来排期会话')
+    expect(due).not.toHaveTextContent('单元一重复排期')
+    expect(due).not.toHaveTextContent('单元一重复会话')
+    expect(due).not.toHaveTextContent('重复笔记旧')
+    await waitFor(() => expect(result.current).toBe(3))
+  })
 })

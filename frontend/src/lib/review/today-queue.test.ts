@@ -436,4 +436,339 @@ describe('buildTodayReviewQueue', () => {
     expect(queue.otherCount).toBeNull()
     expect(queue.previewTruncated).toBe(false)
   })
+
+  it('folds duplicate schedule rows for the same sessionId while keeping null sessionIds separate', () => {
+    const queue = buildTodayReviewQueue({
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
+      dueReviews: reviews([]),
+      checks: [
+        check(10, {
+          scheduleId: 'sch-future',
+          sessionId: 'session-1',
+          dueStatus: 'future',
+          dueAt: '2026-12-20T00:00:00Z',
+          revision: 5,
+        }),
+        check(11, {
+          scheduleId: 'sch-missing',
+          sessionId: 'session-1',
+          dueStatus: 'due',
+          sourceStatus: 'missing',
+          dueAt: '2026-12-17T00:00:00Z',
+        }),
+        check(12, {
+          scheduleId: 'sch-due-later',
+          sessionId: 'session-1',
+          dueStatus: 'due',
+          dueAt: '2026-12-18T02:00:00Z',
+          revision: 2,
+        }),
+        check(13, {
+          scheduleId: 'sch-due-early',
+          sessionId: 'session-1',
+          dueStatus: 'due',
+          dueAt: '2026-12-18T09:00:00+08:00',
+          revision: 1,
+        }),
+        check(14, {
+          scheduleId: 'sch-s2-unknown',
+          sessionId: 'session-2',
+          dueStatus: 'unknown',
+          dueAt: null,
+        }),
+        check(15, {
+          scheduleId: 'sch-s2-future',
+          sessionId: 'session-2',
+          dueStatus: 'future',
+          dueAt: '2026-12-21T00:00:00Z',
+        }),
+        check(16, {
+          scheduleId: 'sch-null-1',
+          sessionId: null,
+          dueStatus: 'due',
+          sourceStatus: 'missing',
+        }),
+        check(17, {
+          scheduleId: 'sch-null-2',
+          sessionId: null,
+          dueStatus: 'due',
+          sourceStatus: 'missing',
+        }),
+      ],
+      sessions: [session(1), session(2)],
+    })
+
+    expect(queue.dueChecks.map((item) => item.scheduleId)).toEqual(['sch-due-early'])
+    expect(queue.otherChecks.map((item) => item.scheduleId)).toEqual([
+      'sch-s2-future',
+      'sch-null-1',
+      'sch-null-2',
+    ])
+    expect(queue.unscheduledSessions).toEqual([])
+    expect(queue.totalCount).toBe(1)
+    expect(queue.otherCount).toBe(1)
+  })
+
+  it('excludes ready future/unknown checks from unscheduled sessions without hiding missing-source checks', () => {
+    const queue = buildTodayReviewQueue({
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
+      dueReviews: reviews([]),
+      checks: [
+        check(1, { scheduleId: 'sch-future', sessionId: 'session-1', dueStatus: 'future', sourceStatus: 'ready' }),
+        check(2, { scheduleId: 'sch-unknown', sessionId: 'session-2', dueStatus: 'unknown', sourceStatus: 'ready', dueAt: null }),
+        check(3, { scheduleId: 'sch-missing', sessionId: 'session-3', dueStatus: 'due', sourceStatus: 'missing' }),
+      ],
+      sessions: [session(1), session(2), session(3), session(4)],
+    })
+
+    expect(queue.dueChecks).toEqual([])
+    expect(queue.otherChecks.map((item) => item.scheduleId)).toEqual([
+      'sch-future',
+      'sch-unknown',
+      'sch-missing',
+    ])
+    expect(queue.unscheduledSessions.map((item) => item.id)).toEqual(['session-3', 'session-4'])
+    expect(queue.totalCount).toBe(2)
+  })
+
+  it('deduplicates open sessions by canonical scope identity (never by title) and prefers active then latest updatedAt', () => {
+    const queue = buildTodayReviewQueue({
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
+      dueReviews: reviews([]),
+      checks: [],
+      sessions: [
+        session(1, {
+          id: 'rs-prep',
+          scopeKind: 'resource_section',
+          scope: { documentId: 'doc-1', unitId: 'unit-1', contentRevisionId: 'rev-1', title: '甲' },
+          state: 'prepared',
+          updatedAt: '2026-12-19T00:00:00Z',
+        }),
+        session(2, {
+          id: 'rs-active-old',
+          scopeKind: 'resource_section',
+          scope: { documentId: 'doc-1', unitId: 'unit-1', contentRevisionId: 'rev-2', title: '乙' },
+          state: 'active',
+          updatedAt: '2026-12-18T01:00:00Z',
+        }),
+        session(3, {
+          id: 'rs-active-new',
+          scopeKind: 'resource_section',
+          scope: { documentId: 'doc-1', unitId: 'unit-1', contentRevisionId: 'rev-2', title: '丙' },
+          state: 'active',
+          updatedAt: '2026-12-18T05:00:00Z',
+        }),
+        session(4, {
+          id: 'rs-other-doc',
+          scopeKind: 'resource_section',
+          scope: { documentId: 'doc-2', unitId: 'unit-1', title: '甲' },
+          state: 'prepared',
+        }),
+        session(5, {
+          id: 'note-1-old',
+          scopeKind: 'note',
+          scope: { noteId: 'note-1', noteRevision: 1, title: '同名' },
+          state: 'prepared',
+          createdAt: '2026-12-18T00:00:00Z',
+          updatedAt: '2026-12-18T00:00:00Z',
+        }),
+        session(6, {
+          id: 'note-1-new',
+          scopeKind: 'note',
+          scope: { noteId: 'note-1', noteRevision: 2, title: '不同名' },
+          state: 'prepared',
+          createdAt: '2026-12-18T02:00:00Z',
+          updatedAt: '2026-12-18T02:00:00Z',
+        }),
+        session(7, {
+          id: 'concept-a',
+          title: '同名概念',
+          scopeKind: 'concept',
+          scope: { conceptId: 'c-1', label: '同名概念' },
+        }),
+        session(8, {
+          id: 'concept-b',
+          title: '同名概念',
+          scopeKind: 'concept',
+          scope: { conceptId: 'c-2', label: '同名概念' },
+        }),
+        session(9, {
+          id: 'cap-1-a',
+          scopeKind: 'capability',
+          scope: { capabilityId: 'cap-1' },
+          state: 'prepared',
+          createdAt: '2026-12-18T01:00:00Z',
+          updatedAt: '2026-12-18T01:00:00Z',
+        }),
+        session(10, {
+          id: 'cap-1-b',
+          scopeKind: 'capability',
+          scope: { capabilityId: 'cap-1' },
+          state: 'active',
+          createdAt: '2026-12-18T00:00:00Z',
+          updatedAt: '2026-12-18T00:00:00Z',
+        }),
+        session(11, {
+          id: 'phase-1-a',
+          scopeKind: 'phase',
+          scope: { phaseId: 'phase-1' },
+          state: 'prepared',
+          updatedAt: '2026-12-18T00:00:00Z',
+        }),
+        session(12, {
+          id: 'phase-1-b',
+          scopeKind: 'phase',
+          scope: { phaseId: 'phase-1' },
+          state: 'prepared',
+          updatedAt: '2026-12-18T03:00:00Z',
+        }),
+      ],
+      previewLimit: 10,
+    })
+
+    expect(queue.unscheduledSessions.map((item) => item.id)).toEqual([
+      'rs-active-new',
+      'rs-other-doc',
+      'note-1-new',
+      'concept-a',
+      'concept-b',
+      'cap-1-b',
+      'phase-1-b',
+    ])
+    expect(queue.totalCount).toBe(7)
+    expect(queue.otherCount).toBe(7)
+  })
+
+  it('breaks equal-state and equal-updatedAt ties by earliest createdAt then id', () => {
+    const queue = buildTodayReviewQueue({
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
+      dueReviews: reviews([]),
+      checks: [],
+      sessions: [
+        session(1, {
+          id: 'note-later-created',
+          scopeKind: 'note',
+          scope: { noteId: 'note-tie' },
+          state: 'prepared',
+          createdAt: '2026-12-18T02:00:00Z',
+          updatedAt: '2026-12-18T05:00:00Z',
+        }),
+        session(2, {
+          id: 'note-earlier-b',
+          scopeKind: 'note',
+          scope: { noteId: 'note-tie' },
+          state: 'prepared',
+          createdAt: '2026-12-18T01:00:00Z',
+          updatedAt: '2026-12-18T05:00:00Z',
+        }),
+        session(3, {
+          id: 'note-earlier-a',
+          scopeKind: 'note',
+          scope: { noteId: 'note-tie' },
+          state: 'prepared',
+          createdAt: '2026-12-18T01:00:00Z',
+          updatedAt: '2026-12-18T05:00:00Z',
+        }),
+      ],
+    })
+
+    expect(queue.unscheduledSessions.map((item) => item.id)).toEqual(['note-earlier-a'])
+    expect(queue.totalCount).toBe(1)
+  })
+
+  it('keeps dueCard as the single entry when a due unit card overlaps resource_section checks or open sessions', () => {
+    const queue = buildTodayReviewQueue({
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
+      dueReviews: reviews(
+        [
+          card(1),
+          {
+            ...card(2),
+            cardId: 'card-obj',
+            targetKind: 'objective',
+            learningUnitId: 'unit-obj',
+            objectiveVersionId: 'obj-v1',
+          },
+        ],
+        { remainingToday: 2 },
+      ),
+      checks: [
+        check(1, {
+          scheduleId: 'sch-unit-1-due',
+          sessionId: 'session-u1',
+          scopeKind: 'resource_section',
+          scope: { documentId: 'doc-1', unitId: 'unit-1', title: '单元 1' },
+          dueStatus: 'due',
+        }),
+        check(2, {
+          scheduleId: 'sch-unit-1-future',
+          sessionId: 'session-u1-future',
+          scopeKind: 'resource_section',
+          scope: { documentId: 'doc-1', unitId: 'unit-1', title: '单元 1 未来' },
+          dueStatus: 'future',
+        }),
+        check(3, {
+          scheduleId: 'sch-obj-unit',
+          sessionId: 'session-obj',
+          scopeKind: 'resource_section',
+          scope: { documentId: 'doc-1', unitId: 'unit-obj', title: '目标关联单元' },
+          dueStatus: 'due',
+        }),
+      ],
+      sessions: [
+        session(1, {
+          id: 'session-u1',
+          scopeKind: 'resource_section',
+          scope: { documentId: 'doc-1', unitId: 'unit-1', title: '单元 1' },
+        }),
+        session(2, {
+          id: 'session-u1-open',
+          scopeKind: 'resource_section',
+          scope: { documentId: 'doc-1', unitId: 'unit-1', title: '单元 1 会话' },
+        }),
+        session(3, {
+          id: 'session-u2-open',
+          scopeKind: 'resource_section',
+          scope: { documentId: 'doc-1', unitId: 'unit-2', title: '单元 2' },
+        }),
+      ],
+    })
+
+    expect(queue.dueCards.map((item) => item.cardId)).toEqual(['card-1', 'card-obj'])
+    expect(queue.dueChecks.map((item) => item.scheduleId)).toEqual(['sch-obj-unit'])
+    expect(queue.otherChecks.map((item) => item.scheduleId)).toEqual(['sch-unit-1-future'])
+    expect(queue.unscheduledSessions.map((item) => item.id)).toEqual(['session-u2-open'])
+    expect(queue.cardRoundCount).toBe(2)
+    expect(queue.remainingToday).toBe(2)
+    expect(queue.otherCount).toBe(2)
+    expect(queue.totalCount).toBe(4)
+  })
+
+  it('uses raw loaded length for window completeness even when duplicates fold below the limit', () => {
+    const queue = buildTodayReviewQueue({
+      dueReviews: reviews([]),
+      dueSource: { succeeded: true, fetchLimit: 5 },
+      checks: Array.from({ length: 10 }, (_, index) =>
+        check(index + 1, { sessionId: 'same-session', scheduleId: `sch-${index + 1}` })),
+      checkSource: { succeeded: true, fetchLimit: 10 },
+      sessions: [],
+      sessionSource: { succeeded: true, fetchLimit: 20 },
+    })
+
+    expect(queue.dueChecks).toHaveLength(1)
+    expect(queue.checksComplete).toBe(false)
+    expect(queue.complete).toBe(false)
+    expect(queue.totalCount).toBeNull()
+    expect(queue.otherCount).toBeNull()
+  })
 })

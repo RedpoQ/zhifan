@@ -1651,4 +1651,102 @@ describe('首页推荐线程续学进度与落点（#949）', () => {
     expect(getPracticePackMock.mock.calls.map((call) => call[0])).toEqual(['t-1', 't-1'])
     expect(generatePracticePackMock).not.toHaveBeenCalled()
   })
+
+  it('deduplicates duplicate schedules, duplicate scope sessions, and overlapping unit due cards on the home desk', async () => {
+    workspaceStore.reset()
+    getTodayReviewsMock.mockResolvedValue({
+      items: [{
+        cardId: 'card-u1',
+        targetKind: 'unit',
+        learningUnitId: 'u-1',
+        objectiveVersionId: null,
+        unitTitle: '单元一到期卡',
+        dueAt: '2026-12-18T00:00:00Z',
+        coverage: null,
+        materialState: 'current',
+      }],
+      remainingToday: 1,
+      deferredReason: null,
+      recoverableItems: [],
+    })
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(1, {
+        scheduleId: 'sch-future',
+        sessionId: 'rs-check',
+        dueStatus: 'future',
+        dueAt: '2026-12-20T00:00:00Z',
+        title: '排期概念',
+      }),
+      makeCheck(2, {
+        scheduleId: 'sch-due',
+        sessionId: 'rs-check',
+        dueStatus: 'due',
+        dueAt: '2026-12-18T00:00:00Z',
+        title: '排期概念',
+      }),
+      makeCheck(3, {
+        scheduleId: 'sch-u1',
+        sessionId: 'rs-u1',
+        scopeKind: 'resource_section',
+        scope: { documentId: 'doc-1', unitId: 'u-1', title: '单元一重复排期' },
+        title: '单元一重复排期',
+      }),
+      makeCheck(4, {
+        scheduleId: 'sch-later-only',
+        sessionId: 'rs-later-only',
+        dueStatus: 'future',
+        dueAt: '2026-12-21T00:00:00Z',
+        title: '未来排期会话',
+      }),
+    ])
+    listReviewSessionsMock.mockResolvedValue([
+      {
+        ...makeReviewSession(10, 'prepared'),
+        id: 'rs-later-only',
+        title: '未来排期会话',
+      },
+      {
+        ...makeReviewSession(11, 'prepared'),
+        id: 'rs-u1-open',
+        scopeKind: 'resource_section',
+        scope: { documentId: 'doc-1', unitId: 'u-1', title: '单元一重复会话' },
+        title: '单元一重复会话',
+      },
+      {
+        ...makeReviewSession(12, 'prepared'),
+        id: 'rs-dup-prep',
+        scopeKind: 'note',
+        scope: { noteId: 'note-dup', title: '重复笔记' },
+        title: '重复笔记旧',
+        updatedAt: '2026-12-19T00:00:00Z',
+      },
+      {
+        ...makeReviewSession(13, 'active'),
+        id: 'rs-dup-active',
+        scopeKind: 'note',
+        scope: { noteId: 'note-dup', title: '重复笔记' },
+        title: '重复笔记进行中',
+        updatedAt: '2026-12-18T00:00:00Z',
+      },
+    ])
+
+    renderTodayDesk()
+
+    expect(await screen.findByRole('heading', { name: '今日复习 · 3 项' })).toBeInTheDocument()
+    expect(within(screen.getByTestId('today-due-list')).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(screen.getByTestId('today-check-list')).getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.getByTestId('today-check-list')).toHaveTextContent('排期概念')
+    const reviewList = screen.getByTestId('today-review-list')
+    expect(within(reviewList).getAllByRole('listitem')).toHaveLength(1)
+    expect(reviewList).toHaveTextContent('重复笔记进行中')
+    expect(within(screen.getByTestId('today-other-checks')).getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.getByTestId('today-other-checks')).toHaveTextContent('未来排期会话')
+
+    fireEvent.click(within(reviewList).getByRole('button'))
+    await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/learning'))
+    const contents = Object.values(workspaceStore.getSnapshot().layout.panes).flatMap((pane) =>
+      pane.tabs.map((tab) => tab.content),
+    )
+    expect(contents).toEqual([{ kind: 'review', id: 'rs-dup-active' }])
+  })
 })

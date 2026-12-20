@@ -93,6 +93,32 @@ def _source(conn, session_id: str | None) -> tuple[dict[str, Any] | None, str]:
     return session, READY
 
 
+def _descending_instant(value: str | None) -> tuple[int, int, int, int, int, int]:
+    parsed = _instant(value)
+    if parsed is None:
+        return (1, 0, 0, 0, 0, 0)
+    utc = parsed.astimezone(UTC)
+    return (0, -utc.toordinal(), -utc.hour, -utc.minute, -utc.second, -utc.microsecond)
+
+
+def _fold_priority(
+    item: dict[str, Any], due_at: datetime | None, row: dict[str, Any]
+) -> tuple[Any, ...]:
+    due_key = (
+        (0, due_at.astimezone(UTC))
+        if due_at is not None
+        else (1, datetime.min.replace(tzinfo=UTC))
+    )
+    return (
+        0 if item["sourceStatus"] == READY else 1,
+        _STATUS_ORDER[item["dueStatus"]],
+        due_key,
+        -int(row["revision"]),
+        _descending_instant(row.get("createdAt")),
+        item["scheduleId"],
+    )
+
+
 def read_today_checks(
     *,
     db_path: Path | str,
@@ -102,47 +128,71 @@ def read_today_checks(
     """Manual check schedules the today desk must show, newest facts first.
 
     Ordering: due before later, then unknown dates, and within a group by the
-    parsed instant. A future check is reported, not hidden: the desk has to say
-    "this is scheduled for Friday" without pretending it is due today.
+    parsed instant. Multiple ``scheduled`` rows sharing a non-null ``session_id``
+    are folded into one representative row (preferring ``ready`` source, then
+    earliest ``due_status`` / ``due_at``, then latest ``revision`` / ``createdAt``)
+    before applying ``limit``. Rows with ``session_id=None`` are preserved.
+    A future check is reported, not hidden: the desk has to say "this is
+    scheduled for Friday" without pretending it is due today.
     """
     current = (datetime.now(UTC) if now is None else now).astimezone(UTC)
+    clamped_limit = max(1, min(int(limit), 200))
     rows = review_session_service.list_schedules(
-        db_path=db_path, states=DESK_STATES, limit=max(1, min(int(limit), 200))
+        db_path=db_path, states=DESK_STATES, limit=200
     )
 
     items: list[dict[str, Any]] = []
+    source_cache: dict[str, tuple[dict[str, Any] | None, str, str | None]] = {}
+    chosen_by_session: dict[str, tuple[tuple[Any, ...], int]] = {}
     with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN;")
         for row in rows:
             session_id = row["sessionId"]
-            session, source_status = _source(conn, session_id)
-            due_at = _instant(row["dueAt"])
-            status = _due_status(due_at, current)
-            items.append(
-                {
-                    "scheduleId": row["id"],
-                    "sessionId": session_id,
-                    "dueAt": row["dueAt"],
-                    "dueStatus": status,
-                    "state": row["state"],
-                    "revision": row["revision"],
-                    # The schedule froze its own scope when it was created, so a
-                    # row whose session is gone can still say what it is about.
-                    "scopeKind": row["scopeKind"],
-                    "scope": row["scope"],
-                    "title": None if session is None else session["title"],
-                    "sessionState": None if session is None else session["state"],
-                    "sourceStatus": source_status,
-                    "threadId": (
+            session_key = str(session_id).strip() if session_id is not None else ""
+            if session_id is None:
+                session, source_status, thread_id = None, MISSING, None
+            else:
+                cache_key = str(session_id)
+                cached = source_cache.get(cache_key)
+                if cached is None:
+                    session, source_status = _source(conn, session_id)
+                    thread_id = (
                         None
                         if source_status != READY
-                        else thread_id_for_review_session(conn, str(session_id))
-                    ),
-                    # A check schedule never carries a mastery judgement.
-                    "mastery": None,
-                    "capabilityConclusion": None,
-                }
-            )
+                        else thread_id_for_review_session(conn, cache_key)
+                    )
+                    cached = (session, source_status, thread_id)
+                    source_cache[cache_key] = cached
+                session, source_status, thread_id = cached
+            due_at = _instant(row["dueAt"])
+            status = _due_status(due_at, current)
+            item = {
+                "scheduleId": row["id"],
+                "sessionId": session_id,
+                "dueAt": row["dueAt"],
+                "dueStatus": status,
+                "state": row["state"],
+                "revision": row["revision"],
+                "scopeKind": row["scopeKind"],
+                "scope": row["scope"],
+                "title": None if session is None else session["title"],
+                "sessionState": None if session is None else session["state"],
+                "sourceStatus": source_status,
+                "threadId": thread_id,
+                "mastery": None,
+                "capabilityConclusion": None,
+            }
+            if not session_key:
+                items.append(item)
+                continue
+            priority = _fold_priority(item, due_at, row)
+            existing = chosen_by_session.get(session_key)
+            if existing is None:
+                chosen_by_session[session_key] = (priority, len(items))
+                items.append(item)
+            elif priority < existing[0]:
+                items[existing[1]] = item
+                chosen_by_session[session_key] = (priority, existing[1])
 
     items.sort(
         key=lambda item: (
@@ -151,4 +201,4 @@ def read_today_checks(
             item["scheduleId"],
         )
     )
-    return {"items": items}
+    return {"items": items[:clamped_limit]}
