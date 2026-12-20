@@ -363,8 +363,14 @@ export function ThreadExplainPane({
     key: string
     kind: 'requesting' | 'saved' | 'unavailable' | 'write-failed'
   } | null>(null)
-  const [mainExplainerStep, setMainExplainerStep] = useState<CentralExplainerStep | null>(null)
-  const [selectedExplainerStep, setSelectedExplainerStep] = useState<CentralExplainerStep | null>(null)
+  const [mainStepState, setMainStepState] = useState<{
+    key: string
+    step: CentralExplainerStep
+  } | null>(null)
+  const [selectedStepState, setSelectedStepState] = useState<{
+    key: string
+    step: CentralExplainerStep
+  } | null>(null)
 
   useLayoutEffect(() => {
     onAppendToNoteRef.current = onAppendToNote
@@ -398,6 +404,9 @@ export function ThreadExplainPane({
       ? `selected:${selectedState.artifact.artifactId}@${selectedState.artifact.revision}:${activeInteractive ? 'i' : 's'}`
       : 'selected:none'
   const activeFrameKey = showingSelected && selectedState?.status === 'ready' ? selectedFrameKey : mainFrameKey
+  const mainExplainerStep = mainStepState?.key === mainFrameKey ? mainStepState.step : null
+  const selectedExplainerStep =
+    selectedStepState?.key === selectedFrameKey ? selectedStepState.step : null
   const activeSnapshotNotice =
     snapshotNotice && snapshotNotice.key === activeFrameKey ? snapshotNotice.kind : null
 
@@ -444,15 +453,10 @@ export function ThreadExplainPane({
     }
   })()
   const centralArtifactRef = useRef<CentralArtifactState | null>(centralArtifact)
-  centralArtifactRef.current = centralArtifact
 
-  useEffect(() => {
-    setMainExplainerStep(null)
-  }, [mainFrameKey])
-
-  useEffect(() => {
-    setSelectedExplainerStep(null)
-  }, [selectedFrameKey])
+  useLayoutEffect(() => {
+    centralArtifactRef.current = centralArtifact
+  }, [centralArtifact])
 
   useLayoutEffect(() => {
     const wasShowing = prevShowingSelectedRef.current
@@ -510,9 +514,9 @@ export function ThreadExplainPane({
           page: state.page,
         }
         if (fromSelected) {
-          setSelectedExplainerStep(nextStep)
+          setSelectedStepState({ key: selectedFrameKey, step: nextStep })
         } else {
-          setMainExplainerStep(nextStep)
+          setMainStepState({ key: mainFrameKey, step: nextStep })
         }
         const selectedOwnsCentral = showingSelected && selectedState?.status === 'ready'
         if (

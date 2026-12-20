@@ -479,11 +479,19 @@ _SCRIPT_SUFFIX = """  var snapshotButton = document.getElementById("snapshot");
   function reportState() { emitState(currentSnapshot()); }
   if (document.querySelectorAll) {
     var stateInputs = document.querySelectorAll("input[type=range]");
-    for (var stateInputIndex = 0; stateInputIndex < stateInputs.length; stateInputIndex += 1) {
+    for (
+      var stateInputIndex = 0;
+      stateInputIndex < stateInputs.length;
+      stateInputIndex += 1
+    ) {
       stateInputs[stateInputIndex].addEventListener("input", reportState);
     }
     var stateButtons = document.querySelectorAll("button");
-    for (var stateButtonIndex = 0; stateButtonIndex < stateButtons.length; stateButtonIndex += 1) {
+    for (
+      var stateButtonIndex = 0;
+      stateButtonIndex < stateButtons.length;
+      stateButtonIndex += 1
+    ) {
       stateButtons[stateButtonIndex].addEventListener("click", reportState);
     }
   }

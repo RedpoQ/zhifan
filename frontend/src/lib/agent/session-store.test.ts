@@ -432,14 +432,21 @@ describe('发送与上下文绑定', () => {
     await store.setContext({ goalId: null, documentId: null, learningUnitId: null, studyThreadId: 'thread_1' })
     await store.send('中央这一步是什么意思？')
 
-    const firstContext = createRun.mock.calls[0]![0].context as Record<string, any>
+    const firstContext = createRun.mock.calls[0]![0].context as {
+      studyThreadId?: string
+      centralWorkbench?: {
+        threadId: string
+        tab: string
+        artifact: { artifactId: string; currentStep: { step: number } } | null
+      }
+    }
     expect(firstContext.studyThreadId).toBe('thread_1')
     expect(firstContext.centralWorkbench).toMatchObject({
       threadId: 'thread_1',
       tab: 'explainer',
       artifact: expect.objectContaining({ artifactId: 'art_1' }),
     })
-    expect(firstContext.centralWorkbench.artifact.currentStep).toMatchObject({ step: 2 })
+    expect(firstContext.centralWorkbench?.artifact?.currentStep).toMatchObject({ step: 2 })
 
     threadWorkbenchBridge.setCentralWorkbench('thread_1', { tab: 'challenge', artifact: null })
     await store.send('中央现在显示什么？')
