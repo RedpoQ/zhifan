@@ -27,6 +27,7 @@ from app.services import (
     study_thread_challenge_projection as challenge_projection,
     study_thread_continuity as continuity,
     study_thread_objective,
+    study_thread_pack_coach_reveal as coach_reveal,
     study_thread_practice_pack as practice_pack,
     study_thread_service as service,
     study_thread_source_recovery as source_recovery,
@@ -481,7 +482,7 @@ def record_study_thread_practice_pack_coach_reveal(
 ):
     """Record a non-mastery observation when the learner asks for a reveal."""
     return _call(
-        practice_pack.record_practice_pack_coach_reveal,
+        coach_reveal.record_practice_pack_coach_reveal,
         thread_id,
         item_id,
         idempotency_key=body.idempotencyKey,

@@ -1,7 +1,6 @@
 """Generate, select, read, and submit versions of a structured practice pack."""
 from __future__ import annotations
 
-import os
 import sqlite3
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -9,7 +8,7 @@ from typing import Any
 
 from app.models.hint_state import HINT_STATE_SHOWN
 from app.models.question_delivery import LearnerTextContractError
-from app.services import question_service
+from app.services import evidence_recovery_flag, question_service
 from app.services.hint_state_projection import (
     hint_fingerprint_fields,
     practice_pack_hint_state,
@@ -253,7 +252,7 @@ def _find_active_explainer_pack(
     return result["pack"]
 
 
-def _load_current_pack(
+def load_current_pack(
     conn: sqlite3.Connection, thread: sqlite3.Row
 ) -> tuple[PackTarget, dict[str, Any]]:
     """``(target, pack)`` for this thread's current chapter revision / version."""
@@ -496,7 +495,7 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
     The delivered pack is the pre-submit projection
     (:func:`pack_learner_delivery`): a read never answers the items it lists. The
     committed receipt keeps the frozen options, which submission reads through
-    :func:`_load_current_pack`.
+    :func:`load_current_pack`.
     """
     identifier = require_id(thread_id, what="学习线程标识")
     with readable_thread_connection(db_path) as conn:
@@ -606,7 +605,7 @@ def _pack_submissions(
     return submissions
 
 
-def _find_pack_item(pack: Mapping[str, Any], item_id: str) -> dict[str, Any]:
+def find_pack_item(pack: Mapping[str, Any], item_id: str) -> dict[str, Any]:
     for item in pack.get("items") or []:
         if item.get("itemId") == item_id:
             return item
@@ -699,8 +698,8 @@ def submit_practice_pack_item(
         if replayed is not None:
             return replayed
         thread = require_thread(conn, identifier)
-        target, pack = _load_current_pack(conn, thread)
-        item = _find_pack_item(pack, item_identifier)
+        target, pack = load_current_pack(conn, thread)
+        item = find_pack_item(pack, item_identifier)
         if list_practice_pack_submission_receipts(
             conn, thread_id=identifier, item_ids=[item_identifier]
         ):
@@ -749,13 +748,9 @@ def submit_practice_pack_item(
 
         result = answer_result.result
         wrong_or_hint = (result == "wrong" or hint) and not is_short_answer
-        record_all_observations = (
-            os.environ.get("ZHIFAN_EVIDENCE_RECOVERY_V1", "").strip().lower()
-            in {"1", "true", "on"}
-        )
         observation_id = None
         review = None
-        if wrong_or_hint or record_all_observations:
+        if wrong_or_hint or evidence_recovery_flag.is_enabled():
             observation_id = record_observation_in_tx(
                 conn,
                 thread_id=identifier,
@@ -797,86 +792,6 @@ def submit_practice_pack_item(
             key=key,
             thread_id=identifier,
             command=SUBMIT_ITEM_COMMAND,
-            fingerprint=fingerprint,
-            result=result_payload,
-            timestamp=timestamp,
-        )
-        conn.commit()
-    return result_payload
-
-
-COACH_REVEAL_COMMAND = "record_practice_pack_coach_reveal"
-COACH_REVEAL_TAG = "coach_revealed_needs_review"
-
-
-def record_practice_pack_coach_reveal(
-    thread_id: str,
-    item_id: str,
-    *,
-    db_path: Path | str,
-    idempotency_key: str,
-) -> dict[str, Any]:
-    """Record a non-mastery observation when the learner asks for a reveal."""
-    if (
-        os.environ.get("ZHIFAN_EVIDENCE_RECOVERY_V1", "").strip().lower()
-        not in {"1", "true", "on"}
-    ):
-        raise StudyThreadError(
-            "FEATURE_DISABLED",
-            "该实验开关未开启。",
-            404,
-        )
-    identifier = require_id(thread_id, what="学习线程标识")
-    item_identifier = require_id(item_id, what="题包题目标识")
-    key = require_key(idempotency_key)
-    fingerprint = fingerprint_payload(
-        {
-            "op": COACH_REVEAL_COMMAND,
-            "threadId": identifier,
-            "itemId": item_identifier,
-        }
-    )
-    timestamp = now_iso()
-
-    with writable_thread_connection(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        replayed = replay_receipt(conn, key, fingerprint)
-        if replayed is not None:
-            return replayed
-        thread = require_thread(conn, identifier)
-        _target, pack = _load_current_pack(conn, thread)
-        item = _find_pack_item(pack, item_identifier)
-        observation_id = record_observation_in_tx(
-            conn,
-            thread_id=identifier,
-            item=item,
-            selected_label="学习者请求教练直接讲解（未独立作答）",
-            hint_used=True,
-            idempotency_key=key,
-            timestamp=timestamp,
-            method="practice_pack_coach_reveal",
-            extra_details={
-                "tag": COACH_REVEAL_TAG,
-                "assistance": "assisted",
-                "answerExposure": "exposed",
-                "independentMastery": False,
-            },
-        )
-        result_payload: dict[str, Any] = {
-            "status": APPLIED,
-            "threadId": identifier,
-            "itemId": item_identifier,
-            "packId": str(pack.get("packId") or "") or None,
-            "observationId": observation_id,
-            "tag": COACH_REVEAL_TAG,
-            "tagLabel": "教练已讲 · 需回看",
-            "independentMastery": False,
-        }
-        store_receipt(
-            conn,
-            key=key,
-            thread_id=identifier,
-            command=COACH_REVEAL_COMMAND,
             fingerprint=fingerprint,
             result=result_payload,
             timestamp=timestamp,

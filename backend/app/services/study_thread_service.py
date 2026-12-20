@@ -123,8 +123,7 @@ def default_db_path() -> Path:
 def _encode_cursor(thread: sqlite3.Row) -> str:
     raw = json.dumps(
         {"updatedAt": thread["updated_at"], "id": thread["id"]},
-        ensure_ascii=False,
-        separators=(",", ":"),
+        ensure_ascii=False, separators=(",", ":"),
     ).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii")
 
@@ -166,13 +165,7 @@ def list_threads(
         threads = []
         now = _now()
         for row in visible:
-            summary = thread_dict(row)
-            derived = continuity_service.derive_read_only_recovery_projection(row)
-            if derived["derived"]:
-                if summary.get("checkpointSummary") is None:
-                    summary["checkpointSummary"] = derived["checkpointSummary"]
-                if summary.get("nextAction") is None:
-                    summary["nextAction"] = derived["nextAction"]
+            summary = continuity_service.recovery_projection(thread_dict(row), row)
             summary["schedule"] = schedule_projection(conn, row)
             due = due_review_for_thread(conn, row, now=now)
             summary["dueReviewCount"] = due["dueReviewCount"]

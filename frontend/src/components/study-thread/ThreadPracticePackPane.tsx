@@ -1139,7 +1139,7 @@ export function ThreadPracticePackPane({
                         revealedItems[`${packKey ?? 'pack'}:${activeItem.itemId}`] && (
                           <span
                             data-testid="practice-needs-review-tag"
-                            className="shrink-0 whitespace-nowrap rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2 py-0.5 text-xs font-medium text-[var(--warning-text)]"
+                            className="shrink-0 whitespace-nowrap rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2 py-1 text-xs font-medium text-[var(--warning-text)]"
                           >
                             教练已讲 · 需回看
                           </span>

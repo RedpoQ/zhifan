@@ -15,12 +15,12 @@ previous breakpoint.
 """
 from __future__ import annotations
 
-import os
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from app.services import evidence_recovery_flag
 from app.services.study_thread_checkpoints import (
     append_checkpoint_in_tx,
     checkpoint_dict,
@@ -75,12 +75,7 @@ def derive_read_only_recovery_projection(
     enabled: bool | None = None,
 ) -> dict[str, Any]:
     """Derive a read-only recovery checkpoint when manual wrap-up fields are empty."""
-    flag = (
-        enabled
-        if enabled is not None
-        else os.environ.get("ZHIFAN_EVIDENCE_RECOVERY_V1", "").strip().lower()
-        in {"1", "true", "on"}
-    )
+    flag = enabled if enabled is not None else evidence_recovery_flag.is_enabled()
     manual_checkpoint = _clean_text(thread["checkpoint_summary"])
     manual_next = _clean_text(thread["next_action"])
     if not flag or manual_next is not None:
@@ -125,6 +120,19 @@ def derive_read_only_recovery_projection(
         "targetTab": "explainer",
         "derived": True,
     }
+
+
+def recovery_projection(
+    summary: dict[str, Any], thread: Mapping[str, Any] | sqlite3.Row
+) -> dict[str, Any]:
+    """Merge a derived recovery checkpoint into a thread summary."""
+    derived = derive_read_only_recovery_projection(thread)
+    if derived["derived"]:
+        if summary.get("checkpointSummary") is None:
+            summary["checkpointSummary"] = derived["checkpointSummary"]
+        if summary.get("nextAction") is None:
+            summary["nextAction"] = derived["nextAction"]
+    return summary
 
 
 def continuity_projection(
