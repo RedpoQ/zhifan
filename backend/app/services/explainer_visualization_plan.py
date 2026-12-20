@@ -3,12 +3,16 @@
 The model decides whether a visual is needed, which medium/type fits, what
 genre of expression it is, why it chose it and what the learner should gain.
 This module owns that plan's closed shape, its bounds and the prompt text the
-generation seams carry. It is a pure contract: no database, no service imports.
+generation seams carry. It is a pure contract: no database and no runtime
+service access; it only reuses the pure demo-shape contract to check whether a
+demo is actually renderable.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+
+from app.services.explainer_demo_contract import parse_demo
 
 PLAN_KEYS = frozenset(
     {"needed", "type", "medium", "genre", "rationale", "learningIntent"}
@@ -127,6 +131,14 @@ def validate_visualization_plan(raw: Any) -> dict[str, Any]:
     return parse_visualization_plan(raw)
 
 
+def _has_renderable_demo(data: Mapping[str, Any]) -> bool:
+    demo = data.get("demo")
+    if not isinstance(demo, Mapping):
+        return False
+    parsed_demo, _shape, _reason = parse_demo(demo)
+    return parsed_demo is not None
+
+
 def validate_plan_consistency(
     data: Mapping[str, Any], plan: Mapping[str, Any] | None
 ) -> None:
@@ -135,25 +147,14 @@ def validate_plan_consistency(
         return
     has_svg = "svg" in data
     has_scene = "scene" in data
+    has_demo = _has_renderable_demo(data)
     if plan.get("needed") is True:
-        demo = data.get("demo")
-        has_demo = isinstance(demo, Mapping) and demo.get("shape") not in (
-            None,
-            "",
-            "steps",
-        )
         if has_svg or has_scene or has_demo:
             return
         raise VisualizationPlanError(
             "visualization.needed=true 时必须返回 svg、scene 或可渲染 demo，"
             "不能只有 steps。"
         )
-    demo = data.get("demo")
-    has_demo = isinstance(demo, Mapping) and demo.get("shape") not in (
-        None,
-        "",
-        "steps",
-    )
     if has_svg or has_scene or has_demo:
         raise VisualizationPlanError(
             "visualization.needed=false 时不能返回 svg、scene 或交互图解。"
