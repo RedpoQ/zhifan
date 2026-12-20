@@ -75,6 +75,7 @@ function renderDock(path: string) {
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/" element={<AgentDock />} />
+        <Route path="/notes" element={<AgentDock />} />
         <Route path="/threads/:threadId" element={<AgentDock />} />
         <Route path="/settings" element={<h1>设置</h1>} />
       </Routes>
@@ -372,4 +373,119 @@ it('settings unmount releases a thread binding and its history before Today re-e
   expect(screen.queryByText('线程旧历史')).not.toBeInTheDocument()
   expect(agentSession.getSnapshot().context.selection.studyThreadId ?? null).toBeNull()
   expect(agent.createRun).not.toHaveBeenCalled()
+})
+
+it('navigating from a thread to notes clears thread context and labels preserved global history (#1056)', async () => {
+  const HOME_CONV = 'conv_global_notes'
+  const THREAD_CONV = 'conv_thread_notes'
+  localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: HOME_CONV }))
+  getLearningContext.mockImplementation(async (selection) => selection.scope === 'global'
+    ? { goal: null, material: null, thread: null, learningState: { observed: { scope: { kind: 'global' } } }, stamp: { snapshotAt: '2026-12-20T00:00:00Z', contextFingerprint: 'global-notes' } }
+    : {
+        goal: null, material: null,
+        thread: {
+          id: 'th_a', revision: 1, updatedAt: null, conversationId: THREAD_CONV,
+          title: '线程 A：二分查找', problemStatement: null, checkpointSummary: null, nextAction: null,
+          sourceState: 'absent', source: null, noteId: null, noteState: 'missing', note: null,
+          checkpoints: [], omittedCheckpoints: 0, checkpointLimit: 4,
+        },
+        stamp: { snapshotAt: '2026-12-20T00:00:00Z', threadRevision: 1 },
+      } as never)
+  vi.mocked(agent.listMessages).mockImplementation(async (conversationId) => ({
+    conversationId,
+    messages: conversationId === HOME_CONV
+      ? [{ id: 'm_global', conversationId, seq: 1, role: 'assistant', content: '全局历史回答', refs: [], createdAt: null }]
+      : conversationId === THREAD_CONV
+        ? [{ id: 'm_a', conversationId, seq: 1, role: 'assistant', content: '线程 A 的回答', refs: [], createdAt: null }]
+        : [],
+    nextCursor: 1, hasMore: false,
+  }))
+  vi.mocked(agent.listConversationArtifacts).mockImplementation(async (conversationId) =>
+    conversationId === THREAD_CONV ? [{ artifactId: 'card-a' }] : [])
+
+  renderDock('/')
+  act(() => openAgentAndFocus())
+  expect(await screen.findByText('全局历史回答')).toBeInTheDocument()
+  expect(await screen.findByTestId('agent-global-history-note')).toHaveTextContent('全局历史对话')
+
+  await act(async () => navigateTo('/threads/th_a'))
+  expect(await screen.findByTestId('agent-thread-switching')).toBeInTheDocument()
+  expect(screen.queryByText('全局历史回答')).not.toBeInTheDocument()
+  expect(screen.getByTestId('agent-context-switching')).toBeInTheDocument()
+
+  await act(() => agentSession.bindStudyThread({ studyThreadId: 'th_a', conversationId: THREAD_CONV }))
+  expect(await screen.findByText('线程 A 的回答')).toBeInTheDocument()
+  expect(screen.getByTestId('agent-context-badge')).toHaveTextContent('线程 A：二分查找')
+  expect(screen.queryByText('全局历史回答')).not.toBeInTheDocument()
+
+  await act(async () => navigateTo('/notes'))
+  await waitFor(() => expect(boundThreadId()).toBeNull())
+  await waitFor(() => expect(screen.getByTestId('agent-context-badge')).toHaveTextContent('全局学习导航'))
+  expect(screen.queryByText('线程 A 的回答')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('agent-artifact-anchors')).not.toBeInTheDocument()
+  expect(await screen.findByText('全局历史回答')).toBeInTheDocument()
+  expect(screen.getByTestId('agent-global-history-note')).toBeInTheDocument()
+})
+
+it('switching directly from thread A to thread B hides stale context until thread B binds (#1056)', async () => {
+  const CONV_HOME = 'conv_home_ab'
+  const CONV_A = 'conv_a_ab'
+  const CONV_B = 'conv_b_ab'
+  localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: CONV_HOME }))
+  getLearningContext.mockImplementation(async (selection) => {
+    if (selection.scope === 'global') {
+      return { goal: null, material: null, thread: null, stamp: { snapshotAt: '2026-12-20T00:00:00Z', contextFingerprint: 'g' } } as never
+    }
+    const id = selection.studyThreadId
+    return {
+      goal: null, material: null,
+      thread: {
+        id, revision: 1, updatedAt: null, conversationId: id === 'a' ? CONV_A : CONV_B,
+        title: id === 'a' ? '线程 A 标题' : '线程 B 标题',
+        problemStatement: null, checkpointSummary: null, nextAction: null,
+        sourceState: 'absent', source: null, noteId: null, noteState: 'missing', note: null,
+        checkpoints: [], omittedCheckpoints: 0, checkpointLimit: 4,
+      },
+      stamp: { snapshotAt: '2026-12-20T00:00:00Z', threadRevision: 1 },
+    } as never
+  })
+  vi.mocked(agent.listMessages).mockImplementation(async (conversationId) => ({
+    conversationId,
+    messages: [{
+      id: `m_${conversationId}`,
+      conversationId,
+      seq: 1,
+      role: 'assistant',
+      content: conversationId === CONV_HOME ? '全局旧话' : conversationId === CONV_A ? 'A 专属回复' : 'B 专属回复',
+      refs: [],
+      createdAt: null,
+    }],
+    nextCursor: 1, hasMore: false,
+  }))
+  vi.mocked(agent.listConversationArtifacts).mockImplementation(async (conversationId) =>
+    conversationId === CONV_A ? [{ artifactId: 'card-a' }] : conversationId === CONV_B ? [{ artifactId: 'card-b' }] : [])
+
+  renderDock('/')
+  act(() => openAgentAndFocus())
+  expect(await screen.findByText('全局旧话')).toBeInTheDocument()
+
+  await act(async () => navigateTo('/threads/a'))
+  await act(() => agentSession.bindStudyThread({ studyThreadId: 'a', conversationId: CONV_A }))
+  expect(await screen.findByText('A 专属回复')).toBeInTheDocument()
+  expect(screen.getByTestId('agent-context-badge')).toHaveTextContent('线程 A 标题')
+  expect(await screen.findByTestId('agent-artifact-anchor-1')).toHaveAttribute('data-artifact-id', 'card-a')
+
+  await act(async () => navigateTo('/threads/b'))
+  expect(await screen.findByTestId('agent-thread-switching')).toBeInTheDocument()
+  expect(screen.queryByText('全局旧话')).not.toBeInTheDocument()
+  expect(screen.queryByText('A 专属回复')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('agent-artifact-anchors')).not.toBeInTheDocument()
+  expect(screen.getByTestId('agent-context-switching')).toBeInTheDocument()
+
+  await act(() => agentSession.bindStudyThread({ studyThreadId: 'b', conversationId: CONV_B }))
+  expect(await screen.findByText('B 专属回复')).toBeInTheDocument()
+  expect(screen.getByTestId('agent-context-badge')).toHaveTextContent('线程 B 标题')
+  expect(await screen.findByTestId('agent-artifact-anchor-1')).toHaveAttribute('data-artifact-id', 'card-b')
+  expect(screen.queryByText('A 专属回复')).not.toBeInTheDocument()
+  expect(screen.queryByText('全局旧话')).not.toBeInTheDocument()
 })

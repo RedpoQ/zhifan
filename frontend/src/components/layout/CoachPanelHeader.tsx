@@ -231,6 +231,10 @@ export function CoachPanelHeader({
               </>
             ) : null}
           </>
+        ) : inThread && !currentContext ? (
+          <span className="min-w-0 break-words" data-testid="agent-context-switching">
+            正在切换线程上下文…
+          </span>
         ) : !inThread && !preview?.material ? (
           <span className="min-w-0 break-words">当前未关联学习内容</span>
         ) : !unit && !preview?.material ? (
@@ -238,7 +242,9 @@ export function CoachPanelHeader({
             <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 font-medium text-[var(--ink)]">
               自由学习
             </span>
-            <span className="min-w-0 break-words">当前线程</span>
+            <span className="min-w-0 break-words" title={thread?.title ?? undefined}>
+              {thread?.title || '当前线程'}
+            </span>
             {weakness ? (
               <>
                 <span aria-hidden="true" className="shrink-0">{' · '}</span>

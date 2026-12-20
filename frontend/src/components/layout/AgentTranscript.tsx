@@ -29,7 +29,7 @@ import {
 import { collectAgentArtifacts } from '@/lib/agent/conversation-artifacts'
 import { suggestedPrompts } from '@/lib/agent/suggested-prompts'
 import { isLearnerVisibleToolAction } from '@/lib/agent/tool-actions'
-import { useAgentSession } from '@/lib/agent/use-agent-session'
+import { coachThreadReady, useAgentSession } from '@/lib/agent/use-agent-session'
 import { TERMINAL_RUN_STATES, type CoachReviewBasis, type RunState } from '@/lib/clients/agent'
 import { runBlocksSending } from '@/lib/clients/agent-runs'
 import { WORKSPACE_PATH } from '@/lib/routes'
@@ -555,10 +555,19 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
   // 「待判断」与「本来就不判定」是两件事，提示文案在 `reviewBasisNotice` 一处决定。
   const basisNotice = reviewBasisNotice(activeReviewBasis)
 
-  const events = snapshot?.events ?? []
+  const switchingThread = Boolean(
+    routeThreadId && !coachThreadReady(routeThreadId, context.selection.studyThreadId),
+  )
+  const visibleMessages = switchingThread ? [] : messages
+  const visibleConversationId = switchingThread ? null : conversationId
+  const visibleSnapshot = switchingThread ? null : snapshot
+  const events = visibleSnapshot?.events ?? []
   const reply = runEventText(events)
-  const conversationArtifacts = collectAgentArtifacts(artifactIds, messages, events)
+  const conversationArtifacts = switchingThread
+    ? []
+    : collectAgentArtifacts(artifactIds, messages, events)
   const threadScoped = inThread && activeThreadMatches
+  const isGlobalScope = !inThread && context.selection.scope === 'global'
 
   function openArtifactCard(artifactId: string) {
     if (threadScoped && threadId) {
@@ -571,10 +580,10 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
   }
 
   // 终态判据与服务端常量同源（`TERMINAL_RUN_STATES`），不再另写一份枚举。
-  const canStop = Boolean(snapshot && !TERMINAL_RUN_STATES.has(snapshot.state))
+  const canStop = Boolean(visibleSnapshot && !TERMINAL_RUN_STATES.has(visibleSnapshot.state))
   const canQuickReply = !(
     sending ||
-    runBlocksSending(snapshot) ||
+    runBlocksSending(visibleSnapshot) ||
     context.loading ||
     context.stale ||
     Boolean(context.error)
@@ -584,7 +593,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
   const { autoScrollPaused, handleScroll, scrollToBottom } = useStreamingAutoscroll({
     containerRef: scrollContainerRef,
     endRef: replyEndRef,
-    contentKey: `${messages.length}:${snapshot?.runId ?? ''}:${reply.length}`,
+    contentKey: `${visibleMessages.length}:${visibleSnapshot?.runId ?? ''}:${reply.length}`,
   })
 
   useEffect(() => {
@@ -598,10 +607,10 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
 
   // Once the durable transcript contains this run's reply, the streamed copy is a
   // duplicate: the stored message is the fact.
-  const runId = snapshot?.runId
+  const runId = visibleSnapshot?.runId
   const transcriptHasRun = Boolean(
     runId &&
-      messages.some(
+      visibleMessages.some(
         (message) =>
           message.role === 'assistant' &&
           message.refs.some(
@@ -612,9 +621,9 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
 
   const quickPrompts = suggestedPrompts(teachingMode, inThread).slice(0, 3)
   let latestAssistantId: string | null = null
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].role === 'assistant') {
-      latestAssistantId = messages[i].id
+  for (let i = visibleMessages.length - 1; i >= 0; i -= 1) {
+    if (visibleMessages[i].role === 'assistant') {
+      latestAssistantId = visibleMessages[i].id
       break
     }
   }
@@ -628,28 +637,44 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
       className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-4 pb-6 text-sm"
     >
       <p
-        className={messages.length > 0 ? 'sr-only' : 'text-xs text-[var(--secondary)]'}
+        className={visibleMessages.length > 0 || switchingThread ? 'sr-only' : 'text-xs text-[var(--secondary)]'}
         data-testid="agent-conversation-state"
       >
-        {conversationId && (!inThread || messages.length)
+        {visibleConversationId && (!inThread || visibleMessages.length)
           ? '已恢复这次对话，可以接着问。'
           : '还没有对话，发送后开始。'}
       </p>
+      {isGlobalScope && visibleMessages.length > 0 ? (
+        <p
+          data-testid="agent-global-history-note"
+          className="rounded-control border border-[var(--border-soft)] bg-[var(--surface-soft)] px-2.5 py-1.5 text-xs text-[var(--secondary)]"
+        >
+          全局历史对话 · 不绑定当前线程
+        </p>
+      ) : null}
       <AgentThreadNotices />
-      {restoring ? (
+      {switchingThread ? (
+        <p
+          data-testid="agent-thread-switching"
+          className="rounded-control border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-2 text-detail text-[var(--secondary)]"
+        >
+          正在切换线程上下文…
+        </p>
+      ) : null}
+      {!switchingThread && restoring ? (
         <div className="flex items-center gap-2 text-detail text-[var(--secondary)]">
           <Spinner size="sm" />
           <span>正在读取之前的对话…</span>
         </div>
       ) : null}
-      {transcriptError ? (
+      {!switchingThread && transcriptError ? (
         <p role="status" className="rounded-control border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-detail text-[var(--secondary)]">
           {transcriptError}
         </p>
       ) : null}
-      {messages.length ? (
+      {visibleMessages.length ? (
         <ol className="space-y-3" data-testid="agent-transcript">
-          {messages.map((message, index) => (
+          {visibleMessages.map((message, index) => (
             <MessageBubble
               key={message.id}
               message={message}
@@ -673,23 +698,23 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
           ))}
         </ol>
       ) : null}
-      {snapshot ? (
+      {visibleSnapshot ? (
         <div className="space-y-3 pt-1">
           {!transcriptHasRun && reply ? (
-            <StreamingReply key={snapshot.runId} text={reply} active={canStop} />
+            <StreamingReply key={visibleSnapshot.runId} text={reply} active={canStop} />
           ) : null}
           <div
             className={
-              snapshot.state === 'completed' && transcriptHasRun && !snapshot.error
+              visibleSnapshot.state === 'completed' && transcriptHasRun && !visibleSnapshot.error
                 ? 'sr-only'
                 : 'flex flex-wrap items-center justify-between gap-2 py-1'
             }
           >
-            <p className="flex min-w-0 items-center gap-2 text-detail text-[var(--secondary)]" data-testid="agent-run-state" data-state={snapshot.state}>
+            <p className="flex min-w-0 items-center gap-2 text-detail text-[var(--secondary)]" data-testid="agent-run-state" data-state={visibleSnapshot.state}>
               {canStop ? <span className="chat-thinking-dot shrink-0" aria-hidden="true" /> : null}
               <span className={canStop ? 'chat-shimmer-text min-w-0 truncate' : 'min-w-0 truncate'}>
-                {RUN_STATE_LABELS[snapshot.state] ?? '处理中…'}
-                {snapshot.error ? ` · ${snapshot.error}` : ''}
+                {RUN_STATE_LABELS[visibleSnapshot.state] ?? '处理中…'}
+                {visibleSnapshot.error ? ` · ${visibleSnapshot.error}` : ''}
               </span>
             </p>
           </div>
@@ -701,30 +726,30 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
               {basisNotice.text}
             </p>
           ) : null}
-          {snapshot.state === 'awaiting_confirmation' || visibleToolActions.length > 0 ? (
+          {visibleSnapshot.state === 'awaiting_confirmation' || visibleToolActions.length > 0 ? (
             <ToolActionPanel
               toolActions={visibleToolActions}
               feedback={actionFeedback}
-              awaitingConfirmation={snapshot.state === 'awaiting_confirmation'}
-              runState={snapshot.state}
-              eventsComplete={snapshot.eventsComplete}
+              awaitingConfirmation={visibleSnapshot.state === 'awaiting_confirmation'}
+              runState={visibleSnapshot.state}
+              eventsComplete={visibleSnapshot.eventsComplete}
               onConfirm={(actionId) => void agentSession.confirmToolAction(actionId)}
               onReject={(actionId) => void agentSession.rejectToolAction(actionId)}
             />
           ) : null}
-          {snapshot.run?.errorMessage ? (
+          {visibleSnapshot.run?.errorMessage ? (
             <p data-testid="agent-run-error" className="rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-detail text-[var(--error-text)]">
-              {snapshot.run.errorMessage}
+              {visibleSnapshot.run.errorMessage}
             </p>
           ) : null}
-          {snapshot.run?.historyOmitted || snapshot.run?.historyHasOlder ? (
+          {visibleSnapshot.run?.historyOmitted || visibleSnapshot.run?.historyHasOlder ? (
             <p data-testid="agent-history-budget" className="text-detail text-[var(--secondary)]">
-              这次只发送了最近 {snapshot.run?.historyMessages ?? 0} 条消息；
-              更早的 {snapshot.run?.historyOmitted ?? 0} 条以上没有发送。
+              这次只发送了最近 {visibleSnapshot.run?.historyMessages ?? 0} 条消息；
+              更早的 {visibleSnapshot.run?.historyOmitted ?? 0} 条以上没有发送。
             </p>
           ) : null}
         </div>
-      ) : messages.length === 0 ? (
+      ) : !switchingThread && visibleMessages.length === 0 ? (
         <div className="space-y-3 rounded-panel border border-[var(--border-soft)] bg-[var(--surface)] p-4">
           <div className="flex items-center gap-2">
             <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)]">
