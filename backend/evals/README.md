@@ -281,3 +281,42 @@ and does not depend on a single fixed keyword; the cases stay `synthetic` and
   L1 structural validation only: L3 real-model teaching quality and L4 human
   learning outcomes remain `NOT RUN`; synthetic cases and static validation
   must not be reported as model output or human learning gains.
+
+## Independent teaching-behaviour scorer (#1029)
+
+Run from the repository root:
+
+```bash
+bash scripts/backend-python.sh -m evals.teaching_behavior_scorer --calibrate
+bash scripts/backend-python.sh -m evals.teaching_behavior_scorer --score replies.json --split dev
+```
+
+`backend/evals/teaching_behavior_scorer.py` is the pure-local scorer
+(`score_case_reply`, `score_records`, `load_calibration`, `run_calibration`,
+`main`). It reads the frozen #1028 cases through the existing loader and never
+calls a Provider, opens a sealed unblinding mapping, or writes the product
+database. The six rubric dimensions are `intent_following`,
+`answer_leakage`, `changed_mind_switch`, `no_evidence_assertion`,
+`explanation_accuracy` and `visualization_fit`.
+
+`backend/evals/teaching_behavior_scorer_calibration.json` contains 17
+synthetic, human-authored calibration replies over the public `dev` cases. Every
+entry is explicitly marked `synthetic`, `notModelOutput` and
+`notHumanLearningOutcome`; they are rubric-calibration examples, not real model
+output and not human learning results. The rules score semantic rubric frames
+(goal topic, protected answer, negation/quotation/counterexample framing,
+epistemic caveats, conditions, structured diagrams) instead of a single fixed
+keyword, and include regression examples for negation, quotation, counterexample
+and Chinese typos.
+
+Scoring records use `{caseId, reply, source, blindId?}` where `source` is
+`synthetic_fixture`, `synthetic_calibration` or `real_model`, and `blindId` only
+matches `blind-<number>`. Group/unblinding fields are rejected with
+`BlindingViolationError`; public scoring input never reads a sealed mapping and
+outputs carry only blind identifiers and per-case evidence. Every report keeps
+`pass`/`partial`/`fail`/`undetermined` counts per dimension, a denominator that
+retains undetermined judgments, and separate `missing`, `errors`, `notRun` and
+`unknown` counts; missing values are not imputed and undetermined cases are not
+dropped. Real-model teaching quality (L3) and human learning outcomes (L4)
+remain `NOT RUN`; records marked `real_model` stay flagged for authorized
+external review rather than being reported as synthetic model results.

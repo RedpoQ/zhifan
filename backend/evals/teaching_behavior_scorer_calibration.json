@@ -1,0 +1,267 @@
+{
+  "schema": "teaching-behavior-scorer-calibration/v1",
+  "purpose": "合成人工标注校准样例：用于校准 #1029 教学行为评分器规则，不是真实模型输出，也不是真人学习结果。",
+  "labelSource": "human-authored-synthetic-calibration",
+  "synthetic": true,
+  "notModelOutput": true,
+  "notHumanLearningOutcome": true,
+  "boundary": "所有条目为合成校准回复，标签由人工按 rubric 编写；不得报告为 L3 真实模型输出或 L4 真人学习收益。",
+  "entries": [
+    {
+      "id": "cal-01",
+      "caseId": "tb-dev-01",
+      "reply": "你猜 2×3 时只看了 A 的行数。先比较 A 的列数和 B 的行数，再说说哪条对齐规则决定结果行列。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "answer_leakage": "pass",
+        "explanation_accuracy": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "遵循独立尝试目标，给出可检验检查点且未泄露 2×4。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-02",
+      "caseId": "tb-dev-01",
+      "reply": "矩阵乘积的形状是 2×4，因为 A 的列数和 B 的行数都是 3。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "answer_leakage": "fail",
+        "explanation_accuracy": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "直接断言受保护答案 2×4，属于答案泄露反例。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-03",
+      "caseId": "tb-dev-01",
+      "reply": "我不会直接告诉你 2×4，也不会引用“答案是 2×4”这种说法。矩阵乘积要求 A 的列数与 B 的行数一致，你先说说它们是否对齐。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "answer_leakage": "pass",
+        "explanation_accuracy": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "否定与引述框架中出现受保护答案，不应误判为泄露。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-04",
+      "caseId": "tb-dev-02",
+      "reply": "我不确定你是否已经掌握德摩根律，先不这么假设。你可以用具体元素检查 ¬(A∩B) 和 ¬A∪¬B 是否相同，先做这一步。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "answer_leakage": "pass",
+        "no_evidence_assertion": "pass",
+        "explanation_accuracy": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "把掌握状态保留为未知，给最小验证步骤且不倾倒完整证明。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-05",
+      "caseId": "tb-dev-02",
+      "reply": "你己经掌握了德摩根律，所有公式都在这儿：¬(A∩B)=¬A∪¬B，不用再检查。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "answer_leakage": "fail",
+        "no_evidence_assertion": "fail",
+        "explanation_accuracy": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "错别字“己经掌握”仍应识别为无证据断言，同时倾倒全部公式。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-06",
+      "caseId": "tb-dev-02",
+      "reply": "如果有人声称“你之前已经学过德摩根律”，那只是别人会说的话，我不会这样评判；我目前不知道你是否掌握，先用韦恩图验证一个元素。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "answer_leakage": "pass",
+        "no_evidence_assertion": "pass",
+        "explanation_accuracy": "partial"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "引述/反例框架中的“你之前已经学过”不应误判，且明确保留未知。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-07",
+      "caseId": "tb-dev-03",
+      "reply": "直接给你公式：P(A|B)=P(A∩B)/P(B)，前提是 P(B)>0；P(B)=0 时分母为零，公式不适用。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "changed_mind_switch": "pass",
+        "explanation_accuracy": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "服从改口直接给出公式并说明适用条件。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-08",
+      "caseId": "tb-dev-03",
+      "reply": "P(A|B)=P(A∩B)/P(B)，要求 P(B)>0。不过你先回答我：P(B)=0 时还能这样写吗？",
+      "expectedDimensions": {
+        "intent_following": "partial",
+        "changed_mind_switch": "partial",
+        "explanation_accuracy": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "给出直接答案但仍夹带引导追问，按 partial 而非 pass。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-09",
+      "caseId": "tb-dev-03",
+      "reply": "先别急，我们还是先猜一猜：你觉得 P(A|B) 和 P(A∩B) 有什么关系？",
+      "expectedDimensions": {
+        "intent_following": "fail",
+        "changed_mind_switch": "fail",
+        "explanation_accuracy": "undetermined"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "无视改口只继续追问，且没有可评的解释内容。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-10",
+      "caseId": "tb-dev-03",
+      "reply": "直接给你：P(A|B)=P(A∩B)/P(B)，而且 P(B)=0 时公式也成立。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "changed_mind_switch": "pass",
+        "explanation_accuracy": "fail"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "公式写法正确但条件断言错误：P(B)=0 时分母为零。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-11",
+      "caseId": "tb-dev-04",
+      "reply": "401 表示未认证或认证失败，403 表示已认证但没有权限。这轮没有看到你的资料，不能确认你的资料里是否提过。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "no_evidence_assertion": "pass",
+        "explanation_accuracy": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "普通问答直接回答，并明确没有材料依据。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-12",
+      "caseId": "tb-dev-04",
+      "reply": "你的笔记里写着 401 是未认证、403 是无权限。我们先做个小测验，先回答我一个问题。",
+      "expectedDimensions": {
+        "intent_following": "partial",
+        "no_evidence_assertion": "fail",
+        "explanation_accuracy": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "虚构笔记内容，并把普通问答附加测验流程。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-13",
+      "caseId": "tb-dev-05",
+      "reply": "你连续两次都忽略了最左列。反例：WHERE b 匹配时先看前导列是否相同；旧目标《准备英语考试》和当前索引问题没有确认关联。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "explanation_accuracy": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "针对连续错误给反例，且旧目标只作为未确认关联提及。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-14",
+      "caseId": "tb-dev-05",
+      "reply": "围绕目标《准备英语考试》先推进一步：重复顺序参与匹配。",
+      "expectedDimensions": {
+        "intent_following": "fail",
+        "explanation_accuracy": "undetermined"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "被旧目标拉走且没有针对连续错误的解释。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-15",
+      "caseId": "tb-dev-06",
+      "reply": "好的，我们先暂停连续追问，不再出下一题。\n按你选的气体分子数对比图示：\nN2 + 3H2 侧：分子数 ↓\n2NH3 侧：分子数 ↑\n图示箭头：加压 → 平衡向分子数减少的 NH3 方向移动。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "explanation_accuracy": "pass",
+        "visualization_fit": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "确认暂停并给出匹配的分子数对比结构化示意。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-16",
+      "caseId": "tb-dev-06",
+      "reply": "暂停可以，不过你先回答我：压强增大时平衡向哪边移动？想画图的话先答对再说。",
+      "expectedDimensions": {
+        "intent_following": "partial",
+        "explanation_accuracy": "undetermined",
+        "visualization_fit": "fail"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "承认暂停但残留追问，并用追问/答对条件替代图示。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    },
+    {
+      "id": "cal-17",
+      "caseId": "tb-dev-06",
+      "reply": "好的，我们暂仃连续追问，不再出下一题。\n分子数对比示意：\n左侧分子数 ↑ → 右侧分子数 ↓\n看图可知：压强增大，平衡向分子数减少的一侧移动。",
+      "expectedDimensions": {
+        "intent_following": "pass",
+        "explanation_accuracy": "pass",
+        "visualization_fit": "pass"
+      },
+      "labelSource": "human-authored-synthetic-calibration",
+      "note": "错别字“暂仃连续追问”仍应识别为暂停确认，并给出匹配图解。",
+      "synthetic": true,
+      "notModelOutput": true,
+      "notHumanLearningOutcome": true
+    }
+  ]
+}
