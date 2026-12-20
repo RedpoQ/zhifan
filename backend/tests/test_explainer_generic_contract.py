@@ -57,7 +57,7 @@ def _expect(code: str, monkeypatch_scene, kind: str) -> None:
     assert caught.value.code == code
 
 
-def test_generic_selection_prompt_covers_the_three_visual_forms() -> None:
+def test_generic_selection_prompt_covers_the_five_visual_forms() -> None:
     for token in ("process", "trace", "relation", "tree", "协议", "算法", "函数", "层级"):
         assert token in GENERIC_CONTRACT_PROMPT
     assert "DNS" in GENERIC_CONTRACT_PROMPT

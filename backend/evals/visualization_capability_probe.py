@@ -37,7 +37,7 @@ from tests.explainer_b04_2d_samples import B04_SAMPLE_BY_ID  # noqa: E402
 from tests.explainer_b04_100_fixtures import B04_100_FIXTURE_BY_ID  # noqa: E402
 
 SAMPLE_PATH = REPO_ROOT / "experiments" / "visualization-capability" / "frozen_sample.json"
-OUT_DIR = REPO_ROOT / "experiments" / "visualization-capability" / "out"
+OUT_DIR = REPO_ROOT / "backend" / "evals" / "out" / "visualization-capability"
 ALL_FIXTURES = {**B04_SAMPLE_BY_ID, **B04_100_FIXTURE_BY_ID}
 
 LAYER_LABELS = {

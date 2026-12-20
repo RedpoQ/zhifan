@@ -172,3 +172,17 @@ def test_valid_tree_answer_records_tree_shape_without_degradation() -> None:
     assert parsed["demoShape"] == GENERIC_KIND_TREE
     assert parsed["demoFallbackReason"] is None
     assert parsed["generic"]["kind"] == GENERIC_KIND_TREE
+
+def test_tree_layout_caps_cycles_and_keeps_wide_rows_from_overlapping() -> None:
+    nodes = [{"id": f"n{index}", "label": f"结点 {index}"} for index in range(12)]
+    edges = [{"from": f"n{index}", "to": f"n{(index + 1) % 12}"} for index in range(12)]
+    scene = parse_generic_scene(
+        GENERIC_KIND_TREE, {"kind": GENERIC_KIND_TREE, "nodes": nodes, "edges": edges}
+    )
+    layout = tree_layout(scene)
+    assert layout["height"] <= 4000
+    row = sorted(layout["boxes"], key=lambda box: box["x"])
+    for left, right in zip(row, row[1:]):
+        assert left["x"] + left["width"] <= right["x"]
+    assert render_tree_svg(scene).startswith("<svg")
+

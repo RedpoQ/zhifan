@@ -442,3 +442,27 @@ artifact and are report-only, not a gate on ordinary CI. L3 real-model results
 and L4 human learning outcomes are never reported as human learning gains. The
 regression test is `backend/tests/test_live_model_teaching_eval.py`:
 `bash scripts/verify.sh backend --test tests/test_live_model_teaching_eval.py`.
+
+
+## Visualization capability tiers, degradation and prototypes (#1065–#1068)
+
+Run from the repository root for the zero-cost deterministic L1/L2 probe (no
+Provider, network or database calls):
+
+```bash
+bash scripts/backend-python.sh -m evals.visualization_capability_probe
+```
+
+`backend/evals/visualization_capability_probe.py` freezes and checks
+`experiments/visualization-capability/frozen_sample.json` (20 stratified samples),
+runs the real explainer parsers/renderers/SVG allowlist/demo contract and the
+OpenUI TypeScript validator, and writes raw outputs to the Git-ignored default
+`backend/evals/out/visualization-capability/`. A deliberate snapshot can be
+written back to the tracked experiment directory with
+`--out-dir experiments/visualization-capability/out`. The report is
+`experiments/visualization-capability/REPORT.md`; L1/L2 evidence is reported
+separately from L3 real-model teaching behaviour and L4 human learning outcomes
+(both `NOT RUN`; real-model calls require explicit profile, USD budget,
+statement and sender authorization). The negative cases report the pre-#1065
+baseline behaviour; #1065 changed the malformed `needed=true` demo path in
+product code after the probe was frozen.

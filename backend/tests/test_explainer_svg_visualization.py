@@ -211,6 +211,7 @@ def test_malformed_demo_degrades_to_text_when_plan_needs_visualization(
     assert parsed["demoShape"] == "steps"
     assert parsed["demoFallbackReason"] == "mechanism:participants"
     assert parsed["steps"][0]["text"] == "根结点 8 有左右子树。"
+    assert parsed["visualization"] is None
     _stub_model(monkeypatch, [needed])
     result = explainer.get_or_generate_unit_explanation(
         learning_unit_id=UNIT_ID, db_path=db_path
@@ -222,6 +223,7 @@ def test_malformed_demo_degrades_to_text_when_plan_needs_visualization(
     assert "根结点 8 有左右子树。" in json.dumps(
         document["fallbackBlocks"], ensure_ascii=False
     )
+    assert document["visualization"] is None
 
     not_needed = {
         **needed,
@@ -235,6 +237,23 @@ def test_malformed_demo_degrades_to_text_when_plan_needs_visualization(
     parsed_not_needed = _parse(not_needed)
     assert parsed_not_needed["demoShape"] == "steps"
     assert parsed_not_needed["demoFallbackReason"] == "mechanism:participants"
+
+
+def test_malformed_demo_without_steps_degrades_to_summary_card() -> None:
+    response = {
+        "title": "二叉搜索树",
+        "summaryMarkdown": "## 二叉搜索树\n\n根结点 8 分出左右子树。",
+        "complexity": "static_card",
+        "steps": [],
+        "demo": {"shape": "mechanism", "participants": [], "messages": []},
+        "visualization": PLAN,
+    }
+    parsed = _parse(response)
+    assert parsed["demoShape"] == "steps"
+    assert parsed["demoFallbackReason"] == "mechanism:participants"
+    assert parsed["steps"] == []
+    assert parsed["visualization"] is None
+    assert parsed["summaryMarkdown"] == "## 二叉搜索树\n\n根结点 8 分出左右子树。"
 
 
 @pytest.mark.parametrize(

@@ -34,13 +34,15 @@
   `artifact.visualization`。旧工件没有该字段时投影为 `null`。
 - `needed=false` 时模型不得同时返回 `svg` 或 `scene`。
 - 新回答若带显性计划还必须与载荷一致：`needed=true` 至少要有 `svg`、`scene` 或
-  `mechanism`/`param` `demo` 之一，只有 steps 会被拒绝；`needed=false` 带 `svg`/`scene`
-  会被拒绝。无 `visualization` 的旧响应/旧工件继续只读兼容。
+  `mechanism`/`param` `demo` 之一（存在但畸形的 `mechanism`/`param` demo 视为可降级载荷），
+  只有 steps 会被拒绝；`needed=false` 带 `svg`/`scene` 会被拒绝。无 `visualization` 的旧
+  响应/旧工件继续只读兼容。
 - 载荷安全校验失败（例如非法 SVG 标签/属性/外链/注释）不写入危险 HTML，而是安全降级为
   文字讲解（`demoShape: "steps"`、`demoFallbackReason: "svg:rejected"`，不保留 SVG 载荷和
   自相矛盾的 `needed=true` 计划）；`mechanism`/`param` demo 存在但契约校验失败（如参与者
-  不足、缺 `family`、参数越界、`domain` 反转）在存在可用 `steps` 文字落点时降级为文字讲解并保留
-  `mechanism:<code>` / `param:<code>` 原因码。计划字段/长度/一致性等协议错误仍返回
+  不足、缺 `family`、参数越界、`domain` 反转）降级为文字讲解，保留 `summaryMarkdown` 与
+  可用 steps（无 steps 时落到 summary 文字卡），保留 `mechanism:<code>` / `param:<code>`
+  原因码，并同样不保留自相矛盾的 `needed=true` 计划。计划字段/长度/一致性等协议错误仍返回
   `INVALID_MODEL_RESPONSE`，不写库。
 
 ## 2. 静态自包含 SVG
@@ -69,8 +71,10 @@
 ## 3. 兼容与非范围
 
 - 旧七种形态（`steps/mechanism/param/process/trace/relation/vector`）与无 `visualization`
-  的旧响应、旧缓存工件继续只读兼容；新 SVG 形态记为 `demoShape: "svg"`，不新增按树/流程/
-  图表逐个划分的固定模板枚举。
+  的旧响应、旧缓存工件继续只读兼容；新 SVG 形态记为 `demoShape: "svg"`。声明式通用场景
+  （`scene.kind`：`process/trace/relation/vector/tree`）与 `mechanism`/`param` demo 仍由各自
+  的显性合同解析；新增 `tree` 用于层级/树结构（`nodes` 2..12、`edges` 0..24，确定性分层
+  布局并渲染为受信静态 SVG），按主题关键词硬编码映射仍被禁止。
 - 本票不实现模型生成的交互式 HTML/CSS/JS、动画或网络能力（留给 #1018）；
   不放宽 sandbox、不给生成内容宿主 API、不给外部 CDN/网络；不改旧工件数据与 #1015 围栏规则。
 - #1019 才收敛/退场旧默认响应路径。
@@ -82,6 +86,7 @@
 ## 4. 证据入口
 
 - 后端契约与安全测试：`backend/tests/test_explainer_svg_visualization.py`
+- 层级树通用场景：`backend/tests/test_explainer_generic_tree.py`
 - 既有兼容与渲染测试：`backend/tests/test_interactive_explainer.py`、
   `backend/tests/test_interactive_explainer_generic_service.py`、
   `backend/tests/test_explainer_generic_contract.py`、

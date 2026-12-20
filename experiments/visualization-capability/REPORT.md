@@ -7,7 +7,7 @@
 ## 结论先行
 
 1. **现有链路对 20 条冻结样本的确定性路径全部通过**：plan 20/20、payload 20/20、render 20/20、geometry 20/20、OpenUI fallback 20/20；降级 0/20（因为这些是合法正例）。
-2. **负向测试全部符合当前合同**：SVG 白名单/协议/演示/OpenUI 负向共 15/15 + 5/5 通过；但暴露了一个策略缺口：**`needed=true` 的畸形 mechanism/param demo 目前是 `INVALID_MODEL_RESPONSE`（协议错误），不是降级**，而 `needed=false` 的同类 demo 会降级为 `mechanism:*` / `param:*`。原型 1 中 3/3 个畸形 param 变异都落在协议错误。
+2. **负向测试全部符合 `6b1fbd5c` 基线合同**：SVG 白名单/协议/演示/OpenUI 负向共 15/15 + 5/5 通过；但暴露了一个策略缺口：**`needed=true` 的畸形 mechanism/param demo 在基线上是 `INVALID_MODEL_RESPONSE`（协议错误），不是降级**，而 `needed=false` 的同类 demo 会降级为 `mechanism:*` / `param:*`。原型 1 中 3/3 个畸形 param 变异都落在协议错误；后续 #1065 已在产品代码中改为降级（保留 summary/steps 与原因码，并移除自相矛盾的计划）。
 3. **自由内联 SVG vs 约束模板族（原型 1）**：同一批 8 个用例（2 主题 × 4 变体），正例都 2/2 通过；6 个对抗变体都 0/6 通过。差异在失败方式：自由 SVG 3 个降级、0 个协议错误，但 **token 估算约 1.9×**（3128 vs 1661）；约束模板 3 个降级、3 个协议错误。自由 SVG 还缺**语义几何正确性**校验：把直线写成抛物线仍能过白名单（原型自己的几何断言才拦住）。
 4. **文本替代（原型 2）**：强制降级场景下，必填策略覆盖 20/20、语义概念召回 1.0、额外 token 估算 214；仅降级时从现有 summary/steps 抽取覆盖 17/20（0.85）、召回 0.8392、额外 token 0；仅降级时二次调用覆盖 17/20、召回 1.0、但多 17 次调用、额外 token 182。**建议：文本替代作为必填轻量字段（或至少要求可抽取的 fallback 结构）而不是降级后二次调用；不把“只在降级时生成”当作零成本方案。**
 5. **OpenUI 图形组件 vs 继续 SVG（原型 3）**：20/20 都过 OpenUI 校验，但 OpenUI 图形几何正确 17/20，**3/3 几何/向量样本因 catalog 缺 vector/arrow 图元失败**；token 估算 OpenUI 2389 vs SVG 4785。维护面：SVG 需维护 13 标签/41 属性/541 行校验器；新增 OpenUI 图形需动 catalog/validate/visuals/renderer/后端组件表一致性测试。**建议：流程/层级/参数关系/算法轨迹可优先用结构化图形组件（或约束模板）承接，几何/向量保留 SVG/generic vector 通道；不要为一个图元草率扩 catalog。**
@@ -143,7 +143,7 @@ bash scripts/backend-python.sh -m evals.visualization_capability_probe          
    - 仍需你提供具体 `--provider-profile`、`--budget-usd`、`--statement`、`--sender` 后才能发出真实请求；没有这些参数时任何脚本都必须在请求前退出。
 4. **降级 vs 重试：采纳建议。**
    - `svg:rejected` 与 `scene:<code>` 在 fallback 语义概念召回达标（建议 ≥0.9，且 summary/steps 非空）时直接接受降级、不重试；安全拒绝永不重试；仅 `INVALID_MODEL_RESPONSE` 协议错误或文本替代缺失时允许一次重试。
-   - `needed=true` 的畸形 `mechanism`/`param` demo 当前仍是 `INVALID_MODEL_RESPONSE`；按建议改为可降级（`mechanism:<code>`/`param:<code>`）已列为后续产品代码变更，本轮调查分支不改产品路径。
+   - `needed=true` 的畸形 `mechanism`/`param` demo 在 `6b1fbd5c` 基线仍是 `INVALID_MODEL_RESPONSE`；按建议改为可降级（`mechanism:<code>`/`param:<code>`）已由后续 #1065 实现。本轮调查探针的原始输出仍保留基线结果。
 
 ## 仍待你提供
 

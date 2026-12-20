@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.services.explainer_generic_contract_base import (
+    GENERIC_KIND_TREE,
     GenericContractError,
     check_keys as _check_keys,
     mapping as _mapping,
@@ -15,8 +16,6 @@ from app.services.explainer_generic_contract_base import (
     text as _text,
 )
 from app.services.explainer_svg_visualization import render_svg_visualization_html
-
-GENERIC_KIND_TREE = "tree"
 
 TREE_LAYOUTS = ("tree", "flow")
 MIN_TREE_NODES = 2
@@ -27,14 +26,18 @@ TREE_NODE_LABEL_LENGTH = 32
 TREE_NODE_GROUP_LENGTH = 24
 TREE_EDGE_LABEL_LENGTH = 24
 
+_ACCENT = "#1d4ed8"
+_INK = "#18181b"
+_MUTED = "#71717a"
+
 TREE_WIDTH = 720
 TREE_PADDING = 24
 TREE_NODE_HEIGHT = 44
 TREE_ROW_GAP = 84
-TREE_MIN_NODE_WIDTH = 80
+TREE_MIN_NODE_WIDTH = 44
 TREE_MAX_NODE_WIDTH = 180
 
-_NODE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
+_NODE_ID_RE = re.compile(rf"^[A-Za-z0-9_-]{{1,{TREE_NODE_ID_LENGTH}}}$")
 
 
 def _round(value: float) -> float:
@@ -134,8 +137,9 @@ def tree_layout(scene: Mapping[str, Any]) -> dict[str, Any]:
             recipient = layer_of.get(edge["to"])
             if sender is None or recipient is None:
                 continue
-            if recipient < sender + 1:
-                layer_of[edge["to"]] = sender + 1
+            candidate = min(sender + 1, len(nodes) - 1)
+            if recipient < candidate:
+                layer_of[edge["to"]] = candidate
                 changed = True
         if not changed:
             break
@@ -257,13 +261,13 @@ def render_tree_svg(scene: Mapping[str, Any]) -> str:
     for edge in layout["edges"]:
         parts.append(
             f'<path d="{edge["path"]}" fill="none" '
-            f'stroke="#1d4ed8" stroke-width="1.5"></path>'
+            f'stroke="{_ACCENT}" stroke-width="1.5"></path>'
         )
         if edge.get("label"):
             parts.append(
                 f'<text x="{edge["labelAt"]["x"]}" '
                 f'y="{_round(edge["labelAt"]["y"] - 6)}" '
-                f'font-size="11" text-anchor="middle" fill="#71717a">'
+                f'font-size="11" text-anchor="middle" fill="{_MUTED}">'
                 f'{_escape(edge["label"])}</text>'
             )
     for box in layout["boxes"]:
@@ -272,16 +276,16 @@ def render_tree_svg(scene: Mapping[str, Any]) -> str:
         parts.append(f'<g id="tree-node-{_escape(box["id"])}">')
         parts.append(
             f'<rect x="{box["x"]}" y="{box["y"]}" width="{box["width"]}" '
-            f'height="{box["height"]}" rx="8" fill="#eff6ff" stroke="#1d4ed8"></rect>'
+            f'height="{box["height"]}" rx="8" fill="#eff6ff" stroke="{_ACCENT}"></rect>'
         )
         parts.append(
             f'<text x="{center_x}" y="{label_y}" font-size="13" text-anchor="middle" '
-            f'fill="#18181b">{_escape(box["label"])}</text>'
+            f'fill="{_INK}">{_escape(box["label"])}</text>'
         )
         if box.get("group"):
             parts.append(
                 f'<text x="{center_x}" y="{_round(box["y"] + 37)}" font-size="10" '
-                f'text-anchor="middle" fill="#71717a">{_escape(box["group"])}</text>'
+                f'text-anchor="middle" fill="{_MUTED}">{_escape(box["group"])}</text>'
             )
         parts.append("</g>")
     parts.append("</svg>")

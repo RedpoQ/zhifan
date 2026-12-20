@@ -2144,14 +2144,15 @@ def test_invalid_mechanism_demo_degrades_to_steps(mutate) -> None:
     assert len(data["steps"]) == 3
 
 
-def test_invalid_mechanism_without_steps_is_still_an_invalid_model_response() -> None:
-    """连 steps 都给不出时才走原来的 502：降级目标不存在。"""
+def test_invalid_mechanism_without_steps_degrades_to_summary_text() -> None:
     response = _mechanism_response(demo=_mutated_demo(_one_participant), steps=None)
 
-    with pytest.raises(explainer.ExplainerError) as failed:
-        explainer._parse_model_response(_model_json(response))
+    parsed = explainer._parse_model_response(_model_json(response))
 
-    assert failed.value.code == "INVALID_MODEL_RESPONSE"
+    assert parsed["demoShape"] == "steps"
+    assert parsed["demoFallbackReason"] == "mechanism:participants"
+    assert parsed["steps"] == []
+    assert parsed["visualization"] is None
 
 
 def test_model_prompts_carry_the_mechanism_example_and_the_judgement() -> None:
@@ -3022,13 +3023,15 @@ def test_invalid_param_demo_degrades_to_steps(mutate) -> None:
     assert len(data["steps"]) == 3
 
 
-def test_invalid_param_without_steps_is_still_an_invalid_model_response() -> None:
+def test_invalid_param_without_steps_degrades_to_summary_text() -> None:
     response = _param_response(demo=_mutated_param_demo(_missing_family), steps=None)
 
-    with pytest.raises(explainer.ExplainerError) as failed:
-        explainer._parse_model_response(_model_json(response))
+    parsed = explainer._parse_model_response(_model_json(response))
 
-    assert failed.value.code == "INVALID_MODEL_RESPONSE"
+    assert parsed["demoShape"] == "steps"
+    assert parsed["demoFallbackReason"] == "param:family"
+    assert parsed["steps"] == []
+    assert parsed["visualization"] is None
 
 
 #: The acceptance case from the ticket: a = −2, h = 3, k = −1. Every number below

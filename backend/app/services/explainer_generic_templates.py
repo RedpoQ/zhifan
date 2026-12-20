@@ -489,7 +489,7 @@ def render_generic_html(
     scene: Mapping[str, Any],
     snapshot_template: str = SNAPSHOT_TEMPLATE,
 ) -> str:
-    """Render the trusted generic HTML for any of the four forms."""
+    """Render the trusted generic HTML for any of the five forms."""
     kind = scene.get("kind") if isinstance(scene, Mapping) else None
     if kind == GENERIC_KIND_PROCESS:
         return render_process_html(

@@ -764,7 +764,7 @@ def _parse_legacy_answer(
     try:
         steps = _parse_steps(data.get("steps"))
     except ExplainerError:
-        if demo_shape == DEMO_SHAPE_STEPS and fallback_reason is None:
+        if demo_shape == "steps" and not (fallback_reason or demo_fallback_reason):
             raise
         steps = []
     return {
@@ -844,7 +844,7 @@ def _parse_model_response(raw: str) -> dict[str, Any]:
             "generic": scene, "visualization": visualization, "citations": citations,
         }
     answer = _parse_legacy_answer(data, citations)
-    answer["visualization"] = visualization
+    answer["visualization"] = None if answer["demoFallbackReason"] else visualization
     return answer
 
 
