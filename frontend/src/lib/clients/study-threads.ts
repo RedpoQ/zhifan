@@ -9,6 +9,7 @@
 import type { NoteRecord } from '@/lib/clients/notes'
 import type { ReviewFeedback, ReviewResponse, ReviewSelfAssessment } from '@/lib/clients/review'
 import type { HintStateView } from '@/lib/hint-state'
+import type { CentralWorkbenchState } from '@/lib/study-thread/thread-workbench-bridge'
 import { PRACTICE_PACK_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
 
@@ -1010,20 +1011,28 @@ export type StartCoachExplainResult = {
 }
 
 /**
- * 真正发起「解释这一步」：服务端组装提示词并开一次 run，没有请求体。
+ * 真正发起「解释这一步」：服务端组装提示词并开一次 run。
  *
  * 它只负责请求发送：回执里的 `status` 说明服务端是否受理，「已发起」这一事实
  * 仍然只由回读投影里的 `explainRunId` 给出（不在这里写本地状态）。
+ *
+ * `options.context` 携带当前线程的中央工作台快照（#1073），不传则不发送请求体。
  */
+export type StartCoachExplainOptions = {
+  signal?: AbortSignal
+  context?: { centralWorkbench?: CentralWorkbenchState }
+}
+
 export function startCoachExplain(
   threadId: string,
   recommendationId: string,
-  signal?: AbortSignal,
+  options: StartCoachExplainOptions = {},
 ): Promise<StartCoachExplainResult> {
   return request<StartCoachExplainResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/coach-recommendations/${encodeURIComponent(recommendationId)}/explain-run`,
-    signal,
+    ...(options.context ? { json: { context: options.context } } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
   })
 }
 

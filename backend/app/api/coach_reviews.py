@@ -25,12 +25,13 @@ code (``thread_revision_stale`` vs ``active_challenge_conflict``).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel, Field
 
+from app.api import agent_context_request as ctx
 from app.services import study_thread_coach_recommendation as coach_recommendation
 from app.services import study_thread_coach_review as coach_review
 from app.services import study_thread_service
@@ -85,6 +86,13 @@ class CoachReviewRequest(BaseModel):
     threadId: str = Field(min_length=1, max_length=MAX_ID)
     threadRevision: int = Field(ge=1)
     submissionRef: SubmissionRefPayload
+    context: dict[str, object] | None = None
+
+
+class ExplainRunRequest(BaseModel):
+    """Optional learning-context wire shape; only ``centralWorkbench`` is read."""
+
+    context: dict[str, object] | None = None
 
 
 class CoachReviewResponse(BaseModel):
@@ -176,6 +184,7 @@ def request_coach_review(body: CoachReviewRequest) -> CoachReviewResponse:
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
+    central_extra = ctx.central_workbench_extra(body.context, learning.thread)
     try:
         record = start_conversation_run(
             services=services,
@@ -185,7 +194,7 @@ def request_coach_review(body: CoachReviewRequest) -> CoachReviewResponse:
             teaching_mode=TeachingMode.GUIDED.value,
             learning=learning,
             thread=learning.thread,
-            extra_context={"coachReview": plan.marker},
+            extra_context={"coachReview": plan.marker, **(central_extra or {})},
             # A provider that is selected but cannot authenticate fails here, not
             # after the run and its message exist: a review the learner cannot act
             # on must leave the saved answer untouched like any other refusal.
@@ -225,18 +234,26 @@ def accept_coach_recommendation(
     "/study-threads/{thread_id}/coach-recommendations/{recommendation_id}/explain-run",
     response_model=ExplainRunResponse,
 )
-def start_coach_explain_run(thread_id: str, recommendation_id: str) -> ExplainRunResponse:
+def start_coach_explain_run(
+    thread_id: str,
+    recommendation_id: str,
+    body: Annotated[ExplainRunRequest | None, Body()] = None,
+) -> ExplainRunResponse:
     """Send the accepted explain prompt once; later calls replay the same run.
 
-    No request body: the prompt is the one the acceptance committed. A refusal
-    happens before a run or a message exists, which is what keeps a failed
-    delivery retryable with the same recommendation id.
+    The prompt is the one the acceptance committed; the optional body only carries
+    the learner's bounded ``context.centralWorkbench`` snapshot for this thread.
+    A refusal happens before a run or a message exists, which is what keeps a
+    failed delivery retryable with the same recommendation id.
     """
 
     services = _agent_services()
+    extra_context = ctx.central_workbench_extra(
+        body.context if body is not None else None, thread_id=thread_id
+    )
     try:
         result = coach_explain_dispatch.dispatch_explain(
-            services, thread_id, recommendation_id
+            services, thread_id, recommendation_id, extra_context=extra_context
         )
     except StudyThreadError as exc:
         raise _thread_error(exc) from exc
