@@ -18,7 +18,10 @@ from app.storage.activity_repository import list_activity_observations
 
 COACH_REVEAL_METHOD = "practice_pack_coach_reveal"
 COACH_REVEAL_TAG = "coach_revealed_needs_review"
+HINT_EXPOSURE_METHOD = "practice_pack_hint_exposure"
+HINT_EXPOSURE_TAG = "hint_exposed"
 PACK_ACTIVITY_PREFIX = "activity-pack-"
+
 
 def pack_activity_id(thread_id: str) -> str:
     """The activity row every practice-pack observation is filed under."""
@@ -48,6 +51,30 @@ def _exposed_item_id(row: Mapping[str, Any]) -> str | None:
     if details.get("answerExposure") != "exposed":
         return None
     return item_id
+
+
+def hint_exposed_for_pack(
+    conn: sqlite3.Connection, thread_id: str, pack_id: str | None
+) -> bool:
+    """Whether this pack has a committed hint-exposure observation."""
+    for row in list_activity_observations(conn, pack_activity_id(thread_id)):
+        if str(row["method"] or "") != HINT_EXPOSURE_METHOD:
+            continue
+        if not bool(row["hint_used"]):
+            continue
+        try:
+            details = json.loads(row["details_json"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(details, dict):
+            continue
+        if details.get("tag") != HINT_EXPOSURE_TAG:
+            continue
+        if details.get("independentMastery") is not False:
+            continue
+        if pack_id is None or details.get("packId") == pack_id:
+            return True
+    return False
 
 
 def pack_exposure_index(

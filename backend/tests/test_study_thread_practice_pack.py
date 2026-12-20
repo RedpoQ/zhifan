@@ -550,7 +550,7 @@ def test_submit_judges_writes_weakness_and_schedules_review(
     tf = items["true_false"]
     sc = items["single_choice"]
 
-    # Correct, no hint: verdict only, no weakness/observation/review.
+    # Correct, no hint: observation still lands, with no weakness/review.
     correct = study_thread_service.submit_practice_pack_item(
         thread["id"],
         tf["itemId"],
@@ -560,8 +560,16 @@ def test_submit_judges_writes_weakness_and_schedules_review(
     )
     assert correct["result"] == "correct"
     assert correct["weaknessItemId"] is None
-    assert correct["observationId"] is None
+    assert correct["observationId"] is not None
     assert correct["review"] is None
+    with _conn(db_path) as conn:
+        correct_observation = conn.execute(
+            "SELECT method, hint_used FROM learning_observations WHERE id = ?",
+            (correct["observationId"],),
+        ).fetchone()
+    assert correct_observation is not None
+    assert correct_observation["method"] == "practice_pack_submission"
+    assert correct_observation["hint_used"] == 0
 
     # Retry replays the receipt instead of writing a second Attempt.
     replay = study_thread_service.submit_practice_pack_item(

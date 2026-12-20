@@ -8,7 +8,12 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.agent_context_request import central_workbench
-from app.services import study_thread_service
+from app.services import (
+    interactive_explainer_service as explainer,
+    model_access,
+    note_service,
+    study_thread_service,
+)
 from app.services.agent.central_workbench import render_central_workbench_section
 from app.services.study_thread_continuity import derive_read_only_recovery_projection
 from app.storage import database
@@ -312,7 +317,10 @@ _COACH_REVEAL_PACK = {
 
 
 def _seed_practice_pack_thread(
-    db_path: Path, monkeypatch: pytest.MonkeyPatch
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    raw_pack: dict | None = None,
 ) -> tuple[str, dict]:
     revision = "rev-1"
     with closing(database.get_connection(db_path)) as conn:
@@ -360,14 +368,17 @@ def _seed_practice_pack_thread(
     thread_id = created["bundle"]["thread"]["id"]
 
     def fake(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
-        return json.loads(json.dumps(_COACH_REVEAL_PACK))
+        return json.loads(json.dumps(raw_pack or _COACH_REVEAL_PACK))
 
     monkeypatch.setattr(study_thread_service, "_pack_model_generation", fake)
     generated = study_thread_service.generate_structured_practice_pack(
         thread_id, db_path=db_path
     )
     pack = generated["pack"]
-    return thread_id, next(item for item in pack["items"] if item["kind"] == "true_false")
+    return thread_id, next(
+        (item for item in pack["items"] if item["kind"] == "true_false"),
+        pack["items"][0],
+    )
 
 
 def test_coach_reveal_endpoint_is_enabled_by_default(
@@ -563,3 +574,443 @@ def test_practice_pack_read_derives_coach_reveal_state_without_writing(
         assert entry["needsReview"] is False
         assert entry["coachRevealed"] is False
         assert entry["lastRevealedAt"] is None
+
+
+_SHORT_ANSWER_PACK = {
+    "hint": "先回想图 3 的因果链。",
+    "items": [
+        {
+            "kind": "single_choice",
+            "prompt": "图 3 展示的因果方向是？",
+            "options": [
+                {
+                    "key": "A",
+                    "label": "甲导致乙",
+                    "isCorrect": True,
+                    "explanation": "图中箭头从甲指向乙。",
+                },
+                {
+                    "key": "B",
+                    "label": "乙导致甲",
+                    "isCorrect": False,
+                    "explanation": "图中箭头方向相反。",
+                },
+            ],
+            "noteTakeaway": "因果方向是甲到乙。",
+        },
+        {
+            "kind": "short_answer",
+            "prompt": "用自己的话说明图 3 的因果链。",
+            "answer": "甲先发生，乙是结果。",
+            "noteTakeaway": "因果链的顺序来自原文的先后关系。",
+        },
+    ],
+}
+
+
+def _existing_observation_counts(path: Path) -> dict[str, int]:
+    with closing(database.get_readonly_connection(path)) as conn:
+        return {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in (
+                "learning_observations",
+                "weakness_items",
+                "fsrs_cards",
+                "fsrs_review_history",
+                "answer_attempts",
+            )
+        }
+
+
+def test_correct_pack_submission_without_hint_records_one_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    url = (
+        f"/api/study-threads/{thread_id}/practice-pack/items/{item['itemId']}/submit"
+    )
+
+    first = api.post(
+        url, json={"idempotencyKey": "submit-correct", "selectedKey": "false"}
+    )
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["result"] == "correct"
+    assert body["observationId"]
+    assert body["weaknessItemId"] is None
+    assert body["review"] is None
+
+    with closing(database.get_readonly_connection(path)) as conn:
+        row = conn.execute(
+            "SELECT method, hint_used, body, resource_kind, resource_id, details_json"
+            " FROM learning_observations WHERE id = ?",
+            (body["observationId"],),
+        ).fetchone()
+    assert row is not None
+    assert row["method"] == "practice_pack_submission"
+    assert row["hint_used"] == 0
+    assert row["body"] == "错误"
+    assert row["resource_kind"] == "practice"
+    assert row["resource_id"] == item["questionId"]
+    details = json.loads(row["details_json"])
+    assert details["itemId"] == item["itemId"]
+    assert details["questionId"] == item["questionId"]
+    assert details["kind"] == item["kind"]
+    assert details["result"] == "correct"
+    assert details["judged"] is True
+    assert details["independentMastery"] is True
+    counts = _existing_observation_counts(path)
+    assert counts == {
+        "learning_observations": 1,
+        "weakness_items": 0,
+        "fsrs_cards": 0,
+        "fsrs_review_history": 0,
+        "answer_attempts": 1,
+    }
+
+    replay = api.post(
+        url, json={"idempotencyKey": "submit-correct", "selectedKey": "false"}
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["status"] == "already_applied"
+    assert replay.json()["observationId"] == body["observationId"]
+    assert _existing_observation_counts(path) == counts
+
+
+def test_short_answer_pack_submission_records_unjudged_observation_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, _item = _seed_practice_pack_thread(
+        path, monkeypatch, raw_pack=_SHORT_ANSWER_PACK
+    )
+    api = _practice_pack_api(path, monkeypatch)
+    pack = api.get(f"/api/study-threads/{thread_id}/practice-pack").json()["pack"]
+    short = next(item for item in pack["items"] if item["kind"] == "short_answer")
+    url = (
+        f"/api/study-threads/{thread_id}/practice-pack/items/{short['itemId']}/submit"
+    )
+
+    response = api.post(
+        url,
+        json={
+            "idempotencyKey": "submit-short",
+            "text": "因为甲先发生，乙是结果。",
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["result"] == "unknown"
+    assert body["judged"] is False
+    assert body["observationId"]
+    assert body["weaknessItemId"] is None
+    assert body["review"] is None
+
+    with closing(database.get_readonly_connection(path)) as conn:
+        row = conn.execute(
+            "SELECT method, hint_used, body, details_json"
+            " FROM learning_observations WHERE id = ?",
+            (body["observationId"],),
+        ).fetchone()
+    assert row is not None
+    assert row["method"] == "practice_pack_submission"
+    assert row["hint_used"] == 0
+    assert row["body"] == "因为甲先发生，乙是结果。"
+    details = json.loads(row["details_json"])
+    assert details["kind"] == "short_answer"
+    assert details["result"] == "unknown"
+    assert details["judged"] is False
+    assert details["independentMastery"] is False
+    counts = _existing_observation_counts(path)
+    assert counts == {
+        "learning_observations": 1,
+        "weakness_items": 0,
+        "fsrs_cards": 0,
+        "fsrs_review_history": 0,
+        "answer_attempts": 1,
+    }
+
+
+_EXPLAINER_REPLY = json.dumps(
+    {
+        "title": "图 3 因果链",
+        "summaryMarkdown": "## 图 3 因果链\n\n甲先发生，乙是结果。",
+        "complexity": "static_card",
+        "steps": [{"label": "顺序", "text": "甲先于乙。", "page": None}],
+    },
+    ensure_ascii=False,
+)
+
+
+class _ScriptedExplainerModel:
+    def answer_with_context(self, *, question, context, **kwargs):
+        return _EXPLAINER_REPLY
+
+
+def _seed_explainer_pack_thread(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, dict]:
+    thread = study_thread_service.create_thread(
+        db_path=db_path,
+        problem_statement="讲清图 3 的因果链",
+        idempotency_key="explainer-thread",
+    )["bundle"]["thread"]
+    monkeypatch.setattr(
+        model_access,
+        "require_client",
+        lambda **_kwargs: (_ScriptedExplainerModel(), "fake"),
+    )
+    explainer.get_or_generate_unit_explanation(
+        study_thread_id=thread["id"], db_path=db_path
+    )
+    monkeypatch.setattr(
+        study_thread_service,
+        "_pack_model_generation",
+        lambda snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None: json.loads(
+            json.dumps(_COACH_REVEAL_PACK)
+        ),
+    )
+    generated = study_thread_service.generate_structured_practice_pack(
+        thread["id"], db_path=db_path
+    )
+    return thread["id"], generated["pack"]
+
+
+def test_source_free_pack_submission_records_observation_without_fsrs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, pack = _seed_explainer_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    expected = {
+        "learning_observations": 1,
+        "weakness_items": 0,
+        "fsrs_cards": 0,
+        "fsrs_review_history": 0,
+        "answer_attempts": 1,
+    }
+    for index, (item, selected_key) in enumerate(
+        [(pack["items"][0], "false"), (pack["items"][1], "B")]
+    ):
+        response = api.post(
+            f"/api/study-threads/{thread_id}/practice-pack/items/{item['itemId']}/submit",
+            json={
+                "idempotencyKey": f"source-free-{index}",
+                "selectedKey": selected_key,
+            },
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["unitId"] is None
+        assert body["objectiveVersionId"] is None
+        assert body["observationId"]
+        assert body["cardId"] is None
+        if index == 1:
+            assert body["review"]["scheduled"] is False
+        with closing(database.get_readonly_connection(path)) as conn:
+            row = conn.execute(
+                "SELECT details_json FROM learning_observations WHERE id = ?",
+                (body["observationId"],),
+            ).fetchone()
+        assert row is not None
+        details = json.loads(row["details_json"])
+        assert details["independentMastery"] is False
+        expected["learning_observations"] = index + 1
+        expected["answer_attempts"] = index + 1
+        expected["weakness_items"] = 0 if index == 0 else 1
+        counts = _existing_observation_counts(path)
+        assert counts["fsrs_cards"] == 0
+        assert counts["fsrs_review_history"] == 0
+        assert counts["learning_observations"] == expected["learning_observations"]
+    with closing(database.get_readonly_connection(path)) as conn:
+        rows = conn.execute(
+            "SELECT learning_unit_id, objective_version_id FROM questions"
+        ).fetchall()
+    assert rows
+    assert all(row["learning_unit_id"] is None for row in rows)
+    assert all(row["objective_version_id"] is None for row in rows)
+
+
+def test_pack_hint_exposure_is_persisted_and_idempotent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, _item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    pack_id = api.get(f"/api/study-threads/{thread_id}/practice-pack").json()["pack"][
+        "packId"
+    ]
+    url = f"/api/study-threads/{thread_id}/practice-pack/hint-exposure"
+
+    first = api.post(url, json={"idempotencyKey": "hint-exposure-1"})
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["status"] == "applied"
+    assert body["threadId"] == thread_id
+    assert body["packId"] == pack_id
+    assert body["observationId"]
+    assert body["tag"] == "hint_exposed"
+    assert body["independentMastery"] is False
+
+    repeated = api.post(url, json={"idempotencyKey": "hint-exposure-1"})
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["status"] == "already_applied"
+    assert repeated.json()["observationId"] == body["observationId"]
+
+    with closing(database.get_readonly_connection(path)) as conn:
+        rows = conn.execute(
+            "SELECT method, hint_used, resource_kind, resource_id, details_json"
+            " FROM learning_observations WHERE method = 'practice_pack_hint_exposure'"
+        ).fetchall()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["hint_used"] == 1
+    assert row["resource_kind"] == "practice"
+    assert row["resource_id"] == pack_id
+    details = json.loads(row["details_json"])
+    assert details["packId"] == pack_id
+    assert details["tag"] == "hint_exposed"
+    assert details["independentMastery"] is False
+    counts = _existing_observation_counts(path)
+    assert counts["answer_attempts"] == 0
+    assert counts["fsrs_cards"] == 0
+    assert counts["weakness_items"] == 0
+
+
+def test_submit_after_persisted_hint_exposure_is_detected_as_hint_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    pack_url = f"/api/study-threads/{thread_id}/practice-pack"
+    pack_id = api.get(pack_url).json()["pack"]["packId"]
+    exposed = api.post(
+        f"{pack_url}/hint-exposure",
+        json={"idempotencyKey": f"hint-{thread_id}-{pack_id}"},
+    )
+    assert exposed.status_code == 200, exposed.text
+    assert api.get(pack_url).status_code == 200
+
+    submitted = api.post(
+        f"{pack_url}/items/{item['itemId']}/submit",
+        json={
+            "idempotencyKey": "submit-after-hint",
+            "selectedKey": "false",
+            "hintUsed": False,
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+    body = submitted.json()
+    assert body["result"] == "correct"
+    assert body["hintUsed"] is True
+    assert body["hintState"]["state"] == "shown"
+    assert body["hintState"]["scope"]["kind"] == "practice_pack_group"
+    assert body["observationId"]
+    assert body["observationId"] != exposed.json()["observationId"]
+    with closing(database.get_readonly_connection(path)) as conn:
+        submission_row = conn.execute(
+            "SELECT method, hint_used FROM learning_observations WHERE id = ?",
+            (body["observationId"],),
+        ).fetchone()
+        exposure_rows = conn.execute(
+            "SELECT COUNT(*) FROM learning_observations"
+            " WHERE method = 'practice_pack_hint_exposure'"
+        ).fetchone()[0]
+    assert submission_row is not None
+    assert submission_row["method"] == "practice_pack_submission"
+    assert submission_row["hint_used"] == 1
+    assert exposure_rows == 1
+
+
+def test_hint_exposure_stays_scoped_to_its_pack_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, _item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    pack_url = f"/api/study-threads/{thread_id}/practice-pack"
+    old_pack = api.get(pack_url).json()["pack"]
+    exposed = api.post(
+        f"{pack_url}/hint-exposure",
+        json={"idempotencyKey": "hint-old-pack"},
+    )
+    assert exposed.status_code == 200, exposed.text
+
+    regenerated = api.post(
+        pack_url, json={"regenerate": True, "idempotencyKey": "regen-pack-b"}
+    )
+    assert regenerated.status_code == 200, regenerated.text
+    new_pack = regenerated.json()["pack"]
+    assert new_pack["packId"] != old_pack["packId"]
+    new_item = next(item for item in new_pack["items"] if item["kind"] == "true_false")
+    submitted = api.post(
+        f"{pack_url}/items/{new_item['itemId']}/submit",
+        json={
+            "idempotencyKey": "submit-new-pack",
+            "selectedKey": "false",
+            "hintUsed": False,
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+    body = submitted.json()
+    assert body["hintUsed"] is False
+    assert body["hintState"]["state"] == "not_recorded"
+
+
+def test_non_mastery_actions_still_write_no_learning_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, _item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    bundle = study_thread_service.get_thread_bundle(thread_id, db_path=path)
+    thread = bundle["thread"]
+
+    assert api.get(f"/api/study-threads/{thread_id}/practice-pack").status_code == 200
+    assert api.get(f"/api/study-threads/{thread_id}/practice-questions").status_code == 200
+    challenge = study_thread_service.start_challenge(
+        thread_id,
+        db_path=path,
+        idempotency_key="ordinary-qa-challenge",
+        expected_thread_revision=int(thread["revision"]),
+        mode="manual",
+        prompt_body="用自己的话解释图 3。",
+    )["challenge"]
+    submitted = study_thread_service.submit_challenge(
+        thread_id,
+        challenge["promptId"],
+        db_path=path,
+        idempotency_key="ordinary-qa-answer",
+        answer_text="两个变量有先后关系。",
+    )
+    assert submitted["submission"]["formalJudgement"]["source"] == "not_judged"
+    note = note_service.get_note(thread["noteId"], db_path=path)
+    note_service.update_note(
+        thread["noteId"],
+        expected_revision=note["revision"],
+        body_markdown="【笔记】普通编辑不是掌握证据。",
+        idempotency_key="ordinary-note-edit",
+        db_path=path,
+    )
+    counts = _existing_observation_counts(path)
+    assert counts["learning_observations"] == 0
+    assert counts["answer_attempts"] == 0
+    assert counts["fsrs_cards"] == 0
+    assert counts["weakness_items"] == 0
