@@ -22,9 +22,10 @@ export type ExplainerModelRef = {
 
 const EXPLAINER_ARTIFACT_KIND = 'interactive_html'
 
-/** 胶囊条上的名字（例如 `模型 2`）。文案只在这里一份。 */
-export function modelCapsuleLabel(position: number): string {
-  return `模型 ${position}`
+/** 胶囊条上的名字（例如 `模型 2` 或 `模型 2 · 树结构`）。文案只在这里一份。 */
+export function modelCapsuleLabel(position: number, title?: string): string {
+  const trimmed = title?.trim()
+  return trimmed ? `模型 ${position} · ${trimmed}` : `模型 ${position}`
 }
 
 function isExplainerArtifact(ref: ConversationArtifactRef): boolean {

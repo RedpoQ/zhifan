@@ -859,13 +859,13 @@ export function ThreadExplainPane({
                 title={model.title || undefined}
                 data-testid={`explainer-model-${index + 1}`}
                 onClick={() => setSelectedArtifactId(model.artifactId === currentModelId ? null : model.artifactId)}
-                className={`min-h-8 shrink-0 whitespace-nowrap rounded-full px-3 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                className={`min-h-8 max-w-[14rem] shrink-0 truncate whitespace-nowrap rounded-full px-3 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
                   active
                     ? 'bg-[var(--surface-soft)] font-medium text-[var(--ink)]'
                     : 'text-[var(--secondary)] hover:bg-[var(--state-hover)]'
                 }`}
               >
-                {modelCapsuleLabel(index + 1)}
+                {modelCapsuleLabel(index + 1, model.title)}
               </button>
             )
           })}

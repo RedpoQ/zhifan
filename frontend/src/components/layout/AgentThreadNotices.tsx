@@ -2,8 +2,9 @@ import { useLocation, useMatch, useNavigate } from 'react-router-dom'
 
 import { ArtifactAnchorRow } from '@/components/layout/AgentArtifactAnchorRow'
 import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
-import { useArtifactTitles } from '@/components/layout/use-artifact-titles'
+import { useConversationArtifactRefs } from '@/components/layout/use-artifact-titles'
 import { Button } from '@/components/ui/button'
+import { collectAgentArtifacts, formatArtifactMeta } from '@/lib/agent/conversation-artifacts'
 import { agentSession } from '@/lib/agent/session-store'
 import { coachThreadReady } from '@/lib/agent/use-agent-session'
 import type { AgentEvent } from '@/lib/clients/agent'
@@ -11,6 +12,7 @@ import { WORKSPACE_PATH } from '@/lib/routes'
 import { challengeFacts } from '@/lib/study-thread/challenge-snapshot'
 import {
   threadWorkbenchBridge,
+  useArtifactAnchor,
   type PracticeSuggestionRef,
 } from '@/lib/study-thread/thread-workbench-bridge'
 import { openContent } from '@/lib/workspace/open-content'
@@ -246,11 +248,17 @@ export function AgentArtifactAnchors() {
     ? coachThreadReady(routeThread, snapshot.context.selection.studyThreadId)
     : !inThread
   const { artifactIds } = snapshot
-  // 没有工件就不发请求：标签是装饰，入口本身来自 `artifactIds`。
-  const titles = useArtifactTitles(
+  const artifactRefs = useConversationArtifactRefs(
     currentScope && artifactIds.length > 0 && snapshot.conversationId?.trim() ? snapshot.conversationId : null,
   )
+  const selectedArtifactId = useArtifactAnchor(threadId ?? '')
   if (!currentScope || artifactIds.length === 0) return null
+  const artifacts = collectAgentArtifacts(
+    artifactIds,
+    snapshot.messages,
+    snapshot.run?.events ?? [],
+    artifactRefs,
+  )
 
   if (!inThread || !threadId) {
     const latestArtifactId = artifactIds[artifactIds.length - 1]
@@ -282,30 +290,25 @@ export function AgentArtifactAnchors() {
       data-testid="agent-artifact-anchors"
     >
       <p className="mb-1 flex items-center justify-between gap-2 text-xs text-[var(--secondary)]">
-        <span>图解（点一下在中央定位）</span>
-        <span data-testid="agent-artifact-anchor-count">共 {artifactIds.length} 份</span>
+        <span>图解导航（副栏并排查看）</span>
+        <span data-testid="agent-artifact-anchor-count">共 {artifacts.length} 份</span>
       </p>
-      {/*
-        入口会随会话增长（28 份时曾把教练正文整个挤出面板）：列表自己有界可滚，
-        面板标题与下方教练正文各自留空间。键盘 Tab 进入列表时浏览器自动把该行
-        滚到可见区，所以最后一行的鼠标与键盘访问都不依赖滚动条。
-      */}
       <div
         className="max-h-[min(38vh,11rem)] space-y-1 overflow-y-auto"
         data-testid="agent-artifact-anchor-list"
       >
-        {artifactIds.map((artifactId, index) => {
-          return (
-            <ArtifactAnchorRow
-              key={artifactId}
-              threadId={threadId}
-              artifactId={artifactId}
-              index={index + 1}
-              title={titles[artifactId]}
-              testId={`agent-artifact-anchor-${index + 1}`}
-            />
-          )
-        })}
+        {artifacts.map((artifact, index) => (
+          <ArtifactAnchorRow
+            key={artifact.artifactId}
+            threadId={threadId}
+            artifactId={artifact.artifactId}
+            index={index + 1}
+            title={artifact.title ?? undefined}
+            meta={formatArtifactMeta(artifact)}
+            selected={selectedArtifactId === artifact.artifactId}
+            testId={`agent-artifact-anchor-${index + 1}`}
+          />
+        ))}
       </div>
     </div>
   )

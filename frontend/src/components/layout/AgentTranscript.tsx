@@ -7,6 +7,7 @@ import { AgentConversationArtifacts } from '@/components/layout/AgentConversatio
 import { AgentThreadNotices } from '@/components/layout/AgentThreadNotices'
 import { CoachRecommendations } from '@/components/layout/CoachRecommendations'
 import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
+import { useConversationArtifactRefs } from '@/components/layout/use-artifact-titles'
 import { ToolActionPanel } from '@/components/layout/AgentToolActions'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
@@ -563,10 +564,15 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
   const visibleSnapshot = switchingThread ? null : snapshot
   const events = visibleSnapshot?.events ?? []
   const reply = runEventText(events)
-  const conversationArtifacts = switchingThread
-    ? []
-    : collectAgentArtifacts(artifactIds, messages, events)
   const threadScoped = inThread && activeThreadMatches
+  const serverArtifactRefs = useConversationArtifactRefs(
+    !switchingThread && !threadScoped && artifactIds.length > 0 && visibleConversationId?.trim()
+      ? visibleConversationId
+      : null,
+  )
+  const conversationArtifacts = switchingThread || threadScoped
+    ? []
+    : collectAgentArtifacts(artifactIds, messages, events, serverArtifactRefs)
   const isGlobalScope = !inThread && context.selection.scope === 'global'
 
   function openArtifactCard(artifactId: string) {
