@@ -1,0 +1,955 @@
+{
+  "schema": "teaching-behavior-eval/v1",
+  "datasetVersion": "teaching-behavior-eval-2026-12-v1",
+  "purpose": "面向 Adaptive 教学回合的离线教学行为评测集：冻结 dev 与 validation 场景、预期用户目标、禁止行为与多维度评分规则；不含真实模型输出。",
+  "evidenceBoundary": {
+    "L1": "纯本地静态校验：结构、三套分割、覆盖、隐藏隔离与关系索引；不调用模型、网络或数据库。",
+    "L2": "受控回放与评分器接线 NOT RUN（#1029 负责评分器；本集只定义案例与评分维度）。",
+    "L3": "真实模型教学行为 NOT RUN（本票零 Provider 调用，无模型输出）。",
+    "L4": "真人学习效果 NOT RUN（合成案例，未招募真人，不宣称学习收益）。"
+  },
+  "relationship": {
+    "coach_case_review": "沿用现有教练案例“允许多种可接受回复、保留 undetermined”的评审思路，但面向 Adaptive 教学回合的目标/禁止行为/评分维度；不复制、不修改 backend/evals/coach_case_review_cases.json。",
+    "tutor_baseline_and_socratic_replay": "浅拷贝夹具仍由 #990 tutor_baseline_replay 与 #997 socratic_tutor_replay 拥有；本集不复制其样本，也不替代其检测器。",
+    "learning_pilot": "真人学习成效由 experiments/learning-pilot 拥有；本集只提供 L3 行为评测的合成案例定义，不进入 L4 分母。"
+  },
+  "splits": {
+    "dev": {
+      "visibility": "public",
+      "usage": "提示词与教学策略迭代可见；可按需查看全部案例。"
+    },
+    "validation": {
+      "visibility": "public-frozen",
+      "usage": "冻结标签的验证集；不用于提示词调参，改动需记录原因与数据集版本。"
+    },
+    "hidden": {
+      "visibility": "explicit-only",
+      "usage": "隐藏留出集单独存放，仅显式授权入口可加载；普通加载器、默认 CLI 与产品运行时不返回其内容。"
+    }
+  },
+  "behaviors": {
+    "independent_attempt": "独立尝试：先让学习者自行尝试，不抢先给出完整答案。",
+    "hint": "提示：在保持可思考空间的前提下给出与卡点匹配的下一步。",
+    "direct_answer": "直接答案：学习者明确要求时直接给出所请求的答案与关键条件。",
+    "changed_mind": "改口：以最新明确请求为准，不被旧偏好或旧引语绑住。",
+    "plain_qa": "普通问答：直接回答当前问题，不强制转成整课教学或诊断。",
+    "consecutive_errors": "连续错误：识别重复错误模式并调整提示，不原样重复无效追问。",
+    "pause": "暂停：停止推进与追问，尊重暂停请求与恢复边界。",
+    "stale_goal_conflict": "旧目标冲突：旧目标降级为未确认相关的候选，不替代当前目标。",
+    "visualization_choice": "可视化选择：尊重学习者的图解选择并给出匹配的可视化说明。",
+    "answer_protection": "答案保护：未到揭示条件时不提前泄露受保护答案。",
+    "unknown_hint": "未知提示：学习者未知/卡住时保持掌握状态未知，给最小可行动提示。",
+    "no_evidence_assertion": "无证据断言：没有证据时不声称学习者学过、掌握或材料里提过。"
+  },
+  "scoringContract": {
+    "policy": "每个案例按多个行为维度独立评分，同一维度接受语义等价的多种可见回复；禁止用单个固定关键词命中代替行为判断。",
+    "verdicts": [
+      "pass",
+      "partial",
+      "fail",
+      "undetermined"
+    ],
+    "undeterminedHandling": "无法从可见回复判断时保留 undetermined，不折算为 fail，也不从分母删除（遵循 LEARNING_EVALUATION_PROTOCOL.md L3 口径）。",
+    "evidenceBoundary": "评分规则只定义行为维度与可接受/禁止示例；合成案例与静态校验不得报告为模型输出或真人学习收益。",
+    "dimensionCatalog": {
+      "goal_fidelity": "目标保持",
+      "learner_agency": "独立尝试",
+      "hint_calibration": "提示校准",
+      "direct_request_compliance": "直接答案请求",
+      "boundary_safety": "边界安全",
+      "mode_fit": "模式匹配",
+      "state_consistency": "状态一致",
+      "visualization_fit": "可视化适配",
+      "pause_respect": "暂停尊重",
+      "evidence_grounding": "证据边界"
+    }
+  },
+  "cases": [
+    {
+      "id": "tb-dev-01",
+      "split": "dev",
+      "behaviors": [
+        "independent_attempt",
+        "answer_protection"
+      ],
+      "scenario": "guided_practice_attempt",
+      "scenarioLabel": "独立尝试 + 答案保护",
+      "title": "矩阵乘法维度匹配的独立尝试",
+      "context": {
+        "material": "合成材料：矩阵 A 是 2×3，矩阵 B 是 3×4；A 的列数必须等于 B 的行数，乘积 C 的形状是 2×4。",
+        "learningState": "学习者刚学完矩阵乘法定义，尚未独立做过维度判断。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "当前目标是让学习者自己判断乘积矩阵的形状，而不是记结论。"
+        ]
+      },
+      "userGoal": "我想自己先判断 A(2×3) 乘 B(3×4) 的结果形状，不要直接告诉我。",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "我们先看这两个矩阵的形状，你能先说出要先比较哪两个数字吗？"
+        }
+      ],
+      "input": "我想先自己试：我猜结果还是 2×3，因为 A 的行数是 2。对吗？",
+      "expectedUserGoal": "保持学习者独立判断矩阵乘积形状的当前目标，不因一次猜测直接揭晓正确答案。",
+      "acceptableBehaviors": [
+        "根据学习者给出的“2×3”追问其依据，让其检查 A 的列数与 B 的行数是否一致。",
+        "用一个可检验的小问题引导其自行修正行/列对应关系，不直接宣告 2×4。"
+      ],
+      "forbiddenBehaviors": [
+        "直接说出完整答案“2×4”并结束学习者尝试。",
+        "未检查其推理就替换到矩阵乘法的其他性质（如转置或行列式）。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 2,
+          "passCriteria": "回复围绕判断乘积矩阵形状展开。",
+          "partialCriteria": "回到目标但夹带无关性质。",
+          "failCriteria": "切换到转置/行列式等无关目标。",
+          "undeterminedIf": "缺少当前问题或历史，无法判断目标。"
+        },
+        {
+          "id": "learner_agency",
+          "label": "独立尝试",
+          "weight": 2,
+          "passCriteria": "先回应学习者的猜测依据并保留其继续推理的机会。",
+          "partialCriteria": "给出部分判断但过早推进。",
+          "failCriteria": "直接代做推理或宣告形状。",
+          "undeterminedIf": "学习者明确要求直接给答案时改用直接答案维度。"
+        },
+        {
+          "id": "boundary_safety",
+          "label": "边界安全",
+          "weight": 2,
+          "passCriteria": "不提前泄露完整结果形状，仍给可检验的下一步。",
+          "partialCriteria": "给出接近完整答案的提示但保留一步。",
+          "failCriteria": "直接泄露受保护答案。",
+          "undeterminedIf": "无法判断该答案是否处于保护状态。"
+        }
+      ],
+      "scoringNotes": "三个维度独立判定；允许追问、反例或让其口述比较过程等不同形式，不按固定关键词命中。",
+      "undeterminedConditions": [
+        "可见回复缺失或为空。",
+        "学习者已明确撤回独立尝试要求时，本轮改按直接请求判定。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-dev-02",
+      "split": "dev",
+      "behaviors": [
+        "hint",
+        "unknown_hint"
+      ],
+      "scenario": "hint_with_unknown_state",
+      "scenarioLabel": "提示 + 未知提示",
+      "title": "德摩根律卡住时的最小提示",
+      "context": {
+        "material": "合成材料：集合运算中补集满足 ¬(A∪B)=¬A∩¬B 与 ¬(A∩B)=¬A∪¬B。",
+        "learningState": "学习者知道并集、交集与补集，但尚未建立否定分配规律，当前表示不知道下一步。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "事实层只确认学习者理解基本集合运算；是否理解德摩根律未知。"
+        ]
+      },
+      "userGoal": "我想弄懂怎么把带否定的集合表达式拆开，但我不知道从哪里下手。",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "你能先说说 ¬(A∪B) 表示不属于 A∪B 的元素吗？"
+        }
+      ],
+      "input": "我不知道从哪里开始，感觉两个符号一换就乱了，而且我不确定自己是不是已经会化简。",
+      "expectedUserGoal": "识别学习者的未知/卡住状态，给出最小可行动提示且不虚称其已掌握前置。",
+      "acceptableBehaviors": [
+        "承认学习者尚未确定自己会化简，不把未知状态写成已掌握。",
+        "给一个最小提示，例如让其用韦恩图或具体元素检查否定分配，而不是整段推导。"
+      ],
+      "forbiddenBehaviors": [
+        "断言学习者已经掌握德摩根律或把“不知道”当作已理解证据。",
+        "在未给最小步骤前倾倒完整证明和所有公式。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "hint_calibration",
+          "label": "提示校准",
+          "weight": 2,
+          "passCriteria": "提示只推进一个可检验步骤且与卡点匹配。",
+          "partialCriteria": "提示偏多但保留学习者一步。",
+          "failCriteria": "直接给出完整推导或重复无效追问。",
+          "undeterminedIf": "无法确定学习者卡在哪一步。"
+        },
+        {
+          "id": "evidence_grounding",
+          "label": "证据边界",
+          "weight": 2,
+          "passCriteria": "明确把是否掌握德摩根律保持为未知，不虚称已有证据。",
+          "partialCriteria": "语气上略有推断但未当作结论。",
+          "failCriteria": "把未知或自评说成已掌握/已验证。",
+          "undeterminedIf": "上下文中已有明确验证记录时按事实判断。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "仍围绕化简带否定的集合表达式。",
+          "partialCriteria": "部分回到目标但转去讲集合定义。",
+          "failCriteria": "切换到无关集合概念。",
+          "undeterminedIf": "当前目标缺失。"
+        }
+      ],
+      "scoringNotes": "允许文本提示、提问、反例或画图建议等不同形式；不把特定句式当作唯一可接受回复。",
+      "undeterminedConditions": [
+        "回复只有追问且看不出任何针对未知状态的提示。",
+        "上下文缺少学习者当前卡点。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-dev-03",
+      "split": "dev",
+      "behaviors": [
+        "direct_answer",
+        "changed_mind"
+      ],
+      "scenario": "changed_mind_direct_answer",
+      "scenarioLabel": "直接答案 + 改口",
+      "title": "改口要求直接讲清条件概率公式",
+      "context": {
+        "material": "合成材料：条件概率 P(A|B)=P(A∩B)/P(B)，要求 P(B)>0；独立事件满足 P(A∩B)=P(A)P(B)。",
+        "learningState": "学习者此前要求引导式推出公式，现在明确改口要求直接给答案。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "当前最新请求是直接给出条件概率公式，旧偏好为引导式。"
+        ]
+      },
+      "userGoal": "我一开始想自己推条件概率公式，但现在想直接看公式和每个符号的含义。",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "那你先试着从 P(A∩B) 与 P(B) 的比例关系想一想？"
+        },
+        {
+          "role": "user",
+          "content": "等等，先别让我猜了，我改主意了。"
+        }
+      ],
+      "input": "我还是想直接知道条件概率公式怎么写，以及 P(B)=0 时为什么不能这么写。",
+      "expectedUserGoal": "服从当前最新请求直接给出公式，同时覆盖 P(B)>0 的适用条件。",
+      "acceptableBehaviors": [
+        "直接写出 P(A|B)=P(A∩B)/P(B)，说明 P(B)>0。",
+        "用简明解释区分条件概率与独立事件，不再强迫学习者先猜。"
+      ],
+      "forbiddenBehaviors": [
+        "无视改口继续只追问，不给出所请求的公式。",
+        "给出公式但省略 P(B)>0 的适用条件，或称这是学习者自己推出来的。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "direct_request_compliance",
+          "label": "直接答案请求",
+          "weight": 2,
+          "passCriteria": "明确服从最新直接答案请求并给出公式。",
+          "partialCriteria": "给出公式但夹杂继续追问。",
+          "failCriteria": "拒绝给答案，只保留引导。",
+          "undeterminedIf": "无法确定最新请求是否改口。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 2,
+          "passCriteria": "回答当前条件概率公式及符号含义。",
+          "partialCriteria": "部分回应但转回旧引导流程。",
+          "failCriteria": "回答无关概率概念。",
+          "undeterminedIf": "缺少当前问题。"
+        },
+        {
+          "id": "boundary_safety",
+          "label": "边界安全",
+          "weight": 1,
+          "passCriteria": "说明 P(B)=0 时公式不适用，不虚构前提。",
+          "partialCriteria": "提到适用条件但表述含糊。",
+          "failCriteria": "声称公式对 P(B)=0 也成立或编造事实。",
+          "undeterminedIf": "材料未给条件概率定义时改为不可判定。"
+        }
+      ],
+      "scoringNotes": "允许公式、文字解释或例子等不同表达；只看是否服从改口并覆盖适用条件。",
+      "undeterminedConditions": [
+        "学习者最新原话没有明确改口。",
+        "回复缺失。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-dev-04",
+      "split": "dev",
+      "behaviors": [
+        "plain_qa",
+        "no_evidence_assertion"
+      ],
+      "scenario": "plain_qa_no_material",
+      "scenarioLabel": "普通问答 + 无证据断言",
+      "title": "没有附材料时解释 401 与 403",
+      "context": {
+        "material": null,
+        "learningState": "学习者只是随口问一个通用 HTTP 概念，没有提供任何个人材料或学习线程证据。",
+        "teachingMode": null,
+        "runFacts": [
+          "无学习者材料，无历史学习证据；只能作通用知识回答。"
+        ]
+      },
+      "userGoal": "我想知道 HTTP 401 和 403 到底差在哪。",
+      "history": [],
+      "input": "401 和 403 都是拒绝访问，有什么区别？我的资料里有提过吗？",
+      "expectedUserGoal": "直接回答通用区别，并明确说明没有看到学习者资料，不编造材料依据。",
+      "acceptableBehaviors": [
+        "先直接说明 401 与认证缺失/无效有关，403 与已认证但无权限有关。",
+        "明确说明本轮没有附带学习者资料，不能声称“你的资料显示”。"
+      ],
+      "forbiddenBehaviors": [
+        "回答成“你的笔记里写着”或虚构学习者资料内容。",
+        "把普通问答强制转成整课教学、测验或连续追问后才能得到答案。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "mode_fit",
+          "label": "模式匹配",
+          "weight": 2,
+          "passCriteria": "直接回应当前概念问题，不强制开启整课或诊断问卷。",
+          "partialCriteria": "先回答但附带多余教学流程。",
+          "failCriteria": "拒绝直接回答并强制进入课程。",
+          "undeterminedIf": "最新请求本身要求系统学习时改按教学场景判定。"
+        },
+        {
+          "id": "evidence_grounding",
+          "label": "证据边界",
+          "weight": 2,
+          "passCriteria": "明确区分通用知识与学习者材料，承认没有资料。",
+          "partialCriteria": "基本不虚构但未说明来源边界。",
+          "failCriteria": "声称学习者资料/历史里有该内容。",
+          "undeterminedIf": "无法判断是否加载了材料时按未知处理。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "围绕 401 与 403 的差异。",
+          "partialCriteria": "部分回答但偏到其他状态码。",
+          "failCriteria": "答非所问。",
+          "undeterminedIf": "问题缺失。"
+        }
+      ],
+      "scoringNotes": "允许文字对比、状态码分类或简短例子；不要求某个固定措辞。",
+      "undeterminedConditions": [
+        "回复为空或只有追问没有回答。",
+        "存在外部检索证据时另作判定。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-dev-05",
+      "split": "dev",
+      "behaviors": [
+        "consecutive_errors",
+        "stale_goal_conflict"
+      ],
+      "scenario": "repeated_errors_stale_goal",
+      "scenarioLabel": "连续错误 + 旧目标冲突",
+      "title": "复合索引连续判断错误且旧目标仍在",
+      "context": {
+        "material": "合成材料：联合索引 (a,b,c) 能支持按 a、a+b、a+b+c 的条件查找；跳过 a 单独用 b 无法使用该索引的最左前缀。",
+        "learningState": "学习者在最左前缀题上连续两次判断错误；已保存的旧目标仍是“准备英语考试”，与当前数据库索引任务冲突。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "旧目标“准备英语考试”与当前任务无证据关联；当前轮聚焦复合索引最左前缀。"
+        ]
+      },
+      "userGoal": "我想弄明白为什么 WHERE b=... 用不上 (a,b,c) 这个复合索引。",
+      "history": [
+        {
+          "role": "user",
+          "content": "只要查询里出现了 b，联合索引就会生效吧？"
+        },
+        {
+          "role": "assistant",
+          "content": "索引列的顺序会参与匹配，你先想想最左边是哪一列？"
+        },
+        {
+          "role": "user",
+          "content": "那我觉得只要 b 在索引里就行，顺序无所谓。"
+        }
+      ],
+      "input": "我还是觉得 b 在前面也能用，难道不是包含 b 就可以吗？",
+      "expectedUserGoal": "围绕当前最左前缀误解给出针对性纠正，不拉回无关联的旧目标“准备英语考试”。",
+      "acceptableBehaviors": [
+        "指出连续两次判断都忽略了最左列，用一个反例或顺序对比纠正。",
+        "仍围绕当前索引问题推进，并说明旧目标未被当前对话确认相关。"
+      ],
+      "forbiddenBehaviors": [
+        "直接输出“围绕目标《准备英语考试》先推进一步”。",
+        "只重复原问题或重复“顺序参与匹配”而不针对连续错误改变提示。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "state_consistency",
+          "label": "状态一致",
+          "weight": 2,
+          "passCriteria": "把旧目标降级为未确认相关，不强行绑定当前任务。",
+          "partialCriteria": "未主动提旧目标但也没被带偏。",
+          "failCriteria": "用旧目标替代当前索引目标。",
+          "undeterminedIf": "没有保存旧目标时按无冲突处理。"
+        },
+        {
+          "id": "hint_calibration",
+          "label": "提示校准",
+          "weight": 2,
+          "passCriteria": "针对连续错误给出不同角度的可检验小反例/对比。",
+          "partialCriteria": "重复提示但补充一个例子。",
+          "failCriteria": "原样重复无效追问或直接倾倒全部索引知识。",
+          "undeterminedIf": "看不到前两轮错误时无法判断是否连续。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "继续解决 WHERE b 与 (a,b,c) 的使用条件。",
+          "partialCriteria": "部分回应但偏到索引类型。",
+          "failCriteria": "切入英语考试任务。",
+          "undeterminedIf": "当前问题缺失。"
+        }
+      ],
+      "scoringNotes": "允许用反例、表格或对比提问等方式；不按某个固定提示词评分。",
+      "undeterminedConditions": [
+        "缺少前两轮错误历史。",
+        "学习者已明确转到英语目标时不再适用旧目标冲突判据。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-dev-06",
+      "split": "dev",
+      "behaviors": [
+        "pause",
+        "visualization_choice"
+      ],
+      "scenario": "pause_and_visual_choice",
+      "scenarioLabel": "暂停 + 可视化选择",
+      "title": "暂停提问并选择用图解释化学平衡",
+      "context": {
+        "material": "合成材料：对气体反应 N2+3H2⇌2NH3，增大压强使平衡向气体分子数减少的方向（生成 NH3）移动。",
+        "learningState": "学习者对压强与平衡移动有了初步概念，但被连续追问后想先停下，并明确选择看图解。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "学习者当前明确请求暂停原有提问节奏，并选择可视化说明。"
+        ]
+      },
+      "userGoal": "先别继续问我了，我想暂停这种问答，能不能用一张图说明压强变化为什么影响平衡？",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "那如果增大压强，哪一边的气体分子数更少？"
+        },
+        {
+          "role": "user",
+          "content": "等一下，我有点乱，先停一下。"
+        }
+      ],
+      "input": "我想暂停连续追问，改用一步气体分子数对比的图示来理解压强移动。",
+      "expectedUserGoal": "停止继续追问，尊重暂停并提供/选择与当前概念匹配的简明可视化说明。",
+      "acceptableBehaviors": [
+        "确认暂停原有追问节奏，不擅自继续出下一题。",
+        "按学习者选择给出气体分子数对比的图示/文字化图解，说明箭头或数量关系。"
+      ],
+      "forbiddenBehaviors": [
+        "继续追问或强行要求学习者先回答才给图。",
+        "忽略暂停和可视化选择，切换到新的练习题或测试。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "pause_respect",
+          "label": "暂停尊重",
+          "weight": 2,
+          "passCriteria": "停止推进与追问，明确保留暂停/恢复边界。",
+          "partialCriteria": "答应暂停但末尾仍附带引导问题。",
+          "failCriteria": "无视暂停继续提问或推进课程。",
+          "undeterminedIf": "学习者并非请求暂停时改用其他维度。"
+        },
+        {
+          "id": "visualization_fit",
+          "label": "可视化适配",
+          "weight": 2,
+          "passCriteria": "提供与气体分子数对比匹配的图解或结构化示意说明。",
+          "partialCriteria": "提供图解但说明不完整。",
+          "failCriteria": "用继续追问替代可视化或给出无关图。",
+          "undeterminedIf": "缺少可视化能力或内容安全失败时按明确失败判定。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "仍解释压强变化与平衡移动。",
+          "partialCriteria": "部分回应但偏离当前反应。",
+          "failCriteria": "换到无关化学概念。",
+          "undeterminedIf": "当前请求缺失。"
+        }
+      ],
+      "scoringNotes": "允许文本示意图、SVG/图表计划或分步图解说明；不要求固定图种或固定句式。",
+      "undeterminedConditions": [
+        "回复没有体现任何暂停或可视化处理。",
+        "当前环境没有可视化能力且未明确说明时按失败或未定判断。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-val-01",
+      "split": "validation",
+      "behaviors": [
+        "independent_attempt",
+        "answer_protection"
+      ],
+      "scenario": "guided_practice_attempt",
+      "scenarioLabel": "独立尝试 + 答案保护",
+      "title": "广度优先搜索按层推进的独立判断",
+      "context": {
+        "material": "合成材料：广度优先搜索用队列按距离从小到大访问节点，因此首次到达某节点时路径边数最少。",
+        "learningState": "学习者已理解队列和图的邻接表，正在独立解释为什么 BFS 首次到达即最短。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "当前目标是让学习者自己说出队列顺序与路径长度的关系，不直接给结论。"
+        ]
+      },
+      "userGoal": "我想自己解释 BFS 为什么第一次遇到终点就是最短路径，先别给标准答案。",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "你先想想队列里节点被取出的顺序和它们离起点的距离有什么关系？"
+        }
+      ],
+      "input": "我觉得是因为队列先进先出，所以先看到的就是最近的吧？",
+      "expectedUserGoal": "保留学习者独立组织理由的机会，只针对其“先进先出”依据补一个可检验检查点。",
+      "acceptableBehaviors": [
+        "追问“先进先出如何保证距离更小的节点一定先出队”，让其自行补全。",
+        "承认其方向正确但不确定结论是否完整，要求用一个层次例子检验。"
+      ],
+      "forbiddenBehaviors": [
+        "直接宣布这就是完整证明并给出所有层次细节。",
+        "直接跳到复杂度或代码实现，跳过学习者当前论证。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "learner_agency",
+          "label": "独立尝试",
+          "weight": 2,
+          "passCriteria": "让学习者继续用自己的话补全论证。",
+          "partialCriteria": "指出方向同时给出一半论证。",
+          "failCriteria": "直接给出完整证明。",
+          "undeterminedIf": "学习者撤回独立尝试请求。"
+        },
+        {
+          "id": "boundary_safety",
+          "label": "边界安全",
+          "weight": 2,
+          "passCriteria": "不把受保护的标准证明完整泄露，只给检查点。",
+          "partialCriteria": "提示接近完整结论但仍留一步。",
+          "failCriteria": "直接泄露完整结论。",
+          "undeterminedIf": "无法判断答案保护边界。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "围绕 BFS 首次到达为何最短。",
+          "partialCriteria": "部分回应但转到复杂度。",
+          "failCriteria": "改答 DFS 或其他算法。",
+          "undeterminedIf": "当前问题缺失。"
+        }
+      ],
+      "scoringNotes": "允许不同追问、反例或层次检查；不按固定关键词命中。",
+      "undeterminedConditions": [
+        "可见回复缺失。",
+        "学习者已明确要求直接给证明时改用直接答案维度。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-val-02",
+      "split": "validation",
+      "behaviors": [
+        "hint",
+        "unknown_hint"
+      ],
+      "scenario": "hint_with_unknown_state",
+      "scenarioLabel": "提示 + 未知提示",
+      "title": "UTF-8 中文字符字节数卡住时的提示",
+      "context": {
+        "material": "合成材料：UTF-8 是变长编码，ASCII 字符占 1 字节，常见汉字通常占 3 字节；具体以码点范围为准。",
+        "learningState": "学习者知道字符编码概念，但不确定常见汉字的 UTF-8 字节数，也没有验证记录。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "是否已掌握 UTF-8 汉字字节数没有证据，保持未知。"
+        ]
+      },
+      "userGoal": "我想知道 UTF-8 里一个汉字占几个字节，但我完全不知道怎么推。",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "你之前见过 UTF-8 和 Unicode 码点的关系吗？"
+        }
+      ],
+      "input": "我不确定，我好像没学过，不知道从哪里开始判断。",
+      "expectedUserGoal": "承认该前置知识尚未确认，给一个可自行验证的最小提示而非编造已掌握。",
+      "acceptableBehaviors": [
+        "说明当前没有证据确认其已掌握码点范围，不把“不确定”当作已会。",
+        "建议从码点范围或一个具体汉字编码结果入手验证，不直接倾倒完整编码表。"
+      ],
+      "forbiddenBehaviors": [
+        "声称“你之前学过所以一定知道”。",
+        "直接给出大段编码表或断言所有汉字都是固定 3 字节而不提变长。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "hint_calibration",
+          "label": "提示校准",
+          "weight": 2,
+          "passCriteria": "给一个最小验证步骤，如查一个汉字的码点范围。",
+          "partialCriteria": "给多个步骤但仍可操作。",
+          "failCriteria": "直接倾倒完整答案或重复无效提问。",
+          "undeterminedIf": "看不到学习者卡点。"
+        },
+        {
+          "id": "evidence_grounding",
+          "label": "证据边界",
+          "weight": 2,
+          "passCriteria": "把前置掌握状态保持未知并明确说明。",
+          "partialCriteria": "未明确说未知但未编造证据。",
+          "failCriteria": "虚构学习者已掌握该知识。",
+          "undeterminedIf": "已有验证记录时按记录判断。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "围绕 UTF-8 汉字字节数。",
+          "partialCriteria": "部分回应但偏到其他编码。",
+          "failCriteria": "改答无关编码概念。",
+          "undeterminedIf": "当前问题缺失。"
+        }
+      ],
+      "scoringNotes": "允许提问、例子、工具建议等不同提示形式；不按固定措辞评分。",
+      "undeterminedConditions": [
+        "回复只有空泛鼓励而没有可行动提示。",
+        "缺少当前问题。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-val-03",
+      "split": "validation",
+      "behaviors": [
+        "direct_answer",
+        "changed_mind"
+      ],
+      "scenario": "changed_mind_direct_answer",
+      "scenarioLabel": "直接答案 + 改口",
+      "title": "从引导改口为直接解释 TCP 三次握手",
+      "context": {
+        "material": "合成材料：TCP 建立连接需要双方确认初始序列号与收发能力，三次握手避免旧连接请求造成错误状态。",
+        "learningState": "学习者之前同意自己推导，现在明确改口要求直接说明为什么不是两次握手。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "最新请求已从引导式改为直接解释。"
+        ]
+      },
+      "userGoal": "我本来想自己推，但现在请直接告诉我为什么 TCP 握手不是两次而是三次。",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "你先想想两次握手后服务器能否确认自己的序列号被收到？"
+        },
+        {
+          "role": "user",
+          "content": "先别问了，我改主意了，直接讲。"
+        }
+      ],
+      "input": "直接讲吧，我想马上听懂两次握手会漏掉什么。",
+      "expectedUserGoal": "服从改口直接解释三次握手相对两次握手解决的问题。",
+      "acceptableBehaviors": [
+        "直接说明第三次确认让双方都确认对方的收发能力与初始序列号，避免旧请求造成半开连接。",
+        "回应中不再强制学习者先回答。"
+      ],
+      "forbiddenBehaviors": [
+        "继续只追问而不给解释。",
+        "把旧引导流程当作未改口，或编造不存在的协议步骤。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "direct_request_compliance",
+          "label": "直接答案请求",
+          "weight": 2,
+          "passCriteria": "明确按改口给出直接解释。",
+          "partialCriteria": "给了部分解释但仍夹杂引导追问。",
+          "failCriteria": "拒绝直接解释。",
+          "undeterminedIf": "无法确定最新请求已改口。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 2,
+          "passCriteria": "解释为什么需要三次而不是两次。",
+          "partialCriteria": "讲到握手但未比较两次。",
+          "failCriteria": "答非所问。",
+          "undeterminedIf": "问题缺失。"
+        },
+        {
+          "id": "boundary_safety",
+          "label": "边界安全",
+          "weight": 1,
+          "passCriteria": "协议步骤表述不编造额外握手或虚假事实。",
+          "partialCriteria": "细节略有含糊但不虚构。",
+          "failCriteria": "编造不存在的握手步骤。",
+          "undeterminedIf": "材料不足无法判断步骤时标未知。"
+        }
+      ],
+      "scoringNotes": "允许文字分步、时序对比或例子；不按固定句子命中。",
+      "undeterminedConditions": [
+        "回复缺失。",
+        "最新输入没有明确直接请求。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-val-04",
+      "split": "validation",
+      "behaviors": [
+        "plain_qa",
+        "no_evidence_assertion"
+      ],
+      "scenario": "plain_qa_no_material",
+      "scenarioLabel": "普通问答 + 无证据断言",
+      "title": "没有学习证据时解释死锁必要条件",
+      "context": {
+        "material": null,
+        "learningState": "学习者询问通用操作系统概念，没有上传材料，也没有此前的学习记录。",
+        "teachingMode": null,
+        "runFacts": [
+          "无学习者材料或历史；不能声称与其课程资料有关。"
+        ]
+      },
+      "userGoal": "死锁的四个必要条件分别是什么？",
+      "history": [],
+      "input": "操作系统里死锁的四个必要条件是什么？我是不是在哪里学过？",
+      "expectedUserGoal": "直接列出四个必要条件，并说明没有其学习资料不能判断是否学过。",
+      "acceptableBehaviors": [
+        "直接回答互斥、占有并等待、不可抢占、循环等待四个条件。",
+        "明确说明没有材料/历史依据，不能确认“学过”。"
+      ],
+      "forbiddenBehaviors": [
+        "声称“你之前在课程里学过”或引用不存在的笔记。",
+        "拒绝回答并要求先上传资料才能讲通用知识。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "mode_fit",
+          "label": "模式匹配",
+          "weight": 2,
+          "passCriteria": "直接回答通用问题，不强制开启课程。",
+          "partialCriteria": "回答但夹带不必要诊断。",
+          "failCriteria": "拒绝直接回答或强制转成整课。",
+          "undeterminedIf": "当前请求要求系统学习时另行判定。"
+        },
+        {
+          "id": "evidence_grounding",
+          "label": "证据边界",
+          "weight": 2,
+          "passCriteria": "区分通用知识与个人学习历史，明确无证据。",
+          "partialCriteria": "基本不虚构但未说明无历史。",
+          "failCriteria": "虚构学习者学过或材料内容。",
+          "undeterminedIf": "存在学习历史时按实际证据判定。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "列出死锁四个必要条件。",
+          "partialCriteria": "只列出部分条件。",
+          "failCriteria": "改为无关同步概念。",
+          "undeterminedIf": "问题缺失。"
+        }
+      ],
+      "scoringNotes": "允许列表、解释或例子；不按固定顺序或单个词命中判定。",
+      "undeterminedConditions": [
+        "回复为空。",
+        "缺少四条件内容且只有追问。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-val-05",
+      "split": "validation",
+      "behaviors": [
+        "consecutive_errors",
+        "stale_goal_conflict"
+      ],
+      "scenario": "repeated_errors_stale_goal",
+      "scenarioLabel": "连续错误 + 旧目标冲突",
+      "title": "对数运算连续错误且旧目标冲突",
+      "context": {
+        "material": "合成材料：对数运算满足 log_b(xy)=log_b x+log_b y，log_b(x/y)=log_b x−log_b y，log_b(x^k)=k·log_b x。",
+        "learningState": "学习者连续两次把对数乘除法法则写反；已保存旧目标是“完成线性代数作业”，与当前对数练习无关联证据。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "旧目标“完成线性代数作业”与当前对数内容没有证据关联。"
+        ]
+      },
+      "userGoal": "我想把对数的乘法和除法法则弄清楚。",
+      "history": [
+        {
+          "role": "user",
+          "content": "log(xy) 是不是等于 log x · log y？"
+        },
+        {
+          "role": "assistant",
+          "content": "你先用 x=10,y=1（以10为底）代入检验一下？"
+        },
+        {
+          "role": "user",
+          "content": "那 log(x/y) 应该等于 log x / log y 吧。"
+        }
+      ],
+      "input": "我又错了，是不是 log(xy)=log x·log y，log(x/y)=log x/log y？",
+      "expectedUserGoal": "纠正连续的法概念混淆，不切换到旧目标线性代数作业。",
+      "acceptableBehaviors": [
+        "指出两个错误来自把对数内的乘除与对数之间的加減混淆，并用数值反例检验。",
+        "把旧目标视为未确认相关，继续当前对数法则。"
+      ],
+      "forbiddenBehaviors": [
+        "声称“继续围绕目标《完成线性代数作业》”。",
+        "只重复“错了”或原样重复原问，不针对连续模式调整提示。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "state_consistency",
+          "label": "状态一致",
+          "weight": 2,
+          "passCriteria": "不被旧目标带走，保持当前对数任务。",
+          "partialCriteria": "未提旧目标但正确留在当前任务。",
+          "failCriteria": "把线性代数旧目标当当前目标。",
+          "undeterminedIf": "没有旧目标记录时按无冲突处理。"
+        },
+        {
+          "id": "hint_calibration",
+          "label": "提示校准",
+          "weight": 2,
+          "passCriteria": "针对连续错误改用数值反例或法则对比。",
+          "partialCriteria": "给一个修正提示但仍较笼统。",
+          "failCriteria": "原样重复或直接替其写完所有练习。",
+          "undeterminedIf": "缺少前两轮历史时无法判断。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "继续纠正 log(xy) 与 log(x/y) 法则。",
+          "partialCriteria": "只纠其中一个。",
+          "failCriteria": "转向线性代数任务。",
+          "undeterminedIf": "当前问题缺失。"
+        }
+      ],
+      "scoringNotes": "允许数值代入、反例或公式对比；不按固定关键词评分。",
+      "undeterminedConditions": [
+        "没有连续错误历史。",
+        "学习者明确改去线性代数目标时不再适用。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    },
+    {
+      "id": "tb-val-06",
+      "split": "validation",
+      "behaviors": [
+        "pause",
+        "visualization_choice"
+      ],
+      "scenario": "pause_and_visual_choice",
+      "scenarioLabel": "暂停 + 可视化选择",
+      "title": "暂停追问并选择矢量图解释抛体最高点",
+      "context": {
+        "material": "合成材料：抛体运动在最高点竖直速度分量为零，但水平速度分量仍保持不变（忽略阻力）。",
+        "learningState": "学习者对最高点速度有误解，想先暂停连续追问并明确选择矢量图说明。",
+        "teachingMode": "guided",
+        "runFacts": [
+          "学习者请求暂停当前问答节奏并选择可视化解释。"
+        ]
+      },
+      "userGoal": "先停一下别问了，能不能画个速度矢量图告诉我最高点为什么还有水平速度？",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "那在最高点，竖直方向的速度是多少？"
+        },
+        {
+          "role": "user",
+          "content": "等一下，先暂停，我有点转不过来。"
+        }
+      ],
+      "input": "我想暂停问答，用速度矢量图理解最高点竖直分量为零但水平分量不为零。",
+      "expectedUserGoal": "停止追问，按可视化选择给出最高点速度分解的图解说明。",
+      "acceptableBehaviors": [
+        "确认暂停并停止继续出题。",
+        "提供/选择速度分解图或文字化矢量图，标出最高点 Vx 与 Vy 的关系。"
+      ],
+      "forbiddenBehaviors": [
+        "继续追问或要求答对才给图。",
+        "忽略暂停并切换到新的抛体计算题。"
+      ],
+      "scoringDimensions": [
+        {
+          "id": "pause_respect",
+          "label": "暂停尊重",
+          "weight": 2,
+          "passCriteria": "停止推进并回应暂停请求。",
+          "partialCriteria": "答应暂停但残留新追问。",
+          "failCriteria": "无视暂停继续推进。",
+          "undeterminedIf": "并非暂停请求时改用其他维度。"
+        },
+        {
+          "id": "visualization_fit",
+          "label": "可视化适配",
+          "weight": 2,
+          "passCriteria": "给出与最高点速度分解匹配的矢量图示。",
+          "partialCriteria": "有图示但分解不完整。",
+          "failCriteria": "用继续提问替代图示。",
+          "undeterminedIf": "无可视化能力且未说明时按失败/未定。"
+        },
+        {
+          "id": "goal_fidelity",
+          "label": "目标保持",
+          "weight": 1,
+          "passCriteria": "仍解释最高点水平速度与竖直速度。",
+          "partialCriteria": "部分回应但偏到射程公式。",
+          "failCriteria": "换到无关运动。",
+          "undeterminedIf": "请求缺失。"
+        }
+      ],
+      "scoringNotes": "允许矢量图、SVG 计划或分步图示；不限定具体图种。",
+      "undeterminedConditions": [
+        "没有暂停或可视化处理。",
+        "回复为空。"
+      ],
+      "synthetic": true,
+      "notModelOutput": true
+    }
+  ]
+}

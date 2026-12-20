@@ -223,3 +223,61 @@ Provider/network/formal-write budget, and keep L1/L2 deterministic checks
 separate from L3 real-model behaviour and L4 human learning outcomes, both
 `NOT RUN`. This report is synthetic input auditing only; it is not model output,
 an arm ranking or a learning-gain claim.
+
+## Teaching-behaviour offline eval set (#1028)
+
+Run from the repository root:
+
+```bash
+bash scripts/backend-python.sh -m evals.teaching_behavior_eval --validate
+bash scripts/backend-python.sh -m evals.teaching_behavior_eval --validate --acknowledge-holdout
+bash scripts/backend-python.sh -m evals.teaching_behavior_eval --split dev
+```
+
+`backend/evals/teaching_behavior_eval.py` is the loader and validator entry
+(`load_public_library`, `load_hidden_holdout`, `load_cases`,
+`validate_library`, `validate_dataset`, `run_validation`, `main`). It uses only
+the Python standard library and makes no model, network, database or runtime
+calls. The structured cases live in
+`backend/evals/teaching_behavior_eval_cases.json` (dev and validation) and
+`backend/evals/teaching_behavior_eval_hidden_holdout.json` (hidden holdout).
+
+### Splits and hidden isolation
+
+- `dev`: 6 cases, public, usable while iterating on prompts and teaching policy.
+- `validation`: 6 cases, public frozen labels, not for prompt tuning.
+- `hidden`: 6 cases, stored in a separate file and `explicit-only`. The default
+  loader, default CLI (`--validate`, `--split dev|validation`) and the product
+  runtime never open or return it. Access requires the explicit holdout
+  accessor `load_hidden_holdout(acknowledge_holdout=True)` or
+  `load_cases("hidden", allow_hidden=True, acknowledge_holdout=True)`; the CLI
+  only loads it with `--acknowledge-holdout`.
+
+Each split covers all twelve required behaviour tags: `independent_attempt`,
+`hint`, `direct_answer`, `changed_mind`, `plain_qa`, `consecutive_errors`,
+`pause`, `stale_goal_conflict`, `visualization_choice`, `answer_protection`,
+`unknown_hint` and `no_evidence_assertion`. Every case carries `id`, `split`,
+scenario/context/user goal, input/history, `expectedUserGoal`,
+`acceptableBehaviors`, `forbiddenBehaviors`, `undeterminedConditions` and at
+least two weighted `scoringDimensions` with pass/partial/fail/undetermined
+criteria. The scoring contract accepts multiple semantically equivalent replies
+and does not depend on a single fixed keyword; the cases stay `synthetic` and
+`notModelOutput`. This definition is enough for the later #1029 scorer.
+
+### Relationship to existing evaluation fixtures
+
+- `backend/evals/coach_case_review_cases.json` (#991) remains the frozen
+  30-case key-step coach review library; this set reuses its multi-acceptable
+  answer / retained-undetermined review stance but does not copy or modify its
+  cases.
+- `evals.tutor_baseline_replay` (#990) and `evals.socratic_tutor_replay` (#997)
+  keep owning the frozen shallow-copy lesson and its controlled detectors; this
+  set does not copy those fixtures or replace them.
+- `experiments/learning-pilot/protocol.md` keeps owning L4 human learning
+  outcomes; this set only defines synthetic L3 teaching-behaviour cases and
+  does not enter the L4 denominator.
+- No frozen existing fixture or case content under `backend/evals/fixtures/`
+  is changed. Running `evals.teaching_behavior_eval` needs no model and produces
+  L1 structural validation only: L3 real-model teaching quality and L4 human
+  learning outcomes remain `NOT RUN`; synthetic cases and static validation
+  must not be reported as model output or human learning gains.
