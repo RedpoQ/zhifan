@@ -27,6 +27,8 @@ import {
   generatePracticePack,
   getPracticePack,
   correctKeysOf,
+  nextIdempotencyKey,
+  recordPracticePackCoachReveal,
   selectedKeysOf,
   submitPracticePackItem,
   type PracticePack,
@@ -45,8 +47,12 @@ import {
 import { packResponseMatchesThread } from '@/lib/study-thread/practice-pack-progress'
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
+import { isEvidenceRecoveryV1Enabled } from '@/lib/evidence-recovery-flag'
 import { THREAD_SOURCE_COPY, threadSourceMode } from '@/lib/study-thread/thread-source-state'
-import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import {
+  threadWorkbenchBridge,
+  useThreadWorkbenchBridge,
+} from '@/lib/study-thread/thread-workbench-bridge'
 import { agentSession } from '@/lib/agent/session-store'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 
@@ -354,9 +360,111 @@ export function ThreadPracticePackPane({
   const resultShowsHint = Object.values(results).some((result) =>
     result.hintState ? result.hintState.state === 'shown' : result.hintUsed,
   )
+  const [revealedItems, setRevealedItems] = useState<Record<string, boolean>>(() => {
+    if (typeof window === 'undefined') return {}
+    try {
+      const raw = window.sessionStorage.getItem('zhifan.practice-coach-reveals')
+      if (!raw) return {}
+      const parsed = JSON.parse(raw) as unknown
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, boolean>)
+        : {}
+    } catch {
+      return {}
+    }
+  })
+
   const hintUsed = packKey !== null && (
     pane.hintExposedPackKey === packKey || resultShowsHint
   )
+
+  useEffect(() => {
+    if (!isEvidenceRecoveryV1Enabled()) return
+    if (!pack || pack.items.length === 0) return
+    const currentItem =
+      (activeView.packKey === packKey && activeView.itemId
+        ? pack.items.find((entry) => entry.itemId === activeView.itemId)
+        : null) ??
+      pack.items.find((entry) => !results[entry.itemId]) ??
+      pack.items[0]
+    if (!currentItem) return
+    const validKind =
+      currentItem.kind === 'true_false' ||
+      currentItem.kind === 'single_choice' ||
+      currentItem.kind === 'multiple_choice' ||
+      currentItem.kind === 'short_answer'
+    if (!validKind) return
+    const attemptCount = results[currentItem.itemId] ? 1 : 0
+    const revealKey = `${packKey ?? 'pack'}:${currentItem.itemId}`
+    const revealRequested = Boolean(revealedItems[revealKey])
+    const allowStem = attemptCount >= 1 || revealRequested
+    threadWorkbenchBridge.setCentralWorkbench(threadId, {
+      tab: 'challenge',
+      artifact: null,
+      practiceItem: {
+        itemId: currentItem.itemId,
+        kind: currentItem.kind,
+        prompt: allowStem ? currentItem.prompt : null,
+        visibleOptions: allowStem
+          ? displayedOptions(currentItem).map(({ key, label }) => ({
+              key,
+              label,
+            }))
+          : [],
+        attemptCount,
+        hintViewed: hintUsed || revealRequested,
+        revealRequested,
+      },
+    })
+  }, [activeView.itemId, activeView.packKey, hintUsed, pack, packKey, results, revealedItems, threadId])
+
+  function handleAskCoachDirectReveal(item: PracticePackItem) {
+    if (generating) return
+    const revealKey = `${packKey ?? 'pack'}:${item.itemId}`
+    const nextRevealed = { ...revealedItems, [revealKey]: true }
+    setRevealedItems(nextRevealed)
+    try {
+      window.sessionStorage.setItem(
+        'zhifan.practice-coach-reveals',
+        JSON.stringify(nextRevealed),
+      )
+    } catch {
+      // 忽略受限存储环境。
+    }
+    paneContentStore.markPracticeHintExposed(threadId)
+    const validKind =
+      item.kind === 'true_false' ||
+      item.kind === 'single_choice' ||
+      item.kind === 'multiple_choice' ||
+      item.kind === 'short_answer'
+    if (validKind) {
+      threadWorkbenchBridge.setCentralWorkbench(threadId, {
+        tab: 'challenge',
+        artifact: null,
+        practiceItem: {
+          itemId: item.itemId,
+          kind: item.kind,
+          prompt: item.prompt,
+          visibleOptions: displayedOptions(item).map(({ key, label }) => ({
+            key,
+            label,
+          })),
+          attemptCount: results[item.itemId] ? 1 : 0,
+          hintViewed: true,
+          revealRequested: true,
+        },
+      })
+    }
+    void recordPracticePackCoachReveal(
+      threadId,
+      item.itemId,
+      nextIdempotencyKey(`coach-reveal-${item.itemId}`),
+    ).catch(() => {})
+    agentSession.setDraft(
+      '这道题我不太会，请直接给我讲清正确答案、核心原理和容易错的地方。',
+    )
+    openAgentAndFocus()
+  }
 
   const handleFocusItem = useCallback((itemId: string) => {
     setActiveView({ packKey, itemId })
@@ -1027,7 +1135,30 @@ export function ThreadPracticePackPane({
                           未知题型
                         </span>
                       )}
+                      {isEvidenceRecoveryV1Enabled() &&
+                        revealedItems[`${packKey ?? 'pack'}:${activeItem.itemId}`] && (
+                          <span
+                            data-testid="practice-needs-review-tag"
+                            className="shrink-0 whitespace-nowrap rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2 py-1 text-xs font-medium text-[var(--warning-text)]"
+                          >
+                            教练已讲 · 需回看
+                          </span>
+                        )}
                     </div>
+                    {isEvidenceRecoveryV1Enabled() && !verdict && kindLabel !== null && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          data-testid="practice-ask-coach-reveal"
+                          disabled={generating}
+                          className="h-7 min-h-0 px-2 text-xs text-[var(--secondary)]"
+                          onClick={() => handleAskCoachDirectReveal(activeItem)}
+                        >
+                          不会，请教练直接讲（记为需回看）
+                        </Button>
+                      </div>
+                    )}
 
                     {kindLabel === null ? (
                       <p

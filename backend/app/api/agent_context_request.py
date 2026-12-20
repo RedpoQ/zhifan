@@ -9,6 +9,7 @@ server's text.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,6 +28,132 @@ class LearningSelection:
 
 
 _CENTRAL_TABS = frozenset({"source", "draft", "challenge", "explainer"})
+_EVIDENCE_RECOVERY_ENV = "ZHIFAN_EVIDENCE_RECOVERY_V1"
+_PRACTICE_ITEM_KEYS = frozenset(
+    {
+        "itemId",
+        "kind",
+        "prompt",
+        "visibleOptions",
+        "attemptCount",
+        "hintViewed",
+        "revealRequested",
+    }
+)
+_PRACTICE_ITEM_KINDS = frozenset(
+    {"true_false", "single_choice", "multiple_choice", "short_answer"}
+)
+_PRACTICE_OPTION_KEYS = frozenset({"key", "label"})
+
+
+def evidence_recovery_v1_enabled() -> bool:
+    raw = os.environ.get(_EVIDENCE_RECOVERY_ENV, "")
+    return raw.strip().lower() in {"1", "true", "on"}
+
+
+def _validate_central_practice_item(
+    raw_item: object,
+) -> dict[str, object] | None:
+    if raw_item is None or not evidence_recovery_v1_enabled():
+        return None
+    if not isinstance(raw_item, Mapping):
+        raise validation_failed(
+            "context.centralWorkbench.practiceItem 必须是对象或 null。"
+        )
+    unknown = sorted(str(key) for key in raw_item if key not in _PRACTICE_ITEM_KEYS)
+    if unknown:
+        raise validation_failed(
+            "context.centralWorkbench.practiceItem 只接受题干白名单字段，"
+            "不得携带答案或解析。",
+            {"invalidFields": [f"practiceItem.{key}" for key in unknown]},
+        )
+    item_id = _bounded_text(
+        raw_item.get("itemId"),
+        "context.centralWorkbench.practiceItem.itemId",
+        200,
+    )
+    kind = raw_item.get("kind")
+    if kind not in _PRACTICE_ITEM_KINDS:
+        raise validation_failed(
+            "context.centralWorkbench.practiceItem.kind 不是受支持的题型。"
+        )
+    attempt_count = raw_item.get("attemptCount", 0)
+    if (
+        not isinstance(attempt_count, int)
+        or isinstance(attempt_count, bool)
+        or attempt_count < 0
+    ):
+        raise validation_failed(
+            "context.centralWorkbench.practiceItem.attemptCount 必须是非负整数。"
+        )
+    hint_viewed = raw_item.get("hintViewed", False)
+    if not isinstance(hint_viewed, bool):
+        raise validation_failed(
+            "context.centralWorkbench.practiceItem.hintViewed 必须是布尔值。"
+        )
+    reveal_requested = raw_item.get("revealRequested", False)
+    if not isinstance(reveal_requested, bool):
+        raise validation_failed(
+            "context.centralWorkbench.practiceItem.revealRequested 必须是布尔值。"
+        )
+    allow_stem = attempt_count >= 1 or reveal_requested
+    prompt = _bounded_text(
+        raw_item.get("prompt"),
+        "context.centralWorkbench.practiceItem.prompt",
+        4_000,
+        required=allow_stem,
+    )
+    raw_options = raw_item.get("visibleOptions")
+    if raw_options is None:
+        visible_options: list[dict[str, str]] = []
+    else:
+        if not isinstance(raw_options, list) or len(raw_options) > 12:
+            raise validation_failed(
+                "context.centralWorkbench.practiceItem.visibleOptions "
+                "必须是最多 12 项的数组。"
+            )
+        visible_options = []
+        for option in raw_options:
+            if not isinstance(option, Mapping):
+                raise validation_failed(
+                    "context.centralWorkbench.practiceItem.visibleOptions "
+                    "的每项必须是对象。"
+                )
+            bad_opt_keys = sorted(
+                str(key) for key in option if key not in _PRACTICE_OPTION_KEYS
+            )
+            if bad_opt_keys:
+                raise validation_failed(
+                    "可见选项只接受 key 与 label，不得携带答案标记。",
+                    {
+                        "invalidFields": [
+                            f"visibleOptions.{key}" for key in bad_opt_keys
+                        ]
+                    },
+                )
+            opt_key = _bounded_text(
+                option.get("key"),
+                "context.centralWorkbench.practiceItem.visibleOptions.key",
+                80,
+            )
+            opt_label = _bounded_text(
+                option.get("label"),
+                "context.centralWorkbench.practiceItem.visibleOptions.label",
+                500,
+            )
+            visible_options.append({"key": str(opt_key), "label": str(opt_label)})
+    if not allow_stem:
+        prompt = None
+        visible_options = []
+    return {
+        "itemId": item_id,
+        "kind": kind,
+        "prompt": prompt,
+        "visibleOptions": visible_options,
+        "attemptCount": attempt_count,
+        "hintViewed": hint_viewed,
+        "revealRequested": reveal_requested,
+    }
 
 
 def _bounded_text(
@@ -139,7 +266,15 @@ def central_workbench(
             "summary": summary,
             "currentStep": current_step,
         }
-    return {"threadId": thread_id, "tab": tab, "artifact": artifact}
+    practice_item = _validate_central_practice_item(raw.get("practiceItem"))
+    result: dict[str, object] = {
+        "threadId": thread_id,
+        "tab": tab,
+        "artifact": artifact,
+    }
+    if practice_item is not None:
+        result["practiceItem"] = practice_item
+    return result
 
 
 def central_workbench_extra(

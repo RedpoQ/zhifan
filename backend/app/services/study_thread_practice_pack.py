@@ -8,7 +8,7 @@ from typing import Any
 
 from app.models.hint_state import HINT_STATE_SHOWN
 from app.models.question_delivery import LearnerTextContractError
-from app.services import question_service
+from app.services import evidence_recovery_flag, question_service
 from app.services.hint_state_projection import (
     hint_fingerprint_fields,
     practice_pack_hint_state,
@@ -252,7 +252,7 @@ def _find_active_explainer_pack(
     return result["pack"]
 
 
-def _load_current_pack(
+def load_current_pack(
     conn: sqlite3.Connection, thread: sqlite3.Row
 ) -> tuple[PackTarget, dict[str, Any]]:
     """``(target, pack)`` for this thread's current chapter revision / version."""
@@ -495,7 +495,7 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
     The delivered pack is the pre-submit projection
     (:func:`pack_learner_delivery`): a read never answers the items it lists. The
     committed receipt keeps the frozen options, which submission reads through
-    :func:`_load_current_pack`.
+    :func:`load_current_pack`.
     """
     identifier = require_id(thread_id, what="学习线程标识")
     with readable_thread_connection(db_path) as conn:
@@ -605,7 +605,7 @@ def _pack_submissions(
     return submissions
 
 
-def _find_pack_item(pack: Mapping[str, Any], item_id: str) -> dict[str, Any]:
+def find_pack_item(pack: Mapping[str, Any], item_id: str) -> dict[str, Any]:
     for item in pack.get("items") or []:
         if item.get("itemId") == item_id:
             return item
@@ -698,8 +698,8 @@ def submit_practice_pack_item(
         if replayed is not None:
             return replayed
         thread = require_thread(conn, identifier)
-        target, pack = _load_current_pack(conn, thread)
-        item = _find_pack_item(pack, item_identifier)
+        target, pack = load_current_pack(conn, thread)
+        item = find_pack_item(pack, item_identifier)
         if list_practice_pack_submission_receipts(
             conn, thread_id=identifier, item_ids=[item_identifier]
         ):
@@ -750,7 +750,7 @@ def submit_practice_pack_item(
         wrong_or_hint = (result == "wrong" or hint) and not is_short_answer
         observation_id = None
         review = None
-        if wrong_or_hint:
+        if wrong_or_hint or evidence_recovery_flag.is_enabled():
             observation_id = record_observation_in_tx(
                 conn,
                 thread_id=identifier,
@@ -760,6 +760,7 @@ def submit_practice_pack_item(
                 idempotency_key=key,
                 timestamp=timestamp,
             )
+        if wrong_or_hint:
             review = schedule_answer_in_tx(
                 conn,
                 unit_id=target.unit_id,

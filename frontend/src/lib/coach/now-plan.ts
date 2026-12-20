@@ -10,6 +10,7 @@
  * - 动作的时长与上限只在这里声明一次，页面不再各写一份数字。
  */
 
+import { isEvidenceRecoveryV1Enabled } from '@/lib/evidence-recovery-flag'
 import { dueReviewPath, studyThreadPath } from '@/lib/routes'
 
 /** 一天一次坐下学习的时间预算。 */
@@ -109,14 +110,26 @@ function todayCheckAction(facts: NowPlanFacts): NowPlanAction | null {
 
 function continueThreadAction(facts: NowPlanFacts): NowPlanAction | null {
   const thread = facts.threads.find((candidate) => Boolean(candidate.nextAction?.trim()))
-  if (!thread?.nextAction) return null
+  if (thread?.nextAction) {
+    return {
+      id: `thread:${thread.id}`,
+      kind: 'continue-thread',
+      title: `继续「${threadTitle(thread)}」`,
+      detail: thread.nextAction.trim(),
+      minutes: CONTINUE_THREAD_MINUTES,
+      to: studyThreadPath(thread.id),
+    }
+  }
+  if (!isEvidenceRecoveryV1Enabled()) return null
+  const fallback = facts.threads[0]
+  if (!fallback) return null
   return {
-    id: `thread:${thread.id}`,
+    id: `thread:${fallback.id}`,
     kind: 'continue-thread',
-    title: `继续「${threadTitle(thread)}」`,
-    detail: thread.nextAction.trim(),
+    title: `继续「${threadTitle(fallback)}」`,
+    detail: '从上次停留位置继续下一步。',
     minutes: CONTINUE_THREAD_MINUTES,
-    to: studyThreadPath(thread.id),
+    to: studyThreadPath(fallback.id),
   }
 }
 

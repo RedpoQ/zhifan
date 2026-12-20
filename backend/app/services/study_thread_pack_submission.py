@@ -88,6 +88,8 @@ def record_observation_in_tx(
     hint_used: bool | None,
     idempotency_key: str,
     timestamp: str,
+    method: str = "practice_pack_submission",
+    extra_details: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Write one learning observation in the caller's transaction.
 
@@ -105,22 +107,27 @@ def record_observation_in_tx(
             activity_id=activity_id,
             timestamp=timestamp,
         )
+    details: dict[str, Any] = {
+        "itemId": str(item["itemId"]),
+        "questionId": str(item["questionId"]),
+        "kind": str(item["kind"]),
+        "prompt": str(item["prompt"])[:400],
+    }
+    if isinstance(extra_details, Mapping):
+        for key, value in extra_details.items():
+            if key not in details:
+                details[str(key)] = value
     write = activity_service.record_observation_in_connection(
         conn,
         activity_id=activity_id,
         resource=resource,
         source_type="app_observed",
-        method="practice_pack_submission",
+        method=method,
         dedupe_key=f"pack:{idempotency_key}",
         occurred_at=timestamp,
         hint_used=hint_used,
         body=selected_label,
-        details={
-            "itemId": str(item["itemId"]),
-            "questionId": str(item["questionId"]),
-            "kind": str(item["kind"]),
-            "prompt": str(item["prompt"])[:400],
-        },
+        details=details,
         timestamp=timestamp,
     )
     return str(write.observation.get("id") or "")
