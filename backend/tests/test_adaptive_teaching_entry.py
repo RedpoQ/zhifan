@@ -40,6 +40,7 @@ from app.services.agent.prompt import (
     NO_CONTEXT_NOTE,
     PROCEDURE_DIRECTORY_HEADER,
     SECTION_QUESTION,
+    SECTION_SUBMISSION,
     SECTION_TEACHING_DECISION,
     build_prompt,
     render_prompt,
@@ -141,6 +142,7 @@ def _run(
     global_scope: bool = False,
     conversation_id: str | None = None,
     runtime: FakeRuntime | None = None,
+    extra_context: dict[str, object] | None = None,
 ):
     runtime = runtime or FakeRuntime()
     db_path = tmp_path / "agent.sqlite3"
@@ -166,6 +168,7 @@ def _run(
         learning=learning,
         thread=thread,
         global_scope=global_scope,
+        extra_context=extra_context,
     )
     return record, runtime.start_requests[-1], runtime, services, store
 
@@ -316,6 +319,8 @@ def test_adaptive_runs_through_the_entry_with_full_auditable_trace(tmp_path: Pat
         "factsSha256",
         "teachingRouteSha256",
         "toolPolicySha256",
+        "procedureDirectorySha256",
+        "coachSubmissionSha256",
         "modelInputSha256",
     ):
         value = digests[key]
@@ -329,6 +334,10 @@ def test_adaptive_runs_through_the_entry_with_full_auditable_trace(tmp_path: Pat
 
     published = published_run_skill_ids(request)
     prompt = build_prompt(request, published_skills=published)
+    assert trace["publishedSkills"] == list(published)
+    assert hashlib.sha256(prompt.encode("utf-8")).hexdigest() == (
+        trace["digests"]["adaptivePromptCoreSha256"]
+    )
     assert SECTION_ADAPTIVE_CAPABILITIES in prompt
     assert SECTION_VISUALIZATION_CONTRACT in prompt
     assert VISUALIZATION_PROMPT in prompt
@@ -344,6 +353,34 @@ def test_adaptive_runs_through_the_entry_with_full_auditable_trace(tmp_path: Pat
     assert prompt.count("请按材料回答，并说明依据。") == 1
     assert prompt.endswith(f"{SECTION_QUESTION}\n请按材料回答，并说明依据。")
     assert SECTION_TEACHING_DECISION not in prompt
+
+
+def test_adaptive_coach_review_prompt_keeps_saved_submission_and_digests(
+    tmp_path: Path,
+) -> None:
+    evidence = "SECRET-ANSWER-TEXT"
+    _record, request, _runtime, _services, _store = _run(
+        tmp_path,
+        user_input="请点评这次作答。",
+        teaching_harness=TeachingHarness.ADAPTIVE,
+        extra_context={"coachReview": {"submissionText": evidence}},
+    )
+    published = published_run_skill_ids(request)
+    prompt = build_prompt(request, published_skills=published)
+    assert SECTION_SUBMISSION in prompt
+    assert evidence in prompt
+    assert prompt.count(evidence) == 1
+    assert prompt.endswith(f"{SECTION_QUESTION}\n请点评这次作答。")
+    trace = request.context["adaptiveTrace"]
+    assert trace["inputSources"]["coachReview"] == (
+        "run.context.coachReview.submissionText"
+    )
+    assert trace["digests"]["coachSubmissionSha256"] == hashlib.sha256(
+        evidence.encode("utf-8")
+    ).hexdigest()
+    assert hashlib.sha256(prompt.encode("utf-8")).hexdigest() == (
+        trace["digests"]["adaptivePromptCoreSha256"]
+    )
 
 
 def test_adaptive_plain_qa_is_not_forced_into_a_full_lesson(tmp_path: Path) -> None:

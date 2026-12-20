@@ -69,7 +69,7 @@
       "exclusions"
     ],
     "separate_from_l3_model_scoring": true,
-    "valid_endpoint_denominator": "answer/reason 0/1 单元；资格为 first=1，post/d7/fork 的 unaided=1，d7/fork 另需 unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值"
+    "valid_endpoint_denominator": "answer/reason 0/1 单元；四个阶段均需 first=1、unaided=1、unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值"
   },
   "forms": {
     "d7": {
@@ -205,7 +205,7 @@
       "max_score": 100
     }
   },
-  "freeze_version": "bff8310b1e7ff8cbc539f710bd87fb1760376611b144bed9334ffc39b8afde04",
+  "freeze_version": "5c1eb69811727a0c5a441570d2a0eca3c938e5ec44c1433639fbde10c95658b5",
   "independent_review_note": "正式招募前须由两名未参与出题的独立审题者逐题审题并做小样难度检查；审核前不得发卷或冻结招募样本。",
   "independent_review_required": true,
   "min_reportable_n": 5,

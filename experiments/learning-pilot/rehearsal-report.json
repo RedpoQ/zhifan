@@ -86,7 +86,7 @@
       "sha256": "d466120d1f8193975c5e577bac041084fbfb469e5be0ccac28b275eebdffaa46"
     }
   },
-  "freezeVersion": "bff8310b1e7ff8cbc539f710bd87fb1760376611b144bed9334ffc39b8afde04",
+  "freezeVersion": "5c1eb69811727a0c5a441570d2a0eca3c938e5ec44c1433639fbde10c95658b5",
   "grouping": {
     "assignments": {
       "syn-complete": "A",
@@ -209,7 +209,7 @@
         "exclusions"
       ],
       "separate_from_l3_model_scoring": true,
-      "valid_endpoint_denominator": "answer/reason 0/1 单元；资格为 first=1，post/d7/fork 的 unaided=1，d7/fork 另需 unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值"
+      "valid_endpoint_denominator": "answer/reason 0/1 单元；四个阶段均需 first=1、unaided=1、unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值"
     },
     "incomplete_prerequisites": [
       {
@@ -355,7 +355,7 @@
   "providerCalls": 0,
   "realLearningEffect": "NOT RUN",
   "recomputation": {
-    "analysisSha256": "d51768452399089ace925ea053aab12b860207a24a546e7710ccbafca06cb9a1",
+    "analysisSha256": "2606052c6f1837d3b2be0154e2cd170f4f418f35236e4ef4be5aa5104a67423d",
     "command": "python scripts/learning_pilot.py analyze rehearsal-records.csv",
     "recomputedMatches": true,
     "recordsFieldOrder": [
@@ -387,7 +387,7 @@
         "rows_total": 100
       },
       "delay_hours": 168,
-      "freeze_version": "bff8310b1e7ff8cbc539f710bd87fb1760376611b144bed9334ffc39b8afde04",
+      "freeze_version": "5c1eb69811727a0c5a441570d2a0eca3c938e5ec44c1433639fbde10c95658b5",
       "incomplete_participants": [
         "syn-hint",
         "syn-withdraw",

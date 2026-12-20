@@ -32,6 +32,7 @@
 | 历史 | `conversation_service.history_for_prompt` | 保留既有有界、角色与截断标记；`history_facts` 信封标明省略/截断 |
 | 能力与技能目录 | `teaching.CAPABILITY` 词表 + `skills.routing.route_skill(agent_selects=True)` | 能力词表列出回答/解释/提示/追问/练习/图解/暂停；候选集是全部内置技能，`selected=None`，DSH 运行按既有 `published_run_skill_ids` 发布目录 |
 | 显式可视化合同 | `explainer_visualization_plan.VISUALIZATION_PROMPT` | 仅 Adaptive prompt 携带，不改变 Legacy prompt 字节 |
+| 教练点评已保存作答 | `coach_review` 的 `coachReview.submissionText` + `prompt.SECTION_SUBMISSION` | 与 Legacy 一样作为点评依据进入 prompt，不因切换模式丢弃 |
 | 工具权限 | `tools_for_turn` + `create_tool_policy_snapshot` | 与同 run Legacy 使用同一 `selected_tools`、runtime scope 与授权材料/线程；Adaptive 不新增工具、不扩大读取范围、不绕过 grant |
 
 Adaptive **不**调用 `effective_teaching_mode` 或 `teaching_decision` 用自然语言关键词/正则改写教学模式；
@@ -49,7 +50,7 @@ Adaptive 的 run context 写入 `adaptiveTrace`（持久化在既有 `agent_runs
 - 模式信息：`requestedMode`、`modeDefault = weak_default`、`modeSelection = model_autonomous`、`capabilities`、`route`；
 - 输入来源与事实摘要：`inputSources`、`factSummary`（层/状态/域/来源/未知缺失列表）、`facts`（#1024 信封）；
 - 策略与权限摘要：`policySource`、`toolPolicy`（owner、source、允许/拒绝工具与原因、读取范围、写入工具 grant/dispatch 摘要）；
-- 模型输入证据：`digests` 记录 system prompt、Adaptive prompt core、历史、学习上下文、事实、教学路由、工具策略与整体 `modelInputSha256`；
+- 模型输入证据：`digests` 记录 system prompt、Adaptive prompt core（含技能规程目录与教练点评提交块）、历史、学习上下文、事实、教学路由、工具策略、技能规程目录与提交块摘要，以及整体 `modelInputSha256`；`publishedSkills` 记录本轮实际目录 id；
 - 不包含凭据、provider endpoint、密钥或正式学习证据；真实模型输入与结果仍为 `NOT RUN`。
 
 ## 4. 非范围

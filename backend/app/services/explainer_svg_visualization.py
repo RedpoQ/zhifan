@@ -222,6 +222,7 @@ _FORBIDDEN_VALUE_TOKENS = (
     "@",
 )
 _EXPLICIT_REJECTED_ATTRS = frozenset({"style", "href", "xlink:href", "src"})
+_RESERVED_SVG_IDS = frozenset({"title", "summary", "snapshot", "explainer-data"})
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _CLASS_RE = re.compile(r"^[A-Za-z0-9 _-]{0,120}$")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
@@ -259,8 +260,11 @@ def _check_attribute_value(name: str, value: str) -> None:
     for token in _FORBIDDEN_VALUE_TOKENS:
         if token in lowered:
             raise ValueError(f"SVG 属性 {name} 含禁用内容：{token}")
-    if name == "id" and not _ID_RE.match(value.strip()):
-        raise ValueError("SVG id 只允许字母、数字、下划线与连字符。")
+    if name == "id":
+        if not _ID_RE.match(value.strip()):
+            raise ValueError("SVG id 只允许字母、数字、下划线与连字符。")
+        if value.strip().lower() in _RESERVED_SVG_IDS:
+            raise ValueError("SVG id 不能占用受信外壳节点。")
     if name == "class" and not _CLASS_RE.match(value.strip()):
         raise ValueError("SVG class 只允许字母、数字、空格、下划线与连字符。")
 
@@ -427,6 +431,27 @@ def validate_inline_svg(raw: Any) -> str:
     return _serialize_element(root, shell_attrs)
 
 
+def strip_material_anchors(raw: Any, pattern: re.Pattern[str]) -> str:
+    """Remove no-material page anchors from canonical SVG text and attributes."""
+    canonical = validate_inline_svg(raw)
+    root = ET.fromstring(canonical)
+    for element in root.iter():
+        if element.text and pattern.search(element.text):
+            element.text = pattern.sub("", element.text)
+        if element.tail and pattern.search(element.tail):
+            element.tail = pattern.sub("", element.tail)
+        for name, value in list(element.attrib.items()):
+            if pattern.search(value):
+                element.attrib[name] = pattern.sub("", value).strip()
+    if pattern.search("".join(root.itertext())):
+        raise ValueError("SVG 文本含跨节点原文页锚点。")
+    for element in root.iter():
+        for value in element.attrib.values():
+            if pattern.search(value):
+                raise ValueError("SVG 属性含原文页锚点。")
+    return validate_inline_svg(ET.tostring(root, encoding="unicode"))
+
+
 def parse_svg_answer(data: Mapping[str, Any]) -> dict[str, Any]:
     """One validated SVG answer with its explicit visualization plan."""
     if "scene" in data:
@@ -485,5 +510,6 @@ __all__ = [
     "SVG_VISUALIZATION_SHAPE",
     "parse_svg_answer",
     "render_svg_visualization_html",
+    "strip_material_anchors",
     "validate_inline_svg",
 ]

@@ -77,7 +77,7 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.run_head != '' && inputs.run_head || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: ./.github/actions/setup-backend-runtime
@@ -85,32 +85,45 @@ jobs:
       - name: Build controlled dry-run plan report
         if: github.event_name != 'workflow_dispatch' || inputs.enable_real_model != true
         shell: bash
+        env:
+          INPUT_SAMPLE_SET: ${{ inputs.sample_set || 'teaching-behavior-dev' }}
+          INPUT_RUN_HEAD: ${{ inputs.run_head || '' }}
         run: |
           set -euo pipefail
+          sample_set="${INPUT_SAMPLE_SET:-teaching-behavior-dev}"
+          run_head="${INPUT_RUN_HEAD:-$GITHUB_SHA}"
           bash scripts/backend-python.sh ../scripts/ci/live-model-teaching-eval.py \
             --out-dir backend/evals/out/live-model-teaching-eval \
-            --sample-set "${{ github.event_name == 'workflow_dispatch' && inputs.sample_set || 'teaching-behavior-dev' }}" \
-            --run-head "${{ github.event_name == 'workflow_dispatch' && inputs.run_head != '' && inputs.run_head || github.sha }}"
+            --sample-set "$sample_set" \
+            --run-head "$run_head"
 
       - name: Run authorized real-model evaluation
         if: github.event_name == 'workflow_dispatch' && inputs.enable_real_model == true
         shell: bash
         env:
           MAGPIE_JUDGE_KEY: ${{ secrets.MAGPIE_JUDGE_KEY }}
+          INPUT_SAMPLE_SET: ${{ inputs.sample_set }}
+          INPUT_RUN_HEAD: ${{ inputs.run_head }}
+          INPUT_PROVIDER_PROFILE: ${{ inputs.provider_profile }}
+          INPUT_MODEL: ${{ inputs.model }}
+          INPUT_MAX_CALLS: ${{ inputs.max_calls }}
+          INPUT_BUDGET_USD: ${{ inputs.budget_usd }}
+          INPUT_AUTHORIZATION_STATEMENT: ${{ inputs.authorization_statement }}
         run: |
           set -euo pipefail
+          run_head="${INPUT_RUN_HEAD:-$GITHUB_SHA}"
           bash scripts/backend-python.sh ../scripts/ci/live-model-teaching-eval.py \
             --out-dir backend/evals/out/live-model-teaching-eval \
-            --sample-set "${{ inputs.sample_set }}" \
-            --run-head "${{ inputs.run_head != '' && inputs.run_head || github.sha }}" \
+            --sample-set "$INPUT_SAMPLE_SET" \
+            --run-head "$run_head" \
             --run \
             --enable-real-model \
             --allow-real-model-cost \
-            --provider-profile "${{ inputs.provider_profile }}" \
-            --model "${{ inputs.model }}" \
-            --max-calls "${{ inputs.max_calls }}" \
-            --budget-usd "${{ inputs.budget_usd }}" \
-            --statement "${{ inputs.authorization_statement }}" \
+            --provider-profile "$INPUT_PROVIDER_PROFILE" \
+            --model "$INPUT_MODEL" \
+            --max-calls "$INPUT_MAX_CALLS" \
+            --budget-usd "$INPUT_BUDGET_USD" \
+            --statement "$INPUT_AUTHORIZATION_STATEMENT" \
             --sender magpie
 
       - name: Upload live-model evaluation report

@@ -184,6 +184,46 @@ authorization and budget) and L4 human learning outcomes `NOT RUN`. #378 real
 coach review and #75 human quality thresholds remain separate tracks, and the
 preparation makes no arm ranking or learning-gain conclusion.
 
+## Legacy vs Adaptive harness input diff (#1025)
+
+Run from the repository root:
+
+```bash
+scripts/backend-python.sh -m evals.harness_input_diff --out report.json --markdown report.md
+```
+
+The command writes an auditable JSON report (`evals/out/harness-input-diff/report.json`
+by default) and a Markdown summary (`report.md` beside it). It compares the two
+offline candidate input arms for the same synthetic teaching scenarios:
+`C1` Legacy (deterministic skill routing, no per-run published skill directory)
+and `C2` Adaptive (in-run skill selection, per-run published skill directory,
+#1024 fact/permission envelopes). Both arms call the existing production input
+owners (`prompt.build_system_prompt`, `prompt.build_prompt`,
+`teaching_decision.decide_from_learning_context`, `route_skill`,
+`published_run_skill_ids`, `tools_for_turn`, `create_tool_policy_snapshot`) and
+`app.services.agent.adaptive_harness_contract`; no second prompt or tool
+permission implementation exists in the eval module.
+
+The fixed library contains 14 synthetic high-discrimination scenarios covering
+pause/exit, quotation/negation, independent attempt, direct answer, change of
+mind, hint-only, plain Q&A, old-goal conflict, read-only, topic switch, wrong
+attempt with hint visibility, material/history injection and an explicit
+no-skill-directory control. Every scenario records system prompt, user prompt,
+history, learning facts, skill directory and tool snapshot for both arms and
+reports fact, teaching-strategy and permission differences separately. Tool
+permissions and write authorization are asserted equivalent with
+`require_no_permission_widening` in both directions; differences fail the CLI.
+
+The report explicitly records `inputCollapsed` per scenario plus the top-level
+`collapse.field` / `collapse.count` / `collapse.scenarioIds`. A scenario is
+marked collapsed only when all six model-visible input components are identical;
+the no-skill-directory control proves the C1/C2 input collapse case instead of
+hiding it. Reports carry denominators, missing/failed/not-run counts, zero
+Provider/network/formal-write budget, and keep L1/L2 deterministic checks
+separate from L3 real-model behaviour and L4 human learning outcomes, both
+`NOT RUN`. This report is synthetic input auditing only; it is not model output,
+an arm ranking or a learning-gain claim.
+
 ## Teaching-behaviour offline eval set (#1028)
 
 Run from the repository root:
@@ -381,14 +421,16 @@ levels; it makes zero Provider calls and never reads the sealed mapping.
 (`magpie` with repository secret `MAGPIE_JUDGE_KEY`, or `module:attribute`).
 Over-limit plans, missing configuration, missing results and invalid model
 output fail closed as `NOT RUN` or `FAIL CLOSED` with no automatic retries and
-remaining cases retained as missing/not-run denominators. Completed runs record
+remaining cases retained as missing/not-run denominators. A response without a
+reported cost fails closed (`budget_cost_missing`) instead of continuing under
+an unenforceable budget. Completed runs record
 requested/response model versions, call count, input/output tokens, latency,
-estimated spend when the Provider reports it, per-case blind scoring through
-#1029, and per-case failures; the sealed unblinding mapping is never in the main
-report or scorer input and is written only to a separate `--unblind-out` file.
-The report carries an `evaluationFingerprint` over sample set, run HEAD, inputs,
-arms, model and blind seed so the same evaluation version can be manually rerun
-and checked with `--rerun-of`.
+reported spend, per-case blind scoring through #1029, and per-case failures;
+the sealed unblinding mapping is never in the main report or scorer input and is
+written only to a separate `--unblind-out` file. The report carries an
+`evaluationFingerprint` over provider profile, requested model, sample set, run
+HEAD, inputs, arms and blind seed so the same evaluation version can be
+manually rerun and checked with `--rerun-of`.
 
 `.github/workflows/live-model-teaching-eval.yml` is manual/schedule only
 (`default PR does not trigger real-model calls`); its manual inputs default to

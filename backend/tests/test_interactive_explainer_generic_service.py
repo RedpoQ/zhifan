@@ -336,6 +336,83 @@ def test_no_material_generic_generation_drops_invented_anchors(
     assert "DNS 解析为什么会逐级询问" in context
 
 
+def test_no_material_svg_generation_drops_invented_anchors(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_thread(db_path)
+    response = {
+        "title": "DNS 解析 [原文 p.4]",
+        "summaryMarkdown": "## DNS 解析过程\n\n本地解析器逐级询问 [原文 p.3]。",
+        "complexity": "interactive",
+        "steps": [],
+        "svg": (
+            '<svg viewBox="0 0 720 420">'
+            '<text x="1" y="1">见 [原文 p.9]</text>'
+            '<g aria-label="注 [原文 p.8]"><rect width="1" height="1"/></g>'
+            "</svg>"
+        ),
+        "visualization": {
+            "needed": True,
+            "type": "inline_svg",
+            "medium": "inline_svg",
+            "genre": "流程",
+            "rationale": "用图说明解析顺序。",
+            "learningIntent": "看懂逐级询问。",
+        },
+    }
+    model = _stub_model(monkeypatch, [response])
+    result = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert result["status"] == "generated"
+    assert result["materialScope"] == "none"
+    assert result["demoShape"] == "svg"
+    document = result["artifact"]["document"]
+    assert "[原文 p." not in json.dumps(document, ensure_ascii=False)
+    assert "DNS 解析" in document["html"]
+    assert "见" in document["html"]
+    explainer.validate_interactive_html(document["html"])
+    question, _context = model.calls[0]
+    assert "没有绑定任何资料" in question
+
+
+def test_no_material_svg_with_split_anchor_degrades_to_text(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_thread(db_path)
+    response = {
+        "title": "DNS 解析",
+        "summaryMarkdown": "## DNS 解析过程\n\n本地解析器逐级询问。",
+        "complexity": "interactive",
+        "steps": [],
+        "svg": (
+            '<svg viewBox="0 0 720 420">'
+            '<text x="1" y="1">[原文 <tspan>p.9]</tspan></text>'
+            "</svg>"
+        ),
+        "visualization": {
+            "needed": True,
+            "type": "inline_svg",
+            "medium": "inline_svg",
+            "genre": "流程",
+            "rationale": "用图说明解析顺序。",
+            "learningIntent": "看懂逐级询问。",
+        },
+    }
+    _stub_model(monkeypatch, [response])
+    result = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert result["status"] == "generated"
+    assert result["materialScope"] == "none"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "svg:rejected"
+    document = result["artifact"]["document"]
+    assert "[原文 p." not in json.dumps(document, ensure_ascii=False)
+    assert document["html"] == ""
+    assert document["visualization"] is None
+
+
 def test_provider_failure_retry_keeps_a_generic_answer_unmarked(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

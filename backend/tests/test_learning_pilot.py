@@ -674,6 +674,7 @@ def _consent_row(pilot, **overrides):
 
 def test_protocol_and_frozen_artifacts_declare_endpoints_denominator_and_authorization(pilot):
     protocol = (FROZEN / "protocol.md").read_text(encoding="utf-8")
+    assert "四个阶段均需 first=1、unaided=1、unseen=1" in protocol
     for phrase in (
         "主要终点",
         "次要终点",
@@ -762,6 +763,25 @@ def test_prepare_writes_isolated_unauthorized_workspace_and_refuses_overwrite(
         pilot.prepare_research_dir(out)
     forced = pilot.prepare_research_dir(out, force=True)
     assert forced["schema"] == pilot.RESEARCH_DIR_SCHEMA
+
+
+def test_force_refuses_to_overwrite_existing_participant_or_consent_records(
+    pilot, tmp_path
+):
+    out = tmp_path / "study-with-consent"
+    pilot.prepare_research_dir(out)
+    _write_csv(
+        out / "consent-records.csv",
+        pilot.CONSENT_FIELDS,
+        [_consent_row(pilot)],
+    )
+    before = (out / "consent-records.csv").read_text(encoding="utf-8")
+    with pytest.raises(pilot.PilotInputError, match="participant/consent records"):
+        pilot.prepare_research_dir(out, force=True)
+    assert (out / "consent-records.csv").read_text(encoding="utf-8") == before
+    with pytest.raises(pilot.PilotInputError, match="participant/consent records"):
+        pilot.freeze(out, force=True)
+    assert (out / "consent-records.csv").read_text(encoding="utf-8") == before
 
 
 def test_entries_refuse_product_data_root_and_database_paths(pilot, tmp_path):
@@ -965,8 +985,45 @@ def test_analyze_with_consent_cross_checks_coverage_time_and_withdrawal(
             )
         ],
     )
-    allowed = pilot.analyze_csv(records_path, consent_path)
+    with pytest.raises(pilot.PilotInputError, match="must be deleted"):
+        pilot.analyze_csv(records_path, consent_path)
+
+    _write_csv(
+        consent_path,
+        pilot.CONSENT_FIELDS,
+        [
+            _consent_row(
+                pilot,
+                withdrawn_at_utc="2026-01-09T00:00:00+00:00",
+                withdrawal_choice="export_then_delete",
+            )
+        ],
+    )
+    with pytest.raises(pilot.PilotInputError, match="must be deleted"):
+        pilot.analyze_csv(records_path, consent_path)
+
+    surviving = _rows(pilot, participant="p2")
+    surviving_path = tmp_path / "surviving.csv"
+    _write_csv(surviving_path, pilot.FIELDS, surviving)
+    _write_csv(
+        consent_path,
+        pilot.CONSENT_FIELDS,
+        [
+            _consent_row(
+                pilot,
+                consent_id="c1",
+                participant="p1",
+                withdrawn_at_utc="2026-01-09T00:00:00+00:00",
+                withdrawal_choice="delete",
+            ),
+            _consent_row(pilot, consent_id="c2", participant="p2"),
+        ],
+    )
+    allowed = pilot.analyze_csv(surviving_path, consent_path)
     assert allowed["consent_traceability"]["withdrawn_participants"] == ["p1"]
+    assert allowed["consent_traceability"]["withdrawn_consents_without_records"] == [
+        "p1"
+    ]
     assert allowed["consent_traceability"]["no_records_after_withdrawal"] is True
 
 

@@ -141,10 +141,9 @@ def endpoints_contract() -> dict[str, object]:
             "exclusions",
         ],
         "valid_endpoint_denominator": (
-            "answer/reason 0/1 单元；资格为 first=1，post/d7/fork 的 unaided=1，"
-            "d7/fork 另需 unseen=1；不合格单元按 not_first/assisted/exposed/"
-            "invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，"
-            "汇总 n 只计有效值"
+            "answer/reason 0/1 单元；四个阶段均需 first=1、unaided=1、unseen=1；"
+            "不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，"
+            "不记 0 分；缺口计入 missing，汇总 n 只计有效值"
         ),
         "frozen_item_counts": {
             phase: len(items) for phase, items in FORMS.items()
@@ -748,17 +747,43 @@ def _study_artifacts() -> dict[str, str]:
     }
 
 
+def _existing_human_record_csv(directory: Path) -> str | None:
+    if not directory.is_dir():
+        return None
+    for path in sorted(directory.iterdir()):
+        if not path.is_file() or path.suffix.lower() != ".csv":
+            continue
+        if path.name == "rehearsal-records.csv":
+            continue
+        try:
+            with path.open(newline="", encoding="utf-8") as handle:
+                reader = csv.reader(handle)
+                next(reader, None)
+                if any(any(cell.strip() for cell in row) for row in reader):
+                    return path.name
+        except (OSError, UnicodeDecodeError, csv.Error):
+            return path.name
+    return None
+
+
 def prepare_research_dir(
     output_dir: str | Path, *, force: bool = False
 ) -> dict[str, object]:
     directory = _assert_isolated_research_path(
         output_dir, action="prepare research workspace"
     )
-    if directory.exists() and any(directory.iterdir()) and not force:
-        raise PilotInputError(
-            f"refusing to overwrite research workspace in {directory}; "
-            "pass --force only before recruitment"
-        )
+    if directory.exists() and any(directory.iterdir()):
+        if not force:
+            raise PilotInputError(
+                f"refusing to overwrite research workspace in {directory}; "
+                "pass --force only before recruitment"
+            )
+        record_file = _existing_human_record_csv(directory)
+        if record_file is not None:
+            raise PilotInputError(
+                f"refusing to overwrite research workspace in {directory}: "
+                f"{record_file} contains participant/consent records"
+            )
     directory.mkdir(parents=True, exist_ok=True)
     artifacts = _study_artifacts()
     hashes: dict[str, str] = {}
@@ -791,11 +816,18 @@ def freeze(output_dir: str | Path, *, force: bool = False) -> dict[str, object]:
     directory = _assert_isolated_research_path(
         output_dir, action="write frozen artifacts"
     )
-    if directory.exists() and any(directory.iterdir()) and not force:
-        raise PilotInputError(
-            f"refusing to overwrite frozen artifacts in {directory}; "
-            "pass --force only before recruitment"
-        )
+    if directory.exists() and any(directory.iterdir()):
+        if not force:
+            raise PilotInputError(
+                f"refusing to overwrite frozen artifacts in {directory}; "
+                "pass --force only before recruitment"
+            )
+        record_file = _existing_human_record_csv(directory)
+        if record_file is not None:
+            raise PilotInputError(
+                f"refusing to overwrite frozen artifacts in {directory}: "
+                f"{record_file} contains participant/consent records"
+            )
     directory.mkdir(parents=True, exist_ok=True)
     rehearsal_rows, rehearsal_report = _build_rehearsal()
     artifacts = {
@@ -1252,7 +1284,14 @@ def validate_consent_coverage(
         raise PilotInputError(
             "participants missing recorded consent: " + ",".join(missing)
         )
-    withdrawn_participants: set[str] = set()
+    withdrawn_participants = sorted(
+        str(name)
+        for name, record in records.items()
+        if isinstance(record, Mapping)
+        and record.get("withdrawn_at_utc") is not None
+    )
+    withdrawn_names = set(withdrawn_participants)
+    rows_for_withdrawn: list[tuple[str, object]] = []
     for row_number, row in enumerate(materialized, 1):
         participant = (row["participant"] or "").strip()
         record = records[participant]
@@ -1269,7 +1308,15 @@ def validate_consent_coverage(
                 raise PilotInputError(
                     f"row {row_number} is after consent withdrawal for {participant}"
                 )
-            withdrawn_participants.add(participant)
+            rows_for_withdrawn.append(
+                (participant, record.get("withdrawal_choice"))
+            )
+    if rows_for_withdrawn:
+        participant, choice = rows_for_withdrawn[0]
+        raise PilotInputError(
+            f"records for withdrawn participant {participant} must be deleted "
+            f"(withdrawal_choice={choice})"
+        )
     return {
         "status": "PASS",
         "consent_version": consents["consent_version"],
@@ -1277,7 +1324,10 @@ def validate_consent_coverage(
         "participants_in_records": len(participants),
         "participants_missing_consent": 0,
         "records_checked": len(materialized),
-        "withdrawn_participants": sorted(withdrawn_participants),
+        "withdrawn_participants": withdrawn_participants,
+        "withdrawn_consents_without_records": sorted(
+            name for name in withdrawn_names if name not in participants
+        ),
         "no_records_before_consent": True,
         "no_records_after_withdrawal": True,
     }
