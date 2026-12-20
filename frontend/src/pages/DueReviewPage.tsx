@@ -21,7 +21,6 @@ import {
 } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks } from '@/lib/clients/review'
 import { listStudyThreads } from '@/lib/clients/study-threads'
-import { isEvidenceRecoveryV1Enabled } from '@/lib/evidence-recovery-flag'
 import { hasPublishedOtherReviewCount, publishReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { REVIEW_FEEDBACK_VERDICT_LABELS } from '@/lib/review/review-labels'
 import {
@@ -392,7 +391,6 @@ function DueReviewCard({ cardId }: { cardId: string }) {
       : null
 
   useEffect(() => {
-    if (!isEvidenceRecoveryV1Enabled()) return
     if (stateThreadId || !targetUnitId) return
     const controller = new AbortController()
     listStudyThreads({ limit: 50, signal: controller.signal })
@@ -409,9 +407,7 @@ function DueReviewCard({ cardId }: { cardId: string }) {
     return () => controller.abort()
   }, [stateThreadId, targetUnitId])
 
-  const backlinkThreadId = isEvidenceRecoveryV1Enabled()
-    ? stateThreadId ?? matchedThreadId
-    : null
+  const backlinkThreadId = stateThreadId ?? matchedThreadId
 
   async function prepare(kind: Preparation) {
     if (phase.status !== 'answering' && phase.status !== 'no_question') return
