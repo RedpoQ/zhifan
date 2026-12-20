@@ -27,7 +27,6 @@ import {
   generatePracticePack,
   getPracticePack,
   correctKeysOf,
-  nextIdempotencyKey,
   recordPracticePackCoachReveal,
   selectedKeysOf,
   submitPracticePackItem,
@@ -47,7 +46,6 @@ import {
 import { packResponseMatchesThread } from '@/lib/study-thread/practice-pack-progress'
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
-import { isEvidenceRecoveryV1Enabled } from '@/lib/evidence-recovery-flag'
 import { THREAD_SOURCE_COPY, threadSourceMode } from '@/lib/study-thread/thread-source-state'
 import {
   threadWorkbenchBridge,
@@ -457,7 +455,7 @@ export function ThreadPracticePackPane({
     void recordPracticePackCoachReveal(
       threadId,
       item.itemId,
-      nextIdempotencyKey(`coach-reveal-${item.itemId}`),
+      `coach-reveal-${threadId}-${item.itemId}`,
     ).catch(() => {})
     agentSession.setDraft(
       '这道题我不太会，请直接给我讲清正确答案、核心原理和容易错的地方。',
@@ -1134,17 +1132,16 @@ export function ThreadPracticePackPane({
                           未知题型
                         </span>
                       )}
-                      {isEvidenceRecoveryV1Enabled() &&
-                        revealedItems[`${packKey ?? 'pack'}:${activeItem.itemId}`] && (
-                          <span
-                            data-testid="practice-needs-review-tag"
-                            className="shrink-0 whitespace-nowrap rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2 py-1 text-xs font-medium text-[var(--warning-text)]"
-                          >
-                            教练已讲 · 需回看
-                          </span>
-                        )}
+                      {revealedItems[`${packKey ?? 'pack'}:${activeItem.itemId}`] && (
+                        <span
+                          data-testid="practice-needs-review-tag"
+                          className="shrink-0 whitespace-nowrap rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2 py-1 text-xs font-medium text-[var(--warning-text)]"
+                        >
+                          教练已讲 · 需回看
+                        </span>
+                      )}
                     </div>
-                    {isEvidenceRecoveryV1Enabled() && !verdict && kindLabel !== null && (
+                    {!verdict && kindLabel !== null && (
                       <div className="flex flex-wrap items-center gap-2">
                         <Button
                           type="button"

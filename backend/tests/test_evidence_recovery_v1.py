@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from contextlib import closing
 from pathlib import Path
 
@@ -263,3 +264,158 @@ def test_list_threads_derives_checkpoint_without_writing(
 
     assert before == (1, None, None, 0)
     assert after == before
+
+
+_COACH_REVEAL_PACK = {
+    "hint": "先回想图 3 的因果链。",
+    "items": [
+        {
+            "kind": "true_false",
+            "prompt": "图 3 中两个变量同时变化。",
+            "options": [
+                {
+                    "key": "true",
+                    "label": "正确",
+                    "isCorrect": False,
+                    "explanation": "两个变量是先后关系，不是同时变化。",
+                },
+                {
+                    "key": "false",
+                    "label": "错误",
+                    "isCorrect": True,
+                    "explanation": "图中两个变量确实不是同时变化。",
+                },
+            ],
+            "noteTakeaway": "两个变量是先后关系。",
+        },
+        {
+            "kind": "single_choice",
+            "prompt": "图 3 展示的因果方向是？",
+            "options": [
+                {
+                    "key": "A",
+                    "label": "甲导致乙",
+                    "isCorrect": True,
+                    "explanation": "图中箭头从甲指向乙。",
+                },
+                {
+                    "key": "B",
+                    "label": "乙导致甲",
+                    "isCorrect": False,
+                    "explanation": "图中箭头方向相反。",
+                },
+            ],
+            "noteTakeaway": "因果方向是甲到乙。",
+        },
+    ],
+}
+
+
+def _seed_practice_pack_thread(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, dict]:
+    revision = "rev-1"
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute(
+            """
+            INSERT INTO documents
+              (id, title, file_name, file_path, page_count, status,
+               created_at, updated_at, current_content_revision_id)
+            VALUES ('doc-1','实验报告','report.md','/tmp/report.md',1,'ready',
+                    '2026-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00',?)
+            """,
+            (revision,),
+        )
+        conn.execute(
+            """
+            INSERT INTO learning_units
+              (id, document_id, title, summary, key_points_json, difficulties_json,
+               source_refs_json, content_revision_id, status, created_at, updated_at)
+            VALUES ('unit-1','doc-1','图 3','摘要','[]','[]','[{"chunkId":"chunk-1"}]',?,'active',
+                    '2026-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00')
+            """,
+            (revision,),
+        )
+        conn.execute(
+            """
+            INSERT INTO chunks
+              (id, document_id, page_start, page_end, section, content,
+               token_count, created_at)
+            VALUES ('chunk-1','doc-1',1,1,'图 3','图 3 展示因果链',10,
+                    '2026-01-01T00:00:00+00:00')
+            """
+        )
+        conn.commit()
+    created = study_thread_service.create_thread(
+        db_path=db_path,
+        problem_statement="讲清图 3 的因果链",
+        idempotency_key="create-1",
+        source={
+            "documentId": "doc-1",
+            "learningUnitId": "unit-1",
+            "chunkId": "chunk-1",
+            "contentRevisionId": revision,
+        },
+    )
+    thread_id = created["bundle"]["thread"]["id"]
+
+    def fake(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
+        return json.loads(json.dumps(_COACH_REVEAL_PACK))
+
+    monkeypatch.setattr(study_thread_service, "_pack_model_generation", fake)
+    generated = study_thread_service.generate_structured_practice_pack(
+        thread_id, db_path=db_path
+    )
+    pack = generated["pack"]
+    return thread_id, next(item for item in pack["items"] if item["kind"] == "true_false")
+
+
+def test_coach_reveal_endpoint_is_enabled_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.study_threads import router
+
+    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    api = TestClient(app)
+    url = (
+        f"/api/study-threads/{thread_id}/practice-pack/items/{item['itemId']}"
+        "/coach-reveal"
+    )
+
+    first = api.post(url, json={"idempotencyKey": "coach-reveal-1"})
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["status"] == "applied"
+    assert body["tag"] == "coach_revealed_needs_review"
+    assert body["tagLabel"] == "教练已讲 · 需回看"
+    assert body["independentMastery"] is False
+    assert body["observationId"]
+
+    repeated = api.post(url, json={"idempotencyKey": "coach-reveal-1"})
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["status"] == "already_applied"
+    assert repeated.json()["observationId"] == body["observationId"]
+
+    with closing(database.get_readonly_connection(path)) as conn:
+        rows = conn.execute(
+            "SELECT method, hint_used, details_json FROM learning_observations "
+            "WHERE method = 'practice_pack_coach_reveal'"
+        ).fetchall()
+        attempts = conn.execute("SELECT COUNT(*) FROM answer_attempts").fetchone()[0]
+    assert len(rows) == 1
+    assert rows[0]["hint_used"] == 1
+    details = json.loads(rows[0]["details_json"])
+    assert details["tag"] == "coach_revealed_needs_review"
+    assert details["independentMastery"] is False
+    assert details["answerExposure"] == "exposed"
+    assert attempts == 0
