@@ -277,6 +277,7 @@ describe('iframe 嵌入的 srcDoc（#788）', () => {
     expect(srcDoc.split(rule)).toHaveLength(2)
     expect(srcDoc.indexOf(rule)).toBeLessThan(srcDoc.indexOf('</head>'))
     expect(srcDoc).toContain('body{background:transparent;padding:0}')
+    expect(srcDoc).toContain('#snapshot{display:none}')
     expect(srcDoc).toContain('.explainer{max-width:none;border:0;border-radius:0;padding:16px}')
     expect(srcDoc).not.toContain('<script data-')
   })

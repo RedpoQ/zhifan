@@ -849,7 +849,7 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
     expect(screen.queryByTestId('explainer-summary-degraded-hint')).not.toBeInTheDocument()
   })
 
-  it('顶栏「演示状态记入笔记」通过 postMessage 请求真实状态快照，不再切片摘要', async () => {
+  it('顶栏「记录当前步骤到本线程笔记」通过 postMessage 请求真实状态快照，不再切片摘要', async () => {
     const onAppendToNote = vi.fn()
     getExplanationMock.mockResolvedValue(
       interactiveResponse('这是很长的讲解摘要，绝对不应该被 slice(0, 200) 当成实时演示状态。'),
@@ -860,7 +860,7 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
     const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
     const { fakeWin, postMessage } = attachFakeWindow(frame)
 
-    fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+    fireEvent.click(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' }))
 
     expect(postMessage).toHaveBeenCalledTimes(1)
     const [payload, targetOrigin] = postMessage.mock.calls[0] as [
@@ -937,7 +937,7 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
 
     vi.useFakeTimers()
     try {
-      fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+      fireEvent.click(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' }))
       const [payload] = postMessage.mock.calls[0] as [{ requestId: string }]
 
       act(() => {
@@ -1007,7 +1007,7 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
 
     vi.useFakeTimers()
     try {
-      fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+      fireEvent.click(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' }))
       const [payload] = postMessage.mock.calls[0] as [{ requestId: string }]
 
       // 等待窗口内点击「原文对照」再收起，触发父组件重渲染与新 onAppendToNote 引用。
@@ -1029,17 +1029,17 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
         )
       })
       expect(onAppendToNote).toHaveBeenCalledWith('## 重渲染后的实时快照')
-      expect(screen.getByRole('button', { name: '演示状态记入笔记' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' })).toBeEnabled()
 
       // 再试一次无响应超时：等待期重渲染后计时器仍兜底，不永久停在 requesting。
-      fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+      fireEvent.click(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' }))
       fireEvent.click(screen.getByRole('button', { name: '原文对照' }))
       fireEvent.click(screen.getByRole('button', { name: '收起原文对照' }))
 
       act(() => {
         vi.advanceTimersByTime(EXPLAINER_SNAPSHOT_TIMEOUT_MS + 10)
       })
-      expect(screen.getByRole('button', { name: '演示状态记入笔记' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' })).toBeEnabled()
       expect(screen.getByTestId('explainer-snapshot-notice')).toHaveAttribute(
         'data-snapshot-state',
         'unavailable',
@@ -1089,7 +1089,7 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
     await screen.findByTestId('explainer-model-2')
 
     // 在模型 A 发起快照请求并处于 requesting 时切到模型 B，再切回模型 A。
-    fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+    fireEvent.click(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' }))
     const [reqA] = postA.mock.calls[0] as [{ requestId: string }]
 
     fireEvent.click(screen.getByTestId('explainer-model-2'))
@@ -1100,7 +1100,7 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
     const { fakeWin: winAAgain } = attachFakeWindow(frameAAgain)
 
     // 切回 A 后按钮必须立即可用，不能卡在 requesting，也不能重显旧提示。
-    expect(screen.getByRole('button', { name: '演示状态记入笔记' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' })).toBeEnabled()
     expect(screen.queryByTestId('explainer-snapshot-notice')).not.toBeInTheDocument()
 
     // 迟到的旧 requestId 响应必须丢弃。
@@ -1140,7 +1140,7 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
     const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
     const { fakeWin, postMessage } = attachFakeWindow(frame)
 
-    fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+    fireEvent.click(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' }))
     const [payload] = postMessage.mock.calls[0] as [{ requestId: string }]
 
     act(() => {

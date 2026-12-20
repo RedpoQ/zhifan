@@ -172,6 +172,7 @@ export function dropSummaryDuplicates<T extends { kind: string; text: string }>(
 const FRAME_HIDE_HEAD_STYLE =
   '<style data-zhifan-frame-hide-head>' +
   '.explainer > h1,.explainer > .summary{display:none}' +
+  '#snapshot{display:none}' +
   'body{background:transparent;padding:0}' +
   '.explainer{max-width:none;border:0;border-radius:0;padding:16px}' +
   '@media (max-width:520px){.explainer{padding:12px}}' +

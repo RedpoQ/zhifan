@@ -722,12 +722,25 @@ export function ThreadExplainPane({
               onClick={handleSnapshotToNote}
             >
               <Icon icon={StickyNote} className="h-5 w-5" />
-              {activeSnapshotNotice === 'requesting' ? '正在读取演示状态…' : '演示状态记入笔记'}
+              {activeSnapshotNotice === 'requesting' ? '正在读取当前步骤…' : '记录当前步骤到本线程笔记'}
             </Button>
           )}
         </div>
       )}
 
+      {!sourceOpen && activeInteractive && (showingSelected ? selectedExplainerStep : mainExplainerStep) && (
+        <p
+          aria-live="polite"
+          data-testid="explainer-step-readout"
+          className="text-xs text-[var(--secondary)]"
+        >
+          {(() => {
+            const step = showingSelected ? selectedExplainerStep : mainExplainerStep
+            if (!step) return null
+            return `步骤 ${step.step} / ${step.total} · ${step.label}`
+          })()}
+        </p>
+      )}
       {!sourceOpen &&
         (activeSnapshotNotice === 'saved' ||
           activeSnapshotNotice === 'unavailable' ||
@@ -740,10 +753,10 @@ export function ThreadExplainPane({
             className="border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
           >
             {activeSnapshotNotice === 'saved'
-              ? '已将当前演示状态记入笔记。'
+              ? '已将当前步骤记入本线程笔记。'
               : activeSnapshotNotice === 'write-failed'
-                ? '已读取演示状态，但当前笔记尚未就绪，未能写入笔记；请打开笔记确认后再试。'
-                : '当前演示未返回实时状态，未写入笔记；请直接点击演示卡底部的「记录当前步骤/参数到笔记」。'}
+                ? '已读取当前步骤，但本线程笔记尚未就绪，未能写入笔记；请打开笔记确认后再试。'
+                : '当前演示未返回实时状态，未写入笔记；请稍后重试。'}
           </p>
         )}
 

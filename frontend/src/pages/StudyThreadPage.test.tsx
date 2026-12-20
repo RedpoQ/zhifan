@@ -874,7 +874,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       get: () => fakeFrameWin,
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /演示状态记入笔记/ }))
+    fireEvent.click(screen.getByRole('button', { name: /记录当前步骤到本线程笔记/ }))
     expect(postMessage).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'zhifan:explainer:request-snapshot' }),
       '*',
@@ -956,7 +956,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       get: () => fakeFrameWin,
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /演示状态记入笔记/ }))
+    fireEvent.click(screen.getByRole('button', { name: /记录当前步骤到本线程笔记/ }))
     const [{ requestId }] = postMessage.mock.calls[0] as [{ requestId: string }]
     act(() => {
       window.dispatchEvent(

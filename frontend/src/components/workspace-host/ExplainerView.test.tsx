@@ -565,4 +565,35 @@ describe('讲解标签页：模型显性 SVG 图解（#1017）', () => {
     expect(frame.getAttribute('srcdoc')).toContain('根结点 8')
     expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent('根结点 8 分出左右子树。')
   })
+
+  it('显示当前步骤读数，且未关联线程笔记时点击记录会诚实提示未写入（#1062）', async () => {
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 3 })
+    const frame = (await screen.findByTestId('explainer-view-frame')) as HTMLIFrameElement
+    const fakeWin = {} as Window
+    Object.defineProperty(frame, 'contentWindow', { value: fakeWin, configurable: true })
+
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        source: fakeWin,
+        origin: 'null',
+        data: {
+          type: 'zhifan:explainer:state',
+          snapshot: {
+            title: '二分查找',
+            step: 2,
+            total: 4,
+            label: '缩小区间',
+            text: '保留左半段。',
+            page: 3,
+          },
+        },
+      }),
+    )
+
+    expect(await screen.findByTestId('explainer-view-step')).toHaveTextContent('步骤 2 / 4 · 缩小区间')
+    fireEvent.click(screen.getByRole('button', { name: '记录当前步骤到关联笔记' }))
+    expect(await screen.findByTestId('explainer-view-snapshot-notice')).toHaveTextContent(
+      '未关联学习线程笔记',
+    )
+  })
 })

@@ -70,7 +70,7 @@ export const ExplainerSandboxFrame = forwardRef<HTMLIFrameElement, ExplainerSand
     const clamped = active ? active.clamped : false
 
     return (
-      <div className="w-full min-w-0 overflow-hidden rounded-card border border-[var(--border)] bg-[var(--panel-bg)]">
+      <div className="w-full min-w-0 overflow-hidden [overflow-anchor:none] rounded-card border border-[var(--border)] bg-[var(--panel-bg)]">
         <iframe
           ref={setFrameRef}
           title={title}

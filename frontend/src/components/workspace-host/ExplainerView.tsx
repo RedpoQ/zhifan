@@ -18,12 +18,23 @@
  *   先闪一帧上一份内容，也不触发 `react-hooks/set-state-in-effect`。
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
+import { Button } from '@/components/ui/button'
 import { MarkdownText } from '@/components/ui/markdown-text'
+import {
+  EXPLAINER_SNAPSHOT_REQUEST_TYPE,
+  EXPLAINER_SNAPSHOT_TIMEOUT_MS,
+  isMessageFromFrame,
+  parseExplainerSnapshotMessage,
+  parseExplainerStateMessage,
+  type ParsedExplainerState,
+} from '@/components/workspace-host/explainer-frame-protocol'
 import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { generateUnitExplanation, getArtifact } from '@/lib/clients/artifacts'
+import { getStudyThreadBundle } from '@/lib/clients/study-threads'
+import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
 import {
   describePaneContentFailure,
   paneContentStore,
@@ -63,6 +74,14 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
   } | null>(null)
   const activeKeyRef = useRef('')
   const mountedRef = useRef(true)
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const pendingSnapshotRef = useRef<{ requestId: string; timer: number; threadId: string | null } | null>(null)
+  const snapshotSeqRef = useRef(0)
+  const [currentStep, setCurrentStep] = useState<{ key: string; state: ParsedExplainerState } | null>(null)
+  const [snapshotNotice, setSnapshotNotice] = useState<{
+    key: string
+    kind: 'requesting' | 'saved' | 'unavailable' | 'no-thread' | 'write-failed'
+  } | null>(null)
   const key = `${artifactId}@${requestedRevision ?? ''}`
 
   useEffect(() => {
@@ -117,6 +136,57 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
     }
   }, [artifactId, key, requestedRevision, reportTitle])
 
+  useLayoutEffect(() => {
+    function handleMessage(event: MessageEvent) {
+      if (!isMessageFromFrame(event, iframeRef.current)) return
+      const stateMsg = parseExplainerStateMessage(event.data)
+      if (stateMsg) {
+        setCurrentStep({ key, state: stateMsg })
+        return
+      }
+      const parsed = parseExplainerSnapshotMessage(event.data)
+      if (!parsed) return
+      const pending = pendingSnapshotRef.current
+      if (parsed.requestId !== null) {
+        if (!pending || pending.requestId !== parsed.requestId) return
+      }
+      if (pending) {
+        window.clearTimeout(pending.timer)
+        pendingSnapshotRef.current = null
+      }
+      const targetThreadId = pending?.threadId ?? null
+      if (!targetThreadId) {
+        setSnapshotNotice({ key, kind: 'no-thread' })
+        return
+      }
+      void getStudyThreadBundle(targetThreadId)
+        .then((bundle) => {
+          if (bundle.artifactNoteState.status !== 'ready' || !parsed.summary.trim()) {
+            if (mountedRef.current) setSnapshotNotice({ key, kind: 'write-failed' })
+            return
+          }
+          const note = bundle.artifactNoteState.note
+          studyThreadDraftStore.hydrateFromServer(targetThreadId, note)
+          const snap = studyThreadDraftStore.getSnapshot(note.id)
+          const base = snap?.body ?? note.bodyMarkdown
+          const nextBody = base.trim() ? `${base.trimEnd()}\n\n${parsed.summary.trim()}` : parsed.summary.trim()
+          studyThreadDraftStore.edit(targetThreadId, note.id, { body: nextBody })
+          if (mountedRef.current) setSnapshotNotice({ key, kind: 'saved' })
+        })
+        .catch(() => {
+          if (mountedRef.current) setSnapshotNotice({ key, kind: 'write-failed' })
+        })
+    }
+    window.addEventListener('message', handleMessage)
+    return () => {
+      window.removeEventListener('message', handleMessage)
+      if (pendingSnapshotRef.current) {
+        window.clearTimeout(pendingSnapshotRef.current.timer)
+        pendingSnapshotRef.current = null
+      }
+    }
+  }, [key])
+
   if (!artifactId) {
     return (
       <div
@@ -160,6 +230,46 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
 
   const isInteractive = artifact.complexity === 'interactive' && Boolean(artifact.html.trim())
   const isRegenerating = regeneratingKey === key
+  const activeStep = currentStep && currentStep.key === key ? currentStep.state : null
+  const activeSnapshotNotice =
+    snapshotNotice && snapshotNotice.key === key ? snapshotNotice.kind : null
+  const linkedThreadId =
+    artifact.regenerateTarget && 'studyThreadId' in artifact.regenerateTarget
+      ? artifact.regenerateTarget.studyThreadId
+      : null
+
+  function handleSnapshotToNote() {
+    if (!isInteractive) return
+    if (!linkedThreadId) {
+      setSnapshotNotice({ key, kind: 'no-thread' })
+      return
+    }
+    const frameWindow = iframeRef.current?.contentWindow ?? null
+    if (!frameWindow) {
+      setSnapshotNotice({ key, kind: 'unavailable' })
+      return
+    }
+    if (pendingSnapshotRef.current) {
+      window.clearTimeout(pendingSnapshotRef.current.timer)
+      pendingSnapshotRef.current = null
+    }
+    snapshotSeqRef.current += 1
+    const requestId = `explainer-view-snapshot-${snapshotSeqRef.current}`
+    const timer = window.setTimeout(() => {
+      if (pendingSnapshotRef.current?.requestId !== requestId) return
+      pendingSnapshotRef.current = null
+      setSnapshotNotice({ key, kind: 'unavailable' })
+    }, EXPLAINER_SNAPSHOT_TIMEOUT_MS)
+    pendingSnapshotRef.current = { requestId, timer, threadId: linkedThreadId }
+    setSnapshotNotice({ key, kind: 'requesting' })
+    try {
+      frameWindow.postMessage({ type: EXPLAINER_SNAPSHOT_REQUEST_TYPE, requestId }, '*')
+    } catch {
+      window.clearTimeout(timer)
+      pendingSnapshotRef.current = null
+      setSnapshotNotice({ key, kind: 'unavailable' })
+    }
+  }
   const activeRegenerateFailure =
     regenerateFailure && regenerateFailure.key === key ? regenerateFailure.failure : null
 
@@ -300,11 +410,55 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
         </header>
 
         {isInteractive ? (
-          <ExplainerSandboxFrame
-            title={artifact.title}
-            html={artifact.html}
-            testId="explainer-view-frame"
-          />
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {activeStep ? (
+                <p
+                  aria-live="polite"
+                  data-testid="explainer-view-step"
+                  className="text-xs text-[var(--secondary)]"
+                >
+                  步骤 {activeStep.step} / {activeStep.total} · {activeStep.label}
+                </p>
+              ) : (
+                <span className="text-xs text-[var(--muted)]">可操作演示卡</span>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                disabled={activeSnapshotNotice === 'requesting'}
+                aria-busy={activeSnapshotNotice === 'requesting'}
+                onClick={handleSnapshotToNote}
+              >
+                {activeSnapshotNotice === 'requesting'
+                  ? '正在读取当前步骤…'
+                  : '记录当前步骤到关联笔记'}
+              </Button>
+            </div>
+            {activeSnapshotNotice && activeSnapshotNotice !== 'requesting' ? (
+              <p
+                role="status"
+                aria-live="polite"
+                data-testid="explainer-view-snapshot-notice"
+                className="border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+              >
+                {activeSnapshotNotice === 'saved'
+                  ? '已将当前步骤记入关联线程笔记。'
+                  : activeSnapshotNotice === 'no-thread'
+                    ? '当前标签未关联学习线程笔记，暂不能直接写入；请从学习线程打开以记录到笔记。'
+                    : activeSnapshotNotice === 'write-failed'
+                      ? '已读取当前步骤，但关联线程笔记尚未就绪，未能写入。'
+                      : '当前演示未返回实时状态，未写入笔记；请稍后重试。'}
+              </p>
+            ) : null}
+            <ExplainerSandboxFrame
+              ref={iframeRef}
+              title={artifact.title}
+              html={artifact.html}
+              testId="explainer-view-frame"
+            />
+          </div>
         ) : null}
 
         {artifact.summaryMarkdown ? (

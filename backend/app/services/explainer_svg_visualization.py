@@ -83,6 +83,11 @@ SVG_VISUALIZATION_SCRIPT = """(function () {
       type: "zhifan:explainer-snapshot",
       snapshot: snapshot
     }, "*");
+    window.parent.postMessage({
+      type: "zhifan:explainer:snapshot",
+      summary: markdown,
+      snapshot: snapshot
+    }, "*");
   }
 
   function emitState() {
