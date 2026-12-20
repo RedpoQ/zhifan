@@ -12,7 +12,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.services.explainer_demo_contract import parse_demo
+from app.services.explainer_demo_contract import (
+    DEMO_SHAPE_MECHANISM,
+    DEMO_SHAPE_PARAM,
+    parse_demo,
+)
 
 PLAN_KEYS = frozenset(
     {"needed", "type", "medium", "genre", "rationale", "learningIntent"}
@@ -131,12 +135,17 @@ def validate_visualization_plan(raw: Any) -> dict[str, Any]:
     return parse_visualization_plan(raw)
 
 
-def _has_renderable_demo(data: Mapping[str, Any]) -> bool:
+def _demo_payload_state(data: Mapping[str, Any]) -> tuple[bool, bool]:
     demo = data.get("demo")
     if not isinstance(demo, Mapping):
-        return False
+        return False, False
     parsed_demo, _shape, _reason = parse_demo(demo)
-    return parsed_demo is not None
+    renderable = parsed_demo is not None
+    degradable = (
+        demo.get("shape") in (DEMO_SHAPE_MECHANISM, DEMO_SHAPE_PARAM)
+        and not renderable
+    )
+    return renderable, degradable
 
 
 def validate_plan_consistency(
@@ -147,12 +156,12 @@ def validate_plan_consistency(
         return
     has_svg = "svg" in data
     has_scene = "scene" in data
-    has_demo = _has_renderable_demo(data)
+    has_demo, has_degradable_demo = _demo_payload_state(data)
     if plan.get("needed") is True:
-        if has_svg or has_scene or has_demo:
+        if has_svg or has_scene or has_demo or has_degradable_demo:
             return
         raise VisualizationPlanError(
-            "visualization.needed=true 时必须返回 svg、scene 或可渲染 demo，"
+            "visualization.needed=true 时必须返回 svg、scene 或 mechanism/param demo，"
             "不能只有 steps。"
         )
     if has_svg or has_scene or has_demo:

@@ -32,6 +32,7 @@
 | Evidence / Interpretation / Verification / Policy 语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) | ACTIVE |
 | 学习效果评测协议（L1–L4 证据等级、终点、分母与缺失口径） | [LEARNING_EVALUATION_PROTOCOL.md](LEARNING_EVALUATION_PROTOCOL.md) | ACTIVE |
 | 真人学习效果试点运行细则、冻结产物与执行入口（#1032，`NOT RUN`/未授权） | [experiments/learning-pilot/protocol.md](../experiments/learning-pilot/protocol.md)（由 `scripts/learning_pilot.py` 生成） | ACTIVE |
+| 可视化能力分级 L1/L2 调查、降级策略与原型比较（#1065–#1068，L3/L4 `NOT RUN`） | [experiments/visualization-capability/REPORT.md](../experiments/visualization-capability/REPORT.md) | ACTIVE |
 | Adaptive Harness 事实分层与执行权限边界（#1024） | [ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md](architecture/ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md) | ACTIVE |
 | Legacy / Adaptive 离线输入差异检查（#1025，L1/L2 合成输入，L3/L4 `NOT RUN`） | [backend/evals/README.md](../backend/evals/README.md)（`harness_input_diff.py`） | ACTIVE |
 | Adaptive 教学回合入口、Legacy 回退与可审计轨迹（#1027） | [ADAPTIVE_TEACHING_TURN.md](architecture/ADAPTIVE_TEACHING_TURN.md) | ACTIVE |

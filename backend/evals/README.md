@@ -442,3 +442,50 @@ artifact and are report-only, not a gate on ordinary CI. L3 real-model results
 and L4 human learning outcomes are never reported as human learning gains. The
 regression test is `backend/tests/test_live_model_teaching_eval.py`:
 `bash scripts/verify.sh backend --test tests/test_live_model_teaching_eval.py`.
+
+
+## Visualization capability tiers, degradation and prototypes (#1065–#1068)
+
+Run from the repository root for the zero-cost deterministic L1/L2 probe (no
+Provider, network or database calls):
+
+```bash
+bash scripts/backend-python.sh -m evals.visualization_capability_probe
+```
+
+`backend/evals/visualization_capability_probe.py` freezes and checks
+`experiments/visualization-capability/frozen_sample.json` (20 stratified samples),
+runs the real explainer parsers/renderers/SVG allowlist/demo contract and the
+OpenUI TypeScript validator, and writes raw outputs to the Git-ignored default
+`backend/evals/out/visualization-capability/`. A deliberate snapshot can be
+written back to the tracked experiment directory with
+`--out-dir experiments/visualization-capability/out`. The report is
+`experiments/visualization-capability/REPORT.md`; L1/L2 evidence is reported
+separately from L3 real-model teaching behaviour and L4 human learning outcomes
+(both `NOT RUN`; real-model calls require explicit profile, USD budget,
+statement and sender authorization). The negative cases report the pre-#1065
+baseline behaviour; #1065 changed the malformed `needed=true` demo path in
+product code after the probe was frozen.
+
+
+## L3 real-model visualization evaluation (#1068)
+
+Run from the repository root for the pure-local plan (40 calls = 20 frozen
+samples x 2 arms, 48-call retry ceiling, zero Provider/network calls):
+
+```bash
+bash scripts/backend-python.sh ../scripts/ci/visualization-l3-eval.py --plan
+```
+
+`backend/evals/visualization_l3_eval.py` verifies the frozen
+`experiments/visualization-capability/frozen_sample.json` sha256, reports
+L1 deterministic checks, L2 synthetic replay, L3 real-model visualization
+behaviour and L4 human learning outcomes separately, and writes raw reports to
+the Git-ignored `backend/evals/out/visualization-l3-eval/`. `--run` requires all
+of `--enable-real-model`, `--allow-real-model-cost`, `--provider-profile`,
+`--model`, `--max-calls` (40..48), positive `--budget-usd`, `--statement` and an
+explicit `--sender` (`magpie` or `module:attribute`); any missing parameter exits
+non-zero with `NOT RUN` before any network request. Reported cost is mandatory
+and the run fails closed when spend exceeds the budget or the call ceiling;
+sender failures are recorded without being treated as L4 learning outcomes.
+Regression test: `backend/tests/test_visualization_l3_eval.py`.

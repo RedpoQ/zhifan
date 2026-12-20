@@ -1956,6 +1956,7 @@ MECHANISM_DEMO = {
 MECHANISM_RESPONSE = {
     "title": "三次握手",
     "summaryMarkdown": "## 三次握手\n\n双方交换并确认初始序列号 [原文 p.3]。",
+    "textAlternative": "TCP 三次握手：客户端发 SYN，服务端回 SYN+ACK，客户端回 ACK，双方进入 ESTABLISHED。",
     "complexity": "interactive",
     "steps": [
         {"label": "SYN", "text": "客户端发起连接。", "page": 3},
@@ -2144,14 +2145,15 @@ def test_invalid_mechanism_demo_degrades_to_steps(mutate) -> None:
     assert len(data["steps"]) == 3
 
 
-def test_invalid_mechanism_without_steps_is_still_an_invalid_model_response() -> None:
-    """连 steps 都给不出时才走原来的 502：降级目标不存在。"""
+def test_invalid_mechanism_without_steps_degrades_to_summary_text() -> None:
     response = _mechanism_response(demo=_mutated_demo(_one_participant), steps=None)
 
-    with pytest.raises(explainer.ExplainerError) as failed:
-        explainer._parse_model_response(_model_json(response))
+    parsed = explainer._parse_model_response(_model_json(response))
 
-    assert failed.value.code == "INVALID_MODEL_RESPONSE"
+    assert parsed["demoShape"] == "steps"
+    assert parsed["demoFallbackReason"] == "mechanism:participants"
+    assert parsed["steps"] == []
+    assert parsed["visualization"] is None
 
 
 def test_model_prompts_carry_the_mechanism_example_and_the_judgement() -> None:
@@ -2870,6 +2872,7 @@ QUADRATIC_PARAM_DEMO = {
 PARAM_RESPONSE = {
     "title": "二次函数的顶点式",
     "summaryMarkdown": "## 二次函数的顶点式\n\ny = a(x−h)² + k 里，h 管左右，k 管上下，a 决定开口 [原文 p.4]。",
+    "textAlternative": "二次函数 y = a(x−h)² + k 的顶点是 (h, k)，a 决定开口方向，判别式决定实根个数。",
     "complexity": "interactive",
     "steps": [
         {"label": "顶点式", "text": "y = a(x−h)² + k 的顶点是 (h, k)。", "page": 4},
@@ -3022,13 +3025,15 @@ def test_invalid_param_demo_degrades_to_steps(mutate) -> None:
     assert len(data["steps"]) == 3
 
 
-def test_invalid_param_without_steps_is_still_an_invalid_model_response() -> None:
+def test_invalid_param_without_steps_degrades_to_summary_text() -> None:
     response = _param_response(demo=_mutated_param_demo(_missing_family), steps=None)
 
-    with pytest.raises(explainer.ExplainerError) as failed:
-        explainer._parse_model_response(_model_json(response))
+    parsed = explainer._parse_model_response(_model_json(response))
 
-    assert failed.value.code == "INVALID_MODEL_RESPONSE"
+    assert parsed["demoShape"] == "steps"
+    assert parsed["demoFallbackReason"] == "param:family"
+    assert parsed["steps"] == []
+    assert parsed["visualization"] is None
 
 
 #: The acceptance case from the ticket: a = −2, h = 3, k = −1. Every number below

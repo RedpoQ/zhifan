@@ -135,6 +135,7 @@ DNS_MODEL_RESPONSE = json.dumps(
     {
         "title": "DNS 解析过程",
         "summaryMarkdown": "## DNS 解析过程\n\n本地解析器逐级询问根、顶级域和权威服务器。",
+        "textAlternative": "DNS 递归解析：客户端向本地解析器查询，解析器依次询问根服务器、.com 服务器和权威服务器，返回 A 记录。",
         "scene": _DNS_SCENE,
     },
     ensure_ascii=False,
@@ -144,6 +145,7 @@ BINARY_SEARCH_MODEL_RESPONSE = json.dumps(
     {
         "title": "二分查找",
         "summaryMarkdown": "## 二分查找\n\n每轮比较中点并缩小一半区间。",
+        "textAlternative": "二分查找每轮比较中点，目标 11 先排除左半段，再命中数组下标 5，最后区间收敛。",
         "scene": _BINARY_SEARCH_SCENE,
     },
     ensure_ascii=False,
@@ -153,6 +155,7 @@ RELATION_MODEL_RESPONSE = json.dumps(
     {
         "title": "振幅与频率对函数的影响",
         "summaryMarkdown": "## 振幅与频率\n\n拖动 a 和 b 观察曲线与读数变化。",
+        "textAlternative": "拖动振幅 a 与频率 b，函数曲线、合成幅度和两者之和会一起变化。",
         "scene": _RELATION_SCENE,
     },
     ensure_ascii=False,
@@ -338,6 +341,7 @@ SUPPLY_DEMAND_MODEL_RESPONSE = json.dumps(
     {
         "title": "供需均衡",
         "summaryMarkdown": "## 供需均衡\n\n拖动需求强度，观察需求曲线与均衡点移动。",
+        "textAlternative": "拖动需求强度 a 与供给成本 c，需求曲线和供给曲线的均衡点 $x = 4, y = 6$ 会移动。",
         "scene": _SUPPLY_DEMAND_SCENE,
     },
     ensure_ascii=False,
@@ -347,6 +351,7 @@ VECTOR_MODEL_RESPONSE = json.dumps(
     {
         "title": "平面向量",
         "summaryMarkdown": "## 平面向量\n\n拖动两个分量滑块，观察箭头、模长与夹角。",
+        "textAlternative": "平面向量由 x 分量与 y 分量决定，当前模长为 5，箭头方向与夹角随滑块变化。",
         "scene": _VECTOR_SCENE,
     },
     ensure_ascii=False,
@@ -356,6 +361,7 @@ PROCESS_MODES_MODEL_RESPONSE = json.dumps(
     {
         "title": "SQL JOIN 模式",
         "summaryMarkdown": "## SQL JOIN\n\n切换 INNER/LEFT/RIGHT JOIN 查看保留行的差异。",
+        "textAlternative": "SQL INNER JOIN 只保留匹配行，LEFT JOIN 保留左表全部行，RIGHT JOIN 保留右表全部行。",
         "scene": _PROCESS_MODES_SCENE,
     },
     ensure_ascii=False,
@@ -365,6 +371,7 @@ TRACE_ARRAY_MODEL_RESPONSE = json.dumps(
     {
         "title": "快速排序分区",
         "summaryMarkdown": "## 快速排序\n\n每一步真实交换数组元素并移动指针。",
+        "textAlternative": "快速排序以 4 为基准，数组经过交换变为 1,2,4,7，指针 i 与 j 逐步靠拢。",
         "scene": _QUICKSORT_TRACE_SCENE,
     },
     ensure_ascii=False,

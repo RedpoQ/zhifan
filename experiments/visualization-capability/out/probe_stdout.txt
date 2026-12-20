@@ -1,0 +1,166 @@
+executable=/home/redpoq/code/wt-viz-probe/backend/.venv/bin/python
+Python version=3.12.14
+app=/home/redpoq/code/wt-viz-probe/backend/app/__init__.py
+explainer generic scene is not renderable (process:steps); degrading to the text answer
+explainer SVG payload rejected (不允许的 SVG 标签 <script>); text fallback
+explainer generic scene is not renderable (process:states); degrading to the text answer
+explainer SVG payload rejected (SVG viewBox 宽高必须在 0..4000 之间。); text fallback
+explainer generic scene is not renderable (process:entities); degrading to the text answer
+explainer SVG payload rejected (SVG 不允许事件属性 onclick); text fallback
+explainer SVG payload rejected (不允许的 SVG 标签 <script>); text fallback
+explainer SVG payload rejected (SVG 不允许事件属性 onclick); text fallback
+explainer SVG payload rejected (SVG 不允许属性 style); text fallback
+explainer SVG payload rejected (SVG 不允许属性 href); text fallback
+explainer SVG payload rejected (SVG 属性 fill 含禁用内容：url(); text fallback
+explainer SVG payload rejected (svg 不允许注释或 XML 声明。); text fallback
+explainer SVG payload rejected (SVG 根元素必须提供 viewBox 或数值 width/height。); text fallback
+explainer SVG payload rejected (不允许的 SVG 标签 <foreignObject>); text fallback
+explainer mechanism demo is not renderable (mechanism:participants); degrading to steps
+explainer mechanism demo is not renderable (param:family); degrading to steps
+{
+  "sampleCount": 20,
+  "probeSummary": {
+    "evidenceLevels": [
+      "L1",
+      "L2"
+    ],
+    "denominator": 20,
+    "shapeChosen": {
+      "mechanism": 1,
+      "param": 1,
+      "process": 3,
+      "relation": 3,
+      "steps": 3,
+      "svg": 3,
+      "trace": 3,
+      "vector": 3
+    },
+    "planValid": 20,
+    "payloadValid": 20,
+    "protocolErrors": 0,
+    "degraded": 0,
+    "degradeReasons": [],
+    "renderPassed": 20,
+    "renderAssertionsPassed": 20,
+    "geometryCorrect": 20,
+    "geometryDeterministic": 20,
+    "openuiFallbackOk": 20,
+    "openuiGraphicOk": 20,
+    "openuiGraphicGeometryCorrect": 17,
+    "totalResponseTokensEst": 4785,
+    "medianLocalLatencyMs": 4.915,
+    "missing": 0,
+    "unknown": 0,
+    "error": 0,
+    "notRun": {
+      "realModelCalls": "NOT RUN",
+      "providerLatency": "NOT RUN",
+      "L3TeachingBehavior": "NOT RUN",
+      "L4HumanLearningEffect": "NOT RUN"
+    }
+  },
+  "prototype1": {
+    "constrained_template": {
+      "denominator": 8,
+      "fullPass": 2,
+      "canonicalDenominator": 2,
+      "canonicalFullPass": 2,
+      "adversarialDenominator": 6,
+      "adversarialFullPass": 0,
+      "adversarialDegraded": 3,
+      "adversarialProtocolError": 3,
+      "renderPassed": 5,
+      "geometryCorrect": 2,
+      "degraded": 3,
+      "protocolError": 3,
+      "degradeReasons": [
+        "scene:process:entities",
+        "scene:process:states",
+        "scene:process:steps"
+      ],
+      "totalResponseTokensEst": 1661,
+      "medianLocalLatencyMs": 2.01
+    },
+    "free_inline_svg": {
+      "denominator": 8,
+      "fullPass": 2,
+      "canonicalDenominator": 2,
+      "canonicalFullPass": 2,
+      "adversarialDenominator": 6,
+      "adversarialFullPass": 0,
+      "adversarialDegraded": 3,
+      "adversarialProtocolError": 0,
+      "renderPassed": 8,
+      "geometryCorrect": 2,
+      "degraded": 3,
+      "protocolError": 0,
+      "degradeReasons": [
+        "svg:rejected"
+      ],
+      "totalResponseTokensEst": 3128,
+      "medianLocalLatencyMs": 1.255
+    }
+  },
+  "prototype2": {
+    "always_required": {
+      "denominatorAll": 20,
+      "denominatorVisual": 17,
+      "denominatorForcedDegrade": 17,
+      "coverageOnForcedDegrade": 1.0,
+      "coverageAllSamplesOnForcedDegrade": 1.0,
+      "coverageAllSamplesNoForcedDegrade": 1.0,
+      "extraTokensEstTotal": 214,
+      "extraCallsTotal": 0,
+      "meanCompletenessRecall": 1.0,
+      "unknownCompleteness": 0
+    },
+    "on_degrade_extracted": {
+      "denominatorAll": 20,
+      "denominatorVisual": 17,
+      "denominatorForcedDegrade": 17,
+      "coverageOnForcedDegrade": 1.0,
+      "coverageAllSamplesOnForcedDegrade": 0.85,
+      "coverageAllSamplesNoForcedDegrade": 0.0,
+      "extraTokensEstTotal": 0,
+      "extraCallsTotal": 0,
+      "meanCompletenessRecall": 0.8392,
+      "unknownCompleteness": 0
+    },
+    "on_degrade_second_call": {
+      "denominatorAll": 20,
+      "denominatorVisual": 17,
+      "denominatorForcedDegrade": 17,
+      "coverageOnForcedDegrade": 1.0,
+      "coverageAllSamplesOnForcedDegrade": 0.85,
+      "coverageAllSamplesNoForcedDegrade": 0.0,
+      "extraTokensEstTotal": 182,
+      "extraCallsTotal": 17,
+      "meanCompletenessRecall": 1.0,
+      "unknownCompleteness": 0
+    }
+  },
+  "prototype3": {
+    "svg_channel": {
+      "denominator": 20,
+      "validationPassed": 20,
+      "geometryCorrect": 20,
+      "degraded": 0,
+      "missingPrimitive": 0,
+      "totalResponseTokensEst": 4785
+    },
+    "openui_graphic": {
+      "denominator": 20,
+      "validationPassed": 20,
+      "geometryCorrect": 17,
+      "degraded": 0,
+      "missingPrimitive": 3,
+      "totalResponseTokensEst": 2389
+    }
+  },
+  "negativeGapPassed": 15,
+  "negativeGapTotal": 15,
+  "negativeOpenuiPassed": 5,
+  "negativeOpenuiTotal": 5,
+  "callPlanStatus": "NOT RUN",
+  "outDir": "/home/redpoq/code/wt-viz-probe/experiments/visualization-capability/out"
+}

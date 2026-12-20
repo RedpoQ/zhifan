@@ -15,6 +15,7 @@ from app.services.explainer_generic_contract import (
     GENERIC_KIND_PROCESS,
     GENERIC_KIND_RELATION,
     GENERIC_KIND_TRACE,
+    GENERIC_KIND_TREE,
     GENERIC_KIND_VECTOR,
     GENERIC_RUNTIME_MARKER,
     GENERIC_RUNTIME_VERSION,
@@ -56,8 +57,8 @@ def _expect(code: str, monkeypatch_scene, kind: str) -> None:
     assert caught.value.code == code
 
 
-def test_generic_selection_prompt_covers_the_three_visual_forms() -> None:
-    for token in ("process", "trace", "relation", "协议", "算法", "函数"):
+def test_generic_selection_prompt_covers_the_five_visual_forms() -> None:
+    for token in ("process", "trace", "relation", "tree", "协议", "算法", "函数", "层级"):
         assert token in GENERIC_CONTRACT_PROMPT
     assert "DNS" in GENERIC_CONTRACT_PROMPT
     assert "二分查找" in GENERIC_CONTRACT_PROMPT
@@ -83,6 +84,7 @@ def test_prompt_json_examples_are_valid_scenes() -> None:
         GENERIC_KIND_TRACE,
         GENERIC_KIND_RELATION,
         GENERIC_KIND_VECTOR,
+        GENERIC_KIND_TREE,
     }
     for example in examples:
         parsed = parse_generic_scene(example["kind"], example)
