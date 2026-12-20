@@ -21,7 +21,9 @@ from app.services.agent import (
     adaptive_harness_contract as contract,
     prompt as prompt_owner,
 )
+from app.services.agent.learning_profile import published_skill_ids_for_route
 from app.services.agent.policy_snapshot import (
+    GRANT_FREE_WRITE_TOOL,
     ToolPolicySnapshot,
     create_tool_policy_snapshot,
 )
@@ -291,6 +293,7 @@ def render_adaptive_prompt(
     teaching_context: Mapping[str, object] | None = None,
     fact_wires: Sequence[Mapping[str, object]] = (),
     published_skills: Sequence[str] = (),
+    coach_submission: str | None = None,
 ) -> str:
     """Compose the Adaptive user prompt through the existing prompt owners."""
 
@@ -303,6 +306,9 @@ def render_adaptive_prompt(
     sections.append(prompt_owner.render_context_block(learning_context))
     if fact_wires:
         sections.append(_render_fact_provenance(fact_wires))
+    submission_text = (coach_submission or "").strip()
+    if submission_text:
+        sections.append(f"{prompt_owner.SECTION_SUBMISSION}\n{submission_text}")
     if history or history_omitted or history_truncated or history_has_older:
         sections.append(
             prompt_owner.render_history_section(
@@ -328,6 +334,12 @@ def render_adaptive_request_prompt(
     )
     teaching = context.get("teaching")
     trace = context.get("adaptiveTrace")
+    if not published_skills and isinstance(trace, Mapping):
+        raw_skills = trace.get("publishedSkills")
+        if isinstance(raw_skills, list) and all(
+            isinstance(skill, str) for skill in raw_skills
+        ):
+            published_skills = tuple(raw_skills)
     fact_wires: Sequence[Mapping[str, object]] = ()
     if isinstance(trace, Mapping):
         raw_facts = trace.get("facts")
@@ -346,6 +358,7 @@ def render_adaptive_request_prompt(
         teaching_context=teaching if isinstance(teaching, Mapping) else None,
         fact_wires=fact_wires,
         published_skills=published_skills,
+        coach_submission=prompt_owner.coach_submission(context),
     )
 
 
@@ -364,6 +377,8 @@ def build_adaptive_turn(
     authorized_thread_revision: int | None,
     authorized_global_scope: bool,
     policy_source: str = "run_creation",
+    skills_available: bool = True,
+    extra_context: Mapping[str, object] | None = None,
 ) -> AdaptiveTurn:
     """Assemble one Adaptive turn without changing permission or formal data."""
 
@@ -397,6 +412,20 @@ def build_adaptive_turn(
         "capabilities": list(CAPABILITY_KEYS),
         "route": route.to_trace(),
     }
+    published_skills = (
+        published_skill_ids_for_route(
+            route.to_trace(),
+            include_artifacts=GRANT_FREE_WRITE_TOOL in policy.allowed_tools,
+        )
+        if skills_available
+        else ()
+    )
+    coach_submission = prompt_owner.coach_submission(extra_context)
+    procedure_directory = (
+        prompt_owner.render_procedure_directory(published_skills)
+        if published_skills
+        else ""
+    )
     omitted, truncated, has_older = _history_fields(history_meta)
     system_prompt = prompt_owner.build_system_prompt()
     prompt_core = render_adaptive_prompt(
@@ -414,6 +443,8 @@ def build_adaptive_turn(
         learning_context=learning_context_wire,
         teaching_context=teaching_context,
         fact_wires=fact_wires,
+        published_skills=published_skills,
+        coach_submission=coach_submission,
     )
     tool_policy = _tool_policy_summary(policy, catalog, include_write_tools=True)
     policy_summary = _tool_policy_summary(policy, catalog, include_write_tools=False)
@@ -432,6 +463,8 @@ def build_adaptive_turn(
         "facts": _sha256_json(fact_wires),
         "teachingRoute": _sha256_json(teaching_context),
         "toolPolicy": _sha256_json(policy_summary),
+        "procedureDirectory": _sha256_text(procedure_directory),
+        "coachSubmission": _sha256_text(coach_submission or ""),
     }
     digests = {
         "systemPromptSha256": digest_base["systemPrompt"],
@@ -441,6 +474,8 @@ def build_adaptive_turn(
         "factsSha256": digest_base["facts"],
         "teachingRouteSha256": digest_base["teachingRoute"],
         "toolPolicySha256": digest_base["toolPolicy"],
+        "procedureDirectorySha256": digest_base["procedureDirectory"],
+        "coachSubmissionSha256": digest_base["coachSubmission"],
         "modelInputSha256": _sha256_json(digest_base),
     }
     trace: dict[str, object] = {
@@ -458,6 +493,7 @@ def build_adaptive_turn(
         "modeSelection": "model_autonomous",
         "capabilities": list(CAPABILITY_KEYS),
         "route": route.to_trace(),
+        "publishedSkills": list(published_skills),
         "inputSources": {
             "currentRequest": "run.user_input",
             "history": "conversation.history",
@@ -468,6 +504,16 @@ def build_adaptive_turn(
             ),
             "facts": "app.services.agent.adaptive_harness_contract",
             "skills": "app.services.agent.skills.routing",
+            "procedureDirectory": (
+                "learning_profile.published_skill_ids_for_route"
+                if published_skills
+                else "not_provided"
+            ),
+            "coachReview": (
+                "run.context.coachReview.submissionText"
+                if coach_submission
+                else "not_provided"
+            ),
             "visualization": "app.services.explainer_visualization_plan",
             "toolPolicy": policy.source,
         },
