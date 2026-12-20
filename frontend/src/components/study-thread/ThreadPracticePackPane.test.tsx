@@ -7,6 +7,7 @@ import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPractice
 import {
   generatePracticePack,
   getPracticePack,
+  recordPracticePackCoachReveal,
   StudyThreadApiError,
   submitPracticePackItem,
   type PracticePack,
@@ -27,12 +28,14 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
     getPracticePack: vi.fn(),
     generatePracticePack: vi.fn(),
     submitPracticePackItem: vi.fn(),
+    recordPracticePackCoachReveal: vi.fn(),
   }
 })
 
 const getPackMock = vi.mocked(getPracticePack)
 const generatePackMock = vi.mocked(generatePracticePack)
 const submitItemMock = vi.mocked(submitPracticePackItem)
+const revealMock = vi.mocked(recordPracticePackCoachReveal)
 
 const THREAD_ID = 'thread-practice-1'
 
@@ -193,6 +196,7 @@ beforeEach(() => {
   getPackMock.mockReset()
   generatePackMock.mockReset()
   submitItemMock.mockReset()
+  revealMock.mockReset()
 })
 
 describe('ThreadPracticePackPane 内容状态（#189）', () => {
@@ -4180,5 +4184,80 @@ describe('ThreadPracticePackPane 中央工作台防剧透上下文默认同步�
     expect(central?.practiceItem?.prompt).toBeNull()
     expect(central?.practiceItem?.visibleOptions).toEqual([])
     expect(central?.practiceItem?.attemptCount).toBe(0)
+  })
+})
+
+describe('ThreadPracticePackPane 教练直接讲默认放行（#1072）', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    threadWorkbenchBridge.resetForTests()
+    revealMock.mockResolvedValue({
+      status: 'applied',
+      threadId: THREAD_ID,
+      itemId: 'item-1',
+      packId: 'pack-1',
+      observationId: 'observation-1',
+      tag: 'coach_revealed_needs_review',
+      tagLabel: '教练已讲 · 需回看',
+      independentMastery: false,
+    })
+  })
+
+  it('未配置任何开关时也显示入口，点击后挂出需回看标签并把完整题干与选项放行给教练', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack()))
+    renderPane()
+
+    const button = await screen.findByTestId('practice-ask-coach-reveal')
+    expect(button).toHaveTextContent('不会，请教练直接讲（记为需回看）')
+    expect(screen.queryByTestId('practice-needs-review-tag')).not.toBeInTheDocument()
+
+    fireEvent.click(button)
+
+    expect(await screen.findByTestId('practice-needs-review-tag')).toHaveTextContent(
+      '教练已讲 · 需回看',
+    )
+    await waitFor(() => {
+      expect(revealMock).toHaveBeenCalledTimes(1)
+    })
+    expect(revealMock).toHaveBeenCalledWith(THREAD_ID, 'item-1', expect.any(String))
+    const central = threadWorkbenchBridge.getCentralWorkbench(THREAD_ID)
+    expect(central?.practiceItem?.revealRequested).toBe(true)
+    expect(central?.practiceItem?.hintViewed).toBe(true)
+    expect(central?.practiceItem?.prompt).toBe('相关性能否直接推出因果？')
+    expect(central?.practiceItem?.visibleOptions).toEqual([
+      { key: 'A', label: '能' },
+      { key: 'B', label: '不能' },
+    ])
+  })
+
+  it('重复点击同一题的入口时复用同一个幂等键，不产生第二条观测请求标识', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack()))
+    renderPane()
+
+    const button = await screen.findByTestId('practice-ask-coach-reveal')
+    fireEvent.click(button)
+    await waitFor(() => {
+      expect(revealMock).toHaveBeenCalledTimes(1)
+    })
+    fireEvent.click(screen.getByTestId('practice-ask-coach-reveal'))
+    await waitFor(() => {
+      expect(revealMock).toHaveBeenCalledTimes(2)
+    })
+    expect(revealMock.mock.calls[0][2]).toBe(revealMock.mock.calls[1][2])
+  })
+
+  it('已请求过的题在重新挂载后仍保留需回看标签', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack()))
+    const first = renderPane()
+
+    fireEvent.click(await screen.findByTestId('practice-ask-coach-reveal'))
+    expect(await screen.findByTestId('practice-needs-review-tag')).toBeInTheDocument()
+    first.unmount()
+
+    renderPane()
+
+    expect(await screen.findByTestId('practice-needs-review-tag')).toHaveTextContent(
+      '教练已讲 · 需回看',
+    )
   })
 })

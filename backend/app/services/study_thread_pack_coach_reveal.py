@@ -4,10 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from app.services import evidence_recovery_flag
 from app.services.study_thread_common import (
     APPLIED,
-    StudyThreadError,
     now_iso,
     require_id,
     require_thread,
@@ -37,12 +35,6 @@ def record_practice_pack_coach_reveal(
     idempotency_key: str,
 ) -> dict[str, Any]:
     """Record a non-mastery observation when the learner asks for a reveal."""
-    if not evidence_recovery_flag.is_enabled():
-        raise StudyThreadError(
-            "FEATURE_DISABLED",
-            "该实验开关未开启。",
-            404,
-        )
     identifier = require_id(thread_id, what="学习线程标识")
     item_identifier = require_id(item_id, what="题包题目标识")
     key = require_key(idempotency_key)
