@@ -44,6 +44,9 @@ import {
   type PaneRetryAction,
 } from '@/lib/study-thread/pane-content-state'
 import {
+  THREAD_SOURCE_COPY,
+} from '@/lib/study-thread/thread-source-state'
+import {
   threadWorkbenchBridge,
   useArtifactAnchor,
   type CentralArtifactState,
@@ -64,6 +67,9 @@ interface ThreadExplainPaneProps {
   sourceState: SourceState
   showModelBlocker?: boolean
   onBindSource: (sourceRef: StudyThreadSourceRef | null) => Promise<void>
+  savingSource?: boolean
+  editingSource?: boolean
+  onEditingSourceChange?: (editing: boolean) => void
   /** 追加文本到当前线程笔记；返回 `false` 表示当前笔记未就绪、未能实际写入。 */
   onAppendToNote: (text: string) => boolean | void
   onExplainExcerpt?: (payload: {
@@ -195,7 +201,7 @@ function ExplainerArticle({
             className="mt-2 border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
             data-testid="explainer-no-material"
           >
-            未绑定资料：本次讲解使用一般知识，不是来自你的资料。
+            {THREAD_SOURCE_COPY.freeTopicExplainerNotice}
           </p>
         )}
         {isDeterministicFallback(provenance) && (
@@ -252,6 +258,9 @@ export function ThreadExplainPane({
   sourceState,
   showModelBlocker = false,
   onBindSource,
+  savingSource = false,
+  editingSource,
+  onEditingSourceChange,
   onAppendToNote,
   onExplainExcerpt,
   sourceOpen,
@@ -265,7 +274,17 @@ export function ThreadExplainPane({
 }: ThreadExplainPaneProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const [openSourceForBinding, setOpenSourceForBinding] = useState(false)
+  const [openSourceForBindingLocal, setOpenSourceForBindingLocal] = useState(false)
+  const [savingSourceLocal, setSavingSourceLocal] = useState(false)
+  const openSourceForBinding = editingSource ?? openSourceForBindingLocal
+  const setOpenSourceForBinding = useCallback(
+    (next: boolean) => {
+      if (onEditingSourceChange) onEditingSourceChange(next)
+      else setOpenSourceForBindingLocal(next)
+    },
+    [onEditingSourceChange],
+  )
+  const effectiveSavingSource = savingSource || savingSourceLocal
   // 讲解**不依赖**资料：没有绑定学习单元时走后端「无资料模式」（一般知识讲解，
   // 返回里带 materialScope: 'none'）。资料是可选增强，不是前置条件
   // （PRODUCT_DEFINITION DEF-03 / PRD P0-01）。
@@ -643,10 +662,15 @@ export function ThreadExplainPane({
   }
 
   async function handleSourceBound(nextRef: StudyThreadSourceRef | null) {
-    await onBindSource(nextRef)
-    if (openSourceForBinding && nextRef) {
-      setOpenSourceForBinding(false)
-      onSourceOpenChange(false)
+    setSavingSourceLocal(true)
+    try {
+      await onBindSource(nextRef)
+      if (openSourceForBinding && nextRef) {
+        setOpenSourceForBinding(false)
+        onSourceOpenChange(false)
+      }
+    } finally {
+      setSavingSourceLocal(false)
     }
   }
 
@@ -842,8 +866,20 @@ export function ThreadExplainPane({
             threadId={thread.id}
             sourceState={sourceState}
             sourceJump={sourceJump}
-            defaultEditingSource={openSourceForBinding}
+            savingSource={effectiveSavingSource}
+            editingSource={openSourceForBinding}
+            onEditingSourceChange={setOpenSourceForBinding}
             onBindSource={handleSourceBound}
+            onBindComplete={(nextRef) => {
+              if (nextRef) {
+                setOpenSourceForBinding(false)
+                onSourceOpenChange(false)
+              }
+            }}
+            onBindCancel={() => {
+              setOpenSourceForBinding(false)
+              onSourceOpenChange(false)
+            }}
             onQuoteEvidence={({ evidenceQuote }) => {
               onAppendToNote(`> 原文摘录：${evidenceQuote}`)
             }}
@@ -921,7 +957,7 @@ export function ThreadExplainPane({
               ) : noMaterial ? (
                 <p className="text-sm leading-relaxed text-[var(--secondary)]">
                   <span data-testid="explainer-no-material">
-                    未绑定资料，讲解基于一般知识，不是来自你的资料。
+                    {THREAD_SOURCE_COPY.freeTopicExplainerNotice}
                   </span>
                 </p>
               ) : (

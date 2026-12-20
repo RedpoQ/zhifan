@@ -80,6 +80,7 @@ import {
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 import { useOperationGate } from '@/lib/single-flight'
 import type { PitfallAnchor } from '@/lib/study-thread/selection'
+import { isThreadSourceReady } from '@/lib/study-thread/thread-source-state'
 import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 import {
   centralTabForView,
@@ -294,7 +295,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   // 从设置返回时，即使当前在测验或笔记，也要刷新右栏依赖的上一次模型失败。
   const explainerBlocked = explainerReadFailureReason(paneContent.explain) !== null
   const needsExplainerRead = view === 'model' || explainerBlocked
-  useExplainerCache(needsExplainerRead ? bundle?.thread.id : undefined, true)
+  useExplainerCache(needsExplainerRead ? bundle?.thread.id : undefined, true, bundle?.sourceState)
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
   /** 划词「记进坑点」之后的确认提示（aria-live），不是持久状态。 */
   const [pitfallNotice, setPitfallNotice] = useState<string | null>(null)
@@ -302,6 +303,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const [reviewNotice, setReviewNotice] = useState<string | null>(null)
   /** 视图 1 的原文对照开合：页面持有，锚点回跳要能把它打开。 */
   const [sourceCompareOpen, setSourceCompareOpen] = useState(false)
+  const [sourceEditingOpen, setSourceEditingOpen] = useState(false)
+  const [savingSource, setSavingSource] = useState(false)
   const [sourceJump, setSourceJump] = useState<(SourceJump & { threadId: string }) | undefined>()
   const [summaryExpanded, setSummaryExpanded] = useState(false)
   const pitfallCandidates = usePitfallCandidates(threadId)
@@ -673,14 +676,26 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   async function handleBindSource(sourceRef: StudyThreadSourceRef | null) {
     if (!bundle) return
-    await updateStudyThread(bundle.thread.id, {
-      idempotencyKey: nextIdempotencyKey('bind-source'),
-      expectedThreadRevision: bundle.thread.revision,
-      sourceRef,
-    })
-    notifyStudyThreadsChanged()
-    await loadBundle()
+    setSavingSource(true)
+    try {
+      await updateStudyThread(bundle.thread.id, {
+        idempotencyKey: nextIdempotencyKey('bind-source'),
+        expectedThreadRevision: bundle.thread.revision,
+        sourceRef,
+      })
+      paneContentStore.resetExplainerForSourceChange(bundle.thread.id)
+      notifyStudyThreadsChanged()
+      await loadBundle()
+    } finally {
+      setSavingSource(false)
+    }
   }
+
+  const handleOpenBindMaterial = useCallback(() => {
+    selectView('model')
+    setSourceCompareOpen(true)
+    setSourceEditingOpen(true)
+  }, [selectView])
 
   async function handleRecoverMissingNote() {
     if (!bundle || recoveringNote) return
@@ -953,10 +968,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       {mapOpen && (
         <KnowledgeMapDialog
           key={sourceState.source?.documentId}
-          documentId={sourceState.source?.documentId ?? null}
+          documentId={isThreadSourceReady(sourceState) ? sourceState.source?.documentId ?? null : null}
           currentUnitId={learningUnitId}
           onClose={closeMap}
           onOpenThread={openThreadFromMap}
+          onBindMaterial={handleOpenBindMaterial}
         />
       )}
       {(!topNavSlot || editingMeta) && (
@@ -1066,6 +1082,9 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   modelCapabilityLoading={modelCapabilityLoading}
                   onOpenNote={() => selectView('pitfall')}
                   onBindSource={handleBindSource}
+                  savingSource={savingSource}
+                  editingSource={sourceEditingOpen}
+                  onEditingSourceChange={setSourceEditingOpen}
                   onAppendToNote={appendToNote}
                   onExplainExcerpt={(payload) => {
                     void handleAskCoachAboutExcerpt(payload)
@@ -1074,7 +1093,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   sourceJump={sourceJump?.threadId === thread.id ? sourceJump : undefined}
                   onSourceOpenChange={(open) => {
                     setSourceCompareOpen(open)
-                    if (!open) setSourceJump(undefined)
+                    if (!open) {
+                      setSourceJump(undefined)
+                      setSourceEditingOpen(false)
+                    }
                   }}
                   onRefreshThread={loadBundle}
                 />
@@ -1165,7 +1187,9 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   checkpoints={bundle.checkpoints}
                   modelBlockedReason={modelBlockedReason}
                   modelCapabilityLoading={modelCapabilityLoading}
-                  hasMaterial={sourceState.status !== 'none'}
+                  hasMaterial={isThreadSourceReady(sourceState)}
+                  sourceState={sourceState}
+                  onBindMaterial={handleOpenBindMaterial}
                   onOpenSource={() => {
                     selectView('model')
                     setSourceCompareOpen(true)
@@ -1245,6 +1269,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               >
                 <ThreadChallengeSection
                   thread={thread}
+                  sourceState={sourceState}
+                  onBindMaterial={handleOpenBindMaterial}
                   activeChallenge={activeChallenge}
                   schedule={schedule}
                   isPrimaryFocus={false}

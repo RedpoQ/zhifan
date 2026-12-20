@@ -159,3 +159,25 @@ it('states when the old reference cannot be read and names the unorganized new v
     '/analysis/doc-1',
   )
 })
+
+it('reports cancel feedback cleanly when closing the inline source picker', async () => {
+  const onBindCancel = vi.fn()
+  const onBindSource = vi.fn(async () => undefined)
+  render(
+    <MemoryRouter>
+      <ThreadSourcePane
+        threadId="thread-1"
+        sourceState={{ status: 'none', source: null, detail: null }}
+        defaultEditingSource
+        onBindSource={onBindSource}
+        onBindCancel={onBindCancel}
+        onQuoteEvidence={vi.fn()}
+      />
+    </MemoryRouter>,
+  )
+
+  fireEvent.click(await screen.findByRole('button', { name: '取消' }))
+  expect(onBindCancel).toHaveBeenCalledOnce()
+  expect(onBindSource).not.toHaveBeenCalled()
+  expect(screen.getByTestId('source-bind-notice')).toHaveTextContent('已取消绑定')
+})

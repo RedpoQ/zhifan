@@ -969,3 +969,64 @@ describe('ThreadChallengeSection 无模型降级（#946 复审）', () => {
     expect(screen.getByRole('button', { name: '手动出题继续' })).toBeEnabled()
   })
 })
+
+describe('ThreadChallengeSection 资料状态一致性（#1060）', () => {
+  it('资料已失效时隐藏可运行的标准题按钮，说明阻断原因并提供重新绑定入口', () => {
+    const onBindMaterial = vi.fn()
+    render(
+      <ThreadChallengeSection
+        thread={THREAD}
+        sourceState={{
+          status: 'missing',
+          source: THREAD.sourceRef,
+          detail: 'document_not_found',
+        }}
+        activeChallenge={null}
+        schedule={null}
+        onFlushDraftSave={async () => null}
+        onRefreshBundle={async () => {}}
+        snapshot={null}
+        setSnapshot={() => {}}
+        onOpenExplainer={() => {}}
+        onBindMaterial={onBindMaterial}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '用本单元标准题检验' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('challenge-standard-question-blocked')).toHaveTextContent(
+      '当前绑定的资料已失效',
+    )
+    expect(screen.getByRole('button', { name: '手动出题继续' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新绑定资料' }))
+    expect(onBindMaterial).toHaveBeenCalledOnce()
+  })
+
+  it('自由课题说明标准题需绑定资料但不阻塞手动与 AI 出题', () => {
+    const onBindMaterial = vi.fn()
+    render(
+      <ThreadChallengeSection
+        thread={{ ...THREAD, sourceRef: null }}
+        sourceState={{ status: 'none', source: null, detail: null }}
+        activeChallenge={null}
+        schedule={null}
+        onFlushDraftSave={async () => null}
+        onRefreshBundle={async () => {}}
+        snapshot={null}
+        setSnapshot={() => {}}
+        onOpenExplainer={() => {}}
+        onBindMaterial={onBindMaterial}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '用本单元标准题检验' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('challenge-standard-question-hint')).toHaveTextContent(
+      '自由课题仍可直接手动出题或让 AI 出题',
+    )
+    expect(screen.getByRole('button', { name: 'AI 出题检验' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '手动出题继续' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '去绑定资料' }))
+    expect(onBindMaterial).toHaveBeenCalledOnce()
+  })
+})

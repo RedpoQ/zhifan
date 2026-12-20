@@ -3,15 +3,25 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LessonTabContent } from './LessonTabContent'
+import { getDocuments, getLearningUnits } from '@/lib/api'
 import { getUnitExplanation } from '@/lib/clients/artifacts'
 import { getAgentCapability, listConversationArtifacts } from '@/lib/clients/agent'
-import { getStudyThreadBundle, type StudyThreadBundle } from '@/lib/clients/study-threads'
+import {
+  getStudyThreadBundle,
+  updateStudyThread,
+  type StudyThreadBundle,
+} from '@/lib/clients/study-threads'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return { ...actual, getDocuments: vi.fn(), getLearningUnits: vi.fn() }
+})
+
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
-  return { ...actual, getStudyThreadBundle: vi.fn() }
+  return { ...actual, getStudyThreadBundle: vi.fn(), updateStudyThread: vi.fn() }
 })
 
 vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
@@ -30,6 +40,9 @@ vi.mock('@/lib/desktop-config-api', async (importOriginal) => {
 })
 
 const getBundleMock = vi.mocked(getStudyThreadBundle)
+const updateThreadMock = vi.mocked(updateStudyThread)
+const getDocumentsMock = vi.mocked(getDocuments)
+const getLearningUnitsMock = vi.mocked(getLearningUnits)
 const getExplanationMock = vi.mocked(getUnitExplanation)
 const listArtifactsMock = vi.mocked(listConversationArtifacts)
 const getCapabilityMock = vi.mocked(getAgentCapability)
@@ -115,6 +128,9 @@ const INTERACTIVE_EXPLAINER = {
 beforeEach(() => {
   paneContentStore.resetForTests()
   getBundleMock.mockReset()
+  updateThreadMock.mockReset()
+  getDocumentsMock.mockReset()
+  getLearningUnitsMock.mockReset()
   getExplanationMock.mockReset()
   listArtifactsMock.mockReset()
   getCapabilityMock.mockReset()
@@ -154,7 +170,7 @@ describe('LessonTabContent 快照写入结果诚实反馈（#884 WARNING 2）', 
       get: () => fakeWin,
     })
 
-    fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+    fireEvent.click(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' }))
     const [{ requestId }] = postMessage.mock.calls[0] as [{ requestId: string }]
 
     act(() => {
@@ -200,7 +216,7 @@ describe('LessonTabContent 快照写入结果诚实反馈（#884 WARNING 2）', 
       get: () => fakeWin,
     })
 
-    fireEvent.click(screen.getByRole('button', { name: '演示状态记入笔记' }))
+    fireEvent.click(screen.getByRole('button', { name: '记录当前步骤到本线程笔记' }))
     const [{ requestId }] = postMessage.mock.calls[0] as [{ requestId: string }]
 
     act(() => {
@@ -253,5 +269,97 @@ describe('LessonTabContent 无模型时展示真实阻塞状态', () => {
       'no_credential',
     )
     expect(screen.queryByRole('button', { name: /生成本节讲解/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('LessonTabContent 绑定资料刷新不卸载讲解面板（#1061）', () => {
+  it('handleBindSource 刷新 bundle 时不切回 loading，保持已挂载面板', async () => {
+    const boundBundle: StudyThreadBundle = {
+      ...makeBundle(true),
+      thread: {
+        ...makeBundle(true).thread,
+        revision: 2,
+        sourceRef: { documentId: 'doc-1', learningUnitId: 'unit-1' },
+      },
+      sourceState: {
+        status: 'ready',
+        source: { documentId: 'doc-1', learningUnitId: 'unit-1' },
+        detail: null,
+      },
+    }
+    let resolveRefresh!: (value: StudyThreadBundle) => void
+    getExplanationMock.mockRejectedValue(new Error('not found'))
+    getBundleMock
+      .mockResolvedValueOnce(makeBundle(true))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRefresh = resolve
+          }),
+      )
+    updateThreadMock.mockResolvedValue({ status: 'applied', thread: boundBundle.thread } as never)
+    getDocumentsMock.mockResolvedValue({
+      documents: [
+        {
+          id: 'doc-1',
+          title: '材料一',
+          fileName: 'm1.pdf',
+          pageCount: 1,
+          chunkCount: 1,
+          status: 'ready',
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+      total: 1,
+    })
+    getLearningUnitsMock.mockResolvedValue({
+      documentId: 'doc-1',
+      units: [
+        {
+          id: 'unit-1',
+          documentId: 'doc-1',
+          title: '单元一',
+          summary: '',
+          keyPoints: [],
+          difficulties: [],
+          sourceRefs: [],
+          status: 'active',
+        },
+      ],
+      total: 1,
+    })
+
+    render(
+      <MemoryRouter>
+        <LessonTabContent
+          content={{ kind: 'lesson', id: 'thread-lesson-tab-1' }}
+          paneId="pane-1"
+          tabId="tab-1"
+          active
+          adapter={null}
+          reportTitle={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    const bindBtn = await screen.findByRole('button', { name: '去绑定资料' })
+    const container = screen.getByTestId('lesson-tab-content')
+    fireEvent.click(bindBtn)
+    fireEvent.change(await screen.findByLabelText('资料文档'), { target: { value: 'doc-1' } })
+    fireEvent.change(await screen.findByLabelText('学习单元'), { target: { value: 'unit-1' } })
+    fireEvent.click(screen.getByRole('button', { name: '确认绑定资料' }))
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByTestId('lesson-tab-loading')).not.toBeInTheDocument()
+    expect(screen.getByTestId('lesson-tab-content')).toBe(container)
+
+    await act(async () => {
+      resolveRefresh(boundBundle)
+      await Promise.resolve()
+    })
+    expect(screen.getByTestId('lesson-tab-content')).toBe(container)
+    expect(updateThreadMock).toHaveBeenCalledTimes(1)
   })
 })

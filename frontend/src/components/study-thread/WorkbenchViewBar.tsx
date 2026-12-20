@@ -16,6 +16,7 @@ import {
   viewTitle,
   type WorkbenchViewId,
 } from '@/lib/study-thread/workbench-view'
+import { THREAD_SOURCE_COPY } from '@/lib/study-thread/thread-source-state'
 import { useSlidingIndicator } from '@/lib/use-sliding-indicator'
 
 export function WorkbenchViewBar({
@@ -117,7 +118,7 @@ export function WorkbenchViewBar({
         variant="secondary"
         aria-haspopup="dialog"
         aria-label="导图"
-        title="项目知识导图"
+        title={THREAD_SOURCE_COPY.knowledgeMapTriggerTitle}
         onClick={onOpenMap}
         data-testid="workbench-view-map"
         className="h-8 min-h-8 shrink-0 gap-1 whitespace-nowrap px-2 text-xs @[720px]:px-3"

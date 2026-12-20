@@ -441,6 +441,10 @@ export const paneContentStore = {
     patchExplain(threadId, { phase: 'ready', explainer, failure: null })
   },
 
+  resetExplainerForSourceChange(threadId: string): void {
+    patchExplain(threadId, { phase: 'idle', explainer: null, failure: null })
+  },
+
   /** 生成失败：保留 `explainer`，只记失败与重试动作。 */
   failExplainer(
     threadId: string,

@@ -32,6 +32,7 @@ import {
   type PracticePack,
   type PracticePackItem,
   type PracticePackItemKind,
+  type SourceState,
   type StudyThreadCheckpoint,
   type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
@@ -44,6 +45,7 @@ import {
 import { packResponseMatchesThread } from '@/lib/study-thread/practice-pack-progress'
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
+import { THREAD_SOURCE_COPY, threadSourceMode } from '@/lib/study-thread/thread-source-state'
 import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { agentSession } from '@/lib/agent/session-store'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
@@ -65,6 +67,8 @@ interface ThreadPracticePackPaneProps {
   modelBlockedReason?: ModelUnavailableReason | null
   modelCapabilityLoading?: boolean
   hasMaterial?: boolean
+  sourceState?: SourceState
+  onBindMaterial?: () => void
   onOpenSource?: () => void
   focusRequest?: { id: number; itemId: string | null; summary: boolean } | null
   onFocusRequestHandled?: (requestId: number) => void
@@ -275,10 +279,19 @@ export function ThreadPracticePackPane({
   modelBlockedReason = null,
   modelCapabilityLoading = false,
   hasMaterial = false,
+  sourceState,
+  onBindMaterial,
   onOpenSource,
   focusRequest = null,
   onFocusRequestHandled,
 }: ThreadPracticePackPaneProps) {
+  const hasExplicitSourceState = sourceState !== undefined
+  const sourceMode = hasExplicitSourceState
+    ? threadSourceMode(sourceState)
+    : hasMaterial
+      ? 'ready'
+      : 'none'
+  const materialReady = sourceMode === 'ready'
   const operations = useOperationGate()
   const bridge = useThreadWorkbenchBridge()
   const effectiveRevision =
@@ -756,7 +769,7 @@ export function ThreadPracticePackPane({
               正在读取模型状态…
             </p>
           )}
-          {modelBlocked && hasMaterial && onOpenSource && (
+          {modelBlocked && materialReady && onOpenSource && (
             <Button
               type="button"
               variant="primary"
@@ -766,6 +779,51 @@ export function ThreadPracticePackPane({
               <Icon icon={ArrowLeft} className="h-5 w-5" />
               查看原文对照
             </Button>
+          )}
+          {hasExplicitSourceState && sourceMode === 'invalid' && (
+            <div
+              role="status"
+              data-testid="practice-source-invalid"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
+            >
+              <p className="min-w-0 flex-1 leading-relaxed">
+                {THREAD_SOURCE_COPY.invalidSourceSummary(
+                  sourceState.status === 'missing' ? 'missing' : 'unlocatable',
+                )}
+              </p>
+              {onBindMaterial && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="h-7 min-h-0 shrink-0 px-2 text-xs"
+                  onClick={onBindMaterial}
+                >
+                  {THREAD_SOURCE_COPY.rebindAction}
+                </Button>
+              )}
+            </div>
+          )}
+          {hasExplicitSourceState && sourceMode === 'none' && (
+            <div
+              data-testid="practice-free-topic-hint"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--secondary)]"
+            >
+              <p className="min-w-0 flex-1 leading-relaxed">
+                {modelBlocked
+                  ? THREAD_SOURCE_COPY.freeTopicPracticeModelBlocked
+                  : THREAD_SOURCE_COPY.freeTopicPracticeNotice}
+              </p>
+              {onBindMaterial && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-7 min-h-0 shrink-0 px-2 text-xs"
+                  onClick={onBindMaterial}
+                >
+                  {THREAD_SOURCE_COPY.bindAction}
+                </Button>
+              )}
+            </div>
           )}
           {generating && (
             <p

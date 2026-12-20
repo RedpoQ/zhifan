@@ -12,6 +12,7 @@ import {
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
+import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { useModelReadiness } from '@/lib/use-model-readiness'
 import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 
@@ -22,24 +23,36 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   const [sourceOpen, setSourceOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [refreshError, setRefreshError] = useState<string | null>(null)
   const mountedRef = useRef(true)
+  const loadedThreadIdRef = useRef<string | null>(null)
   const { blockedReason: modelBlockedReason, loading: modelCapabilityLoading } = useModelReadiness()
-  useExplainerCache(!loading && !error ? bundle?.thread.id : undefined)
+  useExplainerCache(!loading && !error ? bundle?.thread.id : undefined, false, bundle?.sourceState)
 
   const loadBundle = useCallback(async () => {
     if (!threadId) return
-    setLoading(true)
-    setError(null)
+    const isInitialLoad = loadedThreadIdRef.current !== threadId
+    if (isInitialLoad) {
+      setLoading(true)
+      setError(null)
+    }
+    setRefreshError(null)
     try {
       const next = await getStudyThreadBundle(threadId)
       if (!mountedRef.current) return
+      loadedThreadIdRef.current = threadId
       setBundle(next)
       reportTitle?.(next.thread.title ? `讲解 · ${next.thread.title}` : '讲解')
     } catch (reason: unknown) {
       if (!mountedRef.current) return
-      setError(reason instanceof Error ? reason.message : '读取讲解上下文失败')
+      const message = reason instanceof Error ? reason.message : '读取讲解上下文失败'
+      if (isInitialLoad) {
+        setError(message)
+      } else {
+        setRefreshError(message)
+      }
     } finally {
-      if (mountedRef.current) setLoading(false)
+      if (mountedRef.current && isInitialLoad) setLoading(false)
     }
   }, [threadId, reportTitle])
 
@@ -62,6 +75,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
       sourceRef,
     })
     notifyStudyThreadsChanged()
+    paneContentStore.resetExplainerForSourceChange(bundle.thread.id)
     await loadBundle()
   }
 
@@ -101,6 +115,11 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
 
   return (
     <div className="h-full min-h-0 overflow-y-auto bg-[var(--panel-bg)] p-5" data-testid="lesson-tab-content">
+      {refreshError && (
+        <p role="alert" data-testid="lesson-tab-refresh-error" className="mb-3 text-xs text-[var(--error-text)]">
+          {refreshError}
+        </p>
+      )}
       <ThreadExplainPane
         thread={bundle.thread}
         sourceState={bundle.sourceState}

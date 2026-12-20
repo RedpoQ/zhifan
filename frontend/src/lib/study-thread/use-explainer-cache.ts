@@ -2,9 +2,19 @@ import { useEffect } from 'react'
 
 import { ModelNotConfiguredError } from '@/lib/api-errors'
 import { ArtifactApiError, getUnitExplanation } from '@/lib/clients/artifacts'
+import type { SourceState } from '@/lib/clients/study-threads'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
+import { threadSourceBindingKey } from '@/lib/study-thread/thread-source-state'
 
-export function useExplainerCache(threadId: string | undefined, checkModel = false): void {
+export function useExplainerCache(
+  threadId: string | undefined,
+  checkModel = false,
+  sourceState?: SourceState | null,
+): void {
+  const sourceKey = sourceState
+    ? threadSourceBindingKey(threadId, sourceState)
+    : (threadId ?? '')
+
   useEffect(() => {
     if (!threadId) return
     const controller = new AbortController()
@@ -33,5 +43,5 @@ export function useExplainerCache(threadId: string | undefined, checkModel = fal
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [threadId, checkModel])
+  }, [threadId, checkModel, sourceKey])
 }

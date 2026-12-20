@@ -22,6 +22,10 @@ import {
   type StudyThreadSourceRecovery,
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
+import {
+  THREAD_SOURCE_COPY,
+  threadSourceBindingKey,
+} from '@/lib/study-thread/thread-source-state'
 
 export type SourceJump = { chunkId: string; request: number }
 
@@ -31,7 +35,11 @@ type ThreadSourcePaneProps = {
   sourceJump?: SourceJump
   savingSource?: boolean
   defaultEditingSource?: boolean
+  editingSource?: boolean
+  onEditingSourceChange?: (editing: boolean) => void
   onBindSource: (sourceRef: StudyThreadSourceRef | null) => Promise<void>
+  onBindComplete?: (sourceRef: StudyThreadSourceRef | null) => void
+  onBindCancel?: () => void
   onQuoteEvidence: (payload: { evidenceQuote: string; sourceRef: StudyThreadSourceRef }) => void
   onExplainExcerpt?: (payload: { excerpt: string; sourceTitle: string }) => void
 }
@@ -82,11 +90,26 @@ export function ThreadSourcePane({
   sourceJump,
   savingSource = false,
   defaultEditingSource = false,
+  editingSource: editingSourceProp,
+  onEditingSourceChange,
   onBindSource,
+  onBindComplete,
+  onBindCancel,
   onQuoteEvidence,
   onExplainExcerpt,
 }: ThreadSourcePaneProps) {
-  const [editingSource, setEditingSource] = useState(defaultEditingSource)
+  const [internalEditingSource, setInternalEditingSource] = useState(defaultEditingSource)
+  const editingSource = editingSourceProp ?? internalEditingSource
+  const setEditingSource = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const value = typeof next === 'function' ? next(editingSource) : next
+      if (editingSourceProp === undefined) {
+        setInternalEditingSource(value)
+      }
+      onEditingSourceChange?.(value)
+    },
+    [editingSource, editingSourceProp, onEditingSourceChange],
+  )
   const [reading, setReading] = useState<ReadingResponse | null>(null)
   const [readingError, setReadingError] = useState<string | null>(null)
   const [loadingReading, setLoadingReading] = useState(false)
@@ -97,15 +120,11 @@ export function ThreadSourcePane({
   const chunkId = sourceJump?.chunkId ?? boundSource?.chunkId ?? null
   const [reloadTick, setReloadTick] = useState(0)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [bindNotice, setBindNotice] = useState<{ tone: 'success' | 'info'; text: string } | null>(
+    null,
+  )
   const needsRecovery = sourceState.status === 'missing' || sourceState.status === 'unlocatable'
-  const recoveryKey = [
-    threadId,
-    sourceState.status,
-    sourceState.source?.documentId ?? '',
-    sourceState.source?.learningUnitId ?? '',
-    sourceState.source?.chunkId ?? '',
-    sourceState.source?.contentRevisionId ?? '',
-  ].join(':')
+  const recoveryKey = threadSourceBindingKey(threadId, sourceState)
   const [recoveryState, setRecoveryState] = useState<{
     key: string
     data: StudyThreadSourceRecovery | null
@@ -185,13 +204,26 @@ export function ThreadSourcePane({
 
   async function handleConfirmBind(nextSource: StudyThreadSourceRef | null) {
     setSaveError(null)
+    setBindNotice(null)
     try {
       await onBindSource(nextSource)
       setEditingSource(false)
       setStagedSelection(null)
+      setBindNotice({
+        tone: 'success',
+        text: nextSource ? '已更新资料绑定。' : '已解除资料绑定，可继续无资料学习。',
+      })
+      onBindComplete?.(nextSource)
     } catch (reason: unknown) {
       setSaveError(reason instanceof Error ? reason.message : '更新资料位置失败，原绑定保持不变')
     }
+  }
+
+  function handleCancelBind() {
+    setSaveError(null)
+    setEditingSource(false)
+    setBindNotice({ tone: 'info', text: '已取消绑定，可继续当前学习。' })
+    onBindCancel?.()
   }
 
   async function handleConfirmCandidate() {
@@ -222,9 +254,13 @@ export function ThreadSourcePane({
         <Button
           type="button"
           variant="ghost"
-          onClick={() => setEditingSource((prev) => !prev)}
+          disabled={savingSource}
+          onClick={() => {
+            setBindNotice(null)
+            setEditingSource((prev) => !prev)
+          }}
         >
-          {editingSource ? '收起' : boundSource ? '调整位置' : '绑定资料'}
+          {editingSource ? '收起' : boundSource ? '调整位置' : THREAD_SOURCE_COPY.bindAction}
         </Button>
       </div>
 
@@ -234,8 +270,22 @@ export function ThreadSourcePane({
           saving={savingSource}
           confirmVariant={sourceState.status === 'none' ? 'primary' : 'secondary'}
           onConfirm={handleConfirmBind}
-          onCancel={() => setEditingSource(false)}
+          onCancel={handleCancelBind}
         />
+      )}
+
+      {bindNotice && (
+        <p
+          role="status"
+          data-testid="source-bind-notice"
+          className={
+            bindNotice.tone === 'success'
+              ? 'text-xs leading-relaxed text-[var(--success-text)]'
+              : 'text-xs leading-relaxed text-[var(--secondary)]'
+          }
+        >
+          {bindNotice.text}
+        </p>
       )}
 
       {saveError && (
@@ -418,7 +468,7 @@ export function ThreadSourcePane({
       ) : sourceState.status === 'none' ? (
         !editingSource && (
           <p className="py-2 text-sm text-[var(--secondary)]">
-            未绑定资料位置，无资料也可继续写作与演练。
+            {THREAD_SOURCE_COPY.freeTopicContinue}
           </p>
         )
       ) : readingError ? (
