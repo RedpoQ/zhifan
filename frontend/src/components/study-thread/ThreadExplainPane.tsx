@@ -306,6 +306,7 @@ export function ThreadExplainPane({
   const [selectedRead, setSelectedRead] = useState<{ key: string; read: SelectedModelRead } | null>(
     null,
   )
+  const [selectedReloadSeq, setSelectedReloadSeq] = useState(0)
 
   // 会话里的讲解 artifact 引用：只读、失败不影响本节讲解。
   useEffect(() => {
@@ -330,7 +331,11 @@ export function ThreadExplainPane({
   const conversationRefs =
     refsState && refsState.conversationId === thread.conversationId ? refsState.refs : []
 
-  const activeIframeRef = useRef<HTMLIFrameElement | null>(null)
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const mainIframeRef = useRef<HTMLIFrameElement | null>(null)
+  const selectedIframeRef = useRef<HTMLIFrameElement | null>(null)
+  const savedScrollRef = useRef<{ target: HTMLElement | Window; top: number } | null>(null)
+  const prevShowingSelectedRef = useRef(false)
   const onAppendToNoteRef = useRef(onAppendToNote)
   const pendingSnapshotRef = useRef<{ requestId: string; timer: number } | null>(null)
   const snapshotSeqRef = useRef(0)
@@ -338,7 +343,8 @@ export function ThreadExplainPane({
     key: string
     kind: 'requesting' | 'saved' | 'unavailable' | 'write-failed'
   } | null>(null)
-  const [currentExplainerStep, setCurrentExplainerStep] = useState<CentralExplainerStep | null>(null)
+  const [mainExplainerStep, setMainExplainerStep] = useState<CentralExplainerStep | null>(null)
+  const [selectedExplainerStep, setSelectedExplainerStep] = useState<CentralExplainerStep | null>(null)
 
   useLayoutEffect(() => {
     onAppendToNoteRef.current = onAppendToNote
@@ -364,15 +370,22 @@ export function ThreadExplainPane({
           selectedState.artifact.html.trim(),
       )
     : isInteractive
-  const activeFrameKey = showingSelected
-    ? selectedState?.status === 'ready'
+  const mainFrameKey = doc
+    ? `current:${currentModelId ?? thread.id}@${explainer?.artifact.revision ?? 0}:${isInteractive ? 'i' : 's'}`
+    : 'current:none'
+  const selectedFrameKey =
+    showingSelected && selectedState?.status === 'ready'
       ? `selected:${selectedState.artifact.artifactId}@${selectedState.artifact.revision}:${activeInteractive ? 'i' : 's'}`
       : 'selected:none'
-    : doc
-      ? `current:${currentModelId ?? thread.id}@${explainer?.artifact.revision ?? 0}:${activeInteractive ? 'i' : 's'}`
-      : 'current:none'
+  const activeFrameKey = showingSelected && selectedState?.status === 'ready' ? selectedFrameKey : mainFrameKey
   const activeSnapshotNotice =
     snapshotNotice && snapshotNotice.key === activeFrameKey ? snapshotNotice.kind : null
+
+  const selectedRefTitle =
+    selectedState?.status === 'ready'
+      ? selectedState.artifact.title
+      : conversationRefs.find((ref) => ref.artifactId === selectedArtifactId)?.title?.trim() ||
+        '已选图解'
 
   const centralArtifact: CentralArtifactState | null = (() => {
     if (showingSelected) {
@@ -383,7 +396,7 @@ export function ThreadExplainPane({
           title: selectedState.artifact.title,
           kind: 'interactive_html',
           summary: selectedState.artifact.summaryMarkdown || null,
-          currentStep: currentExplainerStep,
+          currentStep: selectedExplainerStep,
           interaction: null,
         }
       }
@@ -391,14 +404,13 @@ export function ThreadExplainPane({
         return {
           artifactId: selectedState.artifactId,
           revision: null,
-          title: '交互卡片',
+          title: selectedRefTitle,
           kind: 'openui',
           summary: null,
           currentStep: null,
           interaction: null,
         }
       }
-      return null
     }
     if (!doc || !currentModelId) return null
     return {
@@ -407,7 +419,7 @@ export function ThreadExplainPane({
       title: doc.title || explainer?.artifact.title || '讲解',
       kind: 'interactive_html',
       summary: doc.summaryMarkdown || null,
-      currentStep: currentExplainerStep,
+      currentStep: mainExplainerStep,
       interaction: null,
     }
   })()
@@ -415,8 +427,45 @@ export function ThreadExplainPane({
   centralArtifactRef.current = centralArtifact
 
   useEffect(() => {
-    setCurrentExplainerStep(null)
-  }, [activeFrameKey])
+    setMainExplainerStep(null)
+  }, [mainFrameKey])
+
+  useEffect(() => {
+    setSelectedExplainerStep(null)
+  }, [selectedFrameKey])
+
+  useLayoutEffect(() => {
+    const wasShowing = prevShowingSelectedRef.current
+    prevShowingSelectedRef.current = showingSelected
+    if (!wasShowing && showingSelected) {
+      const node = containerRef.current
+      let parent: HTMLElement | null = node?.parentElement ?? null
+      while (parent) {
+        const overflowY = window.getComputedStyle(parent).overflowY
+        if (overflowY === 'auto' || overflowY === 'scroll') {
+          savedScrollRef.current = { target: parent, top: parent.scrollTop }
+          return
+        }
+        parent = parent.parentElement
+      }
+      savedScrollRef.current = { target: window, top: window.scrollY }
+    } else if (wasShowing && !showingSelected && savedScrollRef.current) {
+      const saved = savedScrollRef.current
+      savedScrollRef.current = null
+      const restore = () => {
+        if (saved.target instanceof Window) {
+          saved.target.scrollTo({ top: saved.top })
+        } else {
+          saved.target.scrollTop = saved.top
+        }
+      }
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(restore)
+      } else {
+        restore()
+      }
+    }
+  }, [showingSelected])
 
   useEffect(() => {
     if (!syncCentralContext || !thread.id) return
@@ -428,7 +477,9 @@ export function ThreadExplainPane({
 
   useLayoutEffect(() => {
     function handleMessage(event: MessageEvent) {
-      if (!isMessageFromFrame(event, activeIframeRef.current)) return
+      const fromSelected = isMessageFromFrame(event, selectedIframeRef.current)
+      const fromMain = isMessageFromFrame(event, mainIframeRef.current)
+      if (!fromSelected && !fromMain) return
       const state = parseExplainerStateMessage(event.data)
       if (state) {
         const nextStep = {
@@ -438,8 +489,18 @@ export function ThreadExplainPane({
           text: state.text,
           page: state.page,
         }
-        setCurrentExplainerStep(nextStep)
-        if (syncCentralContext && thread.id && centralArtifactRef.current) {
+        if (fromSelected) {
+          setSelectedExplainerStep(nextStep)
+        } else {
+          setMainExplainerStep(nextStep)
+        }
+        const selectedOwnsCentral = showingSelected && selectedState?.status === 'ready'
+        if (
+          syncCentralContext &&
+          thread.id &&
+          centralArtifactRef.current &&
+          ((fromSelected && selectedOwnsCentral) || (fromMain && !selectedOwnsCentral))
+        ) {
           threadWorkbenchBridge.setCentralWorkbench(thread.id, {
             tab: 'explainer',
             artifact: { ...centralArtifactRef.current, currentStep: nextStep },
@@ -449,6 +510,7 @@ export function ThreadExplainPane({
       }
       const parsed = parseExplainerSnapshotMessage(event.data)
       if (!parsed) return
+      const targetKey = fromSelected ? selectedFrameKey : mainFrameKey
       const pending = pendingSnapshotRef.current
       if (parsed.requestId !== null) {
         // 带 requestId 的响应必须匹配当前在途请求，忽略超时或已被覆盖的旧消息。
@@ -459,7 +521,7 @@ export function ThreadExplainPane({
         pendingSnapshotRef.current = null
       }
       const written = onAppendToNoteRef.current(parsed.summary) !== false
-      setSnapshotNotice({ key: activeFrameKey, kind: written ? 'saved' : 'write-failed' })
+      setSnapshotNotice({ key: targetKey, kind: written ? 'saved' : 'write-failed' })
     }
     window.addEventListener('message', handleMessage)
     return () => {
@@ -471,7 +533,7 @@ export function ThreadExplainPane({
       // 切换模型/iframe 时清除上一模型的提示与在途 requesting，避免 A→B→A 复现旧状态或永久禁用按钮。
       setSnapshotNotice((prev) => (prev && prev.key === activeFrameKey ? null : prev))
     }
-  }, [activeFrameKey, syncCentralContext, thread.id])
+  }, [activeFrameKey, mainFrameKey, selectedFrameKey, selectedState?.status, showingSelected, syncCentralContext, thread.id])
 
   // 选中的工件（右栏入口或胶囊选中）：只有它是真实存在的 artifact 时才去读；
   // 读失败说清楚。渲染器按 `kind` 分派：`openui` 交 OpenUI，其余交讲解解码器。
@@ -511,7 +573,7 @@ export function ThreadExplainPane({
     return () => {
       controller.abort()
     }
-  }, [selectedArtifactId, currentModelId])
+  }, [selectedArtifactId, currentModelId, selectedReloadSeq])
 
   async function handleGenerate(options: GenerateOptions = {}) {
     if (paneContentStore.read(thread.id).explain.phase === 'generating') return
@@ -546,7 +608,11 @@ export function ThreadExplainPane({
       window.clearTimeout(pendingSnapshotRef.current.timer)
       pendingSnapshotRef.current = null
     }
-    const frameWindow = activeIframeRef.current?.contentWindow ?? null
+    const targetFrame =
+      showingSelected && selectedState?.status === 'ready'
+        ? selectedIframeRef.current
+        : mainIframeRef.current
+    const frameWindow = targetFrame?.contentWindow ?? null
     if (!frameWindow) {
       setSnapshotNotice({ key: activeFrameKey, kind: 'unavailable' })
       return
@@ -592,8 +658,9 @@ export function ThreadExplainPane({
 
   return (
     <div
+      ref={containerRef}
       className={`mx-auto w-full min-w-0 space-y-4 ${
-        activeInteractive ? 'max-w-[56rem]' : 'max-w-[68ch]'
+        showingSelected ? 'max-w-[96rem]' : activeInteractive ? 'max-w-[56rem]' : 'max-w-[68ch]'
       }`}
     >
       {showTopToolbar && (
@@ -805,17 +872,150 @@ export function ThreadExplainPane({
         </div>
       )}
 
-      {showingSelected ? (
-        selectedState === null || selectedState.status === 'loading' ? (
-          <p role="status" className="py-6 text-sm text-[var(--secondary)]">
-            正在读取这个模型…
-          </p>
-        ) : selectedState.status === 'openui' ? (
-          <div className="space-y-2" data-testid="explainer-openui-anchor">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs leading-relaxed text-[var(--secondary)]">
-                这张交互图解来自教练，已在中央打开。
-              </p>
+      <div
+        data-testid={showingSelected ? 'explainer-split-layout' : undefined}
+        className={
+          showingSelected
+            ? 'grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-2'
+            : 'min-w-0 space-y-4'
+        }
+      >
+        <section
+          aria-label={showingSelected ? '本节讲解' : undefined}
+          data-testid="explainer-primary-pane"
+          className={
+            showingSelected
+              ? 'min-w-0 space-y-3 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-4'
+              : 'min-w-0 space-y-4'
+          }
+        >
+          {showingSelected && (
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
+              <h3 className="text-xs font-semibold text-[var(--ink)]">本节讲解</h3>
+            </div>
+          )}
+          {loading && !doc ? (
+            <p className="py-6 text-sm text-[var(--secondary)]">正在读取本节讲解…</p>
+          ) : !doc ? (
+            <div className="mx-auto w-full max-w-[68ch] space-y-4 py-2">
+              {modelBlocked ? (
+                <p className="text-sm leading-relaxed text-[var(--secondary)]">
+                  <span data-testid="explainer-model-blocked-local">
+                    模型暂不可用；可先记下自己的理解，本地笔记与复习不受影响。
+                  </span>
+                </p>
+              ) : noMaterial ? (
+                <p className="text-sm leading-relaxed text-[var(--secondary)]">
+                  <span data-testid="explainer-no-material">
+                    未绑定资料，讲解基于一般知识，不是来自你的资料。
+                  </span>
+                </p>
+              ) : (
+                <p className="text-sm leading-relaxed text-[var(--secondary)]">
+                  尚未生成 AI 讲解；你可以先展开「原文对照」直接阅读，或在配置模型后生成讲解。
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {!modelBlocked && !modelPending && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                    disabled={generating}
+                    onClick={() => void handleGenerate()}
+                  >
+                    <Icon icon={Cpu} className="h-5 w-5" />
+                    {generating ? '正在生成讲解…' : '生成本节讲解'}
+                  </Button>
+                )}
+                {modelPending && (
+                  <span role="status" data-testid="explainer-model-loading" className="text-xs text-[var(--secondary)]">
+                    正在读取模型状态…
+                  </span>
+                )}
+                {modelBlocked ? (
+                  noMaterial ? (
+                    onOpenNote ? (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                        onClick={onOpenNote}
+                      >
+                        <Icon icon={StickyNote} className="size-4" iconClassName="size-4" />
+                        记下我的理解
+                      </Button>
+                    ) : null
+                  ) : (
+                    !sourceOpen && (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                        onClick={() => onSourceOpenChange(true)}
+                      >
+                        <Icon icon={BookOpen} className="size-4" iconClassName="size-4" />
+                        查看原文对照
+                      </Button>
+                    )
+                  )
+                ) : noMaterial ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                    onClick={() => {
+                      setOpenSourceForBinding(true)
+                      onSourceOpenChange(true)
+                    }}
+                  >
+                    去绑定资料
+                  </Button>
+                ) : (
+                  !sourceOpen && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                      onClick={() => onSourceOpenChange(true)}
+                    >
+                      <Icon icon={BookOpen} className="size-4" iconClassName="size-4" />
+                      查看原文对照
+                    </Button>
+                  )
+                )}
+              </div>
+            </div>
+          ) : (
+            <ExplainerArticle
+              key={currentModelId}
+              title={doc.title}
+              complexity={doc.complexity}
+              html={doc.html}
+              summaryMarkdown={doc.summaryMarkdown}
+              fallbackBlocks={doc.fallbackBlocks}
+              provenance={doc.provenance}
+              demoFallbackReason={doc.demoFallbackReason ?? null}
+              visualization={doc.visualization ?? null}
+              noMaterial={noMaterial}
+              iframeRef={mainIframeRef}
+              onAppendToNote={onAppendToNote}
+              onRegenerate={modelBlocked ? undefined : () => void handleGenerate({ regenerate: true })}
+              generating={generating}
+            />
+          )}
+        </section>
+
+        {showingSelected && (
+          <aside
+            aria-label="已选图解"
+            data-testid="explainer-secondary-pane"
+            className="min-w-0 space-y-3 rounded-card border border-[var(--brand-border)] bg-[var(--panel-bg)] p-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
+              <h3 className="min-w-0 truncate text-xs font-semibold text-[var(--ink)]">
+                {selectedRefTitle}
+              </h3>
               <Button
                 type="button"
                 variant="secondary"
@@ -823,160 +1023,67 @@ export function ThreadExplainPane({
                 data-testid="explainer-back-to-current"
                 onClick={() => setSelectedArtifactId(null)}
               >
-                回到本节讲解
+                关闭图解
               </Button>
             </div>
-            <div className="overflow-hidden rounded-card border border-[var(--brand-border)] bg-[var(--panel-bg)]">
-              <ThreadOpenUICard
-                threadId={thread.id}
-                threadRevision={thread.revision}
-                onRefreshThread={onRefreshThread}
-                artifactId={selectedState.artifactId}
-              />
-            </div>
-          </div>
-        ) : selectedState.status === 'failed' ? (
-          <div
-            role="alert"
-            data-testid="explainer-model-failure"
-            className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
-          >
-            <p>{selectedState.message}</p>
-            <Button
-              type="button"
-              variant="secondary"
-              className="h-8 min-h-0 px-3 text-xs"
-              onClick={() => setSelectedArtifactId(null)}
-            >
-              回到本节讲解
-            </Button>
-          </div>
-        ) : (
-          <ExplainerArticle
-            key={selectedState.artifact.artifactId}
-            title={selectedState.artifact.title}
-            complexity={selectedState.artifact.complexity}
-            html={selectedState.artifact.html}
-            summaryMarkdown={selectedState.artifact.summaryMarkdown}
-            fallbackBlocks={selectedState.artifact.fallbackBlocks}
-            provenance={selectedState.artifact.provenance}
-            demoFallbackReason={selectedState.artifact.demoFallbackReason}
-            visualization={selectedState.artifact.visualization}
-            noMaterial={false}
-            iframeRef={activeIframeRef}
-            onAppendToNote={onAppendToNote}
-          />
-        )
-      ) : loading && !doc ? (
-        <p className="py-6 text-sm text-[var(--secondary)]">正在读取本节讲解…</p>
-      ) : !doc ? (
-        <div className="mx-auto w-full max-w-[68ch] space-y-4 py-2">
-          {modelBlocked ? (
-            <p className="text-sm leading-relaxed text-[var(--secondary)]">
-              <span data-testid="explainer-model-blocked-local">
-                模型暂不可用；可先记下自己的理解，本地笔记与复习不受影响。
-              </span>
-            </p>
-          ) : noMaterial ? (
-            <p className="text-sm leading-relaxed text-[var(--secondary)]">
-              <span data-testid="explainer-no-material">
-                未绑定资料，讲解基于一般知识，不是来自你的资料。
-              </span>
-            </p>
-          ) : (
-            <p className="text-sm leading-relaxed text-[var(--secondary)]">
-              尚未生成 AI 讲解；你可以先展开「原文对照」直接阅读，或在配置模型后生成讲解。
-            </p>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            {!modelBlocked && !modelPending && (
-              <Button
-                type="button"
-                variant="primary"
-                className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-                disabled={generating}
-                onClick={() => void handleGenerate()}
+            {selectedState === null || selectedState.status === 'loading' ? (
+              <p role="status" className="py-6 text-sm text-[var(--secondary)]">
+                正在读取这个图解…
+              </p>
+            ) : selectedState.status === 'openui' ? (
+              <div className="space-y-2" data-testid="explainer-openui-anchor">
+                <p className="text-xs leading-relaxed text-[var(--secondary)]">
+                  这张交互图解来自教练，已在副栏打开；左侧本节讲解保持不变。
+                </p>
+                <div className="overflow-hidden rounded-card border border-[var(--border)] bg-[var(--panel-bg)]">
+                  <ThreadOpenUICard
+                    threadId={thread.id}
+                    threadRevision={thread.revision}
+                    onRefreshThread={onRefreshThread}
+                    artifactId={selectedState.artifactId}
+                  />
+                </div>
+              </div>
+            ) : selectedState.status === 'failed' ? (
+              <div
+                role="alert"
+                data-testid="explainer-model-failure"
+                className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
               >
-                <Icon icon={Cpu} className="h-5 w-5" />
-                {generating ? '正在生成讲解…' : '生成本节讲解'}
-              </Button>
-            )}
-            {modelPending && (
-              <span role="status" data-testid="explainer-model-loading" className="text-xs text-[var(--secondary)]">
-                正在读取模型状态…
-              </span>
-            )}
-            {modelBlocked ? (
-              noMaterial ? (
-                onOpenNote ? (
+                <p>{selectedState.message}</p>
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
-                    variant="primary"
-                    className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-                    onClick={onOpenNote}
+                    variant="secondary"
+                    className="h-8 min-h-0 px-3 text-xs"
+                    onClick={() => {
+                      setSelectedRead(null)
+                      setSelectedReloadSeq((seq) => seq + 1)
+                    }}
                   >
-                    <Icon icon={StickyNote} className="size-4" iconClassName="size-4" />
-                    记下我的理解
+                    重试读取
                   </Button>
-                ) : null
-              ) : (
-                !sourceOpen && (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-                    onClick={() => onSourceOpenChange(true)}
-                  >
-                    <Icon icon={BookOpen} className="size-4" iconClassName="size-4" />
-                    查看原文对照
-                  </Button>
-                )
-              )
-            ) : noMaterial ? (
-              <Button
-                type="button"
-                variant="secondary"
-                className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-                onClick={() => {
-                  setOpenSourceForBinding(true)
-                  onSourceOpenChange(true)
-                }}
-              >
-                去绑定资料
-              </Button>
+                </div>
+              </div>
             ) : (
-              !sourceOpen && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-                  onClick={() => onSourceOpenChange(true)}
-                >
-                  <Icon icon={BookOpen} className="size-4" iconClassName="size-4" />
-                  查看原文对照
-                </Button>
-              )
+              <ExplainerArticle
+                key={selectedState.artifact.artifactId}
+                title={selectedState.artifact.title}
+                complexity={selectedState.artifact.complexity}
+                html={selectedState.artifact.html}
+                summaryMarkdown={selectedState.artifact.summaryMarkdown}
+                fallbackBlocks={selectedState.artifact.fallbackBlocks}
+                provenance={selectedState.artifact.provenance}
+                demoFallbackReason={selectedState.artifact.demoFallbackReason}
+                visualization={selectedState.artifact.visualization}
+                noMaterial={false}
+                iframeRef={selectedIframeRef}
+                onAppendToNote={onAppendToNote}
+              />
             )}
-          </div>
-        </div>
-      ) : (
-        <ExplainerArticle
-          key={currentModelId}
-          title={doc.title}
-          complexity={doc.complexity}
-          html={doc.html}
-          summaryMarkdown={doc.summaryMarkdown}
-          fallbackBlocks={doc.fallbackBlocks}
-          provenance={doc.provenance}
-          demoFallbackReason={doc.demoFallbackReason ?? null}
-          visualization={doc.visualization ?? null}
-          noMaterial={noMaterial}
-          iframeRef={activeIframeRef}
-          onAppendToNote={onAppendToNote}
-          onRegenerate={modelBlocked ? undefined : () => void handleGenerate({ regenerate: true })}
-          generating={generating}
-        />
-      )}
+          </aside>
+        )}
+      </div>
       {!sourceOpen && explainer && (
         <div className="mx-auto flex w-full max-w-[68ch] justify-end pt-1">
           <Button

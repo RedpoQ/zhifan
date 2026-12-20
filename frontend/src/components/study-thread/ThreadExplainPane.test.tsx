@@ -509,9 +509,12 @@ describe('建模理解视图：原文对照、68ch 与多模型胶囊（#216 S2�
     expect(await screen.findByText('旧版讲解正文')).toBeInTheDocument()
     expect(getArtifactMock).toHaveBeenCalledWith('art-old', expect.anything())
     expect(screen.getByTestId('explainer-model-2')).toHaveAttribute('aria-selected', 'true')
-    expect(screen.queryByText('本节讲解')).not.toBeInTheDocument()
+    expect(screen.getByTestId('explainer-split-layout')).toHaveClass('grid-cols-1', 'xl:grid-cols-2')
+    expect(within(screen.getByTestId('explainer-primary-pane')).getByText('本节讲解', { selector: 'p' })).toBeInTheDocument()
+    expect(within(screen.getByTestId('explainer-secondary-pane')).getByText('旧版讲解正文')).toBeInTheDocument()
 
     fireEvent.click(screen.getByTestId('explainer-model-1'))
+    expect(screen.queryByTestId('explainer-secondary-pane')).not.toBeInTheDocument()
     expect(await screen.findByText('本节讲解')).toBeInTheDocument()
     expect(capsule).toBeInTheDocument()
   })
@@ -530,8 +533,10 @@ describe('建模理解视图：原文对照、68ch 与多模型胶囊（#216 S2�
 
     const alert = await screen.findByTestId('explainer-model-failure')
     expect(alert).toHaveTextContent('没有这份讲解')
+    expect(within(screen.getByTestId('explainer-primary-pane')).getByText('本节讲解', { selector: 'p' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '回到本节讲解' }))
+    fireEvent.click(screen.getByRole('button', { name: '关闭图解' }))
+    expect(screen.queryByTestId('explainer-secondary-pane')).not.toBeInTheDocument()
     expect(await screen.findByText('本节讲解')).toBeInTheDocument()
   })
 
@@ -666,8 +671,10 @@ describe('建模理解视图：右栏图解锚点（#217）', () => {
 
     const alert = await screen.findByTestId('explainer-model-failure')
     expect(alert).toHaveTextContent('这份图解不在了')
+    expect(within(screen.getByTestId('explainer-primary-pane')).getByText('本节讲解', { selector: 'p' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '回到本节讲解' }))
+    fireEvent.click(screen.getByRole('button', { name: '关闭图解' }))
+    expect(screen.queryByTestId('explainer-secondary-pane')).not.toBeInTheDocument()
     expect(await screen.findByText('本节讲解')).toBeInTheDocument()
   })
 
@@ -1485,6 +1492,114 @@ describe('建模理解视图：模型显性 SVG 图解（#1017）', () => {
       label: '访问右子树',
       text: '节点 10。',
       page: 4,
+    })
+  })
+
+  it('副栏图解加载与失败不清空主栏，重试可恢复，关闭后保留主栏步骤与 iframe 实例（#1057）', async () => {
+    const response = explainerResponse('主栏讲解摘要')
+    response.complexity = 'interactive'
+    response.artifact.document.complexity = 'interactive'
+    response.artifact.document.html = SVG_TREE_HTML
+    response.artifact.document.demoShape = 'svg'
+    response.artifact.document.visualization = SVG_TREE_PLAN
+    getExplanationMock.mockResolvedValue(response)
+
+    let rejectFirst!: (reason: unknown) => void
+    getArtifactMock
+      .mockImplementationOnce(
+        () => new Promise((_, reject) => {
+          rejectFirst = reject
+        }),
+      )
+      .mockResolvedValueOnce({
+        artifactId: 'art-side',
+        kind: 'interactive_html',
+        rendererKind: 'interactive_html',
+        revision: 1,
+        title: '副栏图解标题',
+        document: {
+          complexity: 'static_card',
+          html: '',
+          summaryMarkdown: '副栏正文内容',
+          fallbackBlocks: [],
+          provenance: 'model',
+          demoFallbackReason: null,
+        },
+        sources: [],
+        createdAt: '2026-12-20T00:00:00Z',
+        updatedAt: '2026-12-20T00:00:00Z',
+      } as never)
+
+    function SplitHarness() {
+      useExplainerCache('thread-split-1')
+      return (
+        <ThreadExplainPane
+          thread={{ ...THREAD, id: 'thread-split-1' }}
+          sourceState={{
+            status: 'ready',
+            source: { documentId: 'doc-1', learningUnitId: 'lu-1', chunkId: null },
+            detail: null,
+          }}
+          onBindSource={vi.fn()}
+          onAppendToNote={vi.fn()}
+          sourceOpen={false}
+          onSourceOpenChange={vi.fn()}
+          syncCentralContext
+        />
+      )
+    }
+
+    render(
+      <MemoryRouter>
+        <SplitHarness />
+      </MemoryRouter>,
+    )
+
+    const primaryFrame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    const fakeWin = {} as Window
+    Object.defineProperty(primaryFrame, 'contentWindow', { value: fakeWin, configurable: true })
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: fakeWin,
+          origin: 'null',
+          data: {
+            type: 'zhifan:explainer:state',
+            snapshot: { title: '主栏', step: 2, total: 4, label: '主步骤', text: '主栏停在第二步', page: 2 },
+          },
+        }),
+      )
+    })
+
+    act(() => {
+      threadWorkbenchBridge.openArtifact('thread-split-1', 'art-side')
+    })
+
+    expect(await screen.findByTestId('explainer-secondary-pane')).toHaveTextContent('正在读取这个图解…')
+    expect(within(screen.getByTestId('explainer-primary-pane')).getByText('主栏讲解摘要')).toBeInTheDocument()
+    expect(screen.getByTestId('explainer-frame')).toBe(primaryFrame)
+
+    act(() => {
+      rejectFirst(new ArtifactApiError('NETWORK_ERROR', '图解读取超时', 503))
+    })
+
+    const failure = await screen.findByTestId('explainer-model-failure')
+    expect(failure).toHaveTextContent('图解读取超时')
+    expect(within(screen.getByTestId('explainer-primary-pane')).getByText('主栏讲解摘要')).toBeInTheDocument()
+
+    fireEvent.click(within(failure).getByRole('button', { name: '重试读取' }))
+    expect(await screen.findByText('副栏正文内容')).toBeInTheDocument()
+    expect(within(screen.getByTestId('explainer-primary-pane')).getByText('主栏讲解摘要')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('explainer-back-to-current'))
+    expect(screen.queryByTestId('explainer-secondary-pane')).not.toBeInTheDocument()
+    expect(screen.getByTestId('explainer-frame')).toBe(primaryFrame)
+    expect(threadWorkbenchBridge.getCentralWorkbench('thread-split-1')?.artifact?.currentStep).toEqual({
+      step: 2,
+      total: 4,
+      label: '主步骤',
+      text: '主栏停在第二步',
+      page: 2,
     })
   })
 })
