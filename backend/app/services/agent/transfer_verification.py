@@ -129,7 +129,7 @@ _HINT_HELP_LEVELS = {
 }
 
 
-def _project_fromtext_value(text: str | None, *, active_only: bool) -> str | None:
+def _project_from_text(text: str | None, *, active_only: bool) -> str | None:
     value = text_value(text)
     if value is None:
         return None
@@ -170,14 +170,14 @@ def _detect_project(situation: TeachingSituation) -> str | None:
     subject = _subject_project(situation)
     if subject is not None:
         return subject
-    project = _project_fromtext_value(situation.thread_task, active_only=False)
+    project = _project_from_text(situation.thread_task, active_only=False)
     if project is not None:
         return project
     for text in situation.history_learner_messages:
-        project = _project_fromtext_value(text, active_only=True)
+        project = _project_from_text(text, active_only=True)
         if project is not None:
             return project
-    return _project_fromtext_value(situation.learner_message, active_only=True)
+    return _project_from_text(situation.learner_message, active_only=True)
 
 
 def _practice_attempts(
