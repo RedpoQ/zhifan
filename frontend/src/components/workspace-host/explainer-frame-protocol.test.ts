@@ -34,4 +34,22 @@ describe('explainer frame state protocol', () => {
       }),
     ).toBeNull()
   })
+
+  it('按后端中央上下文上限截断超长 SVG 摘要、标题和标签，避免触发 422（#1055/#1062）', () => {
+    const parsed = parseExplainerStateMessage({
+      type: EXPLAINER_STATE_MESSAGE_TYPE,
+      snapshot: {
+        title: '标'.repeat(260),
+        step: 1,
+        total: 1,
+        label: '签'.repeat(240),
+        text: '摘'.repeat(3500),
+        page: null,
+      },
+    })
+    expect(parsed).not.toBeNull()
+    expect(parsed?.title).toHaveLength(200)
+    expect(parsed?.label).toHaveLength(200)
+    expect(parsed?.text).toHaveLength(2000)
+  })
 })

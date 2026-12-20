@@ -47,4 +47,28 @@ describe('useExplainerCache binding identity dependency', () => {
     rerender(<Probe threadId="thread-1" sourceState={boundRev2} />)
     await waitFor(() => expect(getExplanationMock).toHaveBeenCalledTimes(3))
   })
+
+  it('drops an in-flight old explainer read that resolves after resetExplainerForSourceChange (#1061)', async () => {
+    const unbound: SourceState = { status: 'none', source: null, detail: null }
+    let resolveStale!: (value: Awaited<ReturnType<typeof getUnitExplanation>>) => void
+    getExplanationMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveStale = resolve
+      }),
+    )
+
+    render(<Probe threadId="thread-race" sourceState={unbound} />)
+    await waitFor(() => expect(getExplanationMock).toHaveBeenCalledTimes(1))
+
+    paneContentStore.resetExplainerForSourceChange('thread-race')
+    resolveStale({
+      status: 'generated',
+      artifact: { artifactId: 'old-art', revision: 1, title: '旧讲解' },
+    } as Awaited<ReturnType<typeof getUnitExplanation>>)
+
+    await Promise.resolve()
+    await new Promise((resolve) => window.setTimeout(resolve, 10))
+    expect(paneContentStore.read('thread-race').explain.explainer).toBeNull()
+    expect(paneContentStore.read('thread-race').explain.phase).toBe('idle')
+  })
 })

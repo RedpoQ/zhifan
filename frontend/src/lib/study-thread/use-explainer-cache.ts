@@ -18,22 +18,22 @@ export function useExplainerCache(
   useEffect(() => {
     if (!threadId) return
     const controller = new AbortController()
-    paneContentStore.beginExplainerRead(threadId)
+    const readToken = paneContentStore.beginExplainerRead(threadId)
 
     async function readCached(id: string) {
       try {
         const result = await getUnitExplanation({ studyThreadId: id, checkModel }, controller.signal)
         if (!controller.signal.aborted) {
-          paneContentStore.resolveExplainerRead(id, result ?? null)
+          paneContentStore.resolveExplainerRead(id, result ?? null, readToken)
         }
       } catch (error: unknown) {
         if (controller.signal.aborted) return
         if (checkModel && error instanceof ModelNotConfiguredError) {
-          paneContentStore.resolveExplainerRead(id, error)
+          paneContentStore.resolveExplainerRead(id, error, readToken)
         } else if (checkModel && error instanceof ArtifactApiError && error.code === 'RESOURCE_NOT_FOUND') {
-          paneContentStore.resolveExplainerRead(id, 'model-available')
+          paneContentStore.resolveExplainerRead(id, 'model-available', readToken)
         } else {
-          paneContentStore.resolveExplainerRead(id, null)
+          paneContentStore.resolveExplainerRead(id, null, readToken)
         }
       }
     }

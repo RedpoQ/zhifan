@@ -134,4 +134,27 @@ describe('同一讲解的多个实例', () => {
     expect(reused.secondary.paneId).toBe(first.secondary.paneId)
     expect(Object.keys(store.getSnapshot().layout.panes)).toHaveLength(2)
   })
+
+  it('副图解已打开在主分区时直接移到副分区，不留空分区（#1059）', () => {
+    const store = createWorkspaceStore({ workspaceId: 'ws_move' })
+    const primary = artifactContentRef({
+      artifactId: 'art_primary',
+      artifactKind: 'interactive_html',
+      revision: 1,
+    })
+    const secondary = artifactContentRef({
+      artifactId: 'art_secondary',
+      artifactKind: 'openui',
+    })
+    const opened = openContent(secondary, store)
+    expect(Object.keys(store.getSnapshot().layout.panes)).toHaveLength(1)
+
+    const result = openContentInSplit(primary, secondary, store)
+    const panes = store.getSnapshot().layout.panes
+    expect(Object.keys(panes)).toHaveLength(2)
+    expect(result.primary.paneId).toBe(opened.paneId)
+    expect(result.secondary.paneId).not.toBe(result.primary.paneId)
+    expect(panes[result.primary.paneId]?.tabs.map((tab) => tab.content)).toEqual([primary])
+    expect(panes[result.secondary.paneId]?.tabs.map((tab) => tab.content)).toEqual([secondary])
+  })
 })

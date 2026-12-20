@@ -97,6 +97,14 @@ export function parseExplainerSnapshotMessage(data: unknown): ParsedExplainerSna
   return { summary, requestId }
 }
 
+const MAX_CENTRAL_TITLE_CHARS = 200
+const MAX_CENTRAL_LABEL_CHARS = 200
+const MAX_CENTRAL_STEP_TEXT_CHARS = 2000
+
+export function clampCentralText(value: string, limit: number): string {
+  return value.length > limit ? value.slice(0, limit).trimEnd() : value
+}
+
 export function parseExplainerStateMessage(data: unknown): ParsedExplainerState | null {
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null
   const record = data as Record<string, unknown>
@@ -130,7 +138,14 @@ export function parseExplainerStateMessage(data: unknown): ParsedExplainerState 
   if (page !== null && page !== undefined && (typeof page !== 'number' || !Number.isInteger(page) || page < 0)) {
     return null
   }
-  return { title, step, total, label, text, page: page ?? null }
+  return {
+    title: clampCentralText(title, MAX_CENTRAL_TITLE_CHARS),
+    step,
+    total,
+    label: clampCentralText(label, MAX_CENTRAL_LABEL_CHARS),
+    text: clampCentralText(text, MAX_CENTRAL_STEP_TEXT_CHARS),
+    page: page ?? null,
+  }
 }
 
 export type DegradedReasonCopy = {

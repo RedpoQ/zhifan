@@ -86,6 +86,17 @@ export function openContentInSplit(
     const afterPanes = Object.keys(store.getSnapshot().layout.panes)
     targetPaneId = afterPanes.find((id) => !before.has(id)) ?? primaryCoord.paneId
   }
+  if (existingSecondary) {
+    if (targetPaneId !== primaryCoord.paneId) {
+      store.moveTab(existingSecondary.tabId, targetPaneId)
+      return {
+        primary: primaryCoord,
+        secondary: { paneId: targetPaneId, tabId: existingSecondary.tabId },
+      }
+    }
+    store.focusTab(existingSecondary.paneId, existingSecondary.tabId)
+    return { primary: primaryCoord, secondary: existingSecondary }
+  }
   const secondaryCoord = openContent(secondary, store, { paneId: targetPaneId })
   return { primary: primaryCoord, secondary: secondaryCoord }
 }

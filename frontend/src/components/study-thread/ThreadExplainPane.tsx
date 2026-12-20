@@ -17,6 +17,7 @@ import {
 } from '@/components/workspace-host/ExplainerDegradedNotice'
 import { ExplainerSandboxFrame } from '@/components/workspace-host/ExplainerSandboxFrame'
 import {
+  clampCentralText,
   EXPLAINER_SNAPSHOT_REQUEST_TYPE,
   EXPLAINER_SNAPSHOT_TIMEOUT_MS,
   isMessageFromFrame,
@@ -53,7 +54,7 @@ import {
   type CentralExplainerStep,
 } from '@/lib/study-thread/thread-workbench-bridge'
 import { reportTabTitle } from '@/components/workspace-host/tab-titles'
-import { openContent, openContentInSplit } from '@/lib/workspace/open-content'
+import { artifactContentRef, openContent, openContentInSplit } from '@/lib/workspace/open-content'
 import { agentSession } from '@/lib/agent/session-store'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import type {
@@ -422,9 +423,11 @@ export function ThreadExplainPane({
         return {
           artifactId: selectedState.artifact.artifactId,
           revision: selectedState.artifact.revision,
-          title: selectedState.artifact.title,
+          title: clampCentralText(selectedState.artifact.title.trim() || '已选图解', 200),
           kind: 'interactive_html',
-          summary: selectedState.artifact.summaryMarkdown || null,
+          summary: selectedState.artifact.summaryMarkdown.trim()
+            ? clampCentralText(selectedState.artifact.summaryMarkdown.trim(), 4000)
+            : null,
           currentStep: selectedExplainerStep,
           interaction: null,
         }
@@ -433,7 +436,7 @@ export function ThreadExplainPane({
         return {
           artifactId: selectedState.artifactId,
           revision: null,
-          title: selectedRefTitle,
+          title: clampCentralText(selectedRefTitle.trim() || '交互卡片', 200),
           kind: 'openui',
           summary: null,
           currentStep: null,
@@ -445,9 +448,11 @@ export function ThreadExplainPane({
     return {
       artifactId: currentModelId,
       revision: explainer?.artifact.revision ?? null,
-      title: doc.title || explainer?.artifact.title || '讲解',
+      title: clampCentralText((doc.title || explainer?.artifact.title || '讲解').trim() || '讲解', 200),
       kind: 'interactive_html',
-      summary: doc.summaryMarkdown || null,
+      summary: doc.summaryMarkdown.trim()
+        ? clampCentralText(doc.summaryMarkdown.trim(), 4000)
+        : null,
       currentStep: mainExplainerStep,
       interaction: null,
     }
@@ -1165,6 +1170,7 @@ export function ThreadExplainPane({
                 )
               }
               if (showingSelected && selectedArtifactId) {
+                const knownRef = conversationRefs.find((ref) => ref.artifactId === selectedArtifactId)
                 const secondaryRef =
                   selectedState?.status === 'openui'
                     ? { kind: 'openui' as const, id: selectedState.artifactId }
@@ -1174,7 +1180,7 @@ export function ThreadExplainPane({
                           id: selectedState.artifact.artifactId,
                           revision: selectedState.artifact.revision,
                         }
-                      : { kind: 'openui' as const, id: selectedArtifactId }
+                      : artifactContentRef(knownRef ?? { artifactId: selectedArtifactId })
                 const secondaryLabel = selectedRefTitle.trim()
                 if (secondaryLabel) {
                   reportTabTitle(
