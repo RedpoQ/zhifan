@@ -657,7 +657,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
       {isGlobalScope && visibleMessages.length > 0 ? (
         <p
           data-testid="agent-global-history-note"
-          className="rounded-control border border-[var(--border-soft)] bg-[var(--surface-soft)] px-2.5 py-1.5 text-xs text-[var(--secondary)]"
+          className="rounded-control border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--secondary)]"
         >
           全局历史对话 · 不绑定当前线程
         </p>

@@ -35,7 +35,7 @@ export function ArtifactAnchorRow({
       type="button"
       variant={selected ? 'secondary' : 'ghost'}
       className={[
-        'h-auto min-h-8 w-full justify-between gap-2 px-2 py-1.5 text-left text-xs',
+        'h-auto min-h-8 w-full justify-between gap-2 px-2 py-1 text-left text-xs',
         selected ? 'border border-[var(--brand-border)] font-medium text-[var(--ink)]' : '',
         className ?? '',
       ]
