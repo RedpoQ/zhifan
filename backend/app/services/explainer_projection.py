@@ -31,6 +31,10 @@ from app.services.explainer_generic_script import (
     GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256,
     GENERIC_EXECUTABLE_SCRIPT_SHA256,
 )
+from app.services.explainer_svg_visualization import (
+    SVG_VISUALIZATION_SCRIPT_SHA256,
+)
+from app.services.explainer_visualization_plan import read_visualization_plan
 
 PROVENANCE_MODEL = "model"
 PROVENANCE_FALLBACK = "deterministic_fallback"
@@ -145,6 +149,7 @@ def project_known_script(html: str) -> str:
     known_generic = (
         digest in (GENERIC_EXECUTABLE_SCRIPT_SHA256, EXECUTABLE_SCRIPT_SHA256)
         or digest in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
+        or digest == SVG_VISUALIZATION_SCRIPT_SHA256
     )
     if known_generic:
         candidate = html
@@ -203,6 +208,7 @@ def wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
             "provenance": provenance, "demoShape": demo_shape,
             "demoFamily": demo_family,
             "demoFallbackReason": demo_fallback_reason,
+            "visualization": read_visualization_plan(document),
         }
     )
     return document

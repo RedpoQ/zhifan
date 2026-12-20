@@ -1723,3 +1723,39 @@ Question 绑到目标版本；换境题/闭卷自查对无资料目标的 409 �
 测量（`origin/main@db42ee41`，按非 merge 提交）：禁令前 2026-12-01..12-10 有 437 个提交，其中主题涉及注释/comment 的 4 个（0.9%），后端新增注释行 1598 行（`backend/app`）/1629 行（`backend/tests`）；禁令后 2026-12-11..12-16 有 150 个提交，主题涉及注释/comment 的 13 个（8.7%），其中 10 个是纯注释清理跟进（约 6.7% 的非 merge 提交），新增注释行降到 `backend/app` 84 行、`backend/tests` 66 行。固定样本里清理提交多数同时改测试或脚本，且只把注释搬进 docstring/断言消息；生产代码仍有少量改名收益，但全仓范围让测试与脚本承担了大部分返工。
 
 决定：收窄为只检查 `backend/app/**/*.py` 的新增行注释；`backend/tests/` 与 `scripts/` 允许注释。生产代码仍禁止新增注释，约束改用命名、类型、测试或 docstring 表达。门禁、测试与 [TEST_GATE](TEST_GATE.md) 同步修改；不再把“全仓 Python 注释禁令”作为 Agent 规则复述。
+
+## 2026-12-19：模型显性决定可视化并用沙箱渲染静态 SVG（#1017）
+
+背景：讲解此前由模板枚举和提示词选择 `steps/mechanism/param/process/trace/relation/vector`
+形态，模型不显性说明是否需要图、为什么这样表达。当模型判断需要静态图解时应能直接给出，
+同时不能放宽既有 iframe 沙箱与无网络边界。
+
+决定：
+
+- **可视化由模型显性计划决定**：模型响应与持久化的 `document.visualization` 保存
+  `needed`、`type`/`medium`、`genre`、`rationale`、`learningIntent`；代码按计划与返回的
+  `svg`/`scene` 载荷渲染，不按主题名词硬编码映射。计划元数据经 API 与前端
+  `decodeExplainerArtifact` 可回查，旧工件缺字段时为 `null`。
+- **静态自包含内联 SVG 走受信外壳**：模型只返回单个内联 SVG 片段，后端按静态 allowlist
+  拒绝 script、foreignObject、事件属性、href/style/url()、外链与 DOCTYPE/注释/XML 声明后，
+  套入固定 CSP、固定冻结样式与固定高度/笔记快照桥脚本（`SVG_VISUALIZATION_SCRIPT`），
+  再进入既有 `sandbox="allow-scripts"`（无 `allow-same-origin`）的 iframe；不引入外部
+  CDN、网络、依赖或宿主 API。
+- **旧形态只读兼容**：七种既有形态与无 `visualization` 的旧缓存/响应继续可读；`demoShape`
+  新增单一 `svg` 媒介形态，不按树/流程/图表逐个新增固定模板枚举。合同见
+  [EXPLAINER_SVG_VISUALIZATION](EXPLAINER_SVG_VISUALIZATION.md)。
+
+不做/边界：本裁决不实现模型生成的交互式 HTML/CSS/JS、动画或网络能力（留给 #1018），
+不改 #1015 的代码围栏规则，不收敛或退场旧默认路径（留给 #1019）；不放宽 iframe 沙箱或消息
+类型白名单。
+
+## 2026-12-20：接入模型显式可视化合同并降级非法 SVG 载荷（#1026）
+
+复用 #1017 候选实现并在当前分支重放，按 #1026 验收调整两处边界：
+
+- 模型可显性选择不做图：移除“结构/树/层级/关系/流程/过程必须 `needed=true` + SVG、不得
+  退回 steps”的主题关键词硬路由，模型按学习目标自选并可用 `needed=false` + 理由 + 文字
+  讲解。
+- 非法 SVG 载荷安全降级：不支持的标签/属性、事件属性、外链/网络资源、`foreignObject`、
+  `style`、注释/XML 声明等被白名单拒绝后，不写入危险 HTML，而是降级为文字讲解并记录
+  `demoFallbackReason: "svg:rejected"`；计划 schema/字段长度/载荷一致性错误仍拒绝且不写库。

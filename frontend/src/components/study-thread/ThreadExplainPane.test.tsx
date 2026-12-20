@@ -1359,3 +1359,57 @@ describe('无模型降级：原文优先、配置次要（#946）', () => {
     ).not.toBeInTheDocument()
   })
 })
+
+const SVG_TREE_HTML = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>.explainer{}</style>
+</head>
+<body>
+<div class="explainer">
+<h1 id="title"></h1>
+<p class="summary" id="summary"></p>
+<div class="panel" role="img" aria-label="二叉搜索树">
+<svg class="flow" viewBox="0 0 720 420" width="100%"><rect x="290" y="20" width="140" height="44"></rect><text x="360" y="48">根结点 8</text></svg>
+</div>
+</div>
+<script type="application/json" id="explainer-data">{"shape":"svg_visualization","title":"二叉搜索树","summary":"根结点与左右子树。","snapshotTemplate":"## {title}"}</script>
+<script>window.__svgBridge = true</script>
+</body>
+</html>`
+
+const SVG_TREE_PLAN = {
+  needed: true,
+  type: 'inline_svg',
+  medium: 'inline_svg',
+  genre: '树/层级关系图',
+  rationale: '节点连线比纯文字更适合展示层级。',
+  learningIntent: '看懂根结点与左右子树。',
+}
+
+describe('建模理解视图：模型显性 SVG 图解（#1017）', () => {
+  it('树/层级 SVG 在学习线程页用同一沙箱 iframe 渲染且计划元数据可回查', async () => {
+    const response = explainerResponse('根结点 8 分出左右子树。')
+    response.complexity = 'interactive'
+    response.artifact.document.complexity = 'interactive'
+    response.artifact.document.html = SVG_TREE_HTML
+    response.artifact.document.demoShape = 'svg'
+    response.artifact.document.visualization = SVG_TREE_PLAN
+    getExplanationMock.mockResolvedValue(response)
+
+    renderPane()
+
+    const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.getAttribute('sandbox')).not.toContain('allow-same-origin')
+    expect(frame.getAttribute('srcdoc')).toContain('<svg class="flow" viewBox="0 0 720 420"')
+    expect(frame.getAttribute('srcdoc')).toContain('根结点 8')
+
+    const article = frame.closest('article')
+    expect(article).toHaveAttribute('data-visualization-needed', 'true')
+    expect(article).toHaveAttribute('data-visualization-genre', '树/层级关系图')
+    expect(article).toHaveAttribute('data-visualization-medium', 'inline_svg')
+    expect(screen.getByText('根结点 8 分出左右子树。')).toBeInTheDocument()
+  })
+})

@@ -34,6 +34,7 @@ from typing import Any
 from app.services.explainer_demo_contract import (
     DEMO_SHAPE_MECHANISM,
     DEMO_SHAPE_PARAM,
+    DEMO_SHAPE_SVG,
     validate_data_demo,
     validate_demo_fields,
 )
@@ -49,6 +50,13 @@ from app.services.explainer_generic_script import (
     GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256,
 )
 from app.services.explainer_generic_templates import generic_trusted_style
+from app.services.explainer_svg_visualization import (
+    SVG_ALLOWED_ATTRS,
+    SVG_ALLOWED_TAGS,
+    SVG_VISUALIZATION_SCRIPT,
+    SVG_VISUALIZATION_SHAPE,
+)
+from app.services.explainer_visualization_plan import validate_visualization_plan
 
 COMPLEXITY_INTERACTIVE = "interactive"
 COMPLEXITY_STATIC = "static_card"
@@ -75,8 +83,8 @@ _ALLOWED_TAGS = {
     "div", "h1", "h2", "h3", "p", "span", "strong", "em",
     "ul", "ol", "li", "br", "button", "input", "label", "section",
     "script", "table", "thead", "tbody", "tr", "th", "td",
-    # The mechanism diagram (#435): the only SVG the generator can emit.
-    "svg", "g", "line", "rect", "polygon", "path", "text",
+    "svg", "g", "line", "rect", "circle", "ellipse", "polyline",
+    "polygon", "path", "text", "tspan", "desc",
 }
 
 _GLOBAL_ATTRS = {
@@ -91,19 +99,48 @@ _TAG_ATTRS: dict[str, set[str]] = {
     "button": {"type", "disabled"},
     "span": {"data-active"},
     "script": {"type"},
-    "svg": {"viewbox", "width", "height"},
-    "g": {"data-after", "visibility", "transform"},
-    "line": {"x1", "y1", "x2", "y2", "stroke", "stroke-width", "stroke-dasharray"},
-    "rect": {"x", "y", "width", "height", "rx", "fill", "stroke"},
-    "polygon": {"points", "fill"},
-    "path": {"d", "fill", "stroke", "stroke-width"},
+    "svg": {"viewbox", "width", "height", "preserveaspectratio"},
+    "g": {
+        "data-after", "visibility", "transform", "fill", "stroke",
+        "stroke-width", "opacity",
+    },
+    "line": {
+        "x1", "y1", "x2", "y2", "stroke", "stroke-width",
+        "stroke-dasharray", "stroke-linecap", "stroke-linejoin", "opacity",
+    },
+    "rect": {
+        "x", "y", "width", "height", "rx", "ry", "fill", "stroke",
+        "stroke-width", "stroke-dasharray", "opacity", "fill-opacity",
+        "stroke-opacity",
+    },
+    "circle": {
+        "cx", "cy", "r", "fill", "stroke", "stroke-width",
+        "stroke-dasharray", "fill-opacity", "stroke-opacity", "opacity",
+    },
+    "ellipse": {
+        "cx", "cy", "rx", "ry", "fill", "stroke", "stroke-width",
+        "stroke-dasharray", "fill-opacity", "stroke-opacity", "opacity",
+    },
+    "polyline": {
+        "points", "fill", "stroke", "stroke-width", "stroke-linejoin",
+        "stroke-linecap", "opacity",
+    },
+    "polygon": {
+        "points", "fill", "stroke", "stroke-width", "opacity",
+        "fill-opacity",
+    },
+    "path": {
+        "d", "fill", "stroke", "stroke-width", "stroke-dasharray",
+        "stroke-linecap", "stroke-linejoin", "opacity", "fill-opacity",
+        "fill-rule",
+    },
     "text": {
-        "x",
-        "y",
-        "font-size",
-        "font-weight",
-        "fill",
-        "text-anchor",
+        "x", "y", "dx", "dy", "font-size", "font-weight", "font-family",
+        "fill", "stroke", "text-anchor", "dominant-baseline", "opacity",
+    },
+    "tspan": {
+        "x", "y", "dx", "dy", "font-size", "font-weight",
+        "fill", "text-anchor", "dominant-baseline",
     },
 }
 
@@ -138,6 +175,8 @@ class ExplainerHTMLParser(HTMLParser):
         if tag not in _ALLOWED_TAGS:
             self.errors.append(f"不允许的标签 <{tag}>")
         allowed = _TAG_ATTRS.get(tag, set()) | _GLOBAL_ATTRS
+        if tag in SVG_ALLOWED_TAGS:
+            allowed = allowed | SVG_ALLOWED_ATTRS
         for key in attr_map:
             if key not in allowed:
                 self.errors.append(f"<{tag}> 不允许属性 {key}")
@@ -233,6 +272,34 @@ def _validate_generic_executable_script(script: str) -> None:
     for token in _GENERIC_SCRIPT_FORBIDDEN_TOKENS:
         if token in script:
             raise ValueError(f"通用脚本含禁用内容：{token}")
+
+
+def _validate_svg_executable_script(script: str) -> None:
+    if script != SVG_VISUALIZATION_SCRIPT:
+        raise ValueError("可执行 script 与固定可信脚本不一致。")
+    _validate_script_channels(script)
+    for token in _GENERIC_SCRIPT_FORBIDDEN_TOKENS:
+        if token in script:
+            raise ValueError(f"SVG 脚本含禁用内容：{token}")
+
+
+def _validate_svg_data_script(raw: str) -> None:
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("explainer-data 必须是合法 JSON。") from exc
+    if not isinstance(parsed, Mapping):
+        raise ValueError("explainer-data 必须是 JSON 对象。")
+    if frozenset(parsed) != frozenset(
+        {"shape", "title", "summary", "snapshotTemplate"}
+    ):
+        raise ValueError("svg explainer-data 字段不合法。")
+    if parsed.get("shape") != SVG_VISUALIZATION_SHAPE:
+        raise ValueError("svg explainer-data 的 shape 不合法。")
+    for key in ("title", "summary", "snapshotTemplate"):
+        value = parsed.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"svg explainer-data 缺少 {key}。")
 
 
 def _generic_data_uses_extended_features(data: Mapping[str, Any]) -> bool:
@@ -355,6 +422,12 @@ def validate_interactive_html(html: str) -> None:
         raise ValueError("必须且只能有一个 <style> 元素。")
     script = parser.executable_scripts[0]
     raw_data = parser.data_scripts[0]
+    if script == SVG_VISUALIZATION_SCRIPT:
+        _validate_svg_executable_script(script)
+        _validate_svg_data_script(raw_data)
+        for style in parser.styles:
+            _validate_style(style)
+        return
     script_digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
     legacy_generic = (
         script != GENERIC_EXECUTABLE_SCRIPT
@@ -399,5 +472,15 @@ def validate_explainer_document(document: Any) -> None:
     if complexity == COMPLEXITY_INTERACTIVE and not html.strip():
         raise ValueError("interactive 的 html 不能为空。")
     validate_demo_fields(document, complexity=complexity, has_html=bool(html.strip()))
+    visualization = document.get("visualization")
+    if visualization is not None:
+        try:
+            validate_visualization_plan(visualization)
+        except ValueError as exc:
+            raise ValueError(f"visualization 不合法：{exc}") from exc
+    if document.get("demoShape") == DEMO_SHAPE_SVG and (
+        not isinstance(visualization, Mapping) or not visualization.get("needed")
+    ):
+        raise ValueError("svg 演示必须带 needed=true 的 visualization 计划。")
     if html.strip():
         validate_interactive_html(html)

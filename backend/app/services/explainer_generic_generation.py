@@ -17,13 +17,17 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.services import explainer_model_call, model_access
+from app.services.explainer_answer_fields import parse_answer_fields
 from app.services.explainer_generic_contract import (
     GENERIC_CONTRACT_PROMPT,
     parse_generic_scene,
 )
-
-_TITLE_LENGTH = 200
-_SUMMARY_LENGTH = 4000
+from app.services.explainer_visualization_plan import (
+    VISUALIZATION_PROMPT,
+    VISUALIZATION_SHAPE_PROMPT,
+    parse_visualization_plan,
+    validate_plan_consistency,
+)
 
 CODE_FENCE_RULE = (
     "外层 JSON 不使用 Markdown 代码围栏；"
@@ -32,11 +36,26 @@ CODE_FENCE_RULE = (
 )
 
 GENERIC_GENERATION_PROMPT = (
-    "你在为一份学习讲解选择可视化形态并给出声明式场景数据。"
-    "只返回一个 JSON 对象，不要写 HTML/CSS/JS，不要解释。"
-    '形状：{"title": ..., "summaryMarkdown": ..., "scene": {"kind": ...}}。'
+    "你在为一份学习讲解选择可视化形态并组织受信任的图解载荷。"
+    "只返回一个 JSON 对象，不要解释。"
+    "不要写可执行脚本、外部资源或普通 HTML/CSS/JS 演示；"
+    "静态自包含内联 SVG 是允许的例外。"
+    '形状：{"title": ..., "summaryMarkdown": ..., '
+    + VISUALIZATION_SHAPE_PROMPT
+    + ', "scene": {"kind": ...}}。'
+    "needed=true 时必须有 svg、scene 或 demo 之一，不能只有 steps；"
+    "needed=false 时不得返回 svg 或 scene。"
+    + VISUALIZATION_PROMPT
     + GENERIC_CONTRACT_PROMPT
     + CODE_FENCE_RULE
+)
+
+GENERIC_HINT_PROMPT = (
+    " 动态交互/场景数据优先用下面的通用场景契约（流程→process、轨迹→trace、"
+    "曲线→relation、向量→vector；旧 demo 契约（mechanism / param）兼容保留）。"
+    "是否需要图解由你的 visualization 计划显性决定，不按主题关键词套固定模板；"
+    "选择不做图时用 needed=false + static_card steps 或文字讲解即可："
+    + GENERIC_GENERATION_PROMPT
 )
 
 
@@ -52,28 +71,22 @@ def parse_generic_response(raw: str) -> dict[str, Any]:
         raise ValueError("AI 返回的 JSON 无效。") from exc
     if not isinstance(data, Mapping):
         raise ValueError("AI 返回必须是 JSON 对象。")
-    title = data.get("title")
-    if (
-        not isinstance(title, str)
-        or not title.strip()
-        or len(title.strip()) > _TITLE_LENGTH
-    ):
-        raise ValueError("AI 返回缺少有效 title。")
-    summary_markdown = data.get("summaryMarkdown")
-    if (
-        not isinstance(summary_markdown, str)
-        or not summary_markdown.strip()
-        or len(summary_markdown.strip()) > _SUMMARY_LENGTH
-    ):
-        raise ValueError("AI 返回缺少有效 summaryMarkdown。")
+    title, summary_markdown = parse_answer_fields(data)
+    visualization = (
+        parse_visualization_plan(data.get("visualization"))
+        if "visualization" in data
+        else None
+    )
+    validate_plan_consistency(data, visualization)
     scene = data.get("scene")
     kind = scene.get("kind") if isinstance(scene, Mapping) else None
     parsed_scene = parse_generic_scene(kind, scene)
     return {
-        "title": title.strip(),
-        "summaryMarkdown": summary_markdown.strip(),
+        "title": title,
+        "summaryMarkdown": summary_markdown,
         "kind": parsed_scene["kind"],
         "scene": parsed_scene,
+        "visualization": visualization,
     }
 
 
