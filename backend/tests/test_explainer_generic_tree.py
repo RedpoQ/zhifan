@@ -53,6 +53,7 @@ def _response(scene: dict | None = None) -> dict:
     return {
         "title": "B+ 树索引查找",
         "summaryMarkdown": "## B+ 树索引\n\n根结点分到内部结点，再定位到有序叶结点。",
+        "textAlternative": "B+ 树根结点分到内部结点，再定位到叶结点，父子层级清楚。",
         "complexity": "interactive",
         "steps": [],
         "scene": copy.deepcopy(scene or TREE_SCENE),

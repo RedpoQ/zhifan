@@ -27,6 +27,7 @@ from app.services import (
     explainer_generic_templates,
     explainer_model_call,
     explainer_no_material,
+    explainer_retry,
     explainer_svg_visualization,
     explainer_visualization_plan,
     model_access,
@@ -915,46 +916,40 @@ def _call_model(
     """Call the model once and return validated declarative explainer data."""
     no_material = binding.get("materialScope") == MATERIAL_SCOPE_NONE
     thread = binding.get("thread")
-    client, _provider = model_access.require_client(
-        conversation_id=(
-            thread.get("conversation_id") if isinstance(thread, Mapping) else None
-        )
-    )
-    context = (
-        _no_material_context(binding)
-        if no_material
-        else _model_context(binding["unit"], db_path=db_path)
+    conversation = thread.get("conversation_id") if isinstance(thread, Mapping) else None
+    client, _provider = model_access.require_client(conversation_id=conversation)
+    context = _no_material_context(binding) if no_material else _model_context(
+        binding["unit"], db_path=db_path
     )
     prompt = _NO_MATERIAL_MODEL_PROMPT if no_material else _MODEL_PROMPT
     try:
         data = _generate(client, prompt, context)
     except (explainer_model_call.ProviderFailure, ExplainerError) as exc:
         refused = isinstance(exc, explainer_model_call.ProviderFailure)
+        reason = explainer_retry.retry_exception_reason(exc, refused=refused)
+        if reason is None:
+            raise
         logger.warning(
             "explainer answer failed (%r%s); retrying (%s)",
             getattr(exc, "cause", exc),
             explainer_model_call.reply_note(client),
             "steps-only prompt" if refused else "shorter answer, same contract",
         )
-        reason = (
-            f"{_DEMO_FALLBACK_RETRY_PREFIX}provider"
-            if refused
-            else f"{_DEMO_FALLBACK_RETRY_PREFIX}{exc.code.lower()}"
-        )
         if refused:
             prompt = _STEPS_ONLY_NO_MATERIAL_PROMPT if no_material else _STEPS_ONLY_PROMPT
         else:
-            prompt = _SHORT_NO_MATERIAL_MODEL_PROMPT if no_material else _SHORT_MODEL_PROMPT
+            prompt = (_SHORT_MODEL_PROMPT, _SHORT_NO_MATERIAL_MODEL_PROMPT)[no_material]
         data = _retry_with(client, prompt, context)
-        shape = data.get("demoShape")
-        degraded = not (data.get("generic") or data.get("svg"))
-        degraded = degraded and shape != DEMO_SHAPE_MECHANISM
-        if degraded and not data.get("demoFallbackReason"):
-            data["demoFallbackReason"] = reason
+        data = explainer_retry.mark_retry_result(data, reason)
+    if (retry := explainer_retry.missing_text_alternative_reason(data)) is not None:
+        logger.warning("explainer text alternative missing (%s); retrying", retry)
+        prompt = (_SHORT_MODEL_PROMPT, _SHORT_NO_MATERIAL_MODEL_PROMPT)[no_material]
+        data = _retry_with(client, prompt, context)
+        data = explainer_retry.record_text_retry(data, retry)
     if no_material:
         data = explainer_no_material.strip_material_anchors(data)
-    if force_interactive and (
-        data["steps"] or data["demo"] or data.get("generic") or data.get("svg")
+    if force_interactive and any(
+        data.get(k) for k in ("steps", "demo", "generic", "svg")
     ):
         data["complexity"] = COMPLEXITY_INTERACTIVE
     return data
@@ -987,6 +982,7 @@ def _store_explainer(
     demo_family: str | None = None,
     demo_fallback_reason: str | None = None,
     text_alternative: str | None = None,
+    fallback_retry_reason: str | None = None,
     visualization: Mapping[str, Any] | None = None,
     citations: object = None,
     rendered_text: str = "",
@@ -1012,6 +1008,8 @@ def _store_explainer(
         document["demoFallbackReason"] = demo_fallback_reason
     if text_alternative is not None:
         document["textAlternative"] = text_alternative
+    if fallback_retry_reason is not None:
+        document["fallbackRetryReason"] = fallback_retry_reason
     if visualization is not None:
         document["visualization"] = dict(visualization)
     validate_explainer_document(document)
@@ -1372,6 +1370,7 @@ def _generate_and_store(
         demo_family=(demo or {}).get("family"),
         demo_fallback_reason=demo_fallback_reason,
         text_alternative=data.get("textAlternative"),
+        fallback_retry_reason=data.get("fallbackRetryReason"),
         visualization=data.get("visualization"),
         citations=data.get("citations"),
         rendered_text=rendered_text,

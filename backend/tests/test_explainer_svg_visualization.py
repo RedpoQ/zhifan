@@ -54,6 +54,7 @@ PLAN = {
 SVG_RESPONSE = {
     "title": "二叉搜索树的结构",
     "summaryMarkdown": "## 二叉搜索树的结构\n\n图中根结点 8 分出左子树 3 与右子树 10。",
+    "textAlternative": "二叉搜索树根结点 8 分出左子树 3 与右子树 10，体现层级关系。",
     "complexity": "interactive",
     "steps": [],
     "svg": TREE_SVG,
@@ -812,3 +813,120 @@ def test_legacy_document_without_text_alternative_stays_readable_and_validates()
     wired = explainer_projection.wire_document({"title": "旧讲解", "document": document})
     assert wired["fallbackBlocks"][0]["kind"] == "steps"
     assert wired["fallbackBlocks"][0]["text"] == "旧要点"
+
+
+def test_safe_svg_rejection_never_retries_even_without_text_alternative(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    response = {
+        **SVG_RESPONSE,
+        "svg": TREE_SVG.replace("</svg>", "<script>alert(1)</script></svg>"),
+    }
+    response.pop("textAlternative", None)
+    model = _stub_model(monkeypatch, [response])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert len(model.calls) == 1
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "svg:rejected"
+    assert _row_count(db_path) == 1
+
+
+def test_complete_svg_degradation_is_accepted_without_a_retry(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    response = {
+        **SVG_RESPONSE,
+        "svg": TREE_SVG.replace("</svg>", "<script>alert(1)</script></svg>"),
+    }
+    model = _stub_model(monkeypatch, [response])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert len(model.calls) == 1
+    document = result["artifact"]["document"]
+    assert result["demoFallbackReason"] == "svg:rejected"
+    assert document["textAlternative"] == SVG_RESPONSE["textAlternative"]
+    assert SVG_RESPONSE["textAlternative"] in json.dumps(
+        document["fallbackBlocks"], ensure_ascii=False
+    )
+    assert _row_count(db_path) == 1
+
+
+def test_complete_scene_degradation_is_accepted_without_a_retry(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    response = json.loads(DNS_MODEL_RESPONSE)
+    response["scene"]["entities"] = [{"id": "only", "name": "只有一个实体"}]
+    response["steps"] = [{"label": "要点", "text": "客户端先问本地解析器。", "page": None}]
+    model = _stub_model(monkeypatch, [response])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert len(model.calls) == 1
+    document = result["artifact"]["document"]
+    assert result["demoFallbackReason"] == "scene:process:entities"
+    assert document["textAlternative"] == response["textAlternative"]
+    assert response["textAlternative"] in json.dumps(
+        document["fallbackBlocks"], ensure_ascii=False
+    )
+    assert _row_count(db_path) == 1
+
+
+def test_missing_text_alternative_on_healthy_visual_retries_once(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = {k: v for k, v in SVG_RESPONSE.items() if k != "textAlternative"}
+    model = _stub_model(monkeypatch, [first, SVG_RESPONSE])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert len(model.calls) == 2
+    assert "<=300 字" in model.calls[1][0]
+    assert result["demoShape"] == "svg"
+    document = result["artifact"]["document"]
+    assert document["textAlternative"] == SVG_RESPONSE["textAlternative"]
+    assert document["fallbackRetryReason"] == "text_alternative:missing"
+    assert _row_count(db_path) == 1
+
+
+def test_missing_text_alternative_twice_stops_after_one_retry_and_keeps_reason(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = {k: v for k, v in SVG_RESPONSE.items() if k != "textAlternative"}
+    second = {**first, "summaryMarkdown": "## 二叉搜索树的结构\n\n根结点 8 分出左右子树。"}
+    model = _stub_model(monkeypatch, [first, second])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert len(model.calls) == 2
+    assert result["demoShape"] == "svg"
+    document = result["artifact"]["document"]
+    assert document.get("textAlternative") is None
+    assert document["fallbackRetryReason"] == "text_alternative:missing"
+    assert document["fallbackBlocks"]
+    assert _row_count(db_path) == 1
+
+
+def test_text_alternative_retry_degradation_records_reason(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = {k: v for k, v in SVG_RESPONSE.items() if k != "textAlternative"}
+    degraded = {
+        "title": "二叉搜索树",
+        "summaryMarkdown": "## 二叉搜索树\n\n根结点 8 分出左右子树。",
+        "complexity": "static_card",
+        "steps": [{"label": "要点", "text": "根结点 8 分出左右子树。", "page": None}],
+    }
+    model = _stub_model(monkeypatch, [first, degraded])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert len(model.calls) == 2
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "retry:text_alternative:missing"
+    assert result["artifact"]["document"]["demoFallbackReason"] == (
+        "retry:text_alternative:missing"
+    )
+    assert _row_count(db_path) == 1

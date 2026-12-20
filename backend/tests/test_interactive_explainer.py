@@ -1956,6 +1956,7 @@ MECHANISM_DEMO = {
 MECHANISM_RESPONSE = {
     "title": "三次握手",
     "summaryMarkdown": "## 三次握手\n\n双方交换并确认初始序列号 [原文 p.3]。",
+    "textAlternative": "TCP 三次握手：客户端发 SYN，服务端回 SYN+ACK，客户端回 ACK，双方进入 ESTABLISHED。",
     "complexity": "interactive",
     "steps": [
         {"label": "SYN", "text": "客户端发起连接。", "page": 3},
@@ -2871,6 +2872,7 @@ QUADRATIC_PARAM_DEMO = {
 PARAM_RESPONSE = {
     "title": "二次函数的顶点式",
     "summaryMarkdown": "## 二次函数的顶点式\n\ny = a(x−h)² + k 里，h 管左右，k 管上下，a 决定开口 [原文 p.4]。",
+    "textAlternative": "二次函数 y = a(x−h)² + k 的顶点是 (h, k)，a 决定开口方向，判别式决定实根个数。",
     "complexity": "interactive",
     "steps": [
         {"label": "顶点式", "text": "y = a(x−h)² + k 的顶点是 (h, k)。", "page": 4},

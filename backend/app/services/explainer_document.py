@@ -476,6 +476,11 @@ def validate_explainer_document(document: Any) -> None:
         not isinstance(text_alternative, str) or not text_alternative.strip()
     ):
         raise ValueError("textAlternative 必须是非空字符串。")
+    retry_reason = document.get("fallbackRetryReason")
+    if retry_reason is not None and (
+        not isinstance(retry_reason, str) or not retry_reason.strip()
+    ):
+        raise ValueError("fallbackRetryReason 必须是非空字符串。")
     template = document.get("stateSnapshotTemplate")
     if not isinstance(template, str):
         raise ValueError("stateSnapshotTemplate 必须是字符串。")
