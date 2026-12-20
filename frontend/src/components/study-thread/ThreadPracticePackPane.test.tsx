@@ -8,6 +8,7 @@ import {
   generatePracticePack,
   getPracticePack,
   recordPracticePackCoachReveal,
+  recordPracticePackHintExposure,
   StudyThreadApiError,
   submitPracticePackItem,
   type PracticePack,
@@ -29,6 +30,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
     generatePracticePack: vi.fn(),
     submitPracticePackItem: vi.fn(),
     recordPracticePackCoachReveal: vi.fn(),
+    recordPracticePackHintExposure: vi.fn(),
   }
 })
 
@@ -36,6 +38,7 @@ const getPackMock = vi.mocked(getPracticePack)
 const generatePackMock = vi.mocked(generatePracticePack)
 const submitItemMock = vi.mocked(submitPracticePackItem)
 const revealMock = vi.mocked(recordPracticePackCoachReveal)
+const hintExposureMock = vi.mocked(recordPracticePackHintExposure)
 
 const THREAD_ID = 'thread-practice-1'
 
@@ -197,6 +200,16 @@ beforeEach(() => {
   generatePackMock.mockReset()
   submitItemMock.mockReset()
   revealMock.mockReset()
+  hintExposureMock.mockReset()
+  hintExposureMock.mockResolvedValue({
+    status: 'applied',
+    threadId: THREAD_ID,
+    packId: 'pack-1',
+    observationId: 'obs-hint-1',
+    tag: 'hint_exposed',
+    tagLabel: '已查看提示',
+    independentMastery: false,
+  })
 })
 
 describe('ThreadPracticePackPane 内容状态（#189）', () => {
@@ -4316,6 +4329,28 @@ describe('ThreadPracticePackPane 服务端派生的需回看状态（#1075）', 
     expect(central?.practiceItem?.revealRequested).toBe(false)
     expect(central?.practiceItem?.hintViewed).toBe(false)
     expect(central?.practiceItem?.prompt).toBeNull()
+  })
+
+  it('查看提示时按题包稳定幂等键落库，失败不阻塞界面', async () => {
+    getPackMock.mockResolvedValue(readResponse(twoItemPack('先想清楚因果方向')))
+    hintExposureMock.mockRejectedValueOnce(new Error('network down'))
+    renderPane()
+
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '查看提示' }))
+    expect(screen.getByText('提示：先想清楚因果方向')).toBeInTheDocument()
+    expect(hintExposureMock).toHaveBeenCalledTimes(1)
+    const firstKey = hintExposureMock.mock.calls[0][1]
+    expect(hintExposureMock.mock.calls[0][0]).toBe(THREAD_ID)
+    expect(firstKey).toContain(THREAD_ID)
+    expect(firstKey).toContain('pack-2')
+
+    fireEvent.click(screen.getByRole('button', { name: '收起提示' }))
+    expect(hintExposureMock).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '查看提示' }))
+    expect(screen.getByText('提示：先想清楚因果方向')).toBeInTheDocument()
+    expect(hintExposureMock).toHaveBeenCalledTimes(2)
+    expect(hintExposureMock.mock.calls[1][1]).toBe(firstKey)
   })
 
   it('切换到未经服务端暴露的新题组后不再显示上一组的需回看标签', async () => {

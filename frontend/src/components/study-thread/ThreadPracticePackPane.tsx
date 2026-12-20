@@ -28,6 +28,7 @@ import {
   getPracticePack,
   correctKeysOf,
   recordPracticePackCoachReveal,
+  recordPracticePackHintExposure,
   selectedKeysOf,
   submitPracticePackItem,
   type PracticePack,
@@ -556,7 +557,14 @@ export function ThreadPracticePackPane({
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
     const next = !hintShown
     setHintView({ packKey, shown: next })
-    if (next) paneContentStore.markPracticeHintExposed(threadId)
+    if (next) {
+      paneContentStore.markPracticeHintExposed(threadId)
+      const packIdentity = pack?.packId?.trim() || packKey || 'current'
+      void recordPracticePackHintExposure(
+        threadId,
+        `practice-pack-hint-exposure:${threadId}:${packIdentity}`,
+      ).catch(() => {})
+    }
   }
 
   const resolveCached = useCallback(
