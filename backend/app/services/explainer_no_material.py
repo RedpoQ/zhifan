@@ -45,7 +45,7 @@ def strip_material_anchors(data: dict[str, Any]) -> dict[str, Any]:
             )
         except ValueError:
             logger.warning(
-                "no-material explainer SVG contained material anchors; degrading to text"
+                "no-material SVG had material anchors; degrading to text"
             )
             data.pop("svg", None)
             data.pop("visualization", None)
