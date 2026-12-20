@@ -99,6 +99,8 @@
 - 后端契约与安全测试：`backend/tests/test_explainer_svg_visualization.py`
 - 文本替代与 fallback 完整性门槛：`backend/tests/test_explainer_fallback.py`
 - 降级接受与一次重试策略：`backend/tests/test_explainer_retry.py`
+- L3 可视化评测入口与预算门禁：`backend/tests/test_visualization_l3_eval.py`
+  （计划入口 `scripts/ci/visualization-l3-eval.py --plan`，默认 `NOT RUN`）
 - 层级树通用场景：`backend/tests/test_explainer_generic_tree.py`
 - 既有兼容与渲染测试：`backend/tests/test_interactive_explainer.py`、
   `backend/tests/test_interactive_explainer_generic_service.py`、
