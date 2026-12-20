@@ -108,6 +108,7 @@ bash scripts/backend-python.sh -m evals.tutor_baseline_replay
 bash scripts/backend-python.sh -m evals.socratic_tutor_replay
 bash scripts/backend-python.sh -m evals.same_thread_resume_replay --out report.json
 bash scripts/backend-python.sh -m evals.four_group_comparison --out report.json
+bash scripts/backend-python.sh -m evals.harness_input_diff --out report.json --markdown report.md
 bash scripts/backend-python.sh -m evals.teaching_behavior_eval --validate
 bash scripts/verify.sh backend --test tests/test_learning_evaluation_protocol.py
 ```

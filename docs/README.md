@@ -32,6 +32,7 @@
 | Evidence / Interpretation / Verification / Policy 语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) | ACTIVE |
 | 学习效果评测协议（L1–L4 证据等级、终点、分母与缺失口径） | [LEARNING_EVALUATION_PROTOCOL.md](LEARNING_EVALUATION_PROTOCOL.md) | ACTIVE |
 | Adaptive Harness 事实分层与执行权限边界（#1024） | [ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md](architecture/ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md) | ACTIVE |
+| Legacy / Adaptive 离线输入差异检查（#1025，L1/L2 合成输入，L3/L4 `NOT RUN`） | [backend/evals/README.md](../backend/evals/README.md)（`harness_input_diff.py`） | ACTIVE |
 | Adaptive 教学回合入口、Legacy 回退与可审计轨迹（#1027） | [ADAPTIVE_TEACHING_TURN.md](architecture/ADAPTIVE_TEACHING_TURN.md) | ACTIVE |
 | 目标交互原则（已批准的 UX 基线） | [UX_BASELINE.md](UX_BASELINE.md) | ACTIVE |
 | 桌面端视觉、排版、色彩与控件设计规范（学习者极简版） | [UI_DESIGN_SPEC.md](UI_DESIGN_SPEC.md) | ACTIVE |
