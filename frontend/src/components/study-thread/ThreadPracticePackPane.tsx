@@ -29,11 +29,14 @@ import {
   correctKeysOf,
   recordPracticePackCoachReveal,
   recordPracticePackHintExposure,
+  requestPracticePackRetestVariant,
   selectedKeysOf,
+  StudyThreadApiError,
   submitPracticePackItem,
   type PracticePack,
   type PracticePackItem,
   type PracticePackItemKind,
+  type PracticePackRetestVariantResult,
   type SourceState,
   type StudyThreadCheckpoint,
   type SubmitPracticePackItemResult,
@@ -137,6 +140,14 @@ function isCoachRevealed(
 ): boolean {
   if (item.coachRevealed === true) return true
   return Boolean(localReveals[`${packKey ?? 'pack'}:${item.itemId}`])
+}
+
+function retestVariantFailureMessage(error: unknown): string {
+  if (error instanceof StudyThreadApiError) {
+    const message = error.message.trim()
+    if (message) return message
+  }
+  return '独立复测题生成失败，请稍后重试。'
 }
 
 function verdictHintStatusText(verdict: SubmitPracticePackItemResult): string | null {
@@ -347,10 +358,18 @@ export function ThreadPracticePackPane({
     itemId: null,
   })
   const [regenerateConfirm, setRegenerateConfirm] = useState<RegenerateConfirmState | null>(null)
+  const [retestVariant, setRetestVariant] = useState<{
+    packKey: string | null
+    sourceItemId: string
+    result: PracticePackRetestVariantResult
+  } | null>(null)
+  const [retestLoadingItemId, setRetestLoadingItemId] = useState<string | null>(null)
+  const [retestFailures, setRetestFailures] = useState<Record<string, string>>({})
   const pickedKeys = pane.draftPicks
   const answerTexts = pane.draftTexts
   // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
   const activeItemRef = useRef<HTMLLIElement | null>(null)
+  const retestVariantRef = useRef<HTMLLIElement | null>(null)
   const summarySectionRef = useRef<HTMLElement | null>(null)
   const handledFocusRequestRef = useRef<number | null>(null)
   // 本轮读取的 token：内存旧缓存先渲染出题包时，服务端最新数据还没回来，
@@ -363,6 +382,9 @@ export function ThreadPracticePackPane({
   // 组合期间 Enter 不能绕过提交守卫。
   const composingRef = useRef(false)
   const packKey = practicePackKey(pack)
+  const activeRetestVariant =
+    retestVariant !== null && retestVariant.packKey === packKey ? retestVariant : null
+  const activeRetestVariantId = activeRetestVariant?.result.variantId ?? null
   const pendingSubmission = pane.pendingSubmission
   const submitInFlight = pendingSubmission !== null
   const submittingItemId =
@@ -393,6 +415,23 @@ export function ThreadPracticePackPane({
 
   useEffect(() => {
     if (!pack || pack.items.length === 0) return
+    if (activeRetestVariant) {
+      const variant = activeRetestVariant.result.variant
+      threadWorkbenchBridge.setCentralWorkbench(threadId, {
+        tab: 'challenge',
+        artifact: null,
+        practiceItem: {
+          itemId: variant.itemId,
+          kind: variant.kind,
+          prompt: null,
+          visibleOptions: [],
+          attemptCount: 0,
+          hintViewed: false,
+          revealRequested: false,
+        },
+      })
+      return
+    }
     const currentItem =
       (activeView.packKey === packKey && activeView.itemId
         ? pack.items.find((entry) => entry.itemId === activeView.itemId)
@@ -427,7 +466,7 @@ export function ThreadPracticePackPane({
         revealRequested,
       },
     })
-  }, [activeView.itemId, activeView.packKey, hintUsed, pack, packKey, results, revealedItems, threadId])
+  }, [activeRetestVariant, activeView.itemId, activeView.packKey, hintUsed, pack, packKey, results, revealedItems, threadId])
 
   function handleAskCoachDirectReveal(item: PracticePackItem) {
     if (generating) return
@@ -477,7 +516,31 @@ export function ThreadPracticePackPane({
     openAgentAndFocus()
   }
 
+  async function handleRequestRetestVariant(item: PracticePackItem) {
+    if (generating || retestLoadingItemId !== null) return
+    const itemId = item.itemId
+    setRetestFailures((prev) => {
+      const next = { ...prev }
+      delete next[itemId]
+      return next
+    })
+    setRetestLoadingItemId(itemId)
+    const key = `retest-variant-${threadId}-${packKey ?? 'pack'}-${itemId}`
+    try {
+      const result = await requestPracticePackRetestVariant(threadId, itemId, key)
+      setRetestVariant({ packKey, sourceItemId: itemId, result })
+    } catch (error) {
+      setRetestFailures((prev) => ({
+        ...prev,
+        [itemId]: retestVariantFailureMessage(error),
+      }))
+    } finally {
+      setRetestLoadingItemId(null)
+    }
+  }
+
   const handleFocusItem = useCallback((itemId: string) => {
+    setRetestVariant(null)
     setActiveView({ packKey, itemId })
     const element = activeItemRef.current
     if (!element) return
@@ -486,6 +549,16 @@ export function ThreadPracticePackPane({
       element.scrollIntoView({ block: 'nearest' })
     }
   }, [packKey])
+
+  useEffect(() => {
+    if (!activeRetestVariantId) return
+    const element = retestVariantRef.current
+    if (!element) return
+    element.focus({ preventScroll: true })
+    if (typeof element.scrollIntoView === 'function') {
+      element.scrollIntoView({ block: 'nearest' })
+    }
+  }, [activeRetestVariantId])
 
   const handleManualFocusItem = useCallback((itemId: string) => {
     manualNavigationSeqRef.current += 1
@@ -1162,6 +1235,31 @@ export function ThreadPracticePackPane({
                         </span>
                       )}
                     </div>
+                    {isCoachRevealed(activeItem, packKey, revealedItems) && kindLabel !== null && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          data-testid="practice-retest-variant-button"
+                          disabled={generating || retestLoadingItemId === activeItem.itemId}
+                          className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2 text-xs"
+                          onClick={() => void handleRequestRetestVariant(activeItem)}
+                        >
+                          {retestLoadingItemId === activeItem.itemId
+                            ? '正在生成复测题…'
+                            : '重新独立测一次'}
+                        </Button>
+                      </div>
+                    )}
+                    {retestFailures[activeItem.itemId] && (
+                      <p
+                        role="alert"
+                        data-testid="practice-retest-error"
+                        className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--warning-text)]"
+                      >
+                        {retestFailures[activeItem.itemId]}
+                      </p>
+                    )}
                     {!verdict && kindLabel !== null && (
                       <div className="flex flex-wrap items-center gap-2">
                         <Button
@@ -1562,6 +1660,49 @@ export function ThreadPracticePackPane({
                       </div>
                     )}
                   </li>
+                  {activeRetestVariant && (
+                    <li
+                      ref={retestVariantRef}
+                      tabIndex={-1}
+                      data-testid="practice-retest-variant"
+                      className="mt-3 flex flex-col gap-3 rounded-card border border-[var(--primary)] bg-[var(--paper)] p-4 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--primary)]">
+                          独立复测 · 同概念变体
+                        </span>
+                        <span className="text-xs text-[var(--secondary)]">
+                          来自第{' '}
+                          {(pack.items.findIndex(
+                            (entry) => entry.itemId === activeRetestVariant.sourceItemId,
+                          ) + 1) || activeIdx + 1}{' '}
+                          题
+                        </span>
+                      </div>
+                      <p
+                        data-testid="practice-retest-variant-prompt"
+                        className="text-sm font-medium leading-relaxed text-[var(--ink)]"
+                      >
+                        {activeRetestVariant.result.variant.prompt}
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {displayedOptions(activeRetestVariant.result.variant).map((opt) => (
+                          <div
+                            key={opt.key}
+                            data-testid={`practice-retest-option-${opt.key}`}
+                            className="flex min-h-10 items-center gap-2 rounded-control border border-[var(--field-border)] bg-[var(--surface)] px-3 py-2 text-left text-sm text-[var(--ink)]"
+                          >
+                            <span>
+                              {activeRetestVariant.result.variant.kind !== 'true_false' && (
+                                <span className="mr-2 font-semibold">{opt.letter}.</span>
+                              )}
+                              {opt.label}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </li>
+                  )}
                 </ol>
               </>
             )

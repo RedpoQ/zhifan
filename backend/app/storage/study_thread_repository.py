@@ -670,6 +670,21 @@ def list_practice_pack_submission_receipts(
     )
 
 
+def list_pack_retest_variant_receipts(
+    conn: sqlite3.Connection, *, thread_id: str, item_id: str
+) -> list[sqlite3.Row]:
+    """Committed retest variants for one pack item, in append order."""
+    return list(
+        conn.execute(
+            "SELECT result_json FROM study_thread_receipts"
+            " WHERE thread_id = ? AND command = 'generate_practice_pack_retest_variant'"
+            " AND json_extract(result_json, '$.sourceItemId') = ?"
+            " ORDER BY rowid ASC;",
+            (thread_id, item_id),
+        )
+    )
+
+
 def latest_thread_command_receipt(
     conn: sqlite3.Connection, thread_id: str, command: str
 ) -> sqlite3.Row | None:

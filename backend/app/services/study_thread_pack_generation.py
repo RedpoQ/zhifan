@@ -65,30 +65,10 @@ def generation_feedback(violation: str) -> str:
     )
 
 
-def generate_pack_from_model(
-    snapshot: Mapping[str, Any],
-    *,
-    focus_hint: str | None,
-    retry_feedback: str | None = None,
-    conversation_id: str | None = None,
-) -> dict[str, Any]:
-    """Ask for one raw pack; maps the model owner's failures to study-thread codes.
-
-    ``retry_feedback`` is the violated-rule sentence of a rejected first reply,
-    or ``None`` on a first attempt; it only extends the prompt, never replaces
-    the snapshot. ``conversation_id`` is the thread's conversation, passed on
-    unchanged to the model owner -- this module carries identity, it never
-    decides the wire value (#520).
-    """
+def _call_model(generate_call: Callable[[], Any]) -> Any:
+    """Run one model owner call and map its failures to study-thread codes."""
     try:
-        from app.services import study_thread_coaching as coaching
-
-        raw = coaching.generate_structured_pack(
-            snapshot,
-            focus_hint=focus_hint,
-            retry_feedback=retry_feedback,
-            conversation_id=conversation_id,
-        )
+        return generate_call()
     except ImportError as exc:  # pragma: no cover - module is owned by this slice
         raise StudyThreadError(
             "MODEL_GENERATION_FAILED", "模型出题暂不可用，请稍后再试。", 503
@@ -114,9 +94,65 @@ def generate_pack_from_model(
         raise StudyThreadError(
             "MODEL_GENERATION_FAILED", "模型出题失败，请稍后再试。", 503
         ) from exc
+
+
+def generate_pack_from_model(
+    snapshot: Mapping[str, Any],
+    *,
+    focus_hint: str | None,
+    retry_feedback: str | None = None,
+    conversation_id: str | None = None,
+) -> dict[str, Any]:
+    """Ask for one raw pack; maps the model owner's failures to study-thread codes.
+
+    ``retry_feedback`` is the violated-rule sentence of a rejected first reply,
+    or ``None`` on a first attempt; it only extends the prompt, never replaces
+    the snapshot. ``conversation_id`` is the thread's conversation, passed on
+    unchanged to the model owner -- this module carries identity, it never
+    decides the wire value (#520).
+    """
+
+    def call() -> Any:
+        from app.services import study_thread_coaching as coaching
+
+        return coaching.generate_structured_pack(
+            snapshot,
+            focus_hint=focus_hint,
+            retry_feedback=retry_feedback,
+            conversation_id=conversation_id,
+        )
+
+    raw = _call_model(call)
     if not isinstance(raw, dict):
         raise StudyThreadError(
             "MODEL_GENERATION_FAILED", "模型没有返回可用题包。", 503
+        )
+    return raw
+
+
+def generate_retest_variant_from_model(
+    snapshot: Mapping[str, Any],
+    *,
+    focus_hint: str | None,
+    retry_feedback: str | None = None,
+    conversation_id: str | None = None,
+) -> dict[str, Any]:
+    """Ask for one raw retest variant; maps model failures to study-thread codes."""
+
+    def call() -> Any:
+        from app.services import study_thread_coaching as coaching
+
+        return coaching.generate_retest_variant(
+            snapshot,
+            focus_hint=focus_hint,
+            retry_feedback=retry_feedback,
+            conversation_id=conversation_id,
+        )
+
+    raw = _call_model(call)
+    if not isinstance(raw, dict):
+        raise StudyThreadError(
+            "MODEL_GENERATION_FAILED", "模型没有返回可用复测题。", 503
         )
     return raw
 

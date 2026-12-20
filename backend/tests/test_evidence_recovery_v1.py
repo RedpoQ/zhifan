@@ -1014,3 +1014,351 @@ def test_non_mastery_actions_still_write_no_learning_observation(
     assert counts["answer_attempts"] == 0
     assert counts["fsrs_cards"] == 0
     assert counts["weakness_items"] == 0
+
+
+_RETEST_VARIANT_PROMPT = "换成温度升高场景后，反应速率一定同步增快。"
+
+
+def _variant_raw(*, prompt: str = _RETEST_VARIANT_PROMPT, kind: str = "true_false") -> dict:
+    if kind == "short_answer":
+        return {
+            "hint": "",
+            "items": [
+                {
+                    "kind": "short_answer",
+                    "prompt": "用一句话说明温度与反应速率的关系。",
+                    "answer": "温度升高通常加快反应。",
+                }
+            ],
+        }
+    return {
+        "hint": "",
+        "items": [
+            {
+                "kind": "true_false",
+                "prompt": prompt,
+                "options": [
+                    {
+                        "key": "true",
+                        "label": "正确",
+                        "isCorrect": True,
+                        "explanation": "温度升高提高反应速率。",
+                    },
+                    {
+                        "key": "false",
+                        "label": "错误",
+                        "isCorrect": False,
+                        "explanation": "并非所有反应都同步增快。",
+                    },
+                ],
+                "noteTakeaway": "温度升高通常加快反应。",
+            }
+        ],
+    }
+
+
+def _install_retest_generator(monkeypatch: pytest.MonkeyPatch, fake) -> None:
+    from app.services import study_thread_pack_retest_variant as retest_variant
+
+    monkeypatch.setattr(retest_variant, "generate_retest_variant_from_model", fake)
+
+
+def _retest_url(thread_id: str, item_id: str) -> str:
+    return (
+        f"/api/study-threads/{thread_id}/practice-pack/items/{item_id}"
+        "/retest-variant"
+    )
+
+
+def _reveal_item(api, thread_id: str, item_id: str, key: str = "coach-reveal-retest") -> None:
+    revealed = api.post(
+        f"/api/study-threads/{thread_id}/practice-pack/items/{item_id}/coach-reveal",
+        json={"idempotencyKey": key},
+    )
+    assert revealed.status_code == 200, revealed.text
+
+
+def _retest_counts(path: Path) -> dict[str, int]:
+    with closing(database.get_readonly_connection(path)) as conn:
+        return {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in (
+                "questions",
+                "study_thread_receipts",
+                "learning_observations",
+                "answer_attempts",
+            )
+        }
+
+
+def test_retest_variant_generates_new_stem_and_persists_association(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"])
+    pack_url = f"/api/study-threads/{thread_id}/practice-pack"
+    pack_before = api.get(pack_url).json()["pack"]
+
+    calls: list[dict] = []
+
+    def fake(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
+        calls.append({"retry_feedback": retry_feedback, "snapshot": snapshot})
+        return _variant_raw()
+
+    _install_retest_generator(monkeypatch, fake)
+    response = api.post(_retest_url(thread_id, item["itemId"]), json={"idempotencyKey": "retest-1"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "applied"
+    assert body["threadId"] == thread_id
+    assert body["sourceItemId"] == item["itemId"]
+    assert body["sourceQuestionId"] == item["questionId"]
+    assert body["sourcePackId"] == pack_before["packId"]
+    assert body["variantId"].startswith("retest-variant-")
+    assert body["idempotencyKey"] == "retest-1"
+    assert body["generatedAt"]
+    variant = body["variant"]
+    assert set(variant) == {"itemId", "questionId", "kind", "prompt", "options"}
+    assert variant["prompt"] == _RETEST_VARIANT_PROMPT
+    assert variant["prompt"] != item["prompt"]
+    assert variant["itemId"] == body["itemId"]
+    assert variant["questionId"] == body["questionId"]
+    assert variant["kind"] == "true_false"
+    assert [opt["key"] for opt in variant["options"]] == ["true", "false"]
+    for option in variant["options"]:
+        assert set(option) == {"key", "label"}
+    assert "noteTakeaway" not in response.text
+    assert len(calls) == 1
+
+    with closing(database.get_readonly_connection(path)) as conn:
+        question = conn.execute(
+            "SELECT stem, instrument_snapshot_json FROM questions WHERE id = ?",
+            (body["questionId"],),
+        ).fetchone()
+        assert question is not None
+        assert question["stem"] == variant["prompt"]
+        snapshot = json.loads(question["instrument_snapshot_json"])
+        assert snapshot["generation"]["path"] == "practice_pack_retest_variant"
+        receipt = conn.execute(
+            "SELECT command, result_json FROM study_thread_receipts WHERE idempotency_key = ?",
+            ("retest-1",),
+        ).fetchone()
+        assert receipt is not None
+        assert receipt["command"] == "generate_practice_pack_retest_variant"
+        stored = json.loads(receipt["result_json"])
+        assert stored["sourceItemId"] == item["itemId"]
+        assert stored["sourcePackId"] == pack_before["packId"]
+        assert stored["sourceQuestionId"] == item["questionId"]
+        assert stored["variantId"] == body["variantId"]
+        assert stored["questionId"] == body["questionId"]
+        assert stored["generatedAt"] == body["generatedAt"]
+        assert stored["idempotencyKey"] == "retest-1"
+
+    after = api.get(pack_url).json()
+    assert after["pack"]["items"] == pack_before["items"]
+
+
+def test_retest_variant_replays_same_key_without_second_model_call_or_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"])
+    calls: list[dict] = []
+
+    def fake(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
+        calls.append({"snapshot": snapshot})
+        return _variant_raw()
+
+    _install_retest_generator(monkeypatch, fake)
+    url = _retest_url(thread_id, item["itemId"])
+    first = api.post(url, json={"idempotencyKey": "retest-replay"})
+    assert first.status_code == 200, first.text
+    counts_after_first = _retest_counts(path)
+
+    repeated = api.post(url, json={"idempotencyKey": "retest-replay"})
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["status"] == "already_applied"
+    assert repeated.json()["variantId"] == first.json()["variantId"]
+    assert repeated.json()["questionId"] == first.json()["questionId"]
+    assert repeated.json()["variant"] == first.json()["variant"]
+    assert len(calls) == 1
+    assert _retest_counts(path) == counts_after_first
+
+    other_item = next(
+        entry
+        for entry in api.get(f"/api/study-threads/{thread_id}/practice-pack").json()["pack"]["items"]
+        if entry["itemId"] != item["itemId"]
+    )
+    conflict = api.post(
+        _retest_url(thread_id, other_item["itemId"]),
+        json={"idempotencyKey": "retest-replay"},
+    )
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+    assert len(calls) == 1
+
+
+def test_retest_variant_without_model_fails_clearly_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"])
+    before = _retest_counts(path)
+    calls: list[int] = []
+
+    def unavailable(*args, **kwargs):
+        calls.append(1)
+        raise model_access.ModelUnavailable("no_credential", "还没有可用的模型。")
+
+    from app.services import study_thread_coaching
+
+    monkeypatch.setattr(study_thread_coaching, "generate_retest_variant", unavailable)
+    response = api.post(_retest_url(thread_id, item["itemId"]), json={"idempotencyKey": "retest-no-model"})
+    assert response.status_code == 503, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "MODEL_NOT_CONFIGURED"
+    assert "模型" in detail["message"]
+    assert "variant" not in response.json()
+    assert len(calls) == 1
+    assert _retest_counts(path) == before
+    pack = api.get(f"/api/study-threads/{thread_id}/practice-pack").json()["pack"]
+    assert pack["items"][0]["prompt"] == item["prompt"] or any(
+        entry["prompt"] == item["prompt"] for entry in pack["items"]
+    )
+    assert all(entry.get("variantId") is None for entry in pack["items"])
+
+
+def test_retest_variant_rejects_item_without_needs_review_and_skips_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    before = _retest_counts(path)
+    calls: list[int] = []
+
+    def fake(*args, **kwargs):
+        calls.append(1)
+        return _variant_raw()
+
+    _install_retest_generator(monkeypatch, fake)
+    response = api.post(_retest_url(thread_id, item["itemId"]), json={"idempotencyKey": "retest-not-review"})
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "PRACTICE_PACK_ITEM_NOT_NEEDS_REVIEW"
+    assert calls == []
+    assert _retest_counts(path) == before
+
+    missing = api.post(
+        _retest_url(thread_id, "not-an-item"),
+        json={"idempotencyKey": "retest-missing-item"},
+    )
+    assert missing.status_code == 404, missing.text
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        _variant_raw(prompt="图 3 中两个变量同时变化。"),
+        _variant_raw(prompt="请选择符合图 3 的说法：因果方向是甲到乙。"),
+        _variant_raw(kind="short_answer"),
+    ],
+)
+def test_retest_variant_rejects_invalid_candidate_after_one_retry_and_writes_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    candidate: dict,
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"])
+    before = _retest_counts(path)
+    calls: list[dict] = []
+
+    def fake(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
+        calls.append({"retry_feedback": retry_feedback})
+        return json.loads(json.dumps(candidate))
+
+    _install_retest_generator(monkeypatch, fake)
+    response = api.post(_retest_url(thread_id, item["itemId"]), json={"idempotencyKey": "retest-bad"})
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"]["code"] == "MODEL_GENERATION_FAILED"
+    assert response.json()["detail"]["message"]
+    assert len(calls) == 2
+    assert calls[0]["retry_feedback"] is None
+    assert calls[1]["retry_feedback"]
+    assert _retest_counts(path) == before
+
+
+def test_retest_variant_retries_once_with_feedback_then_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"])
+    calls: list[dict] = []
+
+    def fake(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
+        calls.append({"retry_feedback": retry_feedback})
+        if len(calls) == 1:
+            return _variant_raw(prompt=item["prompt"])
+        return _variant_raw()
+
+    _install_retest_generator(monkeypatch, fake)
+    response = api.post(_retest_url(thread_id, item["itemId"]), json={"idempotencyKey": "retest-retry"})
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "applied"
+    assert response.json()["variant"]["prompt"] == _RETEST_VARIANT_PROMPT
+    assert len(calls) == 2
+    assert calls[0]["retry_feedback"] is None
+    assert calls[1]["retry_feedback"]
+
+
+def test_central_workbench_hides_retest_variant_stem_at_zero_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+    ctx = _valid_practice_context()
+    ctx["centralWorkbench"]["practiceItem"] = {
+        "itemId": "retest-variant-1-item-1",
+        "kind": "single_choice",
+        "prompt": "换成不同场景后的同概念复测题题干。",
+        "visibleOptions": [
+            {"key": "A", "label": "甲因导致乙果"},
+            {"key": "B", "label": "乙因导致甲果"},
+        ],
+        "attemptCount": 0,
+        "hintViewed": False,
+        "revealRequested": False,
+    }
+    parsed = central_workbench(ctx, expected_thread_id="thread-1")
+    assert parsed is not None
+    assert parsed["practiceItem"]["itemId"] == "retest-variant-1-item-1"
+    assert parsed["practiceItem"]["prompt"] is None
+    assert parsed["practiceItem"]["visibleOptions"] == []
+    assert parsed["practiceItem"]["attemptCount"] == 0
+    assert parsed["practiceItem"]["revealRequested"] is False
+    rendered = render_central_workbench_section(parsed)
+    assert "换成不同场景后的同概念复测题题干" not in rendered
+    assert "甲因导致乙果" not in rendered
+    assert "防剧透保护隐藏" in rendered

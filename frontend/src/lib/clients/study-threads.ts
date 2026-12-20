@@ -966,6 +966,43 @@ export type PracticePackCoachRevealResult = {
   independentMastery: boolean
 }
 
+export interface PracticePackRetestVariant {
+  itemId: string
+  questionId: string
+  kind: PracticePackItemKind
+  prompt: string
+  options: PracticePackOption[]
+}
+
+export interface PracticePackRetestVariantResult {
+  status: 'applied' | 'already_applied' | string
+  threadId: string
+  sourcePackId: string | null
+  sourceItemId: string
+  sourceQuestionId: string | null
+  variantId: string
+  itemId: string
+  questionId: string
+  generatedAt: string
+  idempotencyKey: string
+  variant: PracticePackRetestVariant
+}
+
+export function requestPracticePackRetestVariant(
+  threadId: string,
+  itemId: string,
+  idempotencyKey: string,
+  signal?: AbortSignal,
+): Promise<PracticePackRetestVariantResult> {
+  return request<PracticePackRetestVariantResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/retest-variant`,
+    json: { idempotencyKey },
+    timeoutMs: PRACTICE_PACK_TIMEOUT_MS,
+    signal,
+  })
+}
+
 export type PracticePackHintExposureResult = {
   status: string
   threadId: string

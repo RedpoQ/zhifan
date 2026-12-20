@@ -9,12 +9,14 @@ import {
   getPracticePack,
   recordPracticePackCoachReveal,
   recordPracticePackHintExposure,
+  requestPracticePackRetestVariant,
   StudyThreadApiError,
   submitPracticePackItem,
   type PracticePack,
   type PracticePackItemKind,
   type PracticePackReadResponse,
   type PracticePackResponse,
+  type PracticePackRetestVariantResult,
   type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
 import { agentSession } from '@/lib/agent/session-store'
@@ -31,6 +33,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
     submitPracticePackItem: vi.fn(),
     recordPracticePackCoachReveal: vi.fn(),
     recordPracticePackHintExposure: vi.fn(),
+    requestPracticePackRetestVariant: vi.fn(),
   }
 })
 
@@ -39,6 +42,7 @@ const generatePackMock = vi.mocked(generatePracticePack)
 const submitItemMock = vi.mocked(submitPracticePackItem)
 const revealMock = vi.mocked(recordPracticePackCoachReveal)
 const hintExposureMock = vi.mocked(recordPracticePackHintExposure)
+const retestVariantMock = vi.mocked(requestPracticePackRetestVariant)
 
 const THREAD_ID = 'thread-practice-1'
 
@@ -201,6 +205,7 @@ beforeEach(() => {
   submitItemMock.mockReset()
   revealMock.mockReset()
   hintExposureMock.mockReset()
+  retestVariantMock.mockReset()
   hintExposureMock.mockResolvedValue({
     status: 'applied',
     threadId: THREAD_ID,
@@ -4375,6 +4380,138 @@ describe('ThreadPracticePackPane 服务端派生的需回看状态（#1075）', 
     expect(await screen.findByText('新题组题干')).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByTestId('practice-needs-review-tag')).not.toBeInTheDocument()
+    })
+  })
+})
+
+describe('ThreadPracticePackPane 独立复测变体（#1078）', () => {
+  function serverRevealedPack(): PracticePack {
+    const next = pack()
+    next.items = [
+      {
+        ...next.items[0],
+        needsReview: true,
+        coachRevealed: true,
+        lastRevealedAt: '2026-01-01T00:00:00+00:00',
+      },
+    ]
+    return next
+  }
+
+  function retestVariantResult(): PracticePackRetestVariantResult {
+    return {
+      status: 'applied',
+      threadId: THREAD_ID,
+      sourcePackId: 'pack-1',
+      sourceItemId: 'item-1',
+      sourceQuestionId: 'q-1',
+      variantId: 'retest-variant-1',
+      itemId: 'retest-variant-1-item-1',
+      questionId: 'retest-variant-1-q-1',
+      generatedAt: '2026-01-02T00:00:00+00:00',
+      idempotencyKey: 'retest-variant-key',
+      variant: {
+        itemId: 'retest-variant-1-item-1',
+        questionId: 'retest-variant-1-q-1',
+        kind: 'single_choice',
+        prompt: '换成不同场景后的独立复测题。',
+        options: [
+          { key: 'A', label: '甲因导致乙果' },
+          { key: 'B', label: '乙因导致甲果' },
+        ],
+      },
+    }
+  }
+
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    threadWorkbenchBridge.resetForTests()
+  })
+
+  it('需回看题卡渲染重新独立测一次按钮，普通题卡不渲染', async () => {
+    getPackMock.mockResolvedValue(readResponse(serverRevealedPack()))
+    renderPane()
+    expect(await screen.findByTestId('practice-retest-variant-button')).toHaveTextContent(
+      '重新独立测一次',
+    )
+
+    getPackMock.mockResolvedValue(readResponse(pack()))
+    paneContentStore.resetForTests()
+    renderPane()
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+    expect(screen.queryByTestId('practice-retest-variant-button')).not.toBeInTheDocument()
+  })
+
+  it('点击后展示变体题干与选项并聚焦，0 次尝试前中央工作台不泄露题干', async () => {
+    getPackMock.mockResolvedValue(readResponse(serverRevealedPack()))
+    retestVariantMock.mockResolvedValue(retestVariantResult())
+    renderPane()
+
+    fireEvent.click(await screen.findByTestId('practice-retest-variant-button'))
+
+    const variantCard = await screen.findByTestId('practice-retest-variant')
+    expect(variantCard).toHaveTextContent('换成不同场景后的独立复测题。')
+    expect(variantCard).toHaveTextContent('甲因导致乙果')
+    expect(variantCard).toHaveTextContent('乙因导致甲果')
+    expect(retestVariantMock).toHaveBeenCalledWith(THREAD_ID, 'item-1', expect.any(String))
+    const key = retestVariantMock.mock.calls[0][2]
+    expect(key).toContain(THREAD_ID)
+    expect(key).toContain('item-1')
+    await waitFor(() => {
+      expect(document.activeElement).toBe(variantCard)
+    })
+    await waitFor(() => {
+      const central = threadWorkbenchBridge.getCentralWorkbench(THREAD_ID)
+      expect(central?.practiceItem?.itemId).toBe('retest-variant-1-item-1')
+      expect(central?.practiceItem?.kind).toBe('single_choice')
+      expect(central?.practiceItem?.prompt).toBeNull()
+      expect(central?.practiceItem?.visibleOptions).toEqual([])
+      expect(central?.practiceItem?.attemptCount).toBe(0)
+      expect(central?.practiceItem?.revealRequested).toBe(false)
+      expect(central?.practiceItem?.hintViewed).toBe(false)
+    })
+  })
+
+  it('重复点击同一题的重新独立测一次复用同一幂等键', async () => {
+    getPackMock.mockResolvedValue(readResponse(serverRevealedPack()))
+    retestVariantMock.mockResolvedValue(retestVariantResult())
+    renderPane()
+
+    const button = await screen.findByTestId('practice-retest-variant-button')
+    fireEvent.click(button)
+    expect(await screen.findByTestId('practice-retest-variant')).toBeInTheDocument()
+    fireEvent.click(button)
+    await waitFor(() => {
+      expect(retestVariantMock).toHaveBeenCalledTimes(2)
+    })
+    expect(retestVariantMock.mock.calls[1][2]).toBe(retestVariantMock.mock.calls[0][2])
+  })
+
+  it('无可用模型时显示明确错误且不替换为原题重做', async () => {
+    getPackMock.mockResolvedValue(readResponse(serverRevealedPack()))
+    retestVariantMock.mockRejectedValue(
+      new StudyThreadApiError(
+        '还没有可用的模型。',
+        'MODEL_NOT_CONFIGURED',
+        503,
+        { reason: 'no_credential' },
+      ),
+    )
+    renderPane()
+
+    fireEvent.click(await screen.findByTestId('practice-retest-variant-button'))
+
+    const error = await screen.findByTestId('practice-retest-error')
+    expect(error).toHaveTextContent('还没有可用的模型。')
+    expect(screen.queryByTestId('practice-retest-variant')).not.toBeInTheDocument()
+    expect(screen.getByTestId('practice-active-item')).toHaveTextContent(
+      '相关性能否直接推出因果？',
+    )
+    expect(generatePackMock).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(
+        threadWorkbenchBridge.getCentralWorkbench(THREAD_ID)?.practiceItem?.itemId,
+      ).toBe('item-1')
     })
   })
 })
