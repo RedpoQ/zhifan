@@ -8,7 +8,7 @@
 
 - 主要终点（逐人先报告，再组汇总）：独立即时后测收益 gain = post − pre；延迟保持 retained_gain = d7 − pre（d7 距 post 实际经过至少 168 小时才计入）；未见迁移题解决方案 fork_solution 与迁移题理由 fork_reason（分别计分）。
 - 次要终点：change_since_post = d7 − post；每有效小时收益 gain_hour（仅 post 有效分钟 > 0 时计算）；有效学习分钟 minutes；退出、缺失、无效记录与排除计数。
-- 有效终点分母：answer/reason 0/1 单元；资格为 first=1，post/d7/fork 的 unaided=1，d7/fork 另需 unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值。冻结题数 pre 5、post 5、d7 5、fork 3 题；对比率同时报告分子、分母、有效 n、缺失 n、未知 n、错误 n、未运行 n，分母为 0 时写“无有效分母”。
+- 有效终点分母：answer/reason 0/1 单元；四个阶段均需 first=1、unaided=1、unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值。冻结题数 pre 5、post 5、d7 5、fork 3 题；对比率同时报告分子、分母、有效 n、缺失 n、未知 n、错误 n、未运行 n，分母为 0 时写“无有效分母”。
 - 退出/缺失/无效记录：参与者可随时无惩罚退出并立即停止采集；退出后的阶段保持缺失（None），不追问、不回填、不插补、不填零；无法判定（含分歧复核留空）单列未知，不按 0 分计。
 - 评分冻结后解盲：评分者只看到盲评表，组别对评分者隐藏；评分冻结后才解除盲法；分歧复核，无法判定留空而不填零。
 - 模拟时间戳只验证记录校验，不等于真实延迟；真实保持须实际经过至少 168 小时并单独测量。

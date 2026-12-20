@@ -61,7 +61,7 @@
       "exclusions"
     ],
     "separate_from_l3_model_scoring": true,
-    "valid_endpoint_denominator": "answer/reason 0/1 单元；资格为 first=1，post/d7/fork 的 unaided=1，d7/fork 另需 unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值"
+    "valid_endpoint_denominator": "answer/reason 0/1 单元；四个阶段均需 first=1、unaided=1、unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值"
   },
   "incomplete_prerequisites": [
     {
