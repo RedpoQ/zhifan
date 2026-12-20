@@ -1805,3 +1805,58 @@ describe('首页推荐线程续学进度与落点（#949）', () => {
     expect(contents).toEqual([{ kind: 'review', id: 'rs-dup-active' }])
   })
 })
+
+describe('TodayDeskPage 需回看队列刷新（#1079）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    resetPaletteRecentCache()
+    listReviewSessionsMock.mockResolvedValue([])
+    listTodayChecksMock.mockResolvedValue([])
+    listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
+    getPracticePackMock.mockResolvedValue({
+      threadId: '',
+      unitId: null,
+      status: 'missing',
+      pack: null,
+      submissions: {},
+    })
+    generatePracticePackMock.mockReset()
+    vi.mocked(getUnitsPolicy).mockResolvedValue({ onDemand: false })
+  })
+
+  it('独立复测核销后重新打开 Today 不再显示该需回看条目', async () => {
+    getTodayReviewsMock.mockResolvedValueOnce({
+      items: [],
+      remainingToday: 0,
+      deferredReason: null,
+      recoverableItems: [],
+      needsReviewItems: [{
+        threadId: 'thread-1',
+        threadTitle: '函数定义复习',
+        itemId: 'item-1',
+        promptSummary: '函数定义必须同时满足哪一组要求？',
+        needsReview: true,
+        lastRevealedAt: '2026-03-01T08:00:00+00:00',
+      }],
+    })
+    const first = renderTodayDesk()
+    expect(await screen.findByTestId('today-needs-review-list')).toHaveTextContent(
+      '函数定义必须同时满足哪一组要求？',
+    )
+    first.unmount()
+
+    getTodayReviewsMock.mockResolvedValueOnce({
+      items: [],
+      remainingToday: 0,
+      deferredReason: null,
+      recoverableItems: [],
+      needsReviewItems: [],
+    })
+    renderTodayDesk()
+    expect(await screen.findByRole('heading', { name: '今天' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByTestId('today-needs-review-list')).not.toBeInTheDocument()
+    })
+  })
+})

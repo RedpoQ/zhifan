@@ -930,13 +930,19 @@ export function generatePracticePack(
  * 新回执带 `selectedKeys`；本次变更前落库的回执只有单个 `selectedKey`，它们
  * 仍是已提交的事实，所以按旧字段读回一个键。
  */
-export function selectedKeysOf(result: SubmitPracticePackItemResult): string[] {
+export function selectedKeysOf(result: {
+  selectedKeys?: string[]
+  selectedKey?: string
+}): string[] {
   if (Array.isArray(result.selectedKeys)) return result.selectedKeys
   return result.selectedKey ? [result.selectedKey] : []
 }
 
 /** 回执里正确答案的选项键集合；旧回执回退到 `correctKey`。 */
-export function correctKeysOf(result: SubmitPracticePackItemResult): string[] {
+export function correctKeysOf(result: {
+  correctKeys?: string[]
+  correctKey?: string
+}): string[] {
   if (Array.isArray(result.correctKeys)) return result.correctKeys
   return result.correctKey ? [result.correctKey] : []
 }
@@ -950,6 +956,38 @@ export function submitPracticePackItem(
   return request<SubmitPracticePackItemResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/submit`,
+    json: { ...input, hintUsed: input.hintUsed ?? false },
+    signal,
+  })
+}
+
+export type SubmitPracticePackRetestVariantInput = SubmitPracticePackItemInput
+
+export interface SubmitPracticePackRetestVariantResult
+  extends Omit<SubmitPracticePackItemResult, 'itemId'> {
+  threadId?: string
+  itemId: string
+  sourceItemId: string
+  variantId: string
+  firstAttempt: boolean
+  unaided: boolean
+  reviewState: 'cleared_independently' | 'needs_review' | string
+  needsReview: boolean
+  coachRevealed: boolean
+  lastRevealedAt: string | null
+  attemptId?: string | null
+}
+
+export function submitPracticePackRetestVariant(
+  threadId: string,
+  itemId: string,
+  variantId: string,
+  input: SubmitPracticePackRetestVariantInput,
+  signal?: AbortSignal,
+): Promise<SubmitPracticePackRetestVariantResult> {
+  return request<SubmitPracticePackRetestVariantResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/retest-variant/${encodeURIComponent(variantId)}/submit`,
     json: { ...input, hintUsed: input.hintUsed ?? false },
     signal,
   })

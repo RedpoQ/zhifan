@@ -11,7 +11,7 @@ from app.services.study_thread_common import (
     require_thread,
     writable_thread_connection,
 )
-from app.services.study_thread_pack_exposure import (
+from app.services.study_thread_pack_review_state import (
     HINT_EXPOSURE_METHOD,
     HINT_EXPOSURE_TAG,
 )

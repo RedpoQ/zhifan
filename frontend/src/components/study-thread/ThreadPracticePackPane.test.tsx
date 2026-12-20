@@ -12,12 +12,14 @@ import {
   requestPracticePackRetestVariant,
   StudyThreadApiError,
   submitPracticePackItem,
+  submitPracticePackRetestVariant,
   type PracticePack,
   type PracticePackItemKind,
   type PracticePackReadResponse,
   type PracticePackResponse,
   type PracticePackRetestVariantResult,
   type SubmitPracticePackItemResult,
+  type SubmitPracticePackRetestVariantResult,
 } from '@/lib/clients/study-threads'
 import { agentSession } from '@/lib/agent/session-store'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
@@ -34,6 +36,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
     recordPracticePackCoachReveal: vi.fn(),
     recordPracticePackHintExposure: vi.fn(),
     requestPracticePackRetestVariant: vi.fn(),
+    submitPracticePackRetestVariant: vi.fn(),
   }
 })
 
@@ -43,6 +46,7 @@ const submitItemMock = vi.mocked(submitPracticePackItem)
 const revealMock = vi.mocked(recordPracticePackCoachReveal)
 const hintExposureMock = vi.mocked(recordPracticePackHintExposure)
 const retestVariantMock = vi.mocked(requestPracticePackRetestVariant)
+const submitRetestVariantMock = vi.mocked(submitPracticePackRetestVariant)
 
 const THREAD_ID = 'thread-practice-1'
 
@@ -206,6 +210,7 @@ beforeEach(() => {
   revealMock.mockReset()
   hintExposureMock.mockReset()
   retestVariantMock.mockReset()
+  submitRetestVariantMock.mockReset()
   hintExposureMock.mockResolvedValue({
     status: 'applied',
     threadId: THREAD_ID,
@@ -4513,5 +4518,265 @@ describe('ThreadPracticePackPane 独立复测变体（#1078）', () => {
         threadWorkbenchBridge.getCentralWorkbench(THREAD_ID)?.practiceItem?.itemId,
       ).toBe('item-1')
     })
+  })
+})
+
+describe('ThreadPracticePackPane 独立复测变体作答与核销（#1079）', () => {
+  function serverRevealedPack(hint: string | null = null): PracticePack {
+    const next = pack()
+    next.hint = hint
+    next.items = [
+      {
+        ...next.items[0],
+        needsReview: true,
+        coachRevealed: true,
+        lastRevealedAt: '2026-01-01T00:00:00+00:00',
+      },
+    ]
+    return next
+  }
+
+  function retestVariantResult(
+    kind: 'single_choice' | 'short_answer' = 'single_choice',
+  ): PracticePackRetestVariantResult {
+    return {
+      status: 'applied',
+      threadId: THREAD_ID,
+      sourcePackId: 'pack-1',
+      sourceItemId: 'item-1',
+      sourceQuestionId: 'q-1',
+      variantId: 'retest-variant-1',
+      itemId: 'retest-variant-1-item-1',
+      questionId: 'retest-variant-1-q-1',
+      generatedAt: '2026-01-02T00:00:00+00:00',
+      idempotencyKey: 'retest-variant-key',
+      variant:
+        kind === 'short_answer'
+          ? {
+              itemId: 'retest-variant-1-item-1',
+              questionId: 'retest-variant-1-q-1',
+              kind: 'short_answer',
+              prompt: '用一句话说明温度与反应速率的关系。',
+              options: [],
+            }
+          : {
+              itemId: 'retest-variant-1-item-1',
+              questionId: 'retest-variant-1-q-1',
+              kind: 'single_choice',
+              prompt: '换成不同场景后的独立复测题。',
+              options: [
+                { key: 'A', label: '甲因导致乙果' },
+                { key: 'B', label: '乙因导致甲果' },
+              ],
+            },
+    }
+  }
+
+  function variantVerdict(
+    overrides: Partial<SubmitPracticePackRetestVariantResult> = {},
+  ): SubmitPracticePackRetestVariantResult {
+    return {
+      status: 'applied',
+      threadId: THREAD_ID,
+      sourceItemId: 'item-1',
+      variantId: 'retest-variant-1',
+      itemId: 'retest-variant-1-item-1',
+      questionId: 'retest-variant-1-q-1',
+      unitId: null,
+      cardId: null,
+      result: 'correct',
+      selectedKey: 'A',
+      selectedKeys: ['A'],
+      selectedLabel: '甲因导致乙果',
+      correctKey: 'A',
+      correctKeys: ['A'],
+      correctLabel: '甲因导致乙果',
+      correctExplanation: '温度升高通常加快反应。',
+      judged: true,
+      hintUsed: false,
+      firstAttempt: true,
+      unaided: true,
+      reviewState: 'cleared_independently',
+      needsReview: false,
+      coachRevealed: false,
+      lastRevealedAt: '2026-01-01T00:00:00+00:00',
+      wrongOrHint: false,
+      observationId: 'obs-variant-1',
+      attemptId: 'attempt-variant-1',
+      review: null,
+      ...overrides,
+    }
+  }
+
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    threadWorkbenchBridge.resetForTests()
+  })
+
+  it('首次无提示答对后清除需回看标签且不被 sessionStorage 残留标回', async () => {
+    const revealed = serverRevealedPack()
+    window.sessionStorage.setItem(
+      'zhifan.practice-coach-reveals',
+      JSON.stringify({ 'id:pack-1:item-1': true }),
+    )
+    getPackMock.mockResolvedValue(readResponse(revealed))
+    retestVariantMock.mockResolvedValue(retestVariantResult())
+    submitRetestVariantMock.mockResolvedValue(variantVerdict())
+    renderPane()
+
+    fireEvent.click(await screen.findByTestId('practice-retest-variant-button'))
+    const variantCard = await screen.findByTestId('practice-retest-variant')
+    const option = within(variantCard).getByTestId('practice-retest-option-A')
+    expect(option.tagName).toBe('BUTTON')
+    fireEvent.click(option)
+
+    expect(await within(variantCard).findByTestId('practice-retest-verdict')).toHaveTextContent(
+      '回答正确',
+    )
+    expect(submitRetestVariantMock).toHaveBeenCalledWith(
+      THREAD_ID,
+      'item-1',
+      'retest-variant-1',
+      expect.objectContaining({
+        selectedKeys: ['A'],
+        hintUsed: false,
+        idempotencyKey: expect.any(String),
+      }),
+    )
+    await waitFor(() => {
+      expect(screen.queryByTestId('practice-needs-review-tag')).not.toBeInTheDocument()
+    })
+    expect(screen.queryByTestId('practice-retest-variant-button')).not.toBeInTheDocument()
+    expect(window.sessionStorage.getItem('zhifan.practice-coach-reveals')).toContain(
+      'id:pack-1:item-1',
+    )
+    expect(
+      paneContentStore.read(THREAD_ID).practice.pack?.items[0].needsReview,
+    ).toBe(false)
+    expect(
+      paneContentStore.read(THREAD_ID).practice.pack?.items[0].coachRevealed,
+    ).toBe(false)
+  })
+
+  it('变体答错保持需回看标签并展示判题结果', async () => {
+    getPackMock.mockResolvedValue(readResponse(serverRevealedPack()))
+    retestVariantMock.mockResolvedValue(retestVariantResult())
+    submitRetestVariantMock.mockResolvedValue(
+      variantVerdict({
+        result: 'wrong',
+        selectedKey: 'B',
+        selectedKeys: ['B'],
+        selectedLabel: '乙因导致甲果',
+        correctKey: 'A',
+        correctKeys: ['A'],
+        correctLabel: '甲因导致乙果',
+        firstAttempt: true,
+        unaided: true,
+        reviewState: 'needs_review',
+        needsReview: true,
+        coachRevealed: true,
+        lastRevealedAt: '2026-01-02T00:00:00+00:00',
+        wrongOrHint: true,
+      }),
+    )
+    renderPane()
+
+    fireEvent.click(await screen.findByTestId('practice-retest-variant-button'))
+    const variantCard = await screen.findByTestId('practice-retest-variant')
+    fireEvent.click(within(variantCard).getByTestId('practice-retest-option-B'))
+
+    expect(await within(variantCard).findByTestId('practice-retest-verdict')).toHaveTextContent(
+      '参考答案：甲因导致乙果',
+    )
+    expect(screen.getByTestId('practice-needs-review-tag')).toBeInTheDocument()
+    expect(screen.getByTestId('practice-retest-variant-button')).toBeInTheDocument()
+  })
+
+  it('查看提示后提交变体按用提示记录并保留标签', async () => {
+    getPackMock.mockResolvedValue(readResponse(serverRevealedPack('先想清楚因果方向')))
+    retestVariantMock.mockResolvedValue(retestVariantResult())
+    submitRetestVariantMock.mockResolvedValue(
+      variantVerdict({
+        hintUsed: true,
+        unaided: false,
+        reviewState: 'needs_review',
+        needsReview: true,
+        coachRevealed: true,
+        lastRevealedAt: '2026-01-02T00:00:00+00:00',
+      }),
+    )
+    renderPane()
+
+    fireEvent.click(await screen.findByRole('button', { name: '查看提示' }))
+    fireEvent.click(await screen.findByTestId('practice-retest-variant-button'))
+    const variantCard = await screen.findByTestId('practice-retest-variant')
+    fireEvent.click(within(variantCard).getByTestId('practice-retest-option-A'))
+
+    expect(await within(variantCard).findByTestId('practice-retest-verdict')).toBeInTheDocument()
+    expect(submitRetestVariantMock).toHaveBeenCalledWith(
+      THREAD_ID,
+      'item-1',
+      'retest-variant-1',
+      expect.objectContaining({ hintUsed: true }),
+    )
+    expect(screen.getByTestId('practice-needs-review-tag')).toBeInTheDocument()
+  })
+
+  it('服务端已核销时不被 sessionStorage 旧记录重新标回', async () => {
+    const clearedPack = pack()
+    clearedPack.items = [
+      {
+        ...clearedPack.items[0],
+        needsReview: false,
+        coachRevealed: false,
+        lastRevealedAt: '2026-01-01T00:00:00+00:00',
+      },
+    ]
+    window.sessionStorage.setItem(
+      'zhifan.practice-coach-reveals',
+      JSON.stringify({ 'id:pack-1:item-1': true }),
+    )
+    getPackMock.mockResolvedValue(readResponse(clearedPack))
+    renderPane()
+
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+    expect(screen.queryByTestId('practice-needs-review-tag')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('practice-retest-variant-button')).not.toBeInTheDocument()
+  })
+
+  it('简答变体提供文本作答并提交', async () => {
+    getPackMock.mockResolvedValue(readResponse(serverRevealedPack()))
+    retestVariantMock.mockResolvedValue(retestVariantResult('short_answer'))
+    submitRetestVariantMock.mockResolvedValue(
+      variantVerdict({
+        result: 'unknown',
+        judged: false,
+        selectedKey: '',
+        selectedKeys: [],
+        selectedLabel: '',
+        correctKey: '温度升高通常加快反应。',
+        correctKeys: [],
+        correctLabel: '温度升高通常加快反应。',
+        correctExplanation: '温度升高通常加快反应。',
+        reviewState: 'needs_review',
+        needsReview: true,
+        coachRevealed: true,
+      }),
+    )
+    renderPane()
+
+    fireEvent.click(await screen.findByTestId('practice-retest-variant-button'))
+    const variantCard = await screen.findByTestId('practice-retest-variant')
+    const input = within(variantCard).getByTestId('practice-retest-text-input')
+    fireEvent.change(input, { target: { value: '温度升高通常加快反应。' } })
+    fireEvent.click(within(variantCard).getByRole('button', { name: '提交答案' }))
+
+    expect(await within(variantCard).findByTestId('practice-retest-verdict')).toBeInTheDocument()
+    expect(submitRetestVariantMock).toHaveBeenCalledWith(
+      THREAD_ID,
+      'item-1',
+      'retest-variant-1',
+      expect.objectContaining({ text: '温度升高通常加快反应。' }),
+    )
   })
 })
