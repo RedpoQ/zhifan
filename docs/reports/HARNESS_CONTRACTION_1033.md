@@ -1,6 +1,6 @@
 # 旧教学决策链收缩记录（#1033）
 
-基线：`03fbeb49e11712f2f2ce169982806ba83d524ab7`（堆叠于 #1032 交付分支）。
+基线：`3e3cfd1979e0e7c43ac9330d5a0911ddae734947`（合并最新 `origin/main` 后）。
 本报告只记录离线可复跑证据；L3 真实模型调用与 L4 真人试点均为 `NOT RUN`，无预算或授权调用真实 Provider。
 
 ## 1. 收缩范围
@@ -37,10 +37,10 @@
 
 | 检查 | 命令 | 基线 | 收缩后 | 结论 |
 | --- | --- | --- | --- | --- |
-| 离线教学评测 | `bash scripts/backend-python.sh ../scripts/ci/offline-teaching-eval.py --out-dir <dir>` | `L1=PASS L2=PASS L3=NOT RUN L4=NOT RUN failures=0` | 同左，`report.json` / `report.md` 字节一致 | 无行为漂移；仅离线合成 |
-| Legacy/Adaptive 输入差异 | `bash scripts/backend-python.sh -m evals.harness_input_diff --out <json> --markdown <md>` | `PASS scenarios=14/14 collapsed=1 permissionFailed=0 providerCalls=0` | 同左，JSON/Markdown 字节一致 | 输入与权限等价；零 Provider 调用 |
+| 离线教学评测 | `bash scripts/backend-python.sh ../scripts/ci/offline-teaching-eval.py --out-dir <dir>` | `L1=PASS L2=PASS L3=NOT RUN L4=NOT RUN failures=0` | 同左；除 `sourceCommit`/`sourceTree` 元数据外各 section 与汇总一致 | 无行为漂移；仅离线合成 |
+| Legacy/Adaptive 输入差异 | `bash scripts/backend-python.sh -m evals.harness_input_diff --out <json> --markdown <md>` | `PASS scenarios=14/14 collapsed=1 permissionFailed=0 providerCalls=0` | 同左；除源提交元数据外场景与权限结果一致 | 输入与权限等价；零 Provider 调用 |
 | 定向回归 | 34 个 teaching/practice/learner/coach/adaptive 测试文件 | — | `pytest_exit=0` | 回归通过 |
-| 架构门禁 | `bash scripts/verify.sh changed --base 03fbeb49e11712f2f2ce169982806ba83d524ab7` | — | 见最终交付报告与本机 `.logs/` 日志 | 以最终提交后运行结果为准 |
+| 架构门禁 | `bash scripts/verify.sh changed --base origin/main` | — | 见最终交付报告与本机 `.logs/` 日志 | 以最终提交后运行结果为准 |
 
 ## 3. 口径限制
 

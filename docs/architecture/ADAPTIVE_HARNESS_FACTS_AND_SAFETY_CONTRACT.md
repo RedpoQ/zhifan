@@ -179,5 +179,5 @@ bash scripts/backend-python.sh -m pytest tests/test_adaptive_harness_contract.py
   本轮工具选择，但正式证据、学习事实、授权与写事务均由原程序所有者决定，正则不写正式证据。
   把该只读保护迁移为独立程序权限状态需要新增或调整产品授权/会话状态，属于待主代理裁决项，
   本票不擅自放宽也不删除。
-- **证据口径**：离线评测与 Legacy/Adaptive 输入差异在收缩前后字节一致；L1/L2 为合成离线证据，
+- **证据口径**：离线评测与 Legacy/Adaptive 输入差异的确定性结果在收缩前后一致（忽略 `sourceCommit`/`sourceTree` 元数据）；L1/L2 为合成离线证据，
   L3 真实模型与 L4 真人试点仍为 `NOT RUN`。收缩不构成教学效果或真实模型行为验证。
