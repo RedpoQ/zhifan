@@ -14,7 +14,8 @@ The order is load-bearing and mirrors the run's own contract:
 2. the conversation is read or created, and **the transcript is read before the
    current question is written** — that is what keeps it from appearing twice;
 3. the teaching route is frozen into the run's context (requested mode, effective
-   mode, chosen skill), so a later reader sees why this run behaved as it did;
+   mode, chosen skill), so a later reader sees why this run behaved as it did; the
+   optional Adaptive entry freezes its own model-visible inputs and trace instead;
 4. ``create_run`` is the store's exclusive insert: one conversation has at most
    one active run, and the second send is refused with ``CONVERSATION_BUSY`` before
    the user's message is appended;
@@ -30,6 +31,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from app.services.agent.adaptive_teaching import (
+    TeachingHarness,
+    build_adaptive_turn,
+    resolve_teaching_harness,
+)
 from app.services.agent.agent_store import (
     RUN_INPUT_REF_KIND,
     MessageRefKey,
@@ -66,6 +72,7 @@ def start_conversation_run(
     conversation_id: str | None,
     user_input: str,
     teaching_mode: str | None = None,
+    teaching_harness: str | TeachingHarness | None = None,
     profile_id: str | None = None,
     learning: LearningContext | None = None,
     thread: ThreadContext | None = None,
@@ -110,30 +117,60 @@ def start_conversation_run(
     history = services.conversations.history_for_prompt(conversation.id)
 
     requested_mode = TeachingMode(teaching_mode or TeachingMode.GUIDED)
-    effective_mode = effective_teaching_mode(requested_mode, user_input)
     learner_control = detect_learner_control(user_input)
     runtime_kind = str(getattr(adapter, "kind", "unknown"))
     supports_native_skills = bool(getattr(adapter, "supports_native_skills", False))
-    skill_route = route_skill(
-        mode=effective_mode,
-        learner_request=user_input,
-        facts={},
-        compatible=COMPATIBLE_SKILLS[effective_mode],
-        agent_selects=supports_native_skills,
+    selected_tools = (
+        ()
+        if runtime_kind == "dsh" and not supports_native_skills
+        else tools_for_turn(
+            services.catalog,
+            read_only=not learner_control.practice_allowed,
+        )
     )
-    teaching_context: dict[str, object] = {
-        "mode": effective_mode.value,
-        "requestedMode": requested_mode.value,
-        "route": skill_route.to_trace(),
-    }
-    if skill_route.selected is not None:
-        teaching_context["skill"] = skill_route.selected
-    run_context: dict[str, object] = {
-        "history": history.to_wire(),
-        "teaching": teaching_context,
-    }
-    if learning is not None:
-        run_context["learningContext"] = learning.to_wire()
+    if resolve_teaching_harness(teaching_harness) is TeachingHarness.ADAPTIVE:
+        adaptive_turn = build_adaptive_turn(
+            requested_mode=requested_mode,
+            user_input=user_input,
+            history=history.messages,
+            history_meta=history.to_wire(),
+            learning_context_wire=None if learning is None else learning.to_wire(),
+            catalog=services.catalog,
+            runtime_kind=runtime_kind,
+            selected_tools=selected_tools,
+            authorized_material=_authorized_material(learning),
+            authorized_thread_id=None if thread is None else thread.id,
+            authorized_thread_revision=None if thread is None else thread.revision,
+            authorized_global_scope=global_scope,
+            skills_available=(
+                runtime_kind != "native"
+                and not (runtime_kind == "dsh" and not supports_native_skills)
+            ),
+            extra_context=extra_context,
+        )
+        run_context = adaptive_turn.run_context
+    else:
+        effective_mode = effective_teaching_mode(requested_mode, user_input)
+        skill_route = route_skill(
+            mode=effective_mode,
+            learner_request=user_input,
+            facts={},
+            compatible=COMPATIBLE_SKILLS[effective_mode],
+            agent_selects=supports_native_skills,
+        )
+        teaching_context: dict[str, object] = {
+            "mode": effective_mode.value,
+            "requestedMode": requested_mode.value,
+            "route": skill_route.to_trace(),
+        }
+        if skill_route.selected is not None:
+            teaching_context["skill"] = skill_route.selected
+        run_context = {
+            "history": history.to_wire(),
+            "teaching": teaching_context,
+        }
+        if learning is not None:
+            run_context["learningContext"] = learning.to_wire()
     for key, value in (extra_context or {}).items():
         run_context[key] = value
 
@@ -169,12 +206,7 @@ def start_conversation_run(
         runtime_kind=runtime_kind,
         config=snapshot,
         context=run_context,
-        selected_tools=()
-        if runtime_kind == "dsh" and not supports_native_skills
-        else tools_for_turn(
-            services.catalog,
-            read_only=not learner_control.practice_allowed,
-        ),
+        selected_tools=selected_tools,
         authorized_material=_authorized_material(learning),
         authorized_thread_id=None if thread is None else thread.id,
         authorized_thread_revision=None if thread is None else thread.revision,

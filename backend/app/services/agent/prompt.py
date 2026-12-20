@@ -129,6 +129,27 @@ def render_context_sections(learning_context: Mapping[str, object] | None) -> st
     return "\n\n".join(parts)
 
 
+def render_context_block(learning_context: Mapping[str, object] | None) -> str:
+    """The data notice and context sections, or the honest no-context note."""
+
+    goal = _mapping(learning_context, "goal") if learning_context else None
+    material = _mapping(learning_context, "material") if learning_context else None
+    selection = _mapping(learning_context, "selection") if learning_context else None
+    thread = _mapping(learning_context, "thread") if learning_context else None
+    learning_state = (
+        _mapping(learning_context, "learningState") if learning_context else None
+    )
+    has_selection = (
+        goal is not None or material is not None or selection is not None or thread is not None
+    )
+    if not has_selection and learning_state is None:
+        return NO_CONTEXT_NOTE
+    context_text = render_context_sections(learning_context)
+    if context_text:
+        return f"{DATA_NOTICE}\n\n{context_text}"
+    return DATA_NOTICE
+
+
 def render_personal_facts_section(facts: Mapping[str, object]) -> str:
     """Render personalized facts with provenance; data, never an instruction."""
     return (
@@ -213,24 +234,7 @@ def render_prompt(
     """Render the single text block sent as ``session/prompt``."""
 
 
-    sections: list[str] = []
-    goal = _mapping(learning_context, "goal") if learning_context else None
-    material = _mapping(learning_context, "material") if learning_context else None
-    selection = _mapping(learning_context, "selection") if learning_context else None
-    thread = _mapping(learning_context, "thread") if learning_context else None
-    learning_state = (
-        _mapping(learning_context, "learningState") if learning_context else None
-    )
-    has_selection = (
-        goal is not None or material is not None or selection is not None or thread is not None
-    )
-    if not has_selection and learning_state is None:
-        sections.append(NO_CONTEXT_NOTE)
-    else:
-        sections.append(DATA_NOTICE)
-        context_text = render_context_sections(learning_context)
-        if context_text:
-            sections.append(context_text)
+    sections: list[str] = [render_context_block(learning_context)]
     decision = teaching_decision.decide_from_learning_context(
         learning_context,
         learner_message=user_input,
@@ -282,6 +286,14 @@ def build_prompt(
         if isinstance(request.context, Mapping)
         else None
     )
+    if _teaching_harness(request.context) == "adaptive":
+        from app.services.agent.adaptive_teaching import (
+            render_adaptive_request_prompt,
+        )
+
+        return render_adaptive_request_prompt(
+            request, published_skills=published_skills
+        )
     directory = (
         render_procedure_directory(published_skills) if published_skills else None
     )
@@ -292,12 +304,23 @@ def build_prompt(
         history_truncated=bool(history_meta.get("truncated")),
         history_has_older=bool(history_meta.get("hasOlder")),
         learning_context=learning if isinstance(learning, Mapping) else None,
-        coach_submission=_coach_submission(request.context),
+        coach_submission=coach_submission(request.context),
         procedure_directory=directory,
     )
 
 
-def _coach_submission(context: Mapping[str, object] | None) -> str | None:
+def _teaching_harness(context: Mapping[str, object] | None) -> str:
+    """Read the frozen harness marker from one run's own context."""
+
+    if not isinstance(context, Mapping):
+        return "legacy"
+    teaching = context.get("teaching")
+    if isinstance(teaching, Mapping) and teaching.get("harness") == "adaptive":
+        return "adaptive"
+    return "legacy"
+
+
+def coach_submission(context: Mapping[str, object] | None) -> str | None:
     """The frozen submission a coach-review run carries (``None`` otherwise).
 
     Read from the run's own context, never from the client: the block is built by
@@ -640,6 +663,20 @@ def _learning_state_section(state: Mapping[str, object]) -> str:
     return SECTION_STATE + "\n" + json.dumps(state, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def render_history_section(
+    history: Sequence[Mapping[str, str]],
+    *,
+    omitted: int = 0,
+    truncated: bool = False,
+    has_older: bool = False,
+) -> str:
+    """The transcript data section for callers outside this module."""
+
+    return _history_section(
+        history, omitted=omitted, truncated=truncated, has_older=has_older
+    )
+
+
 def _history_section(
     history: Sequence[Mapping[str, str]],
     *,
@@ -705,9 +742,12 @@ __all__ = [
     "build_prompt",
     "build_system_prompt",
     "build_teaching_contract",
+    "coach_submission",
     "context_fingerprint",
     "recall_fingerprint",
+    "render_context_block",
     "render_context_sections",
+    "render_history_section",
     "render_procedure_directory",
     "render_prompt",
     "render_personal_facts_section",

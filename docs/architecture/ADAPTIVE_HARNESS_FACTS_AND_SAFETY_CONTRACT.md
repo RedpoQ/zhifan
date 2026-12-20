@@ -1,7 +1,8 @@
 # Adaptive Harness 事实与安全合同（#1024）
 
 > 状态：`ACTIVE`（事实分层、来源/时间窗/未知状态与安全边界已冻结）。
-> 执行状态：合同与纯本地验证已建立；生产默认 Harness **未切换**，没有接入真实运行入口；
+> 执行状态：合同与纯本地验证已建立；#1027 起可选 Adaptive 教学回合入口复用本合同，
+> **生产默认仍为 Legacy**，入口与轨迹见 [ADAPTIVE_TEACHING_TURN](ADAPTIVE_TEACHING_TURN.md)；
 > #1025 输入差异 L1/L2 合成输入检查已建立（`backend/evals/harness_input_diff.py`，报告不调用真实模型）；
 > #1026 可视化 `NOT RUN`。真实模型教学行为 L3 与真人学习效果 L4 按
 > [学习效果评测协议](../LEARNING_EVALUATION_PROTOCOL.md) 仍为 `NOT RUN`。
@@ -129,8 +130,9 @@
   信封，不解析自然语言、不重新计算学习事实；
 - `require_no_permission_widening`：判断候选 Adaptive 策略是否超出 Legacy 策略。
 
-本合同当前**不接入生产默认运行路径**；这些函数只被纯本地合同测试与后续 #1025/#1026 复用，
-不会改变现有 run、prompt 或数据库行为。
+本合同**不接入生产默认运行路径**；#1027 起仅可选 Adaptive 教学回合入口
+（`adaptive_teaching.py`）复用这些信封，默认 Legacy 的 run、prompt 与数据库行为不变，
+入口与回退合同见 [ADAPTIVE_TEACHING_TURN](ADAPTIVE_TEACHING_TURN.md)。
 
 ## 7. 可复跑验证（纯本地，零模型、零网络、零正式数据）
 
@@ -148,6 +150,7 @@ bash scripts/backend-python.sh -m pytest tests/test_adaptive_harness_contract.py
 
 - [ARCHITECTURE_CONTRACT](../ARCHITECTURE_CONTRACT.md) §2.4、§5：统一教练执行边界与复用规则；
 - [COACH_HARNESS_INSTRUCTION_BOUNDARY](COACH_HARNESS_INSTRUCTION_BOUNDARY.md)：L1–L4 指令层次审计；
+- [ADAPTIVE_TEACHING_TURN](ADAPTIVE_TEACHING_TURN.md)：可选 Adaptive 教学回合入口、默认 Legacy 回退与轨迹；
 - [LEARNING_FACT_OWNERSHIP_MATRIX](LEARNING_FACT_OWNERSHIP_MATRIX.md)：学习事实唯一写入者与重放边界；
 - [LEARNING_EVALUATION_PROTOCOL](../LEARNING_EVALUATION_PROTOCOL.md)：L1–L4 证据等级与 `NOT RUN` 口径；
 - [LEARNING_MODEL_V1](../LEARNING_MODEL_V1.md)：Evidence / Interpretation / Verification / Policy 语义；
