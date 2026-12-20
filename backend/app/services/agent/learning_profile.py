@@ -233,13 +233,11 @@ def materialize_learning_profile(root: Path) -> LearningProfileAssets:
     return LearningProfileAssets(root.resolve(), plugin.resolve(), skills.resolve(), patch.resolve())
 
 
-def published_run_skill_ids(
-    request: RuntimeStartRequest, *, include_artifacts: bool = True,
+def published_skill_ids_for_route(
+    route: object, *, include_artifacts: bool = True,
 ) -> tuple[str, ...]:
-    """The exact skill ids one run publishes, in the order it publishes them."""
+    """The exact skill ids one frozen route publishes, in publication order."""
 
-    teaching = request.context.get("teaching")
-    route = teaching.get("route") if isinstance(teaching, Mapping) else None
     if not isinstance(route, Mapping) or route.get("semanticSelection") != IN_RUN_SELECTION:
         raise RuntimeStartError(
             "the learning profile requires a server-selected skill route",
@@ -271,6 +269,16 @@ def published_run_skill_ids(
     if include_artifacts:
         selected.append(openui_catalog.SKILL_ID)
     return tuple(selected)
+
+
+def published_run_skill_ids(
+    request: RuntimeStartRequest, *, include_artifacts: bool = True,
+) -> tuple[str, ...]:
+    """The exact skill ids one run publishes, in the order it publishes them."""
+
+    teaching = request.context.get("teaching")
+    route = teaching.get("route") if isinstance(teaching, Mapping) else None
+    return published_skill_ids_for_route(route, include_artifacts=include_artifacts)
 
 
 def publish_run_skills(
@@ -346,6 +354,7 @@ __all__ = [
     "mcp_public_tool_name",
     "publish_run_skills",
     "published_run_skill_ids",
+    "published_skill_ids_for_route",
     "run_skill_patch_text",
     "validate_mcp_receipt",
     "validate_profile_receipt",

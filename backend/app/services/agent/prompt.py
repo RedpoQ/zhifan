@@ -304,7 +304,7 @@ def build_prompt(
         history_truncated=bool(history_meta.get("truncated")),
         history_has_older=bool(history_meta.get("hasOlder")),
         learning_context=learning if isinstance(learning, Mapping) else None,
-        coach_submission=_coach_submission(request.context),
+        coach_submission=coach_submission(request.context),
         procedure_directory=directory,
     )
 
@@ -320,7 +320,7 @@ def _teaching_harness(context: Mapping[str, object] | None) -> str:
     return "legacy"
 
 
-def _coach_submission(context: Mapping[str, object] | None) -> str | None:
+def coach_submission(context: Mapping[str, object] | None) -> str | None:
     """The frozen submission a coach-review run carries (``None`` otherwise).
 
     Read from the run's own context, never from the client: the block is built by
@@ -742,6 +742,7 @@ __all__ = [
     "build_prompt",
     "build_system_prompt",
     "build_teaching_contract",
+    "coach_submission",
     "context_fingerprint",
     "recall_fingerprint",
     "render_context_block",

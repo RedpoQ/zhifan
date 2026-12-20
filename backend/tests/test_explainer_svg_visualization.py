@@ -191,6 +191,48 @@ def test_needed_true_with_only_steps_is_rejected() -> None:
         assert "visualization 计划无效" in str(failed.value)
 
 
+def test_malformed_demo_is_not_a_renderable_visual_for_plan_consistency(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    malformed_demo = {
+        "shape": "mechanism",
+        "participants": [],
+        "messages": [],
+    }
+    needed = {
+        "title": "二叉搜索树",
+        "summaryMarkdown": "## 二叉搜索树\n\n根结点 8 分出左右子树。",
+        "complexity": "interactive",
+        "steps": [{"label": "根", "text": "根结点 8 有左右子树。", "page": None}],
+        "demo": malformed_demo,
+        "visualization": PLAN,
+    }
+    with pytest.raises(explainer.ExplainerError) as failed:
+        _parse(needed)
+    assert failed.value.code == "INVALID_MODEL_RESPONSE"
+    assert "visualization 计划无效" in str(failed.value)
+
+    not_needed = {
+        **needed,
+        "visualization": {
+            **PLAN,
+            "needed": False,
+            "type": "none",
+            "medium": "none",
+        },
+    }
+    parsed = _parse(not_needed)
+    assert parsed["demoShape"] == "steps"
+    assert parsed["demoFallbackReason"] == "mechanism:participants"
+    _stub_model(monkeypatch, [not_needed])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert result["status"] == "generated"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "mechanism:participants"
+
+
 def test_needed_false_with_scene_is_rejected_in_both_parsers() -> None:
     from app.services import explainer_generic_generation
 
@@ -303,6 +345,16 @@ def test_inline_svg_accepts_a_static_tree_and_normalizes_the_root() -> None:
 )
 def test_inline_svg_rejects_dangerous_or_external_markup(payload: str, match: str) -> None:
     with pytest.raises(ValueError, match=match):
+        svg_viz.validate_inline_svg(payload)
+
+
+@pytest.mark.parametrize("reserved_id", ("title", "summary", "snapshot", "explainer-data"))
+def test_inline_svg_rejects_ids_that_shadow_trusted_shell_nodes(reserved_id: str) -> None:
+    payload = (
+        '<svg viewBox="0 0 10 10">'
+        f'<g id="{reserved_id}"><rect width="1" height="1"/></g></svg>'
+    )
+    with pytest.raises(ValueError, match="受信外壳"):
         svg_viz.validate_inline_svg(payload)
 
 
