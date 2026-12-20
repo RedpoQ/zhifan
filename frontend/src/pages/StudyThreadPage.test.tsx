@@ -3894,7 +3894,7 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
     expect(
       await within(quizPane).findByText('换组确认在设置返回后仍然生效吗？'),
     ).toBeInTheDocument()
-    fireEvent.click(within(quizPane).getByRole('button', { name: /不会/ }))
+    fireEvent.click(within(quizPane).getByRole('button', { name: 'B.不会' }))
     expect(within(quizPane).queryByRole('button', { name: '换一组练习' })).not.toBeInTheDocument()
     expect(generatePracticePackMock).not.toHaveBeenCalled()
 
@@ -3915,7 +3915,7 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
     expect(screen.queryByTestId('practice-regenerate-confirm')).not.toBeInTheDocument()
     expect(generatePracticePackMock).not.toHaveBeenCalled()
-    expect(within(quizPane).getByRole('button', { name: /不会/ })).toHaveAttribute(
+    expect(within(quizPane).getByRole('button', { name: 'B.不会' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
