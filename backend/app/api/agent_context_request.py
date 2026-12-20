@@ -9,7 +9,6 @@ server's text.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -28,7 +27,6 @@ class LearningSelection:
 
 
 _CENTRAL_TABS = frozenset({"source", "draft", "challenge", "explainer"})
-_EVIDENCE_RECOVERY_ENV = "ZHIFAN_EVIDENCE_RECOVERY_V1"
 _PRACTICE_ITEM_KEYS = frozenset(
     {
         "itemId",
@@ -46,15 +44,10 @@ _PRACTICE_ITEM_KINDS = frozenset(
 _PRACTICE_OPTION_KEYS = frozenset({"key", "label"})
 
 
-def evidence_recovery_v1_enabled() -> bool:
-    raw = os.environ.get(_EVIDENCE_RECOVERY_ENV, "")
-    return raw.strip().lower() in {"1", "true", "on"}
-
-
 def _validate_central_practice_item(
     raw_item: object,
 ) -> dict[str, object] | None:
-    if raw_item is None or not evidence_recovery_v1_enabled():
+    if raw_item is None:
         return None
     if not isinstance(raw_item, Mapping):
         raise validation_failed(

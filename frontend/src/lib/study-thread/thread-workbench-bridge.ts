@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react'
 
-import { isEvidenceRecoveryV1Enabled } from '@/lib/evidence-recovery-flag'
 import type { ChallengeSnapshot } from './challenge-snapshot'
 
 export type CentralStageTab = 'source' | 'draft' | 'challenge' | 'explainer'
@@ -267,9 +266,7 @@ export const threadWorkbenchBridge = {
   setCentralTab(threadId: string, tab: CentralStageTab) {
     const current = state.centralWorkbenchByThread[threadId]
     const keepPractice =
-      isEvidenceRecoveryV1Enabled() && tab === 'challenge'
-        ? current?.practiceItem ?? null
-        : undefined
+      tab === 'challenge' ? (current?.practiceItem ?? null) : undefined
     threadWorkbenchBridge.setCentralWorkbench(threadId, {
       tab,
       artifact: tab === 'explainer' ? current?.artifact ?? null : null,

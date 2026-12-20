@@ -17,6 +17,7 @@ import {
 } from '@/lib/clients/study-threads'
 import { agentSession } from '@/lib/agent/session-store'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
+import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
@@ -4159,5 +4160,25 @@ describe('ThreadPracticePackPane 资料状态与自由课题提示（#1060）', 
 
     fireEvent.click(within(invalid).getByRole('button', { name: '重新绑定资料' }))
     expect(onBindMaterial).toHaveBeenCalledOnce()
+  })
+})
+
+describe('ThreadPracticePackPane 中央工作台防剧透上下文默认同步（#1069）', () => {
+  it('未配置任何开关时也把未作答题目以剥离题干的形式同步给中央工作台', async () => {
+    threadWorkbenchBridge.resetForTests()
+    getPackMock.mockResolvedValue(readResponse(pack()))
+    renderPane()
+
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(
+        threadWorkbenchBridge.getCentralWorkbench(THREAD_ID)?.practiceItem?.itemId,
+      ).toBe('item-1')
+    })
+    const central = threadWorkbenchBridge.getCentralWorkbench(THREAD_ID)
+    expect(central?.tab).toBe('challenge')
+    expect(central?.practiceItem?.prompt).toBeNull()
+    expect(central?.practiceItem?.visibleOptions).toEqual([])
+    expect(central?.practiceItem?.attemptCount).toBe(0)
   })
 })
