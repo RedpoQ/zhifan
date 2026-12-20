@@ -18,6 +18,12 @@ from app.models.hint_state import (
     HINT_STATE_SHOWN,
     HINT_STATE_UNKNOWN,
 )
+from app.services.agent.practice_subject_common import (
+    text_value,
+    truncate,
+    version_display,
+    versions_match,
+)
 from app.services.agent.practice_subject_guidance import (
     decide_subject_practice_blockage,
     render_subject_practice_blockage,
@@ -80,31 +86,6 @@ _HINT_STATE_LABELS = {
 }
 
 
-def _text(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    stripped = value.strip()
-    return stripped or None
-
-
-def _normalize_version(value: str) -> str:
-    text = value.strip().lower()
-    for prefix in ("草稿修订", "笔记修订", "线程修订", "版本", "修订", "第"):
-        if text.startswith(prefix):
-            text = text[len(prefix) :]
-            break
-    text = text.lstrip("v")
-    if text.endswith("版"):
-        text = text[:-1]
-    return text.strip()
-
-
-def _versions_match(submitted: str | None, confirmed: str | None) -> bool:
-    if submitted is None or confirmed is None:
-        return False
-    return _normalize_version(submitted) == _normalize_version(confirmed)
-
-
 def _line_list(code: str) -> list[str]:
     return code.splitlines()
 
@@ -149,21 +130,21 @@ def _diagnose(
     message: str,
     confirmed_version: str | None,
 ) -> dict[str, object]:
-    code = _text(attempt.code)
-    output = _text(attempt.output)
+    code = text_value(attempt.code)
+    output = text_value(attempt.output)
     missing: list[str] = []
     if code is None:
         missing.append("当前版本代码")
     if output is None:
         missing.append("实际输出")
-    if _text(attempt.version) is None:
+    if text_value(attempt.version) is None:
         missing.append("提交版本标记")
-    if _text(confirmed_version) is None:
+    if text_value(confirmed_version) is None:
         missing.append("确认版本")
     version_mismatch = (
-        _text(attempt.version) is not None
-        and _text(confirmed_version) is not None
-        and not _versions_match(attempt.version, confirmed_version)
+        text_value(attempt.version) is not None
+        and text_value(confirmed_version) is not None
+        and not versions_match(attempt.version, confirmed_version)
     )
     if version_mismatch or missing:
         return {
@@ -353,12 +334,6 @@ def _inactive(
     )
 
 
-def _version_display(attempt: PracticeAttemptFact, fallback: str) -> str:
-    if attempt.version:
-        return f"版本 {attempt.version}"
-    return fallback
-
-
 def decide_practice_blockage(
     situation: TeachingSituation,
     control: LearnerControl,
@@ -372,15 +347,12 @@ def decide_practice_blockage(
     if confirmed is None:
         confirmed = situation.practice_confirmed_version
     hint_history = _hint_history(situation)
-    if practice.project is None or not situation.practice_attempts:
-        return _inactive(
-            situation, confirmed_version=confirmed, hint_history=hint_history
-        )
-    if practice.phase in {PracticeStartPhase.STOPPED, PracticeStartPhase.REDIRECTED}:
-        return _inactive(
-            situation, confirmed_version=confirmed, hint_history=hint_history
-        )
-    if control.intent in {ImmediateIntent.PAUSE_OR_STOP, ImmediateIntent.DECLINE}:
+    if (
+        practice.project is None
+        or not situation.practice_attempts
+        or practice.phase in {PracticeStartPhase.STOPPED, PracticeStartPhase.REDIRECTED}
+        or control.intent in {ImmediateIntent.PAUSE_OR_STOP, ImmediateIntent.DECLINE}
+    ):
         return _inactive(
             situation, confirmed_version=confirmed, hint_history=hint_history
         )
@@ -433,11 +405,11 @@ def decide_practice_blockage(
         outcome = PracticeBlockageOutcome.INSUFFICIENT_EVIDENCE
         if previous is not None and previous.output is not None:
             compared_steps = (
-                f"修正前（{_version_display(previous, '较早提交')}）："
-                f"实际结果「{_truncate(previous.output)}」",
-                f"修正后（{_version_display(current, '当前确认版本')}）："
+                f"修正前（{version_display(previous, '较早提交')}）："
+                f"实际结果「{truncate(previous.output)}」",
+                f"修正后（{version_display(current, '当前确认版本')}）："
                 f"实际结果「"
-                f"{_truncate(current.output) if current.output else '缺少输出'}」",
+                f"{truncate(current.output) if current.output else '缺少输出'}」",
             )
         observation = None
     elif cause is PracticeBlockerCause.NONE and previous is not None:
@@ -446,10 +418,10 @@ def decide_practice_blockage(
         next_attempt_independent = True
         local_fix_only = True
         compared_steps = (
-            f"修正前（{_version_display(previous, '较早提交')}）："
-            f"实际结果「{_truncate(previous.output or '缺少输出')}」",
-            f"修正后（{_version_display(current, '当前确认版本')}）："
-            f"实际结果「{_truncate(current.output or '缺少输出')}」",
+            f"修正前（{version_display(previous, '较早提交')}）："
+            f"实际结果「{truncate(previous.output or '缺少输出')}」",
+            f"修正后（{version_display(current, '当前确认版本')}）："
+            f"实际结果「{truncate(current.output or '缺少输出')}」",
             "比较：该「全部落入同一目录」现象已消除，与预期一致。",
         )
         suspected_step = None
@@ -460,15 +432,15 @@ def decide_practice_blockage(
     elif previous is not None and same_directory:
         outcome = PracticeBlockageOutcome.HYPOTHESIS_REVISED
         previous_result = _diagnose(
-            previous, message="", confirmed_version=_text(previous.version)
+            previous, message="", confirmed_version=text_value(previous.version)
         )
         previous_cause = previous_result["cause"]
         assert isinstance(previous_cause, PracticeBlockerCause)
         compared_steps = (
-            f"修正前（{_version_display(previous, '较早提交')}）："
-            f"实际结果「{_truncate(previous.output or '缺少输出')}」",
-            f"修正后（{_version_display(current, '当前确认版本')}）："
-            f"实际结果「{_truncate(current.output or '缺少输出')}」",
+            f"修正前（{version_display(previous, '较早提交')}）："
+            f"实际结果「{truncate(previous.output or '缺少输出')}」",
+            f"修正后（{version_display(current, '当前确认版本')}）："
+            f"实际结果「{truncate(current.output or '缺少输出')}」",
             "比较：现象未变（仍全部落入同一目录）。",
         )
         current_label = PRACTICE_BLOCKER_LABELS[cause]
@@ -519,9 +491,9 @@ def decide_practice_blockage(
         blockage_cause=blockage_cause,
         confirmed_version=confirmed,
         version_label=situation.practice_version_label,
-        expected=_text(current.expected)
-        or (_text(previous.expected) if previous is not None else None),
-        actual_output=_text(current.output),
+        expected=text_value(current.expected)
+        or (text_value(previous.expected) if previous is not None else None),
+        actual_output=text_value(current.output),
         evidence=evidence,
         suspected_step=suspected_step,
         observation_prompt=observation,
@@ -542,13 +514,6 @@ def decide_practice_blockage(
     )
 
 
-def _truncate(value: str, limit: int = 120) -> str:
-    compact = " ".join(value.split())
-    if len(compact) <= limit:
-        return compact
-    return compact[:limit] + "…"
-
-
 def render_practice_blockage(decision: PracticeBlockageDecision) -> list[str]:
     if not decision.active:
         return []
@@ -565,7 +530,7 @@ def render_practice_blockage(decision: PracticeBlockageDecision) -> list[str]:
     if decision.expected:
         lines.append(f"预期结果：{decision.expected}")
     if decision.actual_output:
-        lines.append(f"实际输出：{_truncate(decision.actual_output, 200)}")
+        lines.append(f"实际输出：{truncate(decision.actual_output, 200)}")
     history = (
         "；".join(decision.hint_history)
         if decision.hint_history

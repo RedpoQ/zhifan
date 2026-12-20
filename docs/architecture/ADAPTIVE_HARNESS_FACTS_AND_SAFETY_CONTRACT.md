@@ -155,3 +155,29 @@ bash scripts/backend-python.sh -m pytest tests/test_adaptive_harness_contract.py
 - [LEARNING_EVALUATION_PROTOCOL](../LEARNING_EVALUATION_PROTOCOL.md)：L1–L4 证据等级与 `NOT RUN` 口径；
 - [LEARNING_MODEL_V1](../LEARNING_MODEL_V1.md)：Evidence / Interpretation / Verification / Policy 语义；
 - [TEST_GATE](../TEST_GATE.md)：改动面到必需验证。
+
+## 9. Legacy 教学链收缩与保留边界（#1033）
+
+旧教学决策链按可复跑输入差异与离线评测证据分批收缩，不改默认 Legacy 路由、模型系统前缀、
+工具策略快照或任何正式学习事实的写入所有者：
+
+- **批次 1（行为等价的重复规则收敛）**：`practice_subject_common.py` 成为 `text_value`、`truncate`、
+  `normalize_version`/`versions_match`、`version_display` 与 `domain_for_project` 的唯一所有者；
+  `practice_blockage.py`、`practice_excel_guidance.py`、`practice_math_guidance.py`、
+  `practice_start.py` 与 `transfer_verification.py` 的复制实现删除并改为调用该所有者。
+  `teaching_decision_signals.attempt_order_key` 成为作答排序键的唯一所有者；`socratic_tutoring.py`
+  收敛重复决策构造；`practice_blockage.py`、`teaching_decision_rules.py` 与 `teaching_decision.py`
+  合并等价条件分支。
+- **批次 2（无调用方的旧编译切片删除）**：`teaching.py` 中生产已不再调用的 `TeachingPlan`、
+  `TeachingPrompt`、`make_plan`、`MODE_INSTRUCTIONS`、`mode_instruction`、`teaching_system_text`
+  与 `compile_prompt` 删除；生产唯一入口仍是 `run_command.py` 的冻结教学路由与
+  `prompt.py` 的常驻契约。对应测试保留活所有者断言（兼容表、常驻前缀、路由与纠正讲法），
+  删除只针对已删切片的断言。
+- **仍保留的安全边界**：Legacy `run_command.py` 仍把 `detect_learner_control` 的
+  `practice_allowed` 传给 `tools_for_turn(read_only=...)`，暂停/拒绝当前轮的只读保护与
+  `test_coach_latest_request_teaching.py` 的既有断言保持不变。自然语言正则目前仍影响 Legacy
+  本轮工具选择，但正式证据、学习事实、授权与写事务均由原程序所有者决定，正则不写正式证据。
+  把该只读保护迁移为独立程序权限状态需要新增或调整产品授权/会话状态，属于待主代理裁决项，
+  本票不擅自放宽也不删除。
+- **证据口径**：离线评测与 Legacy/Adaptive 输入差异的确定性结果在收缩前后一致（忽略 `sourceCommit`/`sourceTree` 元数据）；L1/L2 为合成离线证据，
+  L3 真实模型与 L4 真人试点仍为 `NOT RUN`。收缩不构成教学效果或真实模型行为验证。

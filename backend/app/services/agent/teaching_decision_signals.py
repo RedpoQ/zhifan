@@ -288,7 +288,7 @@ def _blockage_evidence(situation: TeachingSituation) -> BlockageEvidence:
     )
 
 
-def _attempt_order_key(attempt: AttemptFact) -> tuple[str, ...]:
+def attempt_order_key(attempt: AttemptFact) -> tuple[str, ...]:
     return (
         attempt.occurred_at or "",
         attempt.question_id or "",
@@ -303,7 +303,7 @@ def _attempt_order_key(attempt: AttemptFact) -> tuple[str, ...]:
 
 
 def ordered_attempts(attempts: tuple[AttemptFact, ...]) -> list[AttemptFact]:
-    return sorted(attempts, key=_attempt_order_key, reverse=True)
+    return sorted(attempts, key=attempt_order_key, reverse=True)
 
 
 def _attempt_batches(
@@ -314,7 +314,7 @@ def _attempt_batches(
         key = attempt.occurred_at or ""
         grouped.setdefault(key, []).append(attempt)
     return [
-        (key, sorted(grouped[key], key=_attempt_order_key, reverse=True))
+        (key, sorted(grouped[key], key=attempt_order_key, reverse=True))
         for key in sorted(grouped, reverse=True)
     ]
 

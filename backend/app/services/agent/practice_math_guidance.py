@@ -14,6 +14,7 @@ from app.services.agent.practice_subject_common import (
     root_tokens,
     text_value,
     truncate,
+    version_display,
     versions_match,
 )
 from app.services.agent.teaching_decision_types import (
@@ -144,10 +145,6 @@ def _explanation_lost_condition(
 
 def _step_display(step: _MathStep) -> str:
     return f"第 {step.line_no} 行：{step.equation}"
-
-
-def _version_display(attempt: PracticeAttemptFact) -> str:
-    return f"版本 {attempt.version}" if attempt.version else "较早提交"
 
 
 def diagnose_math(
@@ -339,8 +336,8 @@ def math_compared_steps(
     before = previous.output or "缺少输出"
     after = current.output or "缺少输出"
     return (
-        f"修正前（{_version_display(previous)}）：结果「{truncate(before)}」",
-        f"修正后（{_version_display(current)}）：结果「{truncate(after)}」",
+        f"修正前（{version_display(previous)}）：结果「{truncate(before)}」",
+        f"修正后（{version_display(current)}）：结果「{truncate(after)}」",
     )
 
 

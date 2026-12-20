@@ -2,14 +2,13 @@
 
 生产已把教学文案拆成三处**唯一所有者**，本文件按这三处断言，不复制文本：
 
-* `app.services.agent.teaching.MODE_INSTRUCTIONS`（mode 的交互契约在代码里）；
+* `app.services.agent.teaching.COMPATIBLE_SKILLS`（mode × skill 兼容表在代码里）；
 * `app.services.agent.skills/*.md`（skill 正文，经 `skills.loader.skill_body`）；
 * `app.services.agent.skills.catalog`（id/version/summary/适用与排除条件）。
 
-断言的都是确定性事实：合法对编译出 mode 约束 + 该 skill 的**正文**；非法对在生成
-prompt 前抛错；`build_system_prompt` 只输出常驻契约（persona + 日常教学契约 + 重型
-规程目录），既不随 mode/skill/route 变化，也不含任何一份 skill 正文 - 日常教学不再需要
-先加载技能（#758）。不涉及任何模型调用。
+断言的都是确定性事实：兼容表穷尽且闭合；`build_system_prompt` 只输出常驻契约
+（persona + 日常教学契约 + 重型规程目录），既不随 mode/skill/route 变化，也不含任何
+一份 skill 正文 - 日常教学不再需要先加载技能（#758）。不涉及任何模型调用。
 """
 
 from __future__ import annotations
@@ -29,9 +28,7 @@ from app.services.agent.teaching import (
     BUILTIN_SKILLS,
     COMPATIBLE_SKILLS,
     TeachingMode,
-    compile_prompt,
-    make_plan,
-    mode_instruction,
+    TeachingSkill,
 )
 
 MODES = tuple(TeachingMode)
@@ -40,7 +37,6 @@ PAIRS = [(mode, skill) for mode in MODES for skill in SKILLS]
 COMPATIBLE_PAIRS = [(mode, skill) for mode, skill in PAIRS if skill in COMPATIBLE_SKILLS[mode]]
 INCOMPATIBLE_PAIRS = [(mode, skill) for mode, skill in PAIRS if skill not in COMPATIBLE_SKILLS[mode]]
 
-MODE_FRAGMENT = {mode: mode_instruction(mode) for mode in MODES}
 SKILL_BODY = {skill: skill_body(skill.value) for skill in SKILLS}
 SKILL_SUMMARY = {skill: CATALOG[skill.value].summary for skill in SKILLS}
 
@@ -73,35 +69,16 @@ def test_the_matrix_is_exhaustive_and_closed():
     assert not set(COMPATIBLE_PAIRS) & set(INCOMPATIBLE_PAIRS)
     for mode in MODES:
         assert COMPATIBLE_SKILLS[mode], f"mode {mode} has no compatible skill"
-
-
-# ---------------------------------------------------------------------------
-# Compatible pairs: mode contract + that skill's body
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("mode,skill", COMPATIBLE_PAIRS, ids=[f"{m}-{s}" for m, s in COMPATIBLE_PAIRS])
-def test_compatible_pairs_compile_into_mode_plus_skill_body(mode, skill):
-    prompt = compile_prompt(make_plan(mode=mode, skill=skill, learner_request="教我"))
-    assert MODE_FRAGMENT[mode] in prompt.system
-    assert SKILL_BODY[skill] in prompt.system
-    # Mode owns the interaction contract: it is stated before the skill prose.
-    assert prompt.system.index(MODE_FRAGMENT[mode]) < prompt.system.index(SKILL_BODY[skill])
-    assert f"Mode ({mode.value})" in prompt.system
-    assert f"Skill ({skill.value})" in prompt.system
-    # No other skill's body is smuggled in.
-    for other in SKILLS:
-        if other is not skill:
-            assert SKILL_BODY[other] not in prompt.system, other
-
-
-@pytest.mark.parametrize(
-    "mode,skill", INCOMPATIBLE_PAIRS, ids=[f"{m}-{s}" for m, s in INCOMPATIBLE_PAIRS]
-)
-def test_incompatible_pairs_are_rejected_before_any_prompt(mode, skill):
-    with pytest.raises(ValueError) as excinfo:
-        make_plan(mode=mode, skill=skill, learner_request="教我")
-    assert mode.value in str(excinfo.value) and skill.value in str(excinfo.value)
+    assert {m: COMPATIBLE_SKILLS[m] for m in MODES} == {
+        TeachingMode.DIRECT_ANSWER: frozenset({
+            TeachingSkill.GUIDED_EXPLANATION,
+            TeachingSkill.LEARNING_REFLECTION,
+        }),
+        TeachingMode.GUIDED: frozenset(TeachingSkill),
+        TeachingMode.INDEPENDENT_PRACTICE: frozenset({
+            TeachingSkill.RETRIEVAL_PRACTICE,
+        }),
+    }
 
 
 def test_build_system_prompt_cannot_vary_per_run():

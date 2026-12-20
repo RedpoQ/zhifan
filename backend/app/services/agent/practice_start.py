@@ -16,9 +16,8 @@ from app.services.agent.learner_turn import (
     search_active,
 )
 from app.services.agent.practice_subject_common import (
-    EXCEL_PROJECT,
-    MATH_PROJECT,
     detect_practice_domain,
+    domain_for_project,
     subject_project_label,
 )
 from app.services.agent.teaching_decision_types import (
@@ -194,14 +193,6 @@ def _detect_subject_domain(situation: TeachingSituation) -> PracticeDomain | Non
     }:
         return domain
     return None
-
-
-def _domain_for_project(project: str | None) -> PracticeDomain:
-    if project == MATH_PROJECT:
-        return PracticeDomain.MATH_DERIVATION
-    if project == EXCEL_PROJECT:
-        return PracticeDomain.EXCEL_FORMULA
-    return PracticeDomain.FILE_CLASSIFICATION
 
 
 def _submitted(situation: TeachingSituation) -> bool:
@@ -448,7 +439,7 @@ def decide_practice_start(
         domain = subject_domain
     else:
         project = _detect_project(situation)
-        domain = _domain_for_project(project)
+        domain = domain_for_project(project)
     if project is None:
         return _inactive()
     message = situation.learner_message or ""

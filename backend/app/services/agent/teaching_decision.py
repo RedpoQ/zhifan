@@ -132,9 +132,9 @@ def _authorized_fact_text(item: Mapping[str, object]) -> str | None:
     if not isinstance(authorization, Mapping):
         return None
     basis = authorization.get("basis")
-    if basis == "explicit_grant":
-        return _text(item.get("text"))
-    if basis == "scope" and authorization.get("inScope") is True:
+    if basis == "explicit_grant" or (
+        basis == "scope" and authorization.get("inScope") is True
+    ):
         return _text(item.get("text"))
     return None
 

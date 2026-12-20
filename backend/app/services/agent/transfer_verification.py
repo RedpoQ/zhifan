@@ -17,10 +17,10 @@ import re
 from app.models.hint_state import HINT_STATE_NOT_RECORDED, HINT_STATE_SHOWN
 from app.services.agent.learner_turn import search_active
 from app.services.agent.practice_subject_common import (
-    EXCEL_PROJECT,
-    MATH_PROJECT,
     detect_practice_domain,
+    domain_for_project,
     subject_project_label,
+    text_value,
 )
 from app.services.agent.teaching_decision_signals import ordered_attempts
 from app.services.agent.teaching_decision_types import (
@@ -129,15 +129,8 @@ _HINT_HELP_LEVELS = {
 }
 
 
-def _text(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    stripped = value.strip()
-    return stripped or None
-
-
 def _project_from_text(text: str | None, *, active_only: bool) -> str | None:
-    value = _text(text)
+    value = text_value(text)
     if value is None:
         return None
     if active_only:
@@ -187,14 +180,6 @@ def _detect_project(situation: TeachingSituation) -> str | None:
     return _project_from_text(situation.learner_message, active_only=True)
 
 
-def _project_domain(project: str | None) -> PracticeDomain:
-    if project == MATH_PROJECT:
-        return PracticeDomain.MATH_DERIVATION
-    if project == EXCEL_PROJECT:
-        return PracticeDomain.EXCEL_FORMULA
-    return PracticeDomain.FILE_CLASSIFICATION
-
-
 def _practice_attempts(
     situation: TeachingSituation,
 ) -> tuple[PracticeAttemptFact, ...]:
@@ -202,7 +187,7 @@ def _practice_attempts(
         attempt
         for attempt in situation.practice_attempts
         if any(
-            _text(value) is not None
+            text_value(value) is not None
             for value in (
                 attempt.version,
                 attempt.code,
@@ -541,7 +526,7 @@ def decide_transfer_verification(
     project = _detect_project(situation)
     if project is None:
         return _inactive()
-    domain = _project_domain(project)
+    domain = domain_for_project(project)
     if control.intent in {ImmediateIntent.PAUSE_OR_STOP, ImmediateIntent.DECLINE}:
         return _inactive(project)
     message = situation.learner_message or ""
