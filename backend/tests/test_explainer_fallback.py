@@ -99,7 +99,7 @@ def test_apply_fallback_fields_accepts_pure_text_without_text_alternative() -> N
 def test_svg_answer_requires_and_projects_text_alternative() -> None:
     response = {
         "title": "二叉搜索树",
-        "summaryMarkdown": "## 二叉搜索树\n\n根结点 8 分出左右子树。",
+        "summaryMarkdown": "## 二叉搜索树\n\n" + TEXT_ALTERNATIVE,
         "textAlternative": TEXT_ALTERNATIVE,
         "complexity": "interactive",
         "steps": [],
@@ -129,7 +129,7 @@ def test_svg_answer_requires_and_projects_text_alternative() -> None:
 def test_degraded_svg_keeps_text_alternative_and_old_response_stays_readable() -> None:
     response = {
         "title": "二叉搜索树",
-        "summaryMarkdown": "## 二叉搜索树\n\n根结点 8 分出左右子树。",
+        "summaryMarkdown": "## 二叉搜索树\n\n" + TEXT_ALTERNATIVE,
         "textAlternative": TEXT_ALTERNATIVE,
         "complexity": "interactive",
         "steps": [{"label": "要点", "text": "根结点 8 分出左右子树。", "page": None}],
@@ -178,3 +178,21 @@ def test_degraded_svg_keeps_text_alternative_and_old_response_stays_readable() -
         )
     )
     assert pure["fallbackComplete"] is True
+
+def test_degraded_answer_reports_missing_concepts_from_explicit_alternative() -> None:
+    response = {
+        "title": "二叉搜索树",
+        "summaryMarkdown": "## 二叉搜索树\n\n根结点 8 分出左右子树。",
+        "textAlternative": "根结点 8，叶结点链表。",
+        "complexity": "interactive",
+        "steps": [{"label": "要点", "text": "根结点 8 分出左右子树。", "page": None}],
+        "svg": SVG.replace("</svg>", "<script>alert(1)</script></svg>"),
+        "visualization": PLAN,
+    }
+    parsed = explainer._parse_model_response(json.dumps(response, ensure_ascii=False))
+    assert parsed["demoFallbackReason"] == "svg:rejected"
+    assert parsed["fallbackComplete"] is False
+    assert parsed["fallbackRecall"] < 0.9
+    assert "叶结点链表" in parsed["fallbackMissingConcepts"]
+    assert parsed["fallbackDiagnostic"] == "fallback:incomplete"
+

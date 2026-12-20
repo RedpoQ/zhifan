@@ -17,7 +17,7 @@ from app.services.explainer_generic_contract_base import (
 )
 from app.services.explainer_svg_visualization import render_svg_visualization_html
 
-TREE_LAYOUTS = ("tree", "flow")
+TREE_LAYOUTS = ("tree",)
 MIN_TREE_NODES = 2
 MAX_TREE_NODES = 12
 MAX_TREE_EDGES = 24

@@ -46,7 +46,7 @@
 - 降级与重试策略由 `backend/app/services/explainer_retry.py` 统一判定：安全拒绝/降级
   （`svg:rejected`、`scene:<code>`、畸形 demo）永不触发第二次模型调用；降级结果文本替代完整时
   直接接受；仅 `INVALID_MODEL_RESPONSE` 协议错误、Provider 拒绝或健康视觉载荷缺少文本替代时
-  最多重试一次，重试原因记录为 `fallbackRetryReason`，重试后降级则写入 `demoFallbackReason`
+  整个调用链最多重试一次（协议重试后不再叠加文本替代重试），重试原因记录为 `fallbackRetryReason`，重试后降级则写入 `demoFallbackReason`
   （`retry:*`），且始终只持久化单个工件。
 - 载荷安全校验失败（例如非法 SVG 标签/属性/外链/注释）不写入危险 HTML，而是安全降级为
   文字讲解（`demoShape: "steps"`、`demoFallbackReason: "svg:rejected"`，不保留 SVG 载荷和

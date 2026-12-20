@@ -930,3 +930,53 @@ def test_text_alternative_retry_degradation_records_reason(
         "retry:text_alternative:missing"
     )
     assert _row_count(db_path) == 1
+
+def test_protocol_retry_does_not_chain_a_second_text_alternative_retry(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    without_alt = {k: v for k, v in SVG_RESPONSE.items() if k != "textAlternative"}
+    model = _stub_model(monkeypatch, ["not json", without_alt])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert len(model.calls) == 2
+    assert result["demoShape"] == "svg"
+    document = result["artifact"]["document"]
+    assert document["fallbackRetryReason"] == "invalid_model_response"
+    assert document.get("demoFallbackReason") is None
+    assert _row_count(db_path) == 1
+
+
+def test_protocol_retry_returning_valid_param_demo_is_not_marked_degraded(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    param_demo = {
+        "shape": "param",
+        "family": "quadratic",
+        "params": [
+            {"id": "a", "label": "a", "min": -3, "max": 3, "step": 0.1, "value": 1},
+            {"id": "h", "label": "h", "min": -5, "max": 5, "step": 0.1, "value": 0},
+            {"id": "k", "label": "k", "min": -5, "max": 5, "step": 0.1, "value": 0},
+        ],
+        "readouts": ["vertex", "axis", "roots", "discriminant", "yIntercept"],
+        "domain": {"xMin": -8, "xMax": 8, "yMin": -8, "yMax": 8},
+    }
+    param_response = {
+        "title": "二次函数顶点式",
+        "summaryMarkdown": "## 二次函数\n\n拖动参数观察图像变化。",
+        "textAlternative": "二次函数参数变化会改变图像。",
+        "complexity": "interactive",
+        "steps": [{"label": "要点", "text": "拖动参数观察图像变化。", "page": None}],
+        "demo": param_demo,
+    }
+    model = _stub_model(monkeypatch, ["not json", param_response])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert len(model.calls) == 2
+    assert result["demoShape"] == "param"
+    document = result["artifact"]["document"]
+    assert document["fallbackRetryReason"] == "invalid_model_response"
+    assert document.get("demoFallbackReason") is None
+    assert _row_count(db_path) == 1
+

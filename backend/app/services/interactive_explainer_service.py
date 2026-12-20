@@ -693,7 +693,6 @@ _STEPS_ONLY_NO_MATERIAL_PROMPT = (
     + _NO_MATERIAL_ANSWER_RULES + explainer_visualization_plan.VISUALIZATION_PROMPT
 )
 
-_DEMO_FALLBACK_RETRY_PREFIX = "retry:"
 
 
 def _parse_steps(steps: Any) -> list[dict[str, Any]]:
@@ -901,8 +900,7 @@ def _generate(client: Any, prompt: str, context: str) -> dict[str, Any]:
 
 
 def _retry_with(client: Any, prompt: str, context: str) -> dict[str, Any]:
-    """Retry once with the steps-only prompt for a refused request or the
-    shorter-answer prompt for an unparsable one (#438)."""
+    """Retry once with the appropriate prompt (#438)."""
     try:
         return _generate(client, prompt, context)
     except explainer_model_call.ProviderFailure as exc:
@@ -922,6 +920,7 @@ def _call_model(
         binding["unit"], db_path=db_path
     )
     prompt = _NO_MATERIAL_MODEL_PROMPT if no_material else _MODEL_PROMPT
+    retried = False
     try:
         data = _generate(client, prompt, context)
     except (explainer_model_call.ProviderFailure, ExplainerError) as exc:
@@ -929,23 +928,23 @@ def _call_model(
         reason = explainer_retry.retry_exception_reason(exc, refused=refused)
         if reason is None:
             raise
-        logger.warning(
-            "explainer answer failed (%r%s); retrying (%s)",
-            getattr(exc, "cause", exc),
-            explainer_model_call.reply_note(client),
-            "steps-only prompt" if refused else "shorter answer, same contract",
-        )
+        logger.warning("%s", explainer_retry.exception_retry_message(
+            exc, client, refused=refused
+        ))
         if refused:
-            prompt = _STEPS_ONLY_NO_MATERIAL_PROMPT if no_material else _STEPS_ONLY_PROMPT
+            prompt = (_STEPS_ONLY_PROMPT, _STEPS_ONLY_NO_MATERIAL_PROMPT)[no_material]
         else:
             prompt = (_SHORT_MODEL_PROMPT, _SHORT_NO_MATERIAL_MODEL_PROMPT)[no_material]
         data = _retry_with(client, prompt, context)
+        retried = True
         data = explainer_retry.mark_retry_result(data, reason)
-    if (retry := explainer_retry.missing_text_alternative_reason(data)) is not None:
-        logger.warning("explainer text alternative missing (%s); retrying", retry)
-        prompt = (_SHORT_MODEL_PROMPT, _SHORT_NO_MATERIAL_MODEL_PROMPT)[no_material]
-        data = _retry_with(client, prompt, context)
-        data = explainer_retry.record_text_retry(data, retry)
+    if not retried:
+        retry = explainer_retry.missing_text_alternative_reason(data)
+        if retry is not None:
+            logger.warning("explainer text alternative missing (%s); retrying", retry)
+            prompt = (_SHORT_MODEL_PROMPT, _SHORT_NO_MATERIAL_MODEL_PROMPT)[no_material]
+            data = _retry_with(client, prompt, context)
+            data = explainer_retry.mark_retry_result(data, retry)
     if no_material:
         data = explainer_no_material.strip_material_anchors(data)
     if force_interactive and any(
@@ -1187,7 +1186,7 @@ def _needs_generation(
     if force_interactive:
         recorded = _document_demo_fields(cached)
         if str(recorded["fallbackReason"] or "").startswith(
-            _DEMO_FALLBACK_RETRY_PREFIX
+            explainer_retry.RETRY_PREFIX
         ):
             return True
         shape = recorded["shape"] or _DEMO_SHAPE_UNRECORDED

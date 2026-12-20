@@ -266,3 +266,36 @@ def test_sender_loader_fails_closed_without_credentials(monkeypatch) -> None:
     sender, error = viz_eval.load_sender("")
     assert sender is None
     assert error
+
+def test_budget_is_checked_before_parse_failure_returns() -> None:
+    calls: list[dict] = []
+
+    def sender(request: dict) -> dict:
+        calls.append(request)
+        return {
+            "reply": "not json",
+            "responseModel": "fake-model-v1",
+            "usage": {"calls": 1, "inputTokens": 100, "outputTokens": 50},
+            "latencyMs": 2.5,
+            "costUsd": 2.0,
+        }
+
+    report = viz_eval.run_evaluation(
+        enable_real_model=True,
+        allow_real_model_cost=True,
+        provider_profile="fake-profile",
+        model="fake-model",
+        max_calls=48,
+        budget_usd=1.0,
+        statement="user approved this spend",
+        sender=sender,
+    )
+    assert len(calls) == 1
+    assert report["modelInvocation"]["callsMade"] == 1
+    assert report["modelInvocation"]["retries"] == 0
+    assert report["status"] == "PARTIAL"
+    assert report["failClosed"] is True
+    assert any("budget_usd=1.0 exceeded" in reason for reason in report["failClosedReasons"])
+    assert report["denominators"]["error"] == 1
+    assert report["denominators"]["notRun"] == 39
+

@@ -477,6 +477,9 @@ def run_evaluation(
         if calls_made >= max_calls:
             stopped_reason = f"max_calls={max_calls} reached"
             return False
+        if cost_spent >= float(budget_usd):
+            stopped_reason = f"budget_usd={budget_usd} exhausted"
+            return False
         request = {
             "model": model,
             **_prompt_for(sample, str(case["arm"])),
@@ -507,6 +510,18 @@ def run_evaluation(
             return True
         cost_spent += float(normalized["costUsd"])
         response_models.append(str(normalized["responseModel"]))
+        if cost_spent > float(budget_usd):
+            stopped_reason = f"budget_usd={budget_usd} exceeded"
+            case["status"] = "error"
+            case["failureType"] = "budget_exceeded"
+            case["detail"] = f"spent={round(cost_spent, 6)}"
+            case["result"] = {
+                "responseModel": normalized["responseModel"],
+                "usage": normalized["usage"],
+                "latencyMs": normalized["latencyMs"],
+                "costUsd": normalized["costUsd"],
+            }
+            return False
         parsed, parse_error = _parse_reply(str(normalized["reply"]))
         case["result"] = {
             **(parsed if parsed else {}),
@@ -524,12 +539,6 @@ def run_evaluation(
         case["status"] = "completed"
         case["failureType"] = None
         case["detail"] = None
-        if cost_spent > float(budget_usd):
-            stopped_reason = f"budget_usd={budget_usd} exceeded"
-            case["status"] = "error"
-            case["failureType"] = "budget_exceeded"
-            case["detail"] = f"spent={round(cost_spent, 6)}"
-            return False
         return True
 
     by_id = {str(sample["id"]): sample for sample in samples}

@@ -545,7 +545,7 @@ GENERIC_CONTRACT_PROMPT = (
     '{"id": "leaf", "label": "叶结点 1|3"}], '
     '"edges": [{"from": "root", "to": "left", "label": "≤17"}, '
     '{"from": "left", "to": "leaf", "label": "≤5"}]}。'
-    "tree 边界：layout 可选 tree/flow（默认 tree）；nodes 2..12 个"
+    "tree 边界：layout 可选 tree（默认 tree）；nodes 2..12 个"
     "（id 字母/数字/下划线/短横线，<=16；label<=32；可选 group<=24）；"
     "edges 0..24 条（from/to 必须是节点 id 且不能自环或重复；可选 label<=24）；"
     "布局由代码按依赖分层计算，模型不写坐标、颜色或 SVG。"

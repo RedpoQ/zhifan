@@ -4,59 +4,64 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-SAFE_DEGRADE_PREFIXES = ("svg:", "scene:", "mechanism:", "param:")
-MISSING_TEXT_ALTERNATIVE = "fallback:text_alternative_missing"
+from app.services import explainer_model_call
+from app.services.explainer_fallback import has_visual_payload
+
+RETRY_PREFIX = "retry:"
+MISSING_TEXT_ALTERNATIVE = "text_alternative:missing"
 
 
 def missing_text_alternative_reason(data: Mapping[str, Any]) -> str | None:
     """Return a retry reason only for healthy visuals missing their text alternative.
 
     Safe rejections/degradations (`svg:rejected`, `scene:<code>`, malformed demo)
-    are never retried: they already returned a readable text fallback and the
-    user should not pay for a second model call.
+    are never retried. Incomplete concept coverage with a present alternative is
+    diagnostic only, not a missing-text retry.
     """
-    if data.get("demoFallbackReason"):
+    if data.get("demoFallbackReason") or data.get("textAlternative"):
         return None
-    visual = data.get("svg") or data.get("generic") is not None
-    visual = visual or data.get("demo") is not None
+    visual = has_visual_payload(data)
     if data.get("fallbackComplete") is False and visual:
         diagnostic = data.get("fallbackDiagnostic")
-        if isinstance(diagnostic, str) and diagnostic.strip():
+        if isinstance(diagnostic, str) and diagnostic.startswith("text_alternative:"):
             return diagnostic.strip()
         return MISSING_TEXT_ALTERNATIVE
     return None
 
 
+def exception_retry_message(
+    exc: BaseException, client: Any, *, refused: bool
+) -> str:
+    return (
+        f"explainer answer failed ({getattr(exc, 'cause', exc)!r}"
+        f"{explainer_model_call.reply_note(client)}); retrying ("
+        f"{'steps-only prompt' if refused else 'shorter answer, same contract'})"
+    )
+
+
 def retry_exception_reason(exc: BaseException, *, refused: bool) -> str | None:
     """Only a provider refusal or an invalid-model-response protocol error retries."""
     if refused:
-        return "retry:provider"
+        return "provider"
     code = getattr(exc, "code", None)
     if code != "INVALID_MODEL_RESPONSE":
         return None
-    return f"retry:{str(code).lower()}"
-
-
-def record_text_retry(data: dict[str, Any], diagnostic: str) -> dict[str, Any]:
-    data["fallbackRetryReason"] = diagnostic
-    return mark_retry_result(data, f"retry:{diagnostic}")
+    return str(code).lower()
 
 
 def mark_retry_result(data: dict[str, Any], reason: str) -> dict[str, Any]:
-    """Record why a retry degraded, without overwriting an existing fallback reason."""
-    shape = data.get("demoShape")
-    degraded = not (data.get("generic") or data.get("svg"))
-    degraded = degraded and shape != "mechanism"
-    if degraded and not data.get("demoFallbackReason"):
-        data["demoFallbackReason"] = reason
+    """Persist the bare retry reason and mark only a non-visual result as degraded."""
+    data["fallbackRetryReason"] = reason
+    if not has_visual_payload(data) and not data.get("demoFallbackReason"):
+        data["demoFallbackReason"] = f"{RETRY_PREFIX}{reason}"
     return data
 
 
 __all__ = [
     "MISSING_TEXT_ALTERNATIVE",
-    "SAFE_DEGRADE_PREFIXES",
+    "RETRY_PREFIX",
+    "exception_retry_message",
     "mark_retry_result",
     "missing_text_alternative_reason",
-    "record_text_retry",
     "retry_exception_reason",
 ]
