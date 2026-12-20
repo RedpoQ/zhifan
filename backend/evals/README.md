@@ -320,3 +320,74 @@ retains undetermined judgments, and separate `missing`, `errors`, `notRun` and
 dropped. Real-model teaching quality (L3) and human learning outcomes (L4)
 remain `NOT RUN`; records marked `real_model` stay flagged for authorized
 external review rather than being reported as synthetic model results.
+## Legacy vs Adaptive harness input diff (#1025)
+
+Run from the repository root:
+
+```bash
+scripts/backend-python.sh -m evals.harness_input_diff --out report.json --markdown report.md
+```
+
+The command writes an auditable JSON report (`evals/out/harness-input-diff/report.json`
+by default) and a Markdown summary (`report.md` beside it). It compares the two
+offline candidate input arms for the same synthetic teaching scenarios:
+`C1` Legacy (deterministic skill routing, no per-run published skill directory)
+and `C2` Adaptive (in-run skill selection, per-run published skill directory,
+#1024 fact/permission envelopes). Both arms call the existing production input
+owners (`prompt.build_system_prompt`, `prompt.build_prompt`,
+`teaching_decision.decide_from_learning_context`, `route_skill`,
+`published_run_skill_ids`, `tools_for_turn`, `create_tool_policy_snapshot`) and
+`app.services.agent.adaptive_harness_contract`; no second prompt or tool
+permission implementation exists in the eval module.
+
+The fixed library contains 14 synthetic high-discrimination scenarios covering
+pause/exit, quotation/negation, independent attempt, direct answer, change of
+mind, hint-only, plain Q&A, old-goal conflict, read-only, topic switch, wrong
+attempt with hint visibility, material/history injection and an explicit
+no-skill-directory control. Every scenario records system prompt, user prompt,
+history, learning facts, skill directory and tool snapshot for both arms and
+reports fact, teaching-strategy and permission differences separately. Tool
+permissions and write authorization are asserted equivalent with
+`require_no_permission_widening` in both directions; differences fail the CLI.
+
+The report explicitly records `inputCollapsed` per scenario plus the top-level
+`collapse.field` / `collapse.count` / `collapse.scenarioIds`. A scenario is
+marked collapsed only when all six model-visible input components are identical;
+the no-skill-directory control proves the C1/C2 input collapse case instead of
+hiding it. Reports carry denominators, missing/failed/not-run counts, zero
+Provider/network/formal-write budget, and keep L1/L2 deterministic checks
+separate from L3 real-model behaviour and L4 human learning outcomes, both
+`NOT RUN`. This report is synthetic input auditing only; it is not model output,
+an arm ranking or a learning-gain claim.
+
+## Offline teaching-eval CI entry (#1030)
+
+Run from the repository root:
+
+```bash
+bash scripts/backend-python.sh ../scripts/ci/offline-teaching-eval.py \
+  --out-dir backend/evals/out/offline-teaching-eval
+```
+
+`scripts/ci/offline-teaching-eval.py` is the zero-cost CI composition entry. It
+reuses `evals.harness_input_diff` (#1025), `evals.teaching_behavior_eval`
+(#1028) and `evals.teaching_behavior_scorer` (#1029); it adds no second scoring
+rule, dataset, or model caller. Each run executes the input-difference / fact and
+permission equivalence audit, public evaluation-set validation, fixed synthetic
+reply replay over the 17 calibration entries, and scorer regression. It writes
+`report.json` and `report.md` under the chosen output directory (default
+`backend/evals/out/offline-teaching-eval`, Git-ignored).
+
+Both reports state per-case IDs, denominators, failure types and the four
+evidence layers separately: L1 deterministic checks, L2 synthetic controlled
+replay, L3 real-model teaching quality `NOT RUN`, and L4 human learning outcomes
+`NOT RUN`. Fixed replies are marked `synthetic`, `notModelOutput` and
+`notHumanLearningOutcome`; the report never presents them as real model output,
+and the run makes zero Provider, network or formal-database calls.
+
+`.github/workflows/offline-teaching-eval.yml` runs the same command for relevant
+pull requests and uploads both reports as the `offline-teaching-eval-report`
+artifact, including on failure so a failed report can be downloaded. The
+architecture-gate Tier 1/2 selection rules are unchanged. Its regression test is
+`backend/tests/test_offline_teaching_eval_ci.py`:
+`bash scripts/verify.sh backend --test tests/test_offline_teaching_eval_ci.py`.

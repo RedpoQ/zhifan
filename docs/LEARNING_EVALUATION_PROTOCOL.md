@@ -111,6 +111,7 @@ bash scripts/backend-python.sh -m evals.four_group_comparison --out report.json
 bash scripts/backend-python.sh -m evals.harness_input_diff --out report.json --markdown report.md
 bash scripts/backend-python.sh -m evals.teaching_behavior_eval --validate
 bash scripts/backend-python.sh -m evals.teaching_behavior_scorer --calibrate
+bash scripts/backend-python.sh ../scripts/ci/offline-teaching-eval.py --out-dir backend/evals/out/offline-teaching-eval
 bash scripts/verify.sh backend --test tests/test_learning_evaluation_protocol.py
 ```
 

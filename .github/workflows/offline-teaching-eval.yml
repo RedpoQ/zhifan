@@ -1,0 +1,72 @@
+name: offline-teaching-eval
+
+# Zero-cost teaching evaluation for relevant pull requests (#1030). The job runs
+# only local deterministic owners (#1025 input diff, #1028 eval set, #1029 fixed
+# synthetic reply replay and scorer regression). It never calls a model,
+# Provider, network or formal database; L3 real-model quality and L4 human
+# learning outcomes stay NOT RUN. Reports are uploaded as an artifact.
+on:
+  pull_request:
+    paths:
+      - 'backend/evals/**'
+      - 'backend/app/services/agent/**'
+      - 'backend/tests/test_harness_input_diff.py'
+      - 'backend/tests/test_teaching_behavior_eval_set.py'
+      - 'backend/tests/test_teaching_behavior_scorer.py'
+      - 'backend/tests/test_offline_teaching_eval_ci.py'
+      - 'scripts/ci/offline-teaching-eval.py'
+      - '.github/workflows/offline-teaching-eval.yml'
+      - 'docs/TEST_GATE.md'
+      - 'docs/LEARNING_EVALUATION_PROTOCOL.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-teaching-eval-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  offline-eval:
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_BACKEND || '["self-hosted","zhifan-ci-fast"]') }}
+    timeout-minutes: 15
+    steps:
+      # HTTPS to github.com is unusable from this runner pool. See
+      # docs/CI_SELF_HOSTED_RUNNERS.md and architecture-gate.yml.
+      - name: Route github.com over SSH
+        shell: bash
+        run: |
+          authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
+          case "$authenticated" in
+            *"successfully authenticated"*) ;;
+            *)
+              echo "::error::This runner cannot reach github.com over SSH, and HTTPS is"
+              echo "::error::measured unusable here. Provision ~/.ssh for the runner user"
+              echo "::error::or revert the transport step. Output was: $authenticated"
+              exit 1
+              ;;
+          esac
+          git config --global url."git@github.com:".insteadOf "https://github.com/"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-backend-runtime
+
+      - name: Run zero-cost offline teaching evaluation
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/backend-python.sh ../scripts/ci/offline-teaching-eval.py \
+            --out-dir backend/evals/out/offline-teaching-eval
+
+      - name: Upload offline teaching evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-teaching-eval-report
+          path: backend/evals/out/offline-teaching-eval/
+          retention-days: 14
+          if-no-files-found: error
