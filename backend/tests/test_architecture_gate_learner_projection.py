@@ -116,6 +116,7 @@ DECLARED_LEARNER_PROJECTIONS = {
     # #546: the pack read path. Declared here in the same change that added it,
     # which is what the equality assertion is for — the rule now governs it.
     "app.services.study_thread_pack_items:pack_learner_delivery",
+    "app.services.study_thread_pack_retest_variant:retest_variant_learner_delivery",
 }
 
 

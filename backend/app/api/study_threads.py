@@ -29,6 +29,7 @@ from app.services import (
     study_thread_objective,
     study_thread_pack_coach_reveal as coach_reveal,
     study_thread_pack_hint_exposure as hint_exposure,
+    study_thread_pack_retest_variant as retest_variant,
     study_thread_practice_pack as practice_pack,
     study_thread_service as service,
     study_thread_source_recovery as source_recovery,
@@ -174,6 +175,10 @@ class SubmitPracticePackItemRequest(BaseModel):
 
 
 class PracticePackCoachRevealRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+
+
+class PracticePackRetestVariantRequest(BaseModel):
     idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
 
 
@@ -484,6 +489,19 @@ def record_study_thread_practice_pack_coach_reveal(
     """Record a non-mastery observation when the learner asks for a reveal."""
     return _call(
         coach_reveal.record_practice_pack_coach_reveal,
+        thread_id,
+        item_id,
+        idempotency_key=body.idempotencyKey,
+    )
+
+
+@router.post("/study-threads/{thread_id}/practice-pack/items/{item_id}/retest-variant")
+def generate_study_thread_practice_pack_retest_variant(
+    thread_id: str, item_id: str, body: PracticePackRetestVariantRequest
+):
+    """Generate one same-concept retest variant for a needs-review pack item."""
+    return _call(
+        retest_variant.generate_pack_retest_variant,
         thread_id,
         item_id,
         idempotency_key=body.idempotencyKey,
