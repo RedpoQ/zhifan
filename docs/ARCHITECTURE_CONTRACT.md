@@ -80,8 +80,9 @@
 | Storage：Goal/Objective | 密封版本集的事务内原语 | 版本集不可变性与 `BEGIN IMMEDIATE` 所有权 | `version_set_transaction`、`get_*_version`、`insert_*` | `app/storage/goal_objective_repository.py` |
 | 数据模型与纯契约 | Pydantic API 模型、题型归一、学习者文本契约 | 无持久状态；纯函数/常量 | `app.models.schemas`、`normalize_question_type`、`require_learner_text_contract` | `app/models/`（`schemas.py`、`question_types.py`、`question_delivery.py`、`desktop_config.py`） |
 | 电路静态原型（离线） | 单回路 DC 电路声明式载荷闭集校验、确定性节点电势/带符号电流/功率求解、静态 SVG 示意图与文字回退；不接产品 API/提示词/前端默认路径，不写库、不调用模型 | 无自有持久状态；无产品调用点 | `validate_single_loop_circuit`、`solve_single_loop_circuit`、`render_circuit_svg`、`render_circuit_text`、`build_circuit_static` | `app/services/circuit_static.py` |
+| 多支路 DC 电路静态原型（离线） | 多支路 DC 电路声明式载荷闭集校验（节点、必填参考节点、电压源与电阻支路）、确定性节点电势/带符号支路电流/功率求解、KCL/KVL 校验、静态 SVG 示意图与文字回退；不接产品 API/提示词/前端默认路径，不写库、不调用模型 | 无自有持久状态；无产品调用点 | `validate_multibranch_circuit`、`solve_circuit_network`、`render_network_svg`、`render_network_text`、`build_circuit_network` | `app/services/circuit_network.py`、`app/services/circuit_network_presentation.py` |
 
-`app/services/` 共 136 个业务模块 + `__init__.py`（另 `agent/` 子包 89 个模块 + `__init__.py`；2026-12-21 本候选按计数命令核对）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l` 与 `ls app/services/agent/*.py | grep -v __init__ | wc -l`。
+`app/services/` 共 138 个业务模块 + `__init__.py`（另 `agent/` 子包 89 个模块 + `__init__.py`；2026-12-21 本候选按计数命令核对）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l` 与 `ls app/services/agent/*.py | grep -v __init__ | wc -l`。
 
 ### 2.2 前端
 
