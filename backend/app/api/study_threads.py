@@ -30,6 +30,7 @@ from app.services import (
     study_thread_pack_coach_reveal as coach_reveal,
     study_thread_pack_hint_exposure as hint_exposure,
     study_thread_pack_retest_variant as retest_variant,
+    study_thread_pack_review_state as review_state,
     study_thread_practice_pack as practice_pack,
     study_thread_service as service,
     study_thread_source_recovery as source_recovery,
@@ -505,6 +506,35 @@ def generate_study_thread_practice_pack_retest_variant(
         thread_id,
         item_id,
         idempotency_key=body.idempotencyKey,
+    )
+
+
+@router.post(
+    "/study-threads/{thread_id}/practice-pack/items/{item_id}"
+    "/retest-variant/{variant_id}/submit"
+)
+def submit_study_thread_practice_pack_retest_variant(
+    thread_id: str,
+    item_id: str,
+    variant_id: str,
+    body: SubmitPracticePackItemRequest,
+):
+    """Judge one saved retest variant and apply the needs-review transition.
+
+    Only a first unaided correct submission clears the source item; wrong,
+    hinted or repeated attempts retain ``needs_review``. The Attempt,
+    observation, exposure fact and receipt commit in one transaction.
+    """
+    return _call(
+        review_state.submit_retest_variant,
+        thread_id,
+        item_id,
+        variant_id,
+        idempotency_key=body.idempotencyKey,
+        selected_key=body.selectedKey,
+        selected_keys=body.selectedKeys,
+        text=body.text,
+        hint_used=body.hintUsed,
     )
 
 

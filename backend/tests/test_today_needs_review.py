@@ -352,3 +352,87 @@ def test_today_needs_review_does_not_change_the_bound_unit_due_queue(db_path):
     assert [entry["card_id"] for entry in body["items"]] == ["release:unit-1"]
     assert [entry["thread_id"] for entry in body["needs_review"]] == [thread_id]
     assert _snapshot(db_path) == before
+
+
+_RETEST_VARIANT_PACK = {
+    "hint": "",
+    "items": [
+        {
+            "kind": "true_false",
+            "prompt": "换一个场景后，定义域非空是否足以完整定义函数？",
+            "options": [
+                {
+                    "key": "true",
+                    "label": "正确",
+                    "isCorrect": False,
+                    "explanation": "还需要对应法则与值域。",
+                },
+                {
+                    "key": "false",
+                    "label": "错误",
+                    "isCorrect": True,
+                    "explanation": "函数定义需要三者同时满足。",
+                },
+            ],
+            "noteTakeaway": "定义域非空不等于定义完整。",
+        }
+    ],
+}
+
+
+def test_today_needs_review_removes_item_after_independent_retest_clear_and_restores_on_reveal(
+    db_path: Path,
+) -> None:
+    from app.services import (
+        study_thread_pack_retest_variant,
+        study_thread_pack_review_state as review_state,
+    )
+
+    thread_id, pack = _objective_thread(
+        db_path, thread_id="thread-retest-clear", title="函数定义复测", key="retest-clear-1"
+    )
+    item = pack["items"][0]
+    _reveal(
+        db_path, thread_id, item["itemId"], "reveal-retest-clear",
+        occurred_at="2026-03-01T08:00:00+00:00",
+    )
+    initial = TestClient(app).get("/api/review/today").json()
+    assert [(entry["thread_id"], entry["item_id"]) for entry in initial["needs_review"]] == [
+        (thread_id, item["itemId"])
+    ]
+
+    variant = study_thread_pack_retest_variant.generate_pack_retest_variant(
+        thread_id,
+        item["itemId"],
+        db_path=db_path,
+        idempotency_key="retest-clear-variant",
+        generate=lambda snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None: json.loads(
+            json.dumps(_RETEST_VARIANT_PACK)
+        ),
+    )
+    with pytest.MonkeyPatch.context() as clock:
+        clock.setattr(
+            review_state,
+            "now_iso",
+            lambda: "2026-03-02T08:00:00+00:00",
+        )
+        submitted = TestClient(app).post(
+            f"/api/study-threads/{thread_id}/practice-pack/items/{item['itemId']}"
+            f"/retest-variant/{variant['variantId']}/submit",
+            json={"idempotencyKey": "retest-clear-submit", "selectedKey": "false"},
+        )
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["reviewState"] == "cleared_independently"
+
+    cleared = TestClient(app).get("/api/review/today").json()
+    assert cleared["needs_review"] == []
+
+    _reveal(
+        db_path, thread_id, item["itemId"], "reveal-retest-restore",
+        occurred_at="2026-03-05T08:00:00+00:00",
+    )
+    restored = TestClient(app).get("/api/review/today").json()
+    assert len(restored["needs_review"]) == 1
+    assert restored["needs_review"][0]["thread_id"] == thread_id
+    assert restored["needs_review"][0]["item_id"] == item["itemId"]
+    assert restored["needs_review"][0]["last_revealed_at"] == "2026-03-05T08:00:00+00:00"

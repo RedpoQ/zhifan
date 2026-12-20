@@ -14,43 +14,13 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
+from app.services.study_thread_pack_review_state import (
+    HINT_EXPOSURE_METHOD,
+    HINT_EXPOSURE_TAG,
+    fold_review_states,
+    pack_activity_id,
+)
 from app.storage.activity_repository import list_activity_observations
-
-COACH_REVEAL_METHOD = "practice_pack_coach_reveal"
-COACH_REVEAL_TAG = "coach_revealed_needs_review"
-HINT_EXPOSURE_METHOD = "practice_pack_hint_exposure"
-HINT_EXPOSURE_TAG = "hint_exposed"
-PACK_ACTIVITY_PREFIX = "activity-pack-"
-
-
-def pack_activity_id(thread_id: str) -> str:
-    """The activity row every practice-pack observation is filed under."""
-    return f"{PACK_ACTIVITY_PREFIX}{thread_id}"
-
-
-def _exposed_item_id(row: Mapping[str, Any]) -> str | None:
-    """The item a non-mastery exposure observation names, or ``None``.
-
-    Only a committed non-independent exposure counts: an observation that
-    claims independent mastery or did not expose the answer leaves the item
-    untouched, so an unrecognised row can never mark an item as needing review.
-    """
-    if str(row["method"] or "") != COACH_REVEAL_METHOD:
-        return None
-    try:
-        details = json.loads(row["details_json"] or "{}")
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(details, dict):
-        return None
-    item_id = details.get("itemId")
-    if not isinstance(item_id, str) or not item_id:
-        return None
-    if details.get("independentMastery") is not False:
-        return None
-    if details.get("answerExposure") != "exposed":
-        return None
-    return item_id
 
 
 def hint_exposed_for_pack(
@@ -80,29 +50,24 @@ def hint_exposed_for_pack(
 def pack_exposure_index(
     conn: sqlite3.Connection, thread_id: str
 ) -> dict[str, dict[str, Any]]:
-    """Latest persisted exposure of each revealed item in this thread.
+    """Persisted review state of each revealed or retested item in this thread.
 
     The index is keyed by ``itemId`` across the pack versions of the thread; the
     delivery step only reads entries for the active pack's own items, so a
-    retired pack's item ids cannot mark a new item. Duplicate observations for
-    one item keep the greatest ``occurred_at``.
+    retired pack's item ids cannot mark a new item. The fold follows append
+    order, so a later independent clear overrides an earlier reveal and a later
+    reveal or retained retest restores ``needsReview`` with a fresh timestamp.
     """
-    latest: dict[str, str] = {}
-    for row in list_activity_observations(conn, pack_activity_id(thread_id)):
-        item_id = _exposed_item_id(row)
-        if item_id is None:
-            continue
-        occurred_at = str(row["occurred_at"] or "")
-        seen = latest.get(item_id)
-        if seen is None or occurred_at > seen:
-            latest[item_id] = occurred_at
+    states = fold_review_states(
+        list_activity_observations(conn, pack_activity_id(thread_id))
+    )
     return {
         item_id: {
-            "needsReview": True,
-            "coachRevealed": True,
-            "lastRevealedAt": occurred_at or None,
+            "needsReview": bool(state["needsReview"]),
+            "coachRevealed": bool(state["coachRevealed"]),
+            "lastRevealedAt": state["lastRevealedAt"],
         }
-        for item_id, occurred_at in latest.items()
+        for item_id, state in states.items()
     }
 
 

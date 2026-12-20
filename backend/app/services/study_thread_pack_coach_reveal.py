@@ -11,7 +11,7 @@ from app.services.study_thread_common import (
     require_thread,
     writable_thread_connection,
 )
-from app.services.study_thread_pack_exposure import (
+from app.services.study_thread_pack_review_state import (
     COACH_REVEAL_METHOD,
     COACH_REVEAL_TAG,
 )

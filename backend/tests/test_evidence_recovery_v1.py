@@ -1362,3 +1362,440 @@ def test_central_workbench_hides_retest_variant_stem_at_zero_attempts(
     assert "换成不同场景后的同概念复测题题干" not in rendered
     assert "甲因导致乙果" not in rendered
     assert "防剧透保护隐藏" in rendered
+
+
+def _variant_submit_url(thread_id: str, item_id: str, variant_id: str) -> str:
+    return (
+        f"/api/study-threads/{thread_id}/practice-pack/items/{item_id}"
+        f"/retest-variant/{variant_id}/submit"
+    )
+
+
+def _generate_variant(api, thread_id: str, item_id: str, key: str = "retest-for-submit") -> dict:
+    with pytest.MonkeyPatch.context() as monkey:
+        _install_retest_generator(
+            monkey,
+            lambda snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None: _variant_raw(),
+        )
+        response = api.post(_retest_url(thread_id, item_id), json={"idempotencyKey": key})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _review_state_counts(path: Path) -> dict[str, int]:
+    with closing(database.get_readonly_connection(path)) as conn:
+        return {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in (
+                "learning_observations",
+                "answer_attempts",
+                "study_thread_receipts",
+                "weakness_items",
+                "fsrs_cards",
+                "fsrs_review_history",
+            )
+        }
+
+
+def test_retest_variant_first_unaided_correct_clears_needs_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"], "reveal-clear")
+    variant = _generate_variant(api, thread_id, item["itemId"])
+    url = _variant_submit_url(thread_id, item["itemId"], variant["variantId"])
+
+    response = api.post(
+        url,
+        json={"idempotencyKey": "variant-clear-1", "selectedKey": "true", "hintUsed": False},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "applied"
+    assert body["result"] == "correct"
+    assert body["firstAttempt"] is True
+    assert body["unaided"] is True
+    assert body["reviewState"] == "cleared_independently"
+    assert body["needsReview"] is False
+    assert body["coachRevealed"] is False
+    assert body["sourceItemId"] == item["itemId"]
+    assert body["variantId"] == variant["variantId"]
+    assert body["observationId"]
+    assert body["attemptId"]
+
+    with closing(database.get_readonly_connection(path)) as conn:
+        row = conn.execute(
+            "SELECT method, hint_used, details_json FROM learning_observations WHERE id = ?",
+            (body["observationId"],),
+        ).fetchone()
+    assert row is not None
+    assert row["method"] == "practice_pack_retest_variant_submit"
+    assert row["hint_used"] == 0
+    details = json.loads(row["details_json"])
+    assert details["reviewState"] == "cleared_independently"
+    assert details["firstAttempt"] is True
+    assert details["unaided"] is True
+    assert details["itemId"] == item["itemId"]
+    assert details["variantId"] == variant["variantId"]
+
+    pack_url = f"/api/study-threads/{thread_id}/practice-pack"
+    before_read = _practice_pack_read_snapshot(path, thread_id)
+    pack_body = api.get(pack_url).json()
+    after_read = _practice_pack_read_snapshot(path, thread_id)
+    assert after_read == before_read
+    entry = next(
+        entry for entry in pack_body["pack"]["items"] if entry["itemId"] == item["itemId"]
+    )
+    assert entry["needsReview"] is False
+    assert entry["coachRevealed"] is False
+
+    counts = _review_state_counts(path)
+    replay = api.post(
+        url,
+        json={"idempotencyKey": "variant-clear-1", "selectedKey": "true", "hintUsed": False},
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["status"] == "already_applied"
+    assert replay.json()["observationId"] == body["observationId"]
+    assert replay.json()["attemptId"] == body["attemptId"]
+    assert _review_state_counts(path) == counts
+
+    conflict = api.post(
+        url,
+        json={"idempotencyKey": "variant-clear-1", "selectedKey": "false", "hintUsed": False},
+    )
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+    stale = api.post(
+        url,
+        json={"idempotencyKey": "variant-clear-after-clear", "selectedKey": "true"},
+    )
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "PRACTICE_PACK_ITEM_NOT_NEEDS_REVIEW"
+    assert _review_state_counts(path) == counts
+
+
+def test_retest_variant_wrong_then_correct_refreshes_exposure_without_clearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import (
+        study_thread_pack_coach_reveal,
+        study_thread_pack_review_state as review_state,
+    )
+
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    with pytest.MonkeyPatch.context() as clock:
+        clock.setattr(
+            study_thread_pack_coach_reveal,
+            "now_iso",
+            lambda: "2026-01-01T00:00:00+00:00",
+        )
+        _reveal_item(api, thread_id, item["itemId"], "reveal-old")
+    variant = _generate_variant(api, thread_id, item["itemId"])
+    url = _variant_submit_url(thread_id, item["itemId"], variant["variantId"])
+    times = iter(
+        ["2026-01-02T00:00:00+00:00", "2026-01-03T00:00:00+00:00"]
+    )
+    monkeypatch.setattr(review_state, "now_iso", lambda: next(times))
+
+    wrong = api.post(
+        url, json={"idempotencyKey": "variant-wrong-1", "selectedKey": "false"}
+    )
+    assert wrong.status_code == 200, wrong.text
+    wrong_body = wrong.json()
+    assert wrong_body["result"] == "wrong"
+    assert wrong_body["reviewState"] == "needs_review"
+    assert wrong_body["needsReview"] is True
+    assert wrong_body["firstAttempt"] is True
+    assert wrong_body["lastRevealedAt"] == "2026-01-02T00:00:00+00:00"
+
+    pack_url = f"/api/study-threads/{thread_id}/practice-pack"
+    entry = next(
+        entry
+        for entry in api.get(pack_url).json()["pack"]["items"]
+        if entry["itemId"] == item["itemId"]
+    )
+    assert entry["needsReview"] is True
+    assert entry["lastRevealedAt"] == "2026-01-02T00:00:00+00:00"
+
+    retry = api.post(
+        url, json={"idempotencyKey": "variant-correct-second", "selectedKey": "true"}
+    )
+    assert retry.status_code == 200, retry.text
+    retry_body = retry.json()
+    assert retry_body["result"] == "correct"
+    assert retry_body["firstAttempt"] is False
+    assert retry_body["unaided"] is True
+    assert retry_body["reviewState"] == "needs_review"
+    assert retry_body["needsReview"] is True
+    assert retry_body["lastRevealedAt"] == "2026-01-03T00:00:00+00:00"
+
+    entry = next(
+        entry
+        for entry in api.get(pack_url).json()["pack"]["items"]
+        if entry["itemId"] == item["itemId"]
+    )
+    assert entry["needsReview"] is True
+    assert entry["coachRevealed"] is True
+    assert entry["lastRevealedAt"] == "2026-01-03T00:00:00+00:00"
+
+
+def test_retest_variant_hint_used_request_does_not_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"], "reveal-hint-request")
+    variant = _generate_variant(api, thread_id, item["itemId"], key="retest-hint-request")
+    url = _variant_submit_url(thread_id, item["itemId"], variant["variantId"])
+
+    response = api.post(
+        url,
+        json={"idempotencyKey": "variant-hint-1", "selectedKey": "true", "hintUsed": True},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["result"] == "correct"
+    assert body["firstAttempt"] is True
+    assert body["unaided"] is False
+    assert body["reviewState"] == "needs_review"
+    assert body["needsReview"] is True
+    with closing(database.get_readonly_connection(path)) as conn:
+        row = conn.execute(
+            "SELECT hint_used FROM learning_observations WHERE id = ?",
+            (body["observationId"],),
+        ).fetchone()
+    assert row is not None
+    assert row["hint_used"] == 1
+    entry = next(
+        entry
+        for entry in api.get(f"/api/study-threads/{thread_id}/practice-pack").json()[
+            "pack"
+        ]["items"]
+        if entry["itemId"] == item["itemId"]
+    )
+    assert entry["needsReview"] is True
+
+
+def test_retest_variant_persisted_hint_exposure_does_not_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"], "reveal-hint-exposure")
+    variant = _generate_variant(api, thread_id, item["itemId"], key="retest-hint-exposure")
+    pack_url = f"/api/study-threads/{thread_id}/practice-pack"
+    exposed = api.post(
+        f"{pack_url}/hint-exposure",
+        json={"idempotencyKey": "hint-exposure-for-variant"},
+    )
+    assert exposed.status_code == 200, exposed.text
+
+    response = api.post(
+        _variant_submit_url(thread_id, item["itemId"], variant["variantId"]),
+        json={"idempotencyKey": "variant-after-hint", "selectedKey": "true", "hintUsed": False},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["result"] == "correct"
+    assert body["unaided"] is False
+    assert body["hintUsed"] is True
+    assert body["reviewState"] == "needs_review"
+    assert body["needsReview"] is True
+    entry = next(
+        entry
+        for entry in api.get(pack_url).json()["pack"]["items"]
+        if entry["itemId"] == item["itemId"]
+    )
+    assert entry["needsReview"] is True
+
+
+def test_coach_reveal_again_after_clear_restores_needs_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import (
+        study_thread_pack_coach_reveal,
+        study_thread_pack_review_state as review_state,
+    )
+
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    with pytest.MonkeyPatch.context() as clock:
+        clock.setattr(
+            study_thread_pack_coach_reveal,
+            "now_iso",
+            lambda: "2026-01-31T00:00:00+00:00",
+        )
+        _reveal_item(api, thread_id, item["itemId"], "reveal-before-clear")
+    variant = _generate_variant(api, thread_id, item["itemId"], key="retest-reveal-again")
+    with pytest.MonkeyPatch.context() as clock:
+        clock.setattr(
+            review_state,
+            "now_iso",
+            lambda: "2026-02-01T00:00:00+00:00",
+        )
+        cleared = api.post(
+            _variant_submit_url(thread_id, item["itemId"], variant["variantId"]),
+            json={"idempotencyKey": "variant-clear-for-reveal", "selectedKey": "true"},
+        )
+    assert cleared.status_code == 200, cleared.text
+    pack_url = f"/api/study-threads/{thread_id}/practice-pack"
+
+    with pytest.MonkeyPatch.context() as clock:
+        clock.setattr(
+            study_thread_pack_coach_reveal,
+            "now_iso",
+            lambda: "2026-02-02T00:00:00+00:00",
+        )
+        again = api.post(
+            f"{pack_url}/items/{item['itemId']}/coach-reveal",
+            json={"idempotencyKey": "reveal-after-clear"},
+        )
+    assert again.status_code == 200, again.text
+    entry = next(
+        entry
+        for entry in api.get(pack_url).json()["pack"]["items"]
+        if entry["itemId"] == item["itemId"]
+    )
+    assert entry["needsReview"] is True
+    assert entry["coachRevealed"] is True
+    assert entry["lastRevealedAt"] == "2026-02-02T00:00:00+00:00"
+
+
+def test_direct_original_item_correct_submission_does_not_clear_needs_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"], "reveal-original-redo")
+    pack_url = f"/api/study-threads/{thread_id}/practice-pack"
+
+    response = api.post(
+        f"{pack_url}/items/{item['itemId']}/submit",
+        json={"idempotencyKey": "original-correct-redo", "selectedKey": "false"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["result"] == "correct"
+    entry = next(
+        entry
+        for entry in api.get(pack_url).json()["pack"]["items"]
+        if entry["itemId"] == item["itemId"]
+    )
+    assert entry["needsReview"] is True
+    assert entry["coachRevealed"] is True
+    with closing(database.get_readonly_connection(path)) as conn:
+        rows = conn.execute(
+            "SELECT COUNT(*) FROM learning_observations"
+            " WHERE method = 'practice_pack_retest_variant_submit'"
+        ).fetchone()[0]
+    assert int(rows) == 0
+
+
+def test_retest_variant_submit_rejects_foreign_or_missing_variant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"], "reveal-foreign")
+    variant = _generate_variant(api, thread_id, item["itemId"], key="retest-foreign")
+    pack = api.get(f"/api/study-threads/{thread_id}/practice-pack").json()["pack"]
+    other_item = next(entry for entry in pack["items"] if entry["itemId"] != item["itemId"])
+    counts = _review_state_counts(path)
+
+    foreign = api.post(
+        _variant_submit_url(thread_id, other_item["itemId"], variant["variantId"]),
+        json={"idempotencyKey": "foreign-variant-submit", "selectedKey": "true"},
+    )
+    assert foreign.status_code == 404, foreign.text
+    assert foreign.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+    missing = api.post(
+        _variant_submit_url(thread_id, item["itemId"], "retest-variant-missing"),
+        json={"idempotencyKey": "missing-variant-submit", "selectedKey": "true"},
+    )
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+    invalid = api.post(
+        _variant_submit_url(thread_id, item["itemId"], variant["variantId"]),
+        json={"idempotencyKey": "invalid-variant-answer", "selectedKey": "ZZZ"},
+    )
+    assert invalid.status_code == 422, invalid.text
+    assert invalid.json()["detail"]["code"] == "INVALID_RESPONSE"
+    assert _review_state_counts(path) == counts
+    entry = next(
+        entry
+        for entry in api.get(f"/api/study-threads/{thread_id}/practice-pack").json()[
+            "pack"
+        ]["items"]
+        if entry["itemId"] == item["itemId"]
+    )
+    assert entry["needsReview"] is True
+
+
+def test_retest_variant_submit_rolls_back_when_receipt_store_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import study_thread_pack_review_state as review_state
+
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    _reveal_item(api, thread_id, item["itemId"], "reveal-atomic")
+    variant = _generate_variant(api, thread_id, item["itemId"], key="retest-atomic")
+    counts = _review_state_counts(path)
+
+    def fail_receipt(*args, **kwargs):
+        raise RuntimeError("receipt store failed")
+
+    monkeypatch.setattr(review_state, "store_receipt", fail_receipt)
+    with pytest.raises(RuntimeError):
+        review_state.submit_retest_variant(
+            thread_id,
+            item["itemId"],
+            variant["variantId"],
+            db_path=path,
+            idempotency_key="variant-atomic-fail",
+            selected_key="true",
+            hint_used=False,
+        )
+
+    assert _review_state_counts(path) == counts
+    entry = next(
+        entry
+        for entry in api.get(f"/api/study-threads/{thread_id}/practice-pack").json()[
+            "pack"
+        ]["items"]
+        if entry["itemId"] == item["itemId"]
+    )
+    assert entry["needsReview"] is True
