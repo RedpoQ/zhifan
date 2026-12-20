@@ -17,7 +17,11 @@ from app.models.answer_submission import (
 )
 from app.models.hint_state import hint_state_flag
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES
-from app.services import evidence_aggregation_service, fsrs_card_service
+from app.services import (
+    evidence_aggregation_service,
+    fsrs_card_service,
+    today_needs_review,
+)
 from app.services.hint_state_projection import answer_attempt_hint_state
 from app.services.review_recovery import (
     ComparisonCache,
@@ -118,6 +122,7 @@ class TodayReviews:
     remaining_today: int
     deferred_reason: Literal["daily_limit"] | None
     recoverable: list[RecoverableReview] = field(default_factory=list)
+    needs_review: list[today_needs_review.TodayNeedsReviewItem] = field(default_factory=list)
 
 
 class ReleaseReviewCardError(ValueError):
@@ -171,8 +176,7 @@ def derive_release(
             passed_in_window = False
             is_blind_spot = True
         elif (
-            attempt.result == "correct"
-            and attempt.hint_used is False
+            attempt.result == "correct" and attempt.hint_used is False
             and not passed_in_window
         ):
             streak += 1
@@ -182,8 +186,7 @@ def derive_release(
             if initial_pass_at is None:
                 initial_pass_at = occurred_at
             elif (
-                attempt.review
-                and assessment.changed_context
+                attempt.review and assessment.changed_context
                 and occurred_at - initial_pass_at >= MIN_RELEASE_DELAY
             ):
                 review_pass_days.add(occurred_at.date())
@@ -196,10 +199,8 @@ def derive_release(
     elif attempts or has_fsrs_reviews:
         state = "learning"
     return UnitRelease(
-        learning_unit_id=learning_unit_id,
-        state=state,
-        consecutive_independent_passes=streak,
-        is_blind_spot=is_blind_spot,
+        learning_unit_id=learning_unit_id, state=state,
+        consecutive_independent_passes=streak, is_blind_spot=is_blind_spot,
         conditions=ReleaseConditions(
             in_session_independent_pass=streak > 0,
             cross_day_independent_passes=cross_day_passes,
@@ -267,10 +268,8 @@ def _attempt_facts(
                 hint_used=(
                     _used_hint(row, context) if row["result"] == "correct" else False
                 ),
-                question_id=row["question_id"],
-                stem=" ".join(stem.split()).casefold(),
-                review=row["review_attempt_id"] is not None,
-                attempt_id=row["id"],
+                question_id=row["question_id"], stem=" ".join(stem.split()).casefold(),
+                review=row["review_attempt_id"] is not None, attempt_id=row["id"],
             )
         )
     return attempts
@@ -688,7 +687,8 @@ def select_today_reviews_in_connection(
         ]
     ]
     return TodayReviews(
-        items, len(items), "daily_limit" if len(ranked) > capacity else None, recoverable
+        items, len(items), "daily_limit" if len(ranked) > capacity else None, recoverable,
+        today_needs_review.read_today_needs_review(conn, limit=limit),
     )
 
 

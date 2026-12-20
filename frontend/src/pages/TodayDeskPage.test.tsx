@@ -157,7 +157,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
     listReviewSessionsMock.mockResolvedValue([])
     listTodayChecksMock.mockResolvedValue([])
     getTodayReviewsMock.mockResolvedValue({
-      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
     getPracticePackMock.mockReset()
@@ -445,7 +445,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
       ],
       remainingToday: 1,
       deferredReason: 'daily_limit',
-      recoverableItems: [],
+      recoverableItems: [], needsReviewItems: [],
     })
 
     renderTodayDesk()
@@ -484,7 +484,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
         unitTitle: '复习 ' + cardId, dueAt: '2026-01-02T00:00:00Z', coverage: null,
         materialState: 'current',
       })),
-      remainingToday: 2, deferredReason: null, recoverableItems: [],
+      remainingToday: 2, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     renderTodayDesk()
 
@@ -534,7 +534,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
         },
       ],
       remainingToday: 2,
-      deferredReason: null, recoverableItems: [],
+      deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
 
     renderTodayDesk()
@@ -586,7 +586,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
       ],
       remainingToday: 1,
       deferredReason: null,
-      recoverableItems: [],
+      recoverableItems: [], needsReviewItems: [],
     })
     listStudyThreadsMock
       .mockResolvedValueOnce({
@@ -733,7 +733,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
       })),
       remainingToday: 3,
       deferredReason: null,
-      recoverableItems: [],
+      recoverableItems: [], needsReviewItems: [],
     })
     listTodayChecksMock.mockResolvedValue([
       makeCheck(1, { sessionState: 'active', title: '排期 S', scope: { noteId: 'n-s', title: '排期 S' } }),
@@ -913,6 +913,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
         reason: 'MATERIAL_CONTENT_CHANGED',
         message: '资料已重新解析，学习内容已变化；这张到期卡仅可回看旧版章节，不能继续作答。',
       }],
+      needsReviewItems: [],
     })
     renderTodayDesk()
 
@@ -925,6 +926,59 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(screen.queryByTestId('today-review-empty')).not.toBeInTheDocument()
   })
 
+  it('shows unit-less pack items needing review with a one-step link to the original item', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: [],
+      remainingToday: 0,
+      deferredReason: null,
+      recoverableItems: [],
+      needsReviewItems: [{
+        threadId: 'thread-1',
+        threadTitle: '函数定义复习',
+        itemId: 'item-1',
+        promptSummary: '函数定义必须同时满足哪一组要求？',
+        needsReview: true,
+        lastRevealedAt: '2026-03-01T08:00:00+00:00',
+      }],
+    })
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-needs-review-list')
+    const row = within(list).getByTestId('today-needs-review-item')
+    expect(within(row).getByText('函数定义复习')).toBeInTheDocument()
+    expect(within(row).getByText('函数定义必须同时满足哪一组要求？')).toBeInTheDocument()
+    expect(within(row).getByTestId('today-needs-review-badge')).toHaveTextContent('需回看')
+    const link = within(row).getByRole('link')
+    expect(link).toHaveAttribute('href', '/threads/thread-1?tab=challenge&item=item-1')
+    expect(screen.queryByTestId('today-review-empty')).not.toBeInTheDocument()
+
+    fireEvent.click(link)
+
+    expect(screen.getByTestId('route-probe')).toHaveTextContent(
+      '/threads/thread-1?tab=challenge&item=item-1',
+    )
+    expect(screen.getByText('线程工作台')).toBeInTheDocument()
+  })
+
+  it('does not render the needs-review section when there are no items', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: [{
+        cardId: 'card-1', targetKind: 'unit', learningUnitId: 'u1',
+        objectiveVersionId: null, unitTitle: '水的沸点',
+        dueAt: '2026-01-02T00:00:00Z', coverage: null,
+        materialState: 'current',
+      }],
+      remainingToday: 1,
+      deferredReason: null,
+      recoverableItems: [],
+      needsReviewItems: [],
+    })
+    renderTodayDesk()
+
+    expect(await screen.findByTestId('today-due-list')).toBeInTheDocument()
+    expect(screen.queryByTestId('today-needs-review-list')).not.toBeInTheDocument()
+  })
+
   it('keeps a same-content reprocessed due card answerable and says why it remains', async () => {
     getTodayReviewsMock.mockResolvedValue({
       items: [{
@@ -935,7 +989,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
       }],
       remainingToday: 1,
       deferredReason: null,
-      recoverableItems: [],
+      recoverableItems: [], needsReviewItems: [],
     })
     renderTodayDesk()
 
@@ -959,6 +1013,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
         reason: 'SOURCE_NOT_READABLE',
         message: '资料已重新解析，旧版正文已不可读；这张到期卡保留记录，但无法作答或回看。',
       }],
+      needsReviewItems: [],
     })
     renderTodayDesk()
 
@@ -1062,7 +1117,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
         cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null,
         unitTitle: '到期卡 1', dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
       }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     listTodayChecksMock
       .mockResolvedValueOnce(null as unknown as TodayCheckItem[])
@@ -1089,7 +1144,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
         cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null,
         unitTitle: '到期卡 1', dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
       }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     listTodayChecksMock.mockResolvedValue([makeCheck(1, { threadId: 'thread-1' })])
     listReviewSessionsMock
@@ -1214,7 +1269,7 @@ describe('首页推荐线程续学进度与落点（#949）', () => {
     listReviewSessionsMock.mockResolvedValue([])
     listTodayChecksMock.mockResolvedValue([])
     getTodayReviewsMock.mockResolvedValue({
-      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
     getPracticePackMock.mockReset()
@@ -1449,7 +1504,7 @@ describe('首页推荐线程续学进度与落点（#949）', () => {
       }],
       remainingToday: 1,
       deferredReason: null,
-      recoverableItems: [],
+      recoverableItems: [], needsReviewItems: [],
     })
     listStudyThreadsMock.mockResolvedValue({
       threads: [makeSummaryThread('t-1')],
@@ -1526,7 +1581,7 @@ describe('首页推荐线程续学进度与落点（#949）', () => {
         objectiveVersionId: null, unitTitle: '到期复查卡片',
         dueAt: '2026-12-18T00:00:00Z', coverage: null, materialState: 'current',
       }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     listStudyThreadsMock.mockResolvedValue({
       threads: [makeSummaryThread('t-1', {
@@ -1608,7 +1663,7 @@ describe('首页推荐线程续学进度与落点（#949）', () => {
 
   it('延后的到期卡保持延后，不冒充已作答或其他进度', async () => {
     getTodayReviewsMock.mockResolvedValue({
-      items: [], remainingToday: 2, deferredReason: 'daily_limit', recoverableItems: [],
+      items: [], remainingToday: 2, deferredReason: 'daily_limit', recoverableItems: [], needsReviewItems: [],
     })
     listStudyThreadsMock.mockResolvedValue({
       threads: [makeSummaryThread('t-defer', { title: '复习线程', nextAction: '再做一题' })],
@@ -1667,7 +1722,7 @@ describe('首页推荐线程续学进度与落点（#949）', () => {
       }],
       remainingToday: 1,
       deferredReason: null,
-      recoverableItems: [],
+      recoverableItems: [], needsReviewItems: [],
     })
     listTodayChecksMock.mockResolvedValue([
       makeCheck(1, {

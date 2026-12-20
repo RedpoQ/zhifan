@@ -48,7 +48,7 @@ const emptyToday: TodayReviews = {
   items: [],
   remainingToday: 0,
   deferredReason: null,
-  recoverableItems: [],
+  recoverableItems: [], needsReviewItems: [],
 }
 
 vi.mock('@/lib/clients/self-tests', async (importOriginal) => {

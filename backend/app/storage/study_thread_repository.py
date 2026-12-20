@@ -213,6 +213,15 @@ def list_threads(
     )
 
 
+def list_live_threads(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every non-deleted thread, stable by id, for read-only projections."""
+    return list(
+        conn.execute(
+            "SELECT * FROM study_threads WHERE deleted_at IS NULL ORDER BY id ASC;"
+        )
+    )
+
+
 def get_current_unit_thread(
     conn: sqlite3.Connection, *, document_id: str, learning_unit_id: str
 ) -> sqlite3.Row | None:

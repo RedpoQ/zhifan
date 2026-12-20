@@ -29,7 +29,7 @@ function reviews(
     items,
     remainingToday: items.length,
     deferredReason: null,
-    recoverableItems: [],
+    recoverableItems: [], needsReviewItems: [],
     ...overrides,
   }
 }
@@ -388,6 +388,31 @@ describe('buildTodayReviewQueue', () => {
     })
 
     expect(queue.recoverableCards).toHaveLength(1)
+    expect(queue.totalCount).toBe(0)
+    expect(queue.previewCount).toBe(0)
+  })
+
+  it('passes unit-less needs-review items through without counting them as open todos', () => {
+    const queue = buildTodayReviewQueue({
+      dueSource: READY_DUE,
+      checkSource: READY_CHECK,
+      sessionSource: READY_SESSION,
+      dueReviews: reviews([], {
+        needsReviewItems: [{
+          threadId: 'thread-1',
+          threadTitle: '函数定义复习',
+          itemId: 'item-1',
+          promptSummary: '函数定义必须同时满足哪一组要求？',
+          needsReview: true,
+          lastRevealedAt: '2026-03-01T08:00:00+00:00',
+        }],
+      }),
+      checks: [],
+      sessions: [],
+    })
+
+    expect(queue.needsReviewItems).toHaveLength(1)
+    expect(queue.needsReviewItems[0].threadId).toBe('thread-1')
     expect(queue.totalCount).toBe(0)
     expect(queue.previewCount).toBe(0)
   })
