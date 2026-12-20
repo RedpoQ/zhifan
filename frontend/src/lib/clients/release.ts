@@ -50,6 +50,15 @@ export type ReviewCoverage = {
   reasonCodes: string[]
 }
 
+export type NeedsReviewItem = {
+  threadId: string
+  threadTitle: string
+  itemId: string
+  promptSummary: string
+  needsReview: boolean
+  lastRevealedAt: string | null
+}
+
 export type TodayReviews = {
   items: {
     cardId: string
@@ -66,6 +75,7 @@ export type TodayReviews = {
   remainingToday: number
   deferredReason: 'daily_limit' | null
   recoverableItems: RecoverableReview[]
+  needsReviewItems: NeedsReviewItem[]
 }
 
 export type MaterialState = 'current' | 'retained_same_content'
@@ -347,6 +357,18 @@ function decodeDueReviewRecovery(input: unknown, path: string): DueReviewRecover
   }
 }
 
+function decodeNeedsReviewItem(input: unknown, path: string): NeedsReviewItem {
+  const row = readObject(input, path)
+  return {
+    threadId: readString(row, 'thread_id', path),
+    threadTitle: readString(row, 'thread_title', path),
+    itemId: readString(row, 'item_id', path),
+    promptSummary: readString(row, 'prompt_summary', path),
+    needsReview: readBoolean(row, 'needs_review', path),
+    lastRevealedAt: readNullableString(row, 'last_revealed_at', path),
+  }
+}
+
 function decodeTodayReviews(input: unknown): TodayReviews {
   const path = '今日复查'
   const root = readObject(input, path)
@@ -354,6 +376,8 @@ function decodeTodayReviews(input: unknown): TodayReviews {
   if (!Array.isArray(items)) throw parseFailure(`${path}.items`)
   const recoverable = root.recoverable
   if (!Array.isArray(recoverable)) throw parseFailure(`${path}.recoverable`)
+  const needsReview = root.needs_review
+  if (!Array.isArray(needsReview)) throw parseFailure(`${path}.needs_review`)
   const deferredReason = readNullableLiteral(
     root, 'deferred_reason', ['daily_limit'], path,
   )
@@ -380,6 +404,9 @@ function decodeTodayReviews(input: unknown): TodayReviews {
     deferredReason,
     recoverableItems: recoverable.map((item: unknown, index: number) =>
       decodeRecoverableReview(item, `${path}.recoverable[${index}]`),
+    ),
+    needsReviewItems: needsReview.map((item: unknown, index: number) =>
+      decodeNeedsReviewItem(item, `${path}.needs_review[${index}]`),
     ),
   }
 }

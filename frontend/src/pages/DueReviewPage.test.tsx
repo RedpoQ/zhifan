@@ -132,7 +132,7 @@ beforeEach(() => {
     target({ cardId, unitTitle: cardId === 'card-2' ? '第二张卡' : '水的沸点' }),
   ))
   getQueueMock.mockResolvedValue({
-    items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+    items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
   })
   listTodayChecksMock.mockResolvedValue([])
   listReviewSessionsMock.mockResolvedValue([])
@@ -317,7 +317,7 @@ describe('DueReviewPage', () => {
     expect(result.current).toBe(3)
     getQueueMock.mockRejectedValueOnce(new Error('队列不可达')).mockResolvedValueOnce({
       items: [{ ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     listTodayChecksMock.mockResolvedValue([{
       scheduleId: 'sch-other', sessionId: 'session-other', dueAt: '2026-12-18T00:00:00Z',
@@ -340,9 +340,9 @@ describe('DueReviewPage', () => {
   it('uses the refreshed queue, resets the answer, then distinguishes the daily limit from all work being done', async () => {
     getQueueMock.mockResolvedValueOnce({
       items: [{ ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     }).mockResolvedValueOnce({
-      items: [], remainingToday: 0, deferredReason: 'daily_limit', recoverableItems: [],
+      items: [], remainingToday: 0, deferredReason: 'daily_limit', recoverableItems: [], needsReviewItems: [],
     })
     const { result } = renderHook(useReviewCount)
     renderPage()
@@ -374,7 +374,7 @@ describe('DueReviewPage', () => {
   it('does not link back to the just answered card when it is still due', async () => {
     getQueueMock.mockResolvedValue({
       items: [{ ...target(), coverage: null }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     renderPage()
     fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
@@ -454,7 +454,7 @@ describe('DueReviewPage', () => {
     }))
     submitMock.mockResolvedValue(answerResult())
     getQueueMock.mockResolvedValue({
-      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     renderPage()
 
@@ -692,7 +692,7 @@ describe('DueReviewPage', () => {
     const { result } = renderHook(useReviewCount)
     expect(result.current).toBe(5)
     getQueueMock.mockResolvedValue({
-      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     const checkS: TodayCheckItem = {
       scheduleId: 'sch-s',
@@ -794,7 +794,7 @@ describe('DueReviewPage', () => {
       items: [{
         ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null,
       }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     listTodayChecksMock.mockResolvedValue([])
     listReviewSessionsMock

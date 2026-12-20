@@ -17,6 +17,7 @@ export type TodayQueueSourceFacts = {
 export type TodayReviewQueue = {
   dueCards: TodayReviews['items']
   recoverableCards: TodayReviews['recoverableItems']
+  needsReviewItems: TodayReviews['needsReviewItems']
   remainingToday: TodayReviews['remainingToday']
   deferredReason: TodayReviews['deferredReason']
   dueChecks: TodayCheckItem[]
@@ -298,6 +299,7 @@ export function buildTodayReviewQueue({
   return {
     dueCards,
     recoverableCards: dueReviews.recoverableItems,
+    needsReviewItems: dueReviews.needsReviewItems,
     remainingToday: dueReviews.remainingToday,
     deferredReason: dueReviews.deferredReason,
     dueChecks,
