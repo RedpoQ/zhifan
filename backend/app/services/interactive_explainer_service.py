@@ -25,6 +25,7 @@ from app.services import (
     explainer_generic_generation,
     explainer_generic_templates,
     explainer_model_call,
+    explainer_no_material,
     explainer_svg_visualization,
     explainer_visualization_plan,
     model_access,
@@ -691,9 +692,6 @@ _STEPS_ONLY_NO_MATERIAL_PROMPT = (
 _DEMO_FALLBACK_RETRY_PREFIX = "retry:"
 
 
-_MATERIAL_ANCHOR_RE = re.compile(r"\s*\[原文\s*p\.\d+\]")
-
-
 def _parse_steps(steps: Any) -> list[dict[str, Any]]:
     """The 1..8 declarative steps, or ``INVALID_MODEL_RESPONSE``.
 
@@ -881,29 +879,6 @@ def _no_material_context(binding: Mapping[str, Any]) -> str:
     return "\n\n".join(lines)
 
 
-def _strip_material_anchors(data: dict[str, Any]) -> dict[str, Any]:
-    """Remove any ``[原文 p.N]`` anchor from a no-material explanation.
-
-    The no-material prompt already forbids them; this is the deterministic guard
-    so a disobedient model cannot put a fabricated page reference next to a
-    "not from your material" notice. Steps keep ``page: null``.
-    """
-    summary = data.get("summaryMarkdown")
-    if isinstance(summary, str):
-        data["summaryMarkdown"] = _MATERIAL_ANCHOR_RE.sub("", summary).strip()
-    steps = data.get("steps")
-    if isinstance(steps, list):
-        for step in steps:
-            if isinstance(step, dict):
-                step["page"] = None
-    generic = data.get("generic")
-    if isinstance(generic, dict):
-        data["generic"] = json.loads(
-            _MATERIAL_ANCHOR_RE.sub("", json.dumps(generic, ensure_ascii=False))
-        )
-    return data
-
-
 def _generate(client: Any, prompt: str, context: str) -> dict[str, Any]:
     """One explainer attempt: ask with the explainer budget, then parse."""
     return explainer_model_call.generate(client, prompt, context, _parse_model_response)
@@ -962,7 +937,7 @@ def _call_model(
         if degraded and not data.get("demoFallbackReason"):
             data["demoFallbackReason"] = reason
     if no_material:
-        data = _strip_material_anchors(data)
+        data = explainer_no_material.strip_material_anchors(data)
     if force_interactive and (
         data["steps"] or data["demo"] or data.get("generic") or data.get("svg")
     ):
