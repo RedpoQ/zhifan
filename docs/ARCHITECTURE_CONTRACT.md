@@ -52,6 +52,7 @@
 | E2 验证 | 验证题交付与提交、验证历史 | `review_validation_attempts` 与任务验证列的转换；也更新 `weakness_items` 与 `review_tasks` | `get_review_validation_question`、`submit_review_validation` | `app/services/review_validation_service.py` |
 | 无 Key 回忆 | 来源绑定回忆、自检与历史只读、回忆型任务 | `recall_submissions`、`attempt_self_assessments`；回忆型 `review_tasks`（`weakness_item_id IS NULL`） | `get_recall`、`submit_recall`、`save_self_check`、`start_review`、`list_history`、`get_attempt` | `app/services/recall_service.py` |
 | 学习语义层 | 证据解释/聚合、确定性策略、决策轨迹、回路投影、Goal/Objective 版本 | 冻结快照的**读**语义；不写学习者状态 | `interpret_attempt`、`aggregate_evidence`、`evaluate_policy`、`read_learning_loop_projection`、`create_*_version`、`insert_objective_version`、`read_objective_version_in_tx` | `app/services/evidence_interpretation_service.py`、`evidence_aggregation_service.py`、`deterministic_policy_service.py`、`decision_trace_service.py`、`learning_loop_projection_service.py`、`goal_objective_service.py`、`retrieval_contract.py` |
+| 辅助策略原型（实验，未接入产品） | 只读确定性映射「现有证据投影 → 媒介形态/支架档位」与辅助工件契约；不写状态、不调用模型、不接入产品默认路径 | 无（纯函数与闭集校验） | `evaluate_assistance_policy`、`validate_assisted_explainer_document` | `app/services/assistance_policy.py`、`assistance_artifact_contract.py` |
 | 阅读与来源追溯 | 学习单元正文装配、来源可定位校验 | 无自有持久状态（只读） | `read_learning_unit`、`get_chunk_sources` | `app/services/document_reading.py`、`source_traceability.py` |
 | 教学组织（TeachingGroup） | 教学分组的**锚点校验、声明覆盖与覆盖报告**：「哪些 chunk 区间属于这一章」「这份资料哪些区间还没被组织」。分组的文案（标题/摘要/要点/难点）与聚合规则仍归 `learning_unit_service`，本模块只调用它。落库经 `learning_unit_service.save_learning_units`，所以本模块**不拥有**持久化格式 | 无自有持久状态；锚点是 `source_refs_json` 里的有序 chunk id，标题路径由 `chunks.section` 唯一拥有 | `document_sections`、`section_anchors`、`project_units`、`coverage`、`organize_document`、`read_outline`；开关 `units_policy.on_demand` | `app/services/teaching_organization.py`、`units_policy.py` |
 | 桌面配置与凭据 | 配置读写、密钥存储与迁移。**Provider 配置不在本模块**：2026-11-13 的 ADR（`docs/DECISIONS.md`「Agent Provider 配置统一」）之后 `agent_providers` 是唯一事实源，归 `app/services/agent/provider_service.py`（它的「测试连接」请求与报告在 `app/services/agent/provider_probe.py`，无自有状态、不形成第二套判定）；本模块的 `llm` 段只剩迁移源与回滚备份 | 配置文件与 secret store 内容；迁移只在启动期发生 | `load_config`、`save_config`、`migrate_legacy_credentials`、`secret_store.*` | `app/services/desktop_config_service.py`、`secret_store.py`、`private_files.py`、`llm_client.py` |
@@ -80,7 +81,7 @@
 | Storage：Goal/Objective | 密封版本集的事务内原语 | 版本集不可变性与 `BEGIN IMMEDIATE` 所有权 | `version_set_transaction`、`get_*_version`、`insert_*` | `app/storage/goal_objective_repository.py` |
 | 数据模型与纯契约 | Pydantic API 模型、题型归一、学习者文本契约 | 无持久状态；纯函数/常量 | `app.models.schemas`、`normalize_question_type`、`require_learner_text_contract` | `app/models/`（`schemas.py`、`question_types.py`、`question_delivery.py`、`desktop_config.py`） |
 
-`app/services/` 共 133 个业务模块 + `__init__.py`（另 `agent/` 子包 89 个模块 + `__init__.py`；2026-12-21 本候选按计数命令核对）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l` 与 `ls app/services/agent/*.py | grep -v __init__ | wc -l`。
+`app/services/` 共 137 个业务模块 + `__init__.py`（另 `agent/` 子包 89 个模块 + `__init__.py`；2026-12-21 本候选按计数命令核对，含 2 个未接入产品的辅助策略实验模块）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l` 与 `ls app/services/agent/*.py | grep -v __init__ | wc -l`。
 
 ### 2.2 前端
 
