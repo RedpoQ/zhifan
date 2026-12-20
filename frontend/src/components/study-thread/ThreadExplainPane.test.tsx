@@ -1412,4 +1412,79 @@ describe('建模理解视图：模型显性 SVG 图解（#1017）', () => {
     expect(article).toHaveAttribute('data-visualization-medium', 'inline_svg')
     expect(screen.getByText('根结点 8 分出左右子树。')).toBeInTheDocument()
   })
+
+  it('开启 syncCentralContext 时即使 activeTabByThread 为空也同步中央工件与步骤（#1055）', async () => {
+    const response = explainerResponse('根结点 8 分出左右子树。')
+    response.complexity = 'interactive'
+    response.artifact.document.complexity = 'interactive'
+    response.artifact.document.html = SVG_TREE_HTML
+    response.artifact.document.demoShape = 'svg'
+    response.artifact.document.visualization = SVG_TREE_PLAN
+    getExplanationMock.mockResolvedValue(response)
+
+    function SyncHarness() {
+      useExplainerCache('thread-sync-1')
+      return (
+        <ThreadExplainPane
+          thread={{ ...THREAD, id: 'thread-sync-1' }}
+          sourceState={{
+            status: 'ready',
+            source: { documentId: 'doc-1', learningUnitId: 'lu-1', chunkId: null },
+            detail: null,
+          }}
+          onBindSource={vi.fn()}
+          onAppendToNote={vi.fn()}
+          sourceOpen={false}
+          onSourceOpenChange={vi.fn()}
+          syncCentralContext
+        />
+      )
+    }
+    render(
+      <MemoryRouter>
+        <SyncHarness />
+      </MemoryRouter>,
+    )
+
+    const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
+    expect(threadWorkbenchBridge.getTabForThread('thread-sync-1')).toBeNull()
+    expect(threadWorkbenchBridge.getCentralWorkbench('thread-sync-1')).toMatchObject({
+      threadId: 'thread-sync-1',
+      tab: 'explainer',
+      artifact: expect.objectContaining({
+        artifactId: response.artifact.artifactId,
+        kind: 'interactive_html',
+      }),
+    })
+
+    const fakeWin = {} as Window
+    Object.defineProperty(frame, 'contentWindow', { value: fakeWin, configurable: true })
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: fakeWin,
+          origin: 'null',
+          data: {
+            type: 'zhifan:explainer:state',
+            snapshot: {
+              title: '树结构',
+              step: 2,
+              total: 3,
+              label: '访问右子树',
+              text: '节点 10。',
+              page: 4,
+            },
+          },
+        }),
+      )
+    })
+
+    expect(threadWorkbenchBridge.getCentralWorkbench('thread-sync-1')?.artifact?.currentStep).toEqual({
+      step: 2,
+      total: 3,
+      label: '访问右子树',
+      text: '节点 10。',
+      page: 4,
+    })
+  })
 })

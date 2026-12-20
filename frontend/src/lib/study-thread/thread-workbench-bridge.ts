@@ -4,6 +4,30 @@ import type { ChallengeSnapshot } from './challenge-snapshot'
 
 export type CentralStageTab = 'source' | 'draft' | 'challenge' | 'explainer'
 
+export type CentralExplainerStep = {
+  step: number
+  total: number
+  label: string
+  text: string
+  page: number | null
+}
+
+export type CentralArtifactState = {
+  artifactId: string
+  revision: number | null
+  title: string
+  kind: string
+  summary: string | null
+  currentStep: CentralExplainerStep | null
+  interaction: Record<string, unknown> | null
+}
+
+export type CentralWorkbenchState = {
+  threadId: string
+  tab: CentralStageTab
+  artifact: CentralArtifactState | null
+}
+
 export type PracticeSuggestionRef = {
   runId: string
   seq: number
@@ -44,6 +68,7 @@ type BridgeStoreState = ActiveThreadBridgeState & {
    * 空 = 回到本节讲解。它是 UI 指针，不缓存工件内容，也不推断工件类型。
    */
   artifactAnchorByThread: Record<string, string>
+  centralWorkbenchByThread: Record<string, CentralWorkbenchState>
   practiceRequest: CentralPracticeRequest | null
   consumedPracticeSuggestion: PracticeSuggestionRef | null
   acceptedChallengeFocus: { id: number; threadId: string; challengeId: string } | null
@@ -73,6 +98,7 @@ function emptyState(): BridgeStoreState {
     activeTabByThread: {},
     previousTabByThread: {},
     artifactAnchorByThread: {},
+    centralWorkbenchByThread: {},
     practiceRequest: null,
     consumedPracticeSuggestion: null,
     acceptedChallengeFocus: null,
@@ -171,6 +197,33 @@ export const threadWorkbenchBridge = {
     return state.artifactAnchorByThread[threadId] ?? null
   },
 
+  setCentralWorkbench(threadId: string, patch: Omit<CentralWorkbenchState, 'threadId'>) {
+    if (!threadId) return
+    const current = state.centralWorkbenchByThread[threadId]
+    const next: CentralWorkbenchState = { threadId, ...patch }
+    if (current && JSON.stringify(current) === JSON.stringify(next)) return
+    state = {
+      ...state,
+      centralWorkbenchByThread: {
+        ...state.centralWorkbenchByThread,
+        [threadId]: next,
+      },
+    }
+    emit()
+  },
+
+  setCentralTab(threadId: string, tab: CentralStageTab) {
+    const current = state.centralWorkbenchByThread[threadId]
+    threadWorkbenchBridge.setCentralWorkbench(threadId, {
+      tab,
+      artifact: tab === 'explainer' ? current?.artifact ?? null : null,
+    })
+  },
+
+  getCentralWorkbench(threadId: string): CentralWorkbenchState | null {
+    return state.centralWorkbenchByThread[threadId] ?? null
+  },
+
   /** A user click asks the central owner to start one existing bound question. */
   requestPractice(
     threadId: string,
@@ -265,6 +318,13 @@ export const threadWorkbenchBridge = {
     state = {
       ...state,
       ...EMPTY_ACTIVE,
+      ...(threadId
+        ? (() => {
+            const centralWorkbenchByThread = { ...state.centralWorkbenchByThread }
+            delete centralWorkbenchByThread[threadId]
+            return { centralWorkbenchByThread }
+          })()
+        : { centralWorkbenchByThread: {} }),
     }
     emit()
   },

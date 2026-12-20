@@ -290,6 +290,7 @@ def render_adaptive_prompt(
     history_truncated: bool = False,
     history_has_older: bool = False,
     learning_context: Mapping[str, object] | None = None,
+    central_workbench: Mapping[str, object] | None = None,
     teaching_context: Mapping[str, object] | None = None,
     fact_wires: Sequence[Mapping[str, object]] = (),
     published_skills: Sequence[str] = (),
@@ -304,6 +305,9 @@ def render_adaptive_prompt(
     if published_skills:
         sections.append(prompt_owner.render_procedure_directory(published_skills))
     sections.append(prompt_owner.render_context_block(learning_context))
+    central_section = prompt_owner.render_central_workbench_section(central_workbench)
+    if central_section:
+        sections.append(central_section)
     if fact_wires:
         sections.append(_render_fact_provenance(fact_wires))
     submission_text = (coach_submission or "").strip()
@@ -348,6 +352,7 @@ def render_adaptive_request_prompt(
                 item for item in raw_facts if isinstance(item, Mapping)
             )
     learning = context.get("learningContext")
+    central = context.get("centralWorkbench")
     return render_adaptive_prompt(
         user_input=request.user_input,
         history=request.conversation,
@@ -355,6 +360,7 @@ def render_adaptive_request_prompt(
         history_truncated=truncated,
         history_has_older=has_older,
         learning_context=learning if isinstance(learning, Mapping) else None,
+        central_workbench=central if isinstance(central, Mapping) else None,
         teaching_context=teaching if isinstance(teaching, Mapping) else None,
         fact_wires=fact_wires,
         published_skills=published_skills,
@@ -441,6 +447,12 @@ def build_adaptive_turn(
         history_truncated=truncated,
         history_has_older=has_older,
         learning_context=learning_context_wire,
+        central_workbench=(
+            extra_context.get("centralWorkbench")
+            if isinstance(extra_context, Mapping)
+            and isinstance(extra_context.get("centralWorkbench"), Mapping)
+            else None
+        ),
         teaching_context=teaching_context,
         fact_wires=fact_wires,
         published_skills=published_skills,

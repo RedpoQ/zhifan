@@ -12,6 +12,7 @@
 export const EXPLAINER_HEIGHT_MESSAGE_TYPE = 'zhifan:explainer-height'
 export const EXPLAINER_SNAPSHOT_MESSAGE_TYPE = 'zhifan:explainer:snapshot'
 export const EXPLAINER_SNAPSHOT_REQUEST_TYPE = 'zhifan:explainer:request-snapshot'
+export const EXPLAINER_STATE_MESSAGE_TYPE = 'zhifan:explainer:state'
 
 /** 高度上下限（px）：短卡不留大空白，#10 十步流程卡首屏可达且无双滚动，超长内容仅超上限内滚。 */
 export const EXPLAINER_FRAME_MIN_HEIGHT = 220
@@ -29,6 +30,15 @@ export type ClampedFrameHeight = {
 export type ParsedExplainerSnapshot = {
   summary: string
   requestId: string | null
+}
+
+export type ParsedExplainerState = {
+  title: string
+  step: number
+  total: number
+  label: string
+  text: string
+  page: number | null
 }
 
 /** 校验消息是否来自当前挂载的这个沙箱 iframe（兼容不透明 `'null'` origin）。 */
@@ -85,6 +95,42 @@ export function parseExplainerSnapshotMessage(data: unknown): ParsedExplainerSna
       ? record.requestId.trim()
       : null
   return { summary, requestId }
+}
+
+export function parseExplainerStateMessage(data: unknown): ParsedExplainerState | null {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null
+  const record = data as Record<string, unknown>
+  if (record.type !== EXPLAINER_STATE_MESSAGE_TYPE) return null
+  const raw =
+    typeof record.snapshot === 'object' &&
+    record.snapshot !== null &&
+    !Array.isArray(record.snapshot)
+      ? (record.snapshot as Record<string, unknown>)
+      : record
+  const title = typeof raw.title === 'string' ? raw.title.trim() : ''
+  const label = typeof raw.label === 'string' ? raw.label.trim() : ''
+  const text = typeof raw.text === 'string' ? raw.text.trim() : ''
+  const step = raw.step
+  const total = raw.total
+  if (
+    !title ||
+    !label ||
+    !text ||
+    typeof step !== 'number' ||
+    !Number.isInteger(step) ||
+    step < 0 ||
+    typeof total !== 'number' ||
+    !Number.isInteger(total) ||
+    total < 1 ||
+    step > total
+  ) {
+    return null
+  }
+  const page = raw.page
+  if (page !== null && page !== undefined && (typeof page !== 'number' || !Number.isInteger(page) || page < 0)) {
+    return null
+  }
+  return { title, step, total, label, text, page: page ?? null }
 }
 
 export type DegradedReasonCopy = {

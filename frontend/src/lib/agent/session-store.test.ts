@@ -12,6 +12,7 @@ import type { MessagePage, MessageView, RunView } from '@/lib/clients/agent'
 import * as notes from '@/lib/clients/notes'
 import { NotesApiError } from '@/lib/clients/notes'
 import { findOpenContentTab } from '@/lib/workspace/open-content'
+import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 
 vi.mock('@/lib/clients/agent', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/agent')>()
@@ -118,6 +119,7 @@ const page = (messages: MessageView[], hasMore = false, nextCursor = 0) => ({
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  threadWorkbenchBridge.resetForTests()
   listConversationArtifacts.mockResolvedValue([])
   getRunEvents.mockResolvedValue({
     runId: 'run_1',
@@ -261,7 +263,7 @@ describe('会话恢复', () => {
     await store.confirmContext()
 
     expect(store.getSnapshot().context.stale).toBe(false)
-    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    createRun.mockResolvedValue(runView({ state: 'completed' }))
     expect(await store.send('确认后发送')).toBe(true)
   })
 
@@ -390,7 +392,7 @@ describe('发送与上下文绑定', () => {
       material: null,
       stamp: STAMP,
     })
-    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    createRun.mockResolvedValue(runView({ state: 'completed' }))
     const store = createAgentSessionStore()
     await store.recover()
     await store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
@@ -403,6 +405,47 @@ describe('发送与上下文绑定', () => {
     expect(input.conversationId).toBe('conv_1')
     expect(input.context).toEqual(STAMP)
     expect(JSON.stringify(input.context)).not.toContain('解释一下')
+  })
+
+  it('发送线程问题时冻结中央当前工件和步骤，中央没有工件时发送明确的空状态', async () => {
+    listMessages.mockResolvedValue(page([]))
+    getLearningContext.mockResolvedValue({
+      goal: null,
+      material: null,
+      thread: null,
+      stamp: { ...STAMP, studyThreadId: 'thread_1', threadRevision: 3 },
+    })
+    createRun.mockResolvedValue(runView({ state: 'completed' }))
+    threadWorkbenchBridge.setCentralWorkbench('thread_1', {
+      tab: 'explainer',
+      artifact: {
+        artifactId: 'art_1',
+        revision: 2,
+        title: '二分查找',
+        kind: 'interactive_html',
+        summary: '每次把区间折半。',
+        currentStep: { step: 2, total: 4, label: '缩小区间', text: '保留左半段。', page: 3 },
+        interaction: null,
+      },
+    })
+    const store = createAgentSessionStore()
+    await store.setContext({ goalId: null, documentId: null, learningUnitId: null, studyThreadId: 'thread_1' })
+    await store.send('中央这一步是什么意思？')
+
+    const firstContext = createRun.mock.calls[0]![0].context as Record<string, any>
+    expect(firstContext.studyThreadId).toBe('thread_1')
+    expect(firstContext.centralWorkbench).toMatchObject({
+      threadId: 'thread_1',
+      tab: 'explainer',
+      artifact: expect.objectContaining({ artifactId: 'art_1' }),
+    })
+    expect(firstContext.centralWorkbench.artifact.currentStep).toMatchObject({ step: 2 })
+
+    threadWorkbenchBridge.setCentralWorkbench('thread_1', { tab: 'challenge', artifact: null })
+    await store.send('中央现在显示什么？')
+    expect(createRun.mock.calls[1]![0].context).toMatchObject({
+      centralWorkbench: { threadId: 'thread_1', tab: 'challenge', artifact: null },
+    })
   })
 
   it('refuses to send a context the user has not previewed', async () => {

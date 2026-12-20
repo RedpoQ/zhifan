@@ -21,6 +21,7 @@ import {
   EXPLAINER_SNAPSHOT_TIMEOUT_MS,
   isMessageFromFrame,
   parseExplainerSnapshotMessage,
+  parseExplainerStateMessage,
 } from '@/components/workspace-host/explainer-frame-protocol'
 import { generateUnitExplanation, getArtifact } from '@/lib/clients/artifacts'
 import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/clients/agent'
@@ -45,6 +46,8 @@ import {
 import {
   threadWorkbenchBridge,
   useArtifactAnchor,
+  type CentralArtifactState,
+  type CentralExplainerStep,
 } from '@/lib/study-thread/thread-workbench-bridge'
 import { openContent } from '@/lib/workspace/open-content'
 import { agentSession } from '@/lib/agent/session-store'
@@ -74,6 +77,8 @@ interface ThreadExplainPaneProps {
   modelBlockedReason?: ModelUnavailableReason | null
   modelCapabilityLoading?: boolean
   onOpenNote?: () => void
+  /** 仅线程页中央主区同步中央工件上下文给教练；工作区独立标签页不覆盖线程状态。 */
+  syncCentralContext?: boolean
 }
 
 type GenerateOptions = {
@@ -255,6 +260,7 @@ export function ThreadExplainPane({
   modelBlockedReason = null,
   modelCapabilityLoading = false,
   onOpenNote,
+  syncCentralContext = false,
 }: ThreadExplainPaneProps) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -332,6 +338,7 @@ export function ThreadExplainPane({
     key: string
     kind: 'requesting' | 'saved' | 'unavailable' | 'write-failed'
   } | null>(null)
+  const [currentExplainerStep, setCurrentExplainerStep] = useState<CentralExplainerStep | null>(null)
 
   useLayoutEffect(() => {
     onAppendToNoteRef.current = onAppendToNote
@@ -367,9 +374,79 @@ export function ThreadExplainPane({
   const activeSnapshotNotice =
     snapshotNotice && snapshotNotice.key === activeFrameKey ? snapshotNotice.kind : null
 
+  const centralArtifact: CentralArtifactState | null = (() => {
+    if (showingSelected) {
+      if (selectedState?.status === 'ready') {
+        return {
+          artifactId: selectedState.artifact.artifactId,
+          revision: selectedState.artifact.revision,
+          title: selectedState.artifact.title,
+          kind: 'interactive_html',
+          summary: selectedState.artifact.summaryMarkdown || null,
+          currentStep: currentExplainerStep,
+          interaction: null,
+        }
+      }
+      if (selectedState?.status === 'openui') {
+        return {
+          artifactId: selectedState.artifactId,
+          revision: null,
+          title: '交互卡片',
+          kind: 'openui',
+          summary: null,
+          currentStep: null,
+          interaction: null,
+        }
+      }
+      return null
+    }
+    if (!doc || !currentModelId) return null
+    return {
+      artifactId: currentModelId,
+      revision: explainer?.artifact.revision ?? null,
+      title: doc.title || explainer?.artifact.title || '讲解',
+      kind: 'interactive_html',
+      summary: doc.summaryMarkdown || null,
+      currentStep: currentExplainerStep,
+      interaction: null,
+    }
+  })()
+  const centralArtifactRef = useRef<CentralArtifactState | null>(centralArtifact)
+  centralArtifactRef.current = centralArtifact
+
+  useEffect(() => {
+    setCurrentExplainerStep(null)
+  }, [activeFrameKey])
+
+  useEffect(() => {
+    if (!syncCentralContext || !thread.id) return
+    threadWorkbenchBridge.setCentralWorkbench(thread.id, {
+      tab: 'explainer',
+      artifact: centralArtifact,
+    })
+  }, [centralArtifact, syncCentralContext, thread.id])
+
   useLayoutEffect(() => {
     function handleMessage(event: MessageEvent) {
       if (!isMessageFromFrame(event, activeIframeRef.current)) return
+      const state = parseExplainerStateMessage(event.data)
+      if (state) {
+        const nextStep = {
+          step: state.step,
+          total: state.total,
+          label: state.label,
+          text: state.text,
+          page: state.page,
+        }
+        setCurrentExplainerStep(nextStep)
+        if (syncCentralContext && thread.id && centralArtifactRef.current) {
+          threadWorkbenchBridge.setCentralWorkbench(thread.id, {
+            tab: 'explainer',
+            artifact: { ...centralArtifactRef.current, currentStep: nextStep },
+          })
+        }
+        return
+      }
       const parsed = parseExplainerSnapshotMessage(event.data)
       if (!parsed) return
       const pending = pendingSnapshotRef.current
@@ -394,7 +471,7 @@ export function ThreadExplainPane({
       // 切换模型/iframe 时清除上一模型的提示与在途 requesting，避免 A→B→A 复现旧状态或永久禁用按钮。
       setSnapshotNotice((prev) => (prev && prev.key === activeFrameKey ? null : prev))
     }
-  }, [activeFrameKey])
+  }, [activeFrameKey, syncCentralContext, thread.id])
 
   // 选中的工件（右栏入口或胶囊选中）：只有它是真实存在的 artifact 时才去读；
   // 读失败说清楚。渲染器按 `kind` 分派：`openui` 交 OpenUI，其余交讲解解码器。

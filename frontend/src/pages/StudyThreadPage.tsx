@@ -317,6 +317,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     [threadId],
   )
 
+  useEffect(() => {
+    if (!threadId) return
+    threadWorkbenchBridge.setCentralTab(threadId, centralTabForView(view))
+  }, [threadId, view])
+
   // 视图快捷键：⌘1/2/3（Windows/Linux 为 Ctrl+1/2/3）。数字到视图的映射在 store 里。
   useEffect(() => {
     function onKeyDown(event: globalThis.KeyboardEvent) {
@@ -1056,6 +1061,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   thread={thread}
                   sourceState={sourceState}
                   showModelBlocker
+                  syncCentralContext
                   modelBlockedReason={modelBlockedReason}
                   modelCapabilityLoading={modelCapabilityLoading}
                   onOpenNote={() => selectView('pitfall')}

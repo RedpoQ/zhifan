@@ -1336,7 +1336,7 @@ def test_the_pinned_inline_hashes_still_describe_the_current_template_bytes() ->
     #: 当前字节的 pin。上一对曾在真机验收（``.logs/ux-v4-wire-20261119``）验证；
     #: #885 之后（含本修复轮）的字节只在此固定，真机/桌面复核仍为 NOT RUN。
     pinned = {
-        "script": "uo9yn9XRddzPep00/dYvcRsq8JRJk1mGTm5DSENx+mE=",
+        "script": "0Q9VxENNnxl2SrF4rUoK1FWUf6eaMGxeseJT4HHdxjE=",
         "style": "tpAdv8YMC1EQA34nt1RUaUL8wdyDssL4ZnbAuwgAy58=",
     }
 

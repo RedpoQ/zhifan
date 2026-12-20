@@ -563,6 +563,7 @@ def test_generic_runtime_touches_only_parent_messages() -> None:
         "zhifan:explainer-snapshot",
         "zhifan:explainer:snapshot",
         "zhifan:explainer:request-snapshot",
+        "zhifan:explainer:state",
         "zhifan:explainer-height",
     }
 

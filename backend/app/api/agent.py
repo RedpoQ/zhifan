@@ -22,6 +22,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 
 from app.api.agent_context_request import (
+    central_workbench,
     learning_selection,
     selection_request_from_query,
     validation_failed,
@@ -568,6 +569,10 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             # no trace, which is what makes "look again, then send" truthful.
             raise _http_error(exc) from exc
     thread = None if learning is None else learning.thread
+    central = central_workbench(
+        request.context,
+        expected_thread_id=None if thread is None else thread.id,
+    )
     # The thread's conversation is checked before the stamp: naming another
     # conversation cannot be fixed by previewing again, so it is the outer fact.
     conversation_id = _thread_conversation_id(thread, requested=request.conversationId)
@@ -597,6 +602,7 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             learning=learning,
             thread=thread,
             global_scope=selection.global_scope,
+            **({"extra_context": {"centralWorkbench": central}} if central is not None else {}),
         )
     except AgentError as exc:
         raise _http_error(exc) from exc

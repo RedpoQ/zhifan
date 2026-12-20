@@ -86,9 +86,9 @@ def start_conversation_run(
 
     ``extra_context`` is merged into the run's context after the standard blocks
     (history, teaching, learning context). It is never taken from a client
-    verbatim: the caller builds it from its own reads (the coach review's marker is
-    the only user of this parameter), so a run cannot be given a fact its owner did
-    not produce.
+    verbatim: callers build it from their own reads (such as the coach review's
+    marker) or from strict bounded validation (``centralWorkbench`` bound to the
+    authorized thread in ``agent_context_request.central_workbench``).
 
     ``require_auth_ready`` closes the last window a caller cannot close itself: a
     provider whose credential is missing or unreadable passes ``profiles.snapshot``

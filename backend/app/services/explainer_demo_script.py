@@ -128,6 +128,15 @@ EXECUTABLE_SCRIPT = """(function () {
       summary: markdown, snapshot: snapshot }, "*");
   }
 
+  function emitState(values) {
+    if (!values) { return; }
+    window.parent.postMessage({ type: "zhifan:explainer:state", snapshot: {
+      title: values.title || data.title,
+      step: values.step, total: values.total, label: values.label,
+      text: values.text, page: values.page
+    } }, "*");
+  }
+
   var currentSnapshot = function () { return null; };
 
   document.getElementById("title").textContent = data.title;
@@ -496,6 +505,20 @@ EXECUTABLE_SCRIPT = """(function () {
     var values = currentSnapshot();
     if (values) { emitSnapshot(values, message.requestId); }
   });
+
+  function reportState() { emitState(currentSnapshot()); }
+  if (document.querySelectorAll) {
+    var stateInputs = document.querySelectorAll("input[type=range]");
+    for (var stateInputIndex = 0; stateInputIndex < stateInputs.length; stateInputIndex += 1) {
+      stateInputs[stateInputIndex].addEventListener("input", reportState);
+    }
+    var stateButtons = document.querySelectorAll("button");
+    for (var stateButtonIndex = 0; stateButtonIndex < stateButtons.length; stateButtonIndex += 1) {
+      stateButtons[stateButtonIndex].addEventListener("click", reportState);
+    }
+  }
+  window.addEventListener("keydown", reportState);
+  reportState();
 
   window.addEventListener("load", reportHeight);
   window.addEventListener("resize", reportHeight);

@@ -54,6 +54,7 @@ from app.services.explainer_svg_visualization import (
     SVG_ALLOWED_ATTRS,
     SVG_ALLOWED_TAGS,
     SVG_VISUALIZATION_SCRIPT,
+    SVG_VISUALIZATION_SCRIPT_LEGACY_SHA256,
     SVG_VISUALIZATION_SHAPE,
 )
 from app.services.explainer_visualization_plan import validate_visualization_plan
@@ -73,6 +74,7 @@ SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer-snapshot"
 HEIGHT_MESSAGE_TYPE = "zhifan:explainer-height"
 PARENT_SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer:snapshot"
 PARENT_SNAPSHOT_REQUEST_TYPE = "zhifan:explainer:request-snapshot"
+STATE_MESSAGE_TYPE = "zhifan:explainer:state"
 
 # ---------------------------------------------------------------------------
 # Strict static validation (positive allowlist + frozen script full match)
@@ -237,6 +239,7 @@ def _validate_script_channels(script: str) -> None:
         PARENT_SNAPSHOT_MESSAGE_TYPE,
         PARENT_SNAPSHOT_REQUEST_TYPE,
         HEIGHT_MESSAGE_TYPE,
+        STATE_MESSAGE_TYPE,
     )
     for message_type in _MESSAGE_TYPE_RE.findall(script):
         if message_type not in allowed_types:
@@ -276,7 +279,9 @@ def _validate_generic_executable_script(script: str) -> None:
 
 def _validate_svg_executable_script(script: str) -> None:
     if script != SVG_VISUALIZATION_SCRIPT:
-        raise ValueError("可执行 script 与固定可信脚本不一致。")
+        digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
+        if digest not in SVG_VISUALIZATION_SCRIPT_LEGACY_SHA256:
+            raise ValueError("可执行 script 与固定可信脚本不一致。")
     _validate_script_channels(script)
     for token in _GENERIC_SCRIPT_FORBIDDEN_TOKENS:
         if token in script:
@@ -422,13 +427,16 @@ def validate_interactive_html(html: str) -> None:
         raise ValueError("必须且只能有一个 <style> 元素。")
     script = parser.executable_scripts[0]
     raw_data = parser.data_scripts[0]
-    if script == SVG_VISUALIZATION_SCRIPT:
+    script_digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
+    if (
+        script == SVG_VISUALIZATION_SCRIPT
+        or script_digest in SVG_VISUALIZATION_SCRIPT_LEGACY_SHA256
+    ):
         _validate_svg_executable_script(script)
         _validate_svg_data_script(raw_data)
         for style in parser.styles:
             _validate_style(style)
         return
-    script_digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
     legacy_generic = (
         script != GENERIC_EXECUTABLE_SCRIPT
         and script_digest in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256

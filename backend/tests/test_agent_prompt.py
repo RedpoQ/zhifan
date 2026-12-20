@@ -77,6 +77,44 @@ def test_user_prompt_does_not_repeat_the_persona(learning_context) -> None:
     assert "弱点清单" not in prompt
 
 
+def test_user_prompt_includes_current_central_artifact_and_step() -> None:
+    rendered = render_prompt(
+        user_input="中央这一步是什么意思？",
+        central_workbench={
+            "threadId": "thread_1",
+            "tab": "explainer",
+            "artifact": {
+                "artifactId": "art_1",
+                "revision": 2,
+                "title": "二分查找",
+                "kind": "interactive_html",
+                "summary": "每次把区间折半。",
+                "currentStep": {
+                    "step": 2,
+                    "total": 4,
+                    "label": "缩小区间",
+                    "text": "保留左半段。",
+                    "page": 3,
+                },
+            },
+        },
+    )
+    assert "二分查找" in rendered
+    assert "interactive_html" in rendered
+    assert "当前可视化步骤：2/4" in rendered
+    assert "保留左半段" in rendered
+    assert "中央界面状态" in rendered
+
+
+def test_user_prompt_states_when_central_has_no_readable_artifact() -> None:
+    rendered = render_prompt(
+        user_input="中央现在显示什么？",
+        central_workbench={"threadId": "thread_1", "tab": "challenge", "artifact": None},
+    )
+    assert "当前中央没有可读取的工件" in rendered
+    assert "不要根据旧对话或旧工件猜测中央内容" in rendered
+
+
 def test_the_resident_contract_covers_the_four_daily_teaching_moves() -> None:
     """#758：诊断、讲解、追问-费曼、练习/直接回答都在常驻契约里，不必先加载技能。"""
 

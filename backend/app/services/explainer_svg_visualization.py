@@ -85,6 +85,20 @@ SVG_VISUALIZATION_SCRIPT = """(function () {
     }, "*");
   }
 
+  function emitState() {
+    window.parent.postMessage({
+      type: "zhifan:explainer:state",
+      snapshot: {
+        title: data.title,
+        step: 1,
+        total: 1,
+        label: "图解",
+        text: data.summary || data.title || "静态图解",
+        page: null
+      }
+    }, "*");
+  }
+
   var lastReportedHeight = 0;
   function reportHeight() {
     var measured = document.body.scrollHeight;
@@ -111,6 +125,7 @@ SVG_VISUALIZATION_SCRIPT = """(function () {
 
   window.addEventListener("load", reportHeight);
   window.addEventListener("resize", reportHeight);
+  emitState();
   reportHeight();
 })();
 """
@@ -118,6 +133,11 @@ SVG_VISUALIZATION_SCRIPT = """(function () {
 SVG_VISUALIZATION_SCRIPT_SHA256 = hashlib.sha256(
     SVG_VISUALIZATION_SCRIPT.encode("utf-8")
 ).hexdigest()
+SVG_VISUALIZATION_SCRIPT_LEGACY_SHA256 = frozenset(
+    {
+        "79007aa2fd4d31a7199e2fec6c5b11e93b335f43428521d0adc96a8425fce1eb",
+    }
+)
 
 SVG_SHELL = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -506,6 +526,7 @@ __all__ = [
     "SVG_ALLOWED_TAGS",
     "SVG_SHELL",
     "SVG_VISUALIZATION_SCRIPT",
+    "SVG_VISUALIZATION_SCRIPT_LEGACY_SHA256",
     "SVG_VISUALIZATION_SCRIPT_SHA256",
     "SVG_VISUALIZATION_SHAPE",
     "parse_svg_answer",

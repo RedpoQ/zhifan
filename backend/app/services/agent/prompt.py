@@ -76,6 +76,7 @@ SECTION_SUBMISSION = "【数据·本次已保存的作答（点评依据）】"
 #: existing row, never Evidence, Verification or a mastery judgement.
 SECTION_RECALL = "【数据·此前相关记录（只读投影，不是证据）】"
 SECTION_PERSONAL_FACTS = "【数据·个性化事实（只读投影，带来源与授权；不是证据）】"
+SECTION_CENTRAL_WORKBENCH = "【数据·中央工作区当前状态】"
 #: Said when recall found nothing (or was never authorised). Never an empty
 #: section: an empty block would let the model assume it may "remember".
 RECALL_NONE_NOTE = "本次没有可引用的旧记录。"
@@ -148,6 +149,47 @@ def render_context_block(learning_context: Mapping[str, object] | None) -> str:
     if context_text:
         return f"{DATA_NOTICE}\n\n{context_text}"
     return DATA_NOTICE
+
+
+def render_central_workbench_section(central: Mapping[str, object] | None) -> str:
+    if not isinstance(central, Mapping):
+        return ""
+    tab_labels = {
+        "source": "原文对照",
+        "draft": "笔记草稿",
+        "challenge": "巩固测验",
+        "explainer": "建模理解",
+    }
+    tab = _text(central.get("tab")) or "未知视图"
+    lines = [SECTION_CENTRAL_WORKBENCH, f"当前中央视图：{tab_labels.get(tab, tab)}"]
+    artifact = central.get("artifact")
+    if not isinstance(artifact, Mapping):
+        lines.append("当前中央没有可读取的工件。不要根据旧对话或旧工件猜测中央内容。")
+        lines.append("读取边界：只能读取当前线程、当前中央状态，以及下面明确列出的内容。")
+        return "\n".join(lines)
+    title = _text(artifact.get("title")) or "未命名工件"
+    kind = _text(artifact.get("kind")) or "未知类型"
+    artifact_id = _text(artifact.get("artifactId")) or "未知身份"
+    revision = artifact.get("revision")
+    revision_text = f"，修订 {revision}" if isinstance(revision, int) else ""
+    lines.append(f"当前工件：{title}（类型：{kind}，身份：{artifact_id}{revision_text}）")
+    summary = _text(artifact.get("summary"))
+    if summary:
+        lines.append(f"可读取的工件摘要：{summary}")
+    step = artifact.get("currentStep")
+    if isinstance(step, Mapping):
+        step_number = step.get("step")
+        total = step.get("total")
+        label = _text(step.get("label")) or "当前步骤"
+        text = _text(step.get("text")) or ""
+        lines.append(f"当前可视化步骤：{step_number}/{total} · {label}")
+        if text:
+            lines.append(f"步骤内容：{text}")
+        page = step.get("page")
+        if isinstance(page, int):
+            lines.append(f"步骤页码：原文 p.{page}")
+    lines.append("读取边界：工件摘要和当前步骤属于中央界面状态，不等于资料原文或掌握结论。")
+    return "\n".join(lines)
 
 
 def render_personal_facts_section(facts: Mapping[str, object]) -> str:
@@ -228,6 +270,7 @@ def render_prompt(
     history_truncated: bool = False,
     history_has_older: bool = False,
     learning_context: Mapping[str, object] | None = None,
+    central_workbench: Mapping[str, object] | None = None,
     coach_submission: str | None = None,
     procedure_directory: str | None = None,
 ) -> str:
@@ -235,6 +278,9 @@ def render_prompt(
 
 
     sections: list[str] = [render_context_block(learning_context)]
+    central_section = render_central_workbench_section(central_workbench)
+    if central_section:
+        sections.append(central_section)
     decision = teaching_decision.decide_from_learning_context(
         learning_context,
         learner_message=user_input,
@@ -286,6 +332,11 @@ def build_prompt(
         if isinstance(request.context, Mapping)
         else None
     )
+    central = (
+        request.context.get("centralWorkbench")
+        if isinstance(request.context, Mapping)
+        else None
+    )
     if _teaching_harness(request.context) == "adaptive":
         from app.services.agent.adaptive_teaching import (
             render_adaptive_request_prompt,
@@ -304,6 +355,7 @@ def build_prompt(
         history_truncated=bool(history_meta.get("truncated")),
         history_has_older=bool(history_meta.get("hasOlder")),
         learning_context=learning if isinstance(learning, Mapping) else None,
+        central_workbench=central if isinstance(central, Mapping) else None,
         coach_submission=coach_submission(request.context),
         procedure_directory=directory,
     )
@@ -730,6 +782,7 @@ __all__ = [
     "PRODUCT_PERSONA",
     "RECALL_NONE_NOTE",
     "SECTION_GOAL",
+    "SECTION_CENTRAL_WORKBENCH",
     "SECTION_HISTORY",
     "SECTION_MATERIAL",
     "SECTION_QUESTION",
@@ -746,6 +799,7 @@ __all__ = [
     "context_fingerprint",
     "recall_fingerprint",
     "render_context_block",
+    "render_central_workbench_section",
     "render_context_sections",
     "render_history_section",
     "render_procedure_directory",
