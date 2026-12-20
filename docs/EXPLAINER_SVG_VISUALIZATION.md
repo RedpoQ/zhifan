@@ -28,6 +28,12 @@
   此时不得返回 `svg`/`scene`，可用 `static_card + steps` 或文字讲解；需要图解时返回
   `needed=true` 并提供一种受支持载荷。提示词明确区分“禁止可执行脚本/外部资源/普通
   HTML/CSS/JS 演示”与“允许静态自包含内联 SVG”，避免旧禁令与 SVG 冲突。
+- 新回答还需顶层 `textAlternative`（<=400 字的轻量纯文字替代，覆盖图解/演示的关键概念）；
+  缺失或空白的旧响应保持只读兼容，但解析诊断会记录 `textAlternative` 缺失和完整性未达标。
+  `backend/app/services/explainer_fallback.py` 把文本替代投影到 `document.fallbackBlocks`
+  的可读 markdown 块，并在解析结果中给出 `fallbackComplete` / `fallbackRecall` /
+  `fallbackMissingConcepts` / `fallbackDiagnostic`；完整性门槛为语义概念召回 >=0.9。
+  纯定义 `needed=false` 且无视觉载荷时，summary/steps 本身即可作为文字替代。
 - 计划由 `backend/app/services/explainer_visualization_plan.py` 校验与读取，写入
   `interactive_html` 工件的 `document.visualization`，经 `GET /api/artifacts/{id}` 与
   `GET /api/artifacts/explainers` 原样投影回查；前端 `decodeExplainerArtifact` 解码到
@@ -86,6 +92,7 @@
 ## 4. 证据入口
 
 - 后端契约与安全测试：`backend/tests/test_explainer_svg_visualization.py`
+- 文本替代与 fallback 完整性门槛：`backend/tests/test_explainer_fallback.py`
 - 层级树通用场景：`backend/tests/test_explainer_generic_tree.py`
 - 既有兼容与渲染测试：`backend/tests/test_interactive_explainer.py`、
   `backend/tests/test_interactive_explainer_generic_service.py`、

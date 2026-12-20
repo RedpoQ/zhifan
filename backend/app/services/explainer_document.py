@@ -471,6 +471,11 @@ def validate_explainer_document(document: Any) -> None:
         not isinstance(block, Mapping) for block in fallback_blocks
     ):
         raise ValueError("fallbackBlocks 必须是对象数组。")
+    text_alternative = document.get("textAlternative")
+    if text_alternative is not None and (
+        not isinstance(text_alternative, str) or not text_alternative.strip()
+    ):
+        raise ValueError("textAlternative 必须是非空字符串。")
     template = document.get("stateSnapshotTemplate")
     if not isinstance(template, str):
         raise ValueError("stateSnapshotTemplate 必须是字符串。")

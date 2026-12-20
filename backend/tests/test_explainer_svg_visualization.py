@@ -773,3 +773,42 @@ def test_parse_svg_answer_preserves_title_and_summary_bounds() -> None:
         svg_viz.parse_svg_answer({**SVG_RESPONSE, "title": "x" * 201})
     with pytest.raises(ValueError):
         svg_viz.parse_svg_answer({**SVG_RESPONSE, "summaryMarkdown": " "})
+
+
+def test_text_alternative_is_persisted_and_projected_into_readable_fallback(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text_alternative = "二叉搜索树根结点 8 分出左子树 3 与右子树 10，体现层级关系。"
+    response = {**SVG_RESPONSE, "textAlternative": text_alternative}
+    _stub_model(monkeypatch, [response])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    document = result["artifact"]["document"]
+    assert document["textAlternative"] == text_alternative
+    assert result["complexity"] == "interactive"
+    text_blocks = [
+        block["text"]
+        for block in document["fallbackBlocks"]
+        if block.get("kind") == "markdown"
+    ]
+    assert text_alternative in text_blocks
+    assert "根结点 8" in json.dumps(document["fallbackBlocks"], ensure_ascii=False)
+    cached = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert cached["artifact"]["document"]["textAlternative"] == text_alternative
+
+
+def test_legacy_document_without_text_alternative_stays_readable_and_validates() -> None:
+    document = {
+        "complexity": "static_card",
+        "summaryMarkdown": "旧讲解摘要。",
+        "html": "",
+        "fallbackBlocks": [{"id": "el_steps", "component": "steps", "props": {"steps": ["旧要点"]}}],
+        "stateSnapshotTemplate": explainer.SNAPSHOT_TEMPLATE,
+        "provenance": "model",
+        "demoShape": "steps",
+    }
+    explainer_document.validate_explainer_document(document)
+    wired = explainer_projection.wire_document({"title": "旧讲解", "document": document})
+    assert wired["fallbackBlocks"][0]["kind"] == "steps"
+    assert wired["fallbackBlocks"][0]["text"] == "旧要点"

@@ -28,6 +28,7 @@ from app.services import (
     explainer_demo_contract as demo_contract,  # noqa: E402
     explainer_demo_templates as demo_templates,  # noqa: E402
     explainer_document,  # noqa: E402
+    explainer_fallback,  # noqa: E402
     explainer_generic_formula as generic_formula,  # noqa: E402
     explainer_generic_templates,  # noqa: E402
     explainer_svg_visualization as svg_viz,  # noqa: E402
@@ -682,7 +683,7 @@ def render_from_parsed(parsed: dict[str, Any]) -> tuple[str, list[dict[str, Any]
         "：".join(part for part in (message["label"], message.get("note")) if part)
         for message in (demo or {}).get("messages", [])
     ]
-    fallback_blocks = explainer._fallback_blocks(summary, fallback_points)
+    fallback_blocks = explainer_fallback.build_fallback_blocks(summary, fallback_points)
     if complexity != "interactive":
         html = ""
     elif shape == "mechanism" and demo is not None:
