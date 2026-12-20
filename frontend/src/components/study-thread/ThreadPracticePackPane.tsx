@@ -124,6 +124,20 @@ function findNextUnansweredItem(
     ?? null
 }
 
+/**
+ * 题目是否已暴露为需回看（#1075）：服务端派生的 `coachRevealed` 是事实源，
+ * sessionStorage 的本地记录只是同页点击后的即时反馈；切换题组时按当前题包的
+ * 服务端状态重新判定。
+ */
+function isCoachRevealed(
+  item: PracticePackItem,
+  packKey: string | null,
+  localReveals: Record<string, boolean>,
+): boolean {
+  if (item.coachRevealed === true) return true
+  return Boolean(localReveals[`${packKey ?? 'pack'}:${item.itemId}`])
+}
+
 function verdictHintStatusText(verdict: SubmitPracticePackItemResult): string | null {
   const hintState = verdict.hintState
   if (hintState) {
@@ -392,8 +406,7 @@ export function ThreadPracticePackPane({
       currentItem.kind === 'short_answer'
     if (!validKind) return
     const attemptCount = results[currentItem.itemId] ? 1 : 0
-    const revealKey = `${packKey ?? 'pack'}:${currentItem.itemId}`
-    const revealRequested = Boolean(revealedItems[revealKey])
+    const revealRequested = isCoachRevealed(currentItem, packKey, revealedItems)
     const allowStem = attemptCount >= 1 || revealRequested
     threadWorkbenchBridge.setCentralWorkbench(threadId, {
       tab: 'challenge',
@@ -1132,7 +1145,7 @@ export function ThreadPracticePackPane({
                           未知题型
                         </span>
                       )}
-                      {revealedItems[`${packKey ?? 'pack'}:${activeItem.itemId}`] && (
+                      {isCoachRevealed(activeItem, packKey, revealedItems) && (
                         <span
                           data-testid="practice-needs-review-tag"
                           className="shrink-0 whitespace-nowrap rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2 py-1 text-xs font-medium text-[var(--warning-text)]"

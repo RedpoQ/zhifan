@@ -319,6 +319,9 @@ def test_generate_persists_questions_and_replays_from_cache(
             "kind",
             "prompt",
             "options",
+            "needsReview",
+            "coachRevealed",
+            "lastRevealedAt",
         }, item
         assert all(set(option) == {"key", "label"} for option in item["options"])
     with _conn(db_path) as conn:

@@ -419,3 +419,147 @@ def test_coach_reveal_endpoint_is_enabled_by_default(
     assert details["independentMastery"] is False
     assert details["answerExposure"] == "exposed"
     assert attempts == 0
+
+
+def _practice_pack_read_snapshot(db_path: Path, thread_id: str) -> dict[str, object]:
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        thread = conn.execute(
+            "SELECT revision, checkpoint_summary, next_action "
+            "FROM study_threads WHERE id = ?",
+            (thread_id,),
+        ).fetchone()
+        counts = {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in (
+                "learning_observations",
+                "study_thread_receipts",
+                "answer_attempts",
+                "study_thread_checkpoints",
+            )
+        }
+        hinted = conn.execute(
+            "SELECT COALESCE(SUM(hint_used), 0) FROM learning_observations"
+        ).fetchone()[0]
+    return {
+        "revision": int(thread["revision"]),
+        "summary": thread["checkpoint_summary"],
+        "nextAction": thread["next_action"],
+        "counts": counts,
+        "hinted": int(hinted),
+    }
+
+
+def _practice_pack_api(path: Path, monkeypatch: pytest.MonkeyPatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.study_threads import router
+
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    return TestClient(app)
+
+
+def test_practice_pack_read_reports_no_exposure_for_untouched_items(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, _item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+
+    response = api.get(f"/api/study-threads/{thread_id}/practice-pack")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "ready"
+    items = body["pack"]["items"]
+    assert len(items) == 2
+    for item in items:
+        assert item["needsReview"] is False
+        assert item["coachRevealed"] is False
+        assert item["lastRevealedAt"] is None
+
+
+def test_practice_pack_read_derives_coach_reveal_state_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    thread_id, item = _seed_practice_pack_thread(path, monkeypatch)
+    api = _practice_pack_api(path, monkeypatch)
+    pack_url = f"/api/study-threads/{thread_id}/practice-pack"
+    reveal_url = (
+        f"/api/study-threads/{thread_id}/practice-pack/items/{item['itemId']}"
+        "/coach-reveal"
+    )
+
+    revealed = api.post(reveal_url, json={"idempotencyKey": "coach-reveal-1"})
+    assert revealed.status_code == 200, revealed.text
+
+    with closing(database.get_readonly_connection(path)) as conn:
+        row = conn.execute(
+            "SELECT activity_id, resource_kind, resource_id, occurred_at "
+            "FROM learning_observations WHERE method = 'practice_pack_coach_reveal'"
+        ).fetchone()
+    revealed_at = row["occurred_at"]
+    older_details = {
+        "itemId": item["itemId"],
+        "questionId": item["questionId"],
+        "kind": item["kind"],
+        "prompt": "旧记录",
+        "tag": "coach_revealed_needs_review",
+        "assistance": "assisted",
+        "answerExposure": "exposed",
+        "independentMastery": False,
+    }
+    with closing(database.get_connection(path)) as conn:
+        conn.execute(
+            """
+            INSERT INTO learning_observations
+              (id, activity_id, resource_kind, resource_id, source_type, method,
+               hint_used, occurred_at, observed_revision, body, details_json,
+               dedupe_key, request_fingerprint, supersedes_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "obs-older-exposure",
+                row["activity_id"],
+                row["resource_kind"],
+                row["resource_id"],
+                "app_observed",
+                "practice_pack_coach_reveal",
+                1,
+                "2020-01-01T00:00:00+00:00",
+                None,
+                "旧记录",
+                json.dumps(older_details, ensure_ascii=False),
+                "pack:older-exposure",
+                "0" * 64,
+                None,
+                "2020-01-01T00:00:00+00:00",
+            ),
+        )
+        conn.commit()
+
+    before = _practice_pack_read_snapshot(path, thread_id)
+    response = api.get(pack_url)
+    second = api.get(pack_url)
+    after = _practice_pack_read_snapshot(path, thread_id)
+
+    assert response.status_code == 200, response.text
+    assert second.status_code == 200, second.text
+    assert after == before
+    items = {entry["itemId"]: entry for entry in response.json()["pack"]["items"]}
+    assert items[item["itemId"]]["needsReview"] is True
+    assert items[item["itemId"]]["coachRevealed"] is True
+    assert items[item["itemId"]]["lastRevealedAt"] == revealed_at
+    others = [entry for key, entry in items.items() if key != item["itemId"]]
+    assert others
+    for entry in others:
+        assert entry["needsReview"] is False
+        assert entry["coachRevealed"] is False
+        assert entry["lastRevealedAt"] is None
