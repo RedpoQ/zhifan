@@ -15,6 +15,7 @@ previous breakpoint.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
@@ -56,6 +57,74 @@ from app.storage.study_thread_repository import (
 COMMAND_SHELVE_QUESTION = "shelve_question"
 COMMAND_RETURN_TO_MAINLINE = "return_to_mainline"
 COMMAND_WRAP_UP_THREAD = "wrap_up_thread"
+
+
+def _clean_text(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def derive_read_only_recovery_projection(
+    thread: Mapping[str, Any] | sqlite3.Row,
+    *,
+    unfinished_practice_item_id: str | None = None,
+    unanswered_challenge_prompt: str | None = None,
+    latest_user_message: str | None = None,
+    enabled: bool | None = None,
+) -> dict[str, Any]:
+    """Derive a read-only recovery checkpoint when manual wrap-up fields are empty."""
+    flag = (
+        enabled
+        if enabled is not None
+        else os.environ.get("ZHIFAN_EVIDENCE_RECOVERY_V1", "").strip().lower()
+        in {"1", "true", "on"}
+    )
+    manual_checkpoint = _clean_text(thread["checkpoint_summary"])
+    manual_next = _clean_text(thread["next_action"])
+    if not flag or manual_next is not None:
+        return {
+            "checkpointSummary": manual_checkpoint,
+            "nextAction": manual_next,
+            "targetTab": "challenge" if unfinished_practice_item_id else "explainer",
+            "derived": False,
+        }
+    if unfinished_practice_item_id:
+        return {
+            "checkpointSummary": manual_checkpoint
+            or f"练习包未完成：{unfinished_practice_item_id}",
+            "nextAction": f"继续完成巩固测验题 {unfinished_practice_item_id}",
+            "targetTab": "challenge",
+            "derived": True,
+        }
+    if unanswered_challenge_prompt and unanswered_challenge_prompt.strip():
+        snippet = unanswered_challenge_prompt.strip()[:40]
+        return {
+            "checkpointSummary": manual_checkpoint or "存在未作答检验题",
+            "nextAction": f"作答检验题：{snippet}",
+            "targetTab": "challenge",
+            "derived": True,
+        }
+    if latest_user_message and latest_user_message.strip():
+        snippet = latest_user_message.strip()[:40]
+        return {
+            "checkpointSummary": manual_checkpoint or "上次停留在教练讨论",
+            "nextAction": f"继续讨论：{snippet}",
+            "targetTab": "explainer",
+            "derived": True,
+        }
+    fallback_title = (
+        _clean_text(thread["title"])
+        or _clean_text(thread["problem_statement"])
+        or "当前学习线程"
+    )
+    return {
+        "checkpointSummary": manual_checkpoint or f"待开始：{fallback_title[:40]}",
+        "nextAction": f"进入「{fallback_title[:30]}」继续下一步",
+        "targetTab": "explainer",
+        "derived": True,
+    }
 
 
 def continuity_projection(

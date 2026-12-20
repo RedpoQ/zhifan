@@ -171,6 +171,10 @@ class SubmitPracticePackItemRequest(BaseModel):
     hintUsed: bool | None = None
 
 
+class PracticePackCoachRevealRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+
+
 def _call(fn, *args, **kwargs) -> Any:
     try:
         return fn(*args, db_path=service.default_db_path(), **kwargs)
@@ -469,6 +473,19 @@ def generate_study_thread_practice_pack(
 def get_study_thread_practice_pack(thread_id: str):
     """Pure read of the committed pack; never generates, writes or calls a model."""
     return _call(practice_pack.get_practice_pack, thread_id)
+
+
+@router.post("/study-threads/{thread_id}/practice-pack/items/{item_id}/coach-reveal")
+def record_study_thread_practice_pack_coach_reveal(
+    thread_id: str, item_id: str, body: PracticePackCoachRevealRequest
+):
+    """Record a non-mastery observation when the learner asks for a reveal."""
+    return _call(
+        practice_pack.record_practice_pack_coach_reveal,
+        thread_id,
+        item_id,
+        idempotency_key=body.idempotencyKey,
+    )
 
 
 @router.post("/study-threads/{thread_id}/practice-pack/items/{item_id}/submit")

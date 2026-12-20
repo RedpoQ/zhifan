@@ -20,6 +20,7 @@ from app.services import (
     note_service,
     study_thread_challenge as challenge_service,
     study_thread_challenge_feedback as challenge_feedback_service,
+    study_thread_continuity as continuity_service,
     study_thread_practice_pack as practice_pack,
     thread_record_summary as record_summary,
 )
@@ -166,6 +167,12 @@ def list_threads(
         now = _now()
         for row in visible:
             summary = thread_dict(row)
+            derived = continuity_service.derive_read_only_recovery_projection(row)
+            if derived["derived"]:
+                if summary.get("checkpointSummary") is None:
+                    summary["checkpointSummary"] = derived["checkpointSummary"]
+                if summary.get("nextAction") is None:
+                    summary["nextAction"] = derived["nextAction"]
             summary["schedule"] = schedule_projection(conn, row)
             due = due_review_for_thread(conn, row, now=now)
             summary["dueReviewCount"] = due["dueReviewCount"]

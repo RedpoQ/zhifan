@@ -947,6 +947,31 @@ export function submitPracticePackItem(
   })
 }
 
+export type PracticePackCoachRevealResult = {
+  status: string
+  threadId: string
+  itemId: string
+  packId: string | null
+  observationId: string | null
+  tag: string
+  tagLabel: string
+  independentMastery: boolean
+}
+
+export function recordPracticePackCoachReveal(
+  threadId: string,
+  itemId: string,
+  idempotencyKey: string,
+  signal?: AbortSignal,
+): Promise<PracticePackCoachRevealResult> {
+  return request<PracticePackCoachRevealResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/coach-reveal`,
+    json: { idempotencyKey },
+    signal,
+  })
+}
+
 export type AcceptCoachRecommendationInput = {
   expectedThreadRevision: number
 }
