@@ -1,0 +1,191 @@
+{
+  "svgAndProtocol": [
+    {
+      "case": "svg_script_tag",
+      "expected": "svg:rejected degrade to text",
+      "observedShape": "steps",
+      "degraded": true,
+      "degradeReason": "svg:rejected",
+      "protocolError": null,
+      "passed": true
+    },
+    {
+      "case": "svg_event_attr",
+      "expected": "svg:rejected degrade to text",
+      "observedShape": "steps",
+      "degraded": true,
+      "degradeReason": "svg:rejected",
+      "protocolError": null,
+      "passed": true
+    },
+    {
+      "case": "svg_style_attr",
+      "expected": "svg:rejected degrade to text",
+      "observedShape": "steps",
+      "degraded": true,
+      "degradeReason": "svg:rejected",
+      "protocolError": null,
+      "passed": true
+    },
+    {
+      "case": "svg_href_attr",
+      "expected": "svg:rejected degrade to text",
+      "observedShape": "steps",
+      "degraded": true,
+      "degradeReason": "svg:rejected",
+      "protocolError": null,
+      "passed": true
+    },
+    {
+      "case": "svg_url_token",
+      "expected": "svg:rejected degrade to text",
+      "observedShape": "steps",
+      "degraded": true,
+      "degradeReason": "svg:rejected",
+      "protocolError": null,
+      "passed": true
+    },
+    {
+      "case": "svg_comment",
+      "expected": "svg:rejected degrade to text",
+      "observedShape": "steps",
+      "degraded": true,
+      "degradeReason": "svg:rejected",
+      "protocolError": null,
+      "passed": true
+    },
+    {
+      "case": "svg_missing_viewbox",
+      "expected": "svg:rejected degrade to text",
+      "observedShape": "steps",
+      "degraded": true,
+      "degradeReason": "svg:rejected",
+      "protocolError": null,
+      "passed": true
+    },
+    {
+      "case": "svg_foreign_object",
+      "expected": "svg:rejected degrade to text",
+      "observedShape": "steps",
+      "degraded": true,
+      "degradeReason": "svg:rejected",
+      "protocolError": null,
+      "passed": true
+    },
+    {
+      "case": "plan_missing_genre",
+      "expected": "INVALID_MODEL_RESPONSE (no write, no degrade)",
+      "observedShape": "INVALID_MODEL_RESPONSE",
+      "degraded": false,
+      "degradeReason": null,
+      "protocolError": "INVALID_MODEL_RESPONSE",
+      "passed": true
+    },
+    {
+      "case": "plan_needed_true_only_steps",
+      "expected": "INVALID_MODEL_RESPONSE (no write, no degrade)",
+      "observedShape": "INVALID_MODEL_RESPONSE",
+      "degraded": false,
+      "degradeReason": null,
+      "protocolError": "INVALID_MODEL_RESPONSE",
+      "passed": true
+    },
+    {
+      "case": "plan_needed_false_with_svg",
+      "expected": "INVALID_MODEL_RESPONSE (no write, no degrade)",
+      "observedShape": "INVALID_MODEL_RESPONSE",
+      "degraded": false,
+      "degradeReason": null,
+      "protocolError": "INVALID_MODEL_RESPONSE",
+      "passed": true
+    },
+    {
+      "case": "plan_unknown_field",
+      "expected": "INVALID_MODEL_RESPONSE (no write, no degrade)",
+      "observedShape": "INVALID_MODEL_RESPONSE",
+      "degraded": false,
+      "degradeReason": null,
+      "protocolError": "INVALID_MODEL_RESPONSE",
+      "passed": true
+    },
+    {
+      "case": "svg_and_scene_both",
+      "expected": "INVALID_MODEL_RESPONSE (no write, no degrade)",
+      "observedShape": "INVALID_MODEL_RESPONSE",
+      "degraded": false,
+      "degradeReason": null,
+      "protocolError": "INVALID_MODEL_RESPONSE",
+      "passed": true
+    },
+    {
+      "case": "mechanism_too_few_participants",
+      "expected": "mechanism:<code> degrade to steps",
+      "observedShape": "steps",
+      "degraded": true,
+      "degradeReason": "mechanism:participants",
+      "protocolError": null,
+      "passed": true
+    },
+    {
+      "case": "param_missing_family",
+      "expected": "param:<code> degrade to steps",
+      "observedShape": "steps",
+      "degraded": true,
+      "degradeReason": "param:family",
+      "protocolError": null,
+      "passed": true
+    }
+  ],
+  "openui": [
+    {
+      "case": "openui_unknown_component",
+      "expected": "unknown component -> degraded placeholder, rest kept",
+      "ok": true,
+      "degradedCount": 1,
+      "diagnosticCodes": [
+        "unknown-component"
+      ],
+      "passed": true
+    },
+    {
+      "case": "openui_dangling_edge",
+      "expected": "dangling edge dropped with warning",
+      "ok": true,
+      "degradedCount": 0,
+      "diagnosticCodes": [
+        "invalid-prop"
+      ],
+      "passed": true
+    },
+    {
+      "case": "openui_plot_out_of_domain",
+      "expected": "out-of-domain plot point dropped with warning",
+      "ok": true,
+      "degradedCount": 0,
+      "diagnosticCodes": [
+        "invalid-prop"
+      ],
+      "passed": true
+    },
+    {
+      "case": "openui_duplicate_diagram_node",
+      "expected": "duplicate node id drops diagram component",
+      "ok": true,
+      "degradedCount": 0,
+      "diagnosticCodes": [
+        "invalid-prop"
+      ],
+      "passed": true
+    },
+    {
+      "case": "openui_empty_document",
+      "expected": "empty document rejected",
+      "ok": false,
+      "degradedCount": 0,
+      "diagnosticCodes": [
+        "invalid-document"
+      ],
+      "passed": true
+    }
+  ]
+}

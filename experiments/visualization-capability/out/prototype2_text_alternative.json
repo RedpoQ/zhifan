@@ -1,0 +1,700 @@
+{
+  "evidenceLevels": [
+    "L1",
+    "L2"
+  ],
+  "denominator": 20,
+  "forcedDegradeDenominator": 17,
+  "policies": {
+    "always_required": {
+      "denominatorAll": 20,
+      "denominatorVisual": 17,
+      "denominatorForcedDegrade": 17,
+      "coverageOnForcedDegrade": 1.0,
+      "coverageAllSamplesOnForcedDegrade": 1.0,
+      "coverageAllSamplesNoForcedDegrade": 1.0,
+      "extraTokensEstTotal": 214,
+      "extraCallsTotal": 0,
+      "meanCompletenessRecall": 1.0,
+      "unknownCompleteness": 0
+    },
+    "on_degrade_extracted": {
+      "denominatorAll": 20,
+      "denominatorVisual": 17,
+      "denominatorForcedDegrade": 17,
+      "coverageOnForcedDegrade": 1.0,
+      "coverageAllSamplesOnForcedDegrade": 0.85,
+      "coverageAllSamplesNoForcedDegrade": 0.0,
+      "extraTokensEstTotal": 0,
+      "extraCallsTotal": 0,
+      "meanCompletenessRecall": 0.8392,
+      "unknownCompleteness": 0
+    },
+    "on_degrade_second_call": {
+      "denominatorAll": 20,
+      "denominatorVisual": 17,
+      "denominatorForcedDegrade": 17,
+      "coverageOnForcedDegrade": 1.0,
+      "coverageAllSamplesOnForcedDegrade": 0.85,
+      "coverageAllSamplesNoForcedDegrade": 0.0,
+      "extraTokensEstTotal": 182,
+      "extraCallsTotal": 17,
+      "meanCompletenessRecall": 1.0,
+      "unknownCompleteness": 0
+    }
+  },
+  "rows": [
+    {
+      "id": "net_tcp_handshake",
+      "layer": "flow_mechanism",
+      "concepts": [
+        "SYN",
+        "SYN+ACK",
+        "ACK",
+        "ESTABLISHED",
+        "往返"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 16,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 0.8,
+        "missingConcepts": [
+          "往返"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 16,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "net_dns_recursive",
+      "layer": "flow_mechanism",
+      "concepts": [
+        "递归",
+        "根服务器",
+        ".com",
+        "权威服务器",
+        "A 记录"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 16,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 16,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "db_commit_rollback",
+      "layer": "flow_mechanism",
+      "concepts": [
+        "WAL",
+        "日志",
+        "数据页",
+        "COMMIT"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 15,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 0.75,
+        "missingConcepts": [
+          "数据页"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 15,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "tcp_handshake_demo_contract",
+      "layer": "flow_mechanism",
+      "concepts": [
+        "SYN",
+        "SYN+ACK",
+        "ACK",
+        "ESTABLISHED",
+        "双向"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 16,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 0.8,
+        "missingConcepts": [
+          "ESTABLISHED"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 16,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "db_bplus_index",
+      "layer": "structure_hierarchy",
+      "concepts": [
+        "根结点",
+        "内部结点",
+        "叶结点",
+        "链表"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 12,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 12,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "lang_morpheme_split",
+      "layer": "structure_hierarchy",
+      "concepts": [
+        "un-",
+        "happy",
+        "-ness",
+        "词根"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 12,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 12,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "algo_bfs",
+      "layer": "structure_hierarchy",
+      "concepts": [
+        "队列",
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 11,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 11,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "math_exp_vs_quadratic",
+      "layer": "parameter_relation",
+      "concepts": [
+        "指数",
+        "二次",
+        "坐标系",
+        "增长"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 8,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 0.75,
+        "missingConcepts": [
+          "坐标系"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 8,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "relation_quadratic_clip",
+      "layer": "parameter_relation",
+      "concepts": [
+        "抛物线",
+        "系数",
+        "裁剪",
+        "缩放"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 7,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 7,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "physics_projectile",
+      "layer": "parameter_relation",
+      "concepts": [
+        "初速度",
+        "轨迹",
+        "峰值"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 6,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 0.6667,
+        "missingConcepts": [
+          "峰值"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 6,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "quadratic_param_demo",
+      "layer": "parameter_relation",
+      "concepts": [
+        "a",
+        "h",
+        "k",
+        "顶点",
+        "对称轴",
+        "判别式",
+        "根"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 14,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 14,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "trace_binary_search_legacy",
+      "layer": "algorithm_trace",
+      "concepts": [
+        "区间",
+        "指针",
+        "命中",
+        "中点"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 12,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 0.75,
+        "missingConcepts": [
+          "指针"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 12,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "algo_bubble_pass",
+      "layer": "algorithm_trace",
+      "concepts": [
+        "冒泡",
+        "交换",
+        "相邻",
+        "比较"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 8,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 0.75,
+        "missingConcepts": [
+          "比较"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 8,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "trace_swap_only",
+      "layer": "algorithm_trace",
+      "concepts": [
+        "交换",
+        "数组",
+        "指针"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 8,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 0.6667,
+        "missingConcepts": [
+          "指针"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 8,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "pure_definition_bst",
+      "layer": "pure_definition",
+      "concepts": [
+        "左子树",
+        "右子树",
+        "根结点",
+        "二叉搜索树"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 11,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 0.0,
+        "extraTokensEst": 0,
+        "completenessRecall": null,
+        "missingConcepts": [
+          "左子树",
+          "右子树",
+          "根结点",
+          "二叉搜索树"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 0.0,
+        "extraTokensEst": 0,
+        "completenessRecall": null,
+        "missingConcepts": [
+          "左子树",
+          "右子树",
+          "根结点",
+          "二叉搜索树"
+        ],
+        "extraCalls": 0
+      },
+      "forcedDegrade": false
+    },
+    {
+      "id": "human_civilization_compare",
+      "layer": "pure_definition",
+      "concepts": [
+        "文字",
+        "城市",
+        "礼制"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 11,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 0.0,
+        "extraTokensEst": 0,
+        "completenessRecall": null,
+        "missingConcepts": [
+          "文字",
+          "城市",
+          "礼制"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 0.0,
+        "extraTokensEst": 0,
+        "completenessRecall": null,
+        "missingConcepts": [
+          "文字",
+          "城市",
+          "礼制"
+        ],
+        "extraCalls": 0
+      },
+      "forcedDegrade": false
+    },
+    {
+      "id": "eval_deep_05_base_rate",
+      "layer": "pure_definition",
+      "concepts": [
+        "基础概率",
+        "真阳性",
+        "假阳性"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 10,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 0.0,
+        "extraTokensEst": 0,
+        "completenessRecall": null,
+        "missingConcepts": [
+          "基础概率",
+          "真阳性",
+          "假阳性"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 0.0,
+        "extraTokensEst": 0,
+        "completenessRecall": null,
+        "missingConcepts": [
+          "基础概率",
+          "真阳性",
+          "假阳性"
+        ],
+        "extraCalls": 0
+      },
+      "forcedDegrade": false
+    },
+    {
+      "id": "math_complex_vector",
+      "layer": "geometry_vector",
+      "concepts": [
+        "实部",
+        "虚部",
+        "模长",
+        "夹角"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 8,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 8,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "geo_quadrant_vector",
+      "layer": "geometry_vector",
+      "concepts": [
+        "象限",
+        "夹角"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 6,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 6,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    },
+    {
+      "id": "vector_deg_negative",
+      "layer": "geometry_vector",
+      "concepts": [
+        "负分量",
+        "角度",
+        "模长"
+      ],
+      "alwaysRequired": {
+        "coverage": 1.0,
+        "extraTokensEst": 7,
+        "completenessRecall": 1.0,
+        "missingConcepts": []
+      },
+      "onDegradeExtracted": {
+        "coverage": 1.0,
+        "extraTokensEst": 0,
+        "completenessRecall": 0.3333,
+        "missingConcepts": [
+          "负分量",
+          "角度"
+        ]
+      },
+      "onDegradeSecondCall": {
+        "coverage": 1.0,
+        "extraTokensEst": 7,
+        "completenessRecall": 1.0,
+        "missingConcepts": [],
+        "extraCalls": 1
+      },
+      "forcedDegrade": true
+    }
+  ],
+  "notes": [
+    "Completeness is concept recall against each sample's frozen semanticConcepts, not a learning outcome.",
+    "on_degrade_extracted uses existing summary/steps fallback with zero extra model tokens.",
+    "on_degrade_second_call assumes a second model call only for degraded samples; real model cost is NOT RUN.",
+    "forced-degrade denominator is the 17 visual samples; 3 pure-definition samples have no visual payload to degrade."
+  ]
+}
