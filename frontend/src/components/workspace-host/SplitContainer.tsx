@@ -59,7 +59,7 @@ export function SplitContainer({
       data-axis={node.axis}
       className={
         horizontal
-          ? 'flex min-h-0 min-w-0 flex-1 flex-row gap-2 p-2'
+          ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2 md:flex-row'
           : 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2'
       }
     >

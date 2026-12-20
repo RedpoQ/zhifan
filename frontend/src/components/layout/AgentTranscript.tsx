@@ -41,7 +41,8 @@ import {
 } from '@/lib/study-thread/thread-workbench-bridge'
 import { useSmoothStreamText } from '@/lib/use-smooth-stream-text'
 import { useStreamingAutoscroll } from '@/lib/use-streaming-autoscroll'
-import { openContent } from '@/lib/workspace/open-content'
+import { reportTabTitle } from '@/components/workspace-host/tab-titles'
+import { artifactContentRef, openContent } from '@/lib/workspace/open-content'
 
 /** 教练追问快捷作答条：识别 A/B/C/D 选项后支持点选、补充理由并一键发送或填入输入框。 */
 function CoachFollowUpQuickReply({
@@ -581,7 +582,10 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
       threadWorkbenchBridge.openArtifact(threadId, artifactId)
       return
     }
-    openContent({ kind: 'openui', id: artifactId })
+    const found = conversationArtifacts.find((item) => item.artifactId === artifactId)
+    const ref = found ? artifactContentRef(found) : { kind: 'openui' as const, id: artifactId }
+    if (found?.title) reportTabTitle(ref, found.title)
+    openContent(ref)
     if (location.pathname !== WORKSPACE_PATH) void navigate(WORKSPACE_PATH)
   }
 

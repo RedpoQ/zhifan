@@ -15,7 +15,8 @@ import {
   useArtifactAnchor,
   type PracticeSuggestionRef,
 } from '@/lib/study-thread/thread-workbench-bridge'
-import { openContent } from '@/lib/workspace/open-content'
+import { reportTabTitle } from '@/components/workspace-host/tab-titles'
+import { artifactContentRef, openContent } from '@/lib/workspace/open-content'
 
 /**
  * 线程消息横幅：中央的检验题、待查看的图解、新题就绪。
@@ -261,7 +262,7 @@ export function AgentArtifactAnchors() {
   )
 
   if (!inThread || !threadId) {
-    const latestArtifactId = artifactIds[artifactIds.length - 1]
+    const latest = artifacts[artifacts.length - 1]
     return (
       <div className="px-3 py-2">
         <Button
@@ -270,8 +271,9 @@ export function AgentArtifactAnchors() {
           className="h-7 min-h-0 px-2 text-xs"
           data-testid="agent-open-artifact"
           onClick={() => {
-            // 全局工作台：恢复出的历史卡片也能在这里重新打开。
-            openContent({ kind: 'openui', id: latestArtifactId })
+            const ref = artifactContentRef(latest)
+            if (latest.title) reportTabTitle(ref, latest.title)
+            openContent(ref)
             if (location.pathname !== WORKSPACE_PATH) {
               navigate(WORKSPACE_PATH)
             }

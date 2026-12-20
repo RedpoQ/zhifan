@@ -89,7 +89,12 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
           setLoaded({ key, result: { status: 'failed', message: decoded.detail } })
           return
         }
-        reportTitle?.(decoded.artifact.title)
+        const titleText = decoded.artifact.title.trim()
+        reportTitle?.(
+          titleText && titleText !== '讲解'
+            ? titleText
+            : `讲解 · v${decoded.artifact.revision}`,
+        )
         setLoaded({
           key,
           result: {

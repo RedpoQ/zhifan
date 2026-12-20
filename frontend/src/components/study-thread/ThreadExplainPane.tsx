@@ -49,7 +49,8 @@ import {
   type CentralArtifactState,
   type CentralExplainerStep,
 } from '@/lib/study-thread/thread-workbench-bridge'
-import { openContent } from '@/lib/workspace/open-content'
+import { reportTabTitle } from '@/components/workspace-host/tab-titles'
+import { openContent, openContentInSplit } from '@/lib/workspace/open-content'
 import { agentSession } from '@/lib/agent/session-store'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import type {
@@ -1084,7 +1085,7 @@ export function ThreadExplainPane({
           </aside>
         )}
       </div>
-      {!sourceOpen && explainer && (
+      {!sourceOpen && (explainer || showingSelected) && (
         <div className="mx-auto flex w-full max-w-[68ch] justify-end pt-1">
           <Button
             type="button"
@@ -1092,19 +1093,58 @@ export function ThreadExplainPane({
             className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2 text-xs text-[var(--muted)] hover:text-[var(--ink)]"
             data-testid="explainer-open-in-workspace"
             onClick={() => {
-              const artifact = explainer.artifact
-              openContent({
-                kind: 'explainer',
-                id: artifact.artifactId,
-                ...(typeof artifact.revision === 'number'
-                  ? { revision: artifact.revision }
-                  : {}),
-              })
+              const primaryRef = explainer
+                ? {
+                    kind: 'explainer' as const,
+                    id: explainer.artifact.artifactId,
+                    ...(typeof explainer.artifact.revision === 'number'
+                      ? { revision: explainer.artifact.revision }
+                      : {}),
+                  }
+                : null
+              if (primaryRef && explainer) {
+                const baseTitle = doc?.title?.trim() || explainer.artifact.title?.trim() || ''
+                reportTabTitle(
+                  primaryRef,
+                  baseTitle && baseTitle !== '讲解'
+                    ? baseTitle
+                    : `本节讲解 · v${explainer.artifact.revision}`,
+                )
+              }
+              if (showingSelected && selectedArtifactId) {
+                const secondaryRef =
+                  selectedState?.status === 'openui'
+                    ? { kind: 'openui' as const, id: selectedState.artifactId }
+                    : selectedState?.status === 'ready'
+                      ? {
+                          kind: 'explainer' as const,
+                          id: selectedState.artifact.artifactId,
+                          revision: selectedState.artifact.revision,
+                        }
+                      : { kind: 'openui' as const, id: selectedArtifactId }
+                const secondaryLabel = selectedRefTitle.trim()
+                if (secondaryLabel) {
+                  reportTabTitle(
+                    secondaryRef,
+                    secondaryRef.kind === 'explainer' &&
+                      (secondaryLabel === '讲解' || secondaryLabel === doc?.title?.trim())
+                      ? `${secondaryLabel} · v${secondaryRef.revision ?? 1}`
+                      : secondaryLabel,
+                  )
+                }
+                if (primaryRef) {
+                  openContentInSplit(primaryRef, secondaryRef)
+                } else {
+                  openContent(secondaryRef)
+                }
+              } else if (primaryRef) {
+                openContent(primaryRef)
+              }
               if (location.pathname !== WORKSPACE_PATH) navigate(WORKSPACE_PATH)
             }}
           >
             <Icon icon={ExternalLink} className="size-4" iconClassName="size-4" />
-            在工作区单独打开
+            {showingSelected ? '在工作区分屏打开' : '在工作区单独打开'}
           </Button>
         </div>
       )}
