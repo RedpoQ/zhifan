@@ -191,7 +191,7 @@ def test_needed_true_with_only_steps_is_rejected() -> None:
         assert "visualization 计划无效" in str(failed.value)
 
 
-def test_malformed_demo_is_not_a_renderable_visual_for_plan_consistency(
+def test_malformed_demo_degrades_to_text_when_plan_needs_visualization(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     malformed_demo = {
@@ -207,10 +207,21 @@ def test_malformed_demo_is_not_a_renderable_visual_for_plan_consistency(
         "demo": malformed_demo,
         "visualization": PLAN,
     }
-    with pytest.raises(explainer.ExplainerError) as failed:
-        _parse(needed)
-    assert failed.value.code == "INVALID_MODEL_RESPONSE"
-    assert "visualization 计划无效" in str(failed.value)
+    parsed = _parse(needed)
+    assert parsed["demoShape"] == "steps"
+    assert parsed["demoFallbackReason"] == "mechanism:participants"
+    assert parsed["steps"][0]["text"] == "根结点 8 有左右子树。"
+    _stub_model(monkeypatch, [needed])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert result["status"] == "generated"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "mechanism:participants"
+    document = result["artifact"]["document"]
+    assert "根结点 8 有左右子树。" in json.dumps(
+        document["fallbackBlocks"], ensure_ascii=False
+    )
 
     not_needed = {
         **needed,
@@ -221,16 +232,65 @@ def test_malformed_demo_is_not_a_renderable_visual_for_plan_consistency(
             "medium": "none",
         },
     }
-    parsed = _parse(not_needed)
+    parsed_not_needed = _parse(not_needed)
+    assert parsed_not_needed["demoShape"] == "steps"
+    assert parsed_not_needed["demoFallbackReason"] == "mechanism:participants"
+
+
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        (
+            lambda demo: demo.pop("family"),
+            "param:family",
+        ),
+        (
+            lambda demo: demo.update(params=[]),
+            "param:params",
+        ),
+        (
+            lambda demo: [
+                param.update(value=0)
+                for param in demo["params"]
+                if param["id"] == "a"
+            ],
+            "param:params",
+        ),
+        (
+            lambda demo: demo.update(
+                domain={"xMin": 8, "xMax": -8, "yMin": -8, "yMax": 8}
+            ),
+            "param:domain",
+        ),
+    ],
+)
+def test_malformed_param_demo_degrades_with_stable_reason(
+    mutate, reason: str
+) -> None:
+    demo = {
+        "shape": "param",
+        "family": "quadratic",
+        "params": [
+            {"id": "a", "label": "a", "min": -3, "max": 3, "step": 0.1, "value": 1},
+            {"id": "h", "label": "h", "min": -5, "max": 5, "step": 0.1, "value": 0},
+            {"id": "k", "label": "k", "min": -5, "max": 5, "step": 0.1, "value": 0},
+        ],
+        "readouts": ["vertex"],
+        "domain": {"xMin": -8, "xMax": 8, "yMin": -8, "yMax": 8},
+    }
+    mutate(demo)
+    response = {
+        "title": "二次函数",
+        "summaryMarkdown": "## 二次函数\n\n抛物线 y=a(x−h)²+k。",
+        "complexity": "static_card",
+        "steps": [{"label": "定义", "text": "a 决定开口方向。", "page": None}],
+        "demo": demo,
+        "visualization": PLAN,
+    }
+    parsed = _parse(response)
     assert parsed["demoShape"] == "steps"
-    assert parsed["demoFallbackReason"] == "mechanism:participants"
-    _stub_model(monkeypatch, [not_needed])
-    result = explainer.get_or_generate_unit_explanation(
-        learning_unit_id=UNIT_ID, db_path=db_path
-    )
-    assert result["status"] == "generated"
-    assert result["demoShape"] == "steps"
-    assert result["demoFallbackReason"] == "mechanism:participants"
+    assert parsed["demoFallbackReason"] == reason
+    assert parsed["steps"][0]["text"] == "a 决定开口方向。"
 
 
 def test_needed_false_with_scene_is_rejected_in_both_parsers() -> None:

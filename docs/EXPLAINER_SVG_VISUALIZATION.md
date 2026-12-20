@@ -33,12 +33,14 @@
   `GET /api/artifacts/explainers` 原样投影回查；前端 `decodeExplainerArtifact` 解码到
   `artifact.visualization`。旧工件没有该字段时投影为 `null`。
 - `needed=false` 时模型不得同时返回 `svg` 或 `scene`。
-- 新回答若带显性计划还必须与载荷一致：`needed=true` 至少要有 `svg`、`scene` 或可渲染
-  `demo` 之一，只有 steps 会被拒绝；`needed=false` 带 `svg`/`scene` 会被拒绝。无
-  `visualization` 的旧响应/旧工件继续只读兼容。
+- 新回答若带显性计划还必须与载荷一致：`needed=true` 至少要有 `svg`、`scene` 或
+  `mechanism`/`param` `demo` 之一，只有 steps 会被拒绝；`needed=false` 带 `svg`/`scene`
+  会被拒绝。无 `visualization` 的旧响应/旧工件继续只读兼容。
 - 载荷安全校验失败（例如非法 SVG 标签/属性/外链/注释）不写入危险 HTML，而是安全降级为
   文字讲解（`demoShape: "steps"`、`demoFallbackReason: "svg:rejected"`，不保留 SVG 载荷和
-  自相矛盾的 `needed=true` 计划）；计划字段/长度/载荷一致性等协议错误仍返回
+  自相矛盾的 `needed=true` 计划）；`mechanism`/`param` demo 存在但契约校验失败（如参与者
+  不足、缺 `family`、参数越界、`domain` 反转）在存在可用 `steps` 文字落点时降级为文字讲解并保留
+  `mechanism:<code>` / `param:<code>` 原因码。计划字段/长度/一致性等协议错误仍返回
   `INVALID_MODEL_RESPONSE`，不写库。
 
 ## 2. 静态自包含 SVG

@@ -12,7 +12,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.services.explainer_demo_contract import parse_demo
+from app.services.explainer_demo_contract import (
+    DEMO_SHAPE_MECHANISM,
+    DEMO_SHAPE_PARAM,
+    parse_demo,
+)
 
 PLAN_KEYS = frozenset(
     {"needed", "type", "medium", "genre", "rationale", "learningIntent"}
@@ -139,6 +143,16 @@ def _has_renderable_demo(data: Mapping[str, Any]) -> bool:
     return parsed_demo is not None
 
 
+def _has_degradable_demo(data: Mapping[str, Any]) -> bool:
+    demo = data.get("demo")
+    if not isinstance(demo, Mapping):
+        return False
+    if demo.get("shape") not in (DEMO_SHAPE_MECHANISM, DEMO_SHAPE_PARAM):
+        return False
+    parsed_demo, _shape, _reason = parse_demo(demo)
+    return parsed_demo is None
+
+
 def validate_plan_consistency(
     data: Mapping[str, Any], plan: Mapping[str, Any] | None
 ) -> None:
@@ -149,7 +163,7 @@ def validate_plan_consistency(
     has_scene = "scene" in data
     has_demo = _has_renderable_demo(data)
     if plan.get("needed") is True:
-        if has_svg or has_scene or has_demo:
+        if has_svg or has_scene or has_demo or _has_degradable_demo(data):
             return
         raise VisualizationPlanError(
             "visualization.needed=true 时必须返回 svg、scene 或可渲染 demo，"
