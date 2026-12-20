@@ -593,6 +593,16 @@ const EMPTY_CONTEXT: AgentContextState = {
 
 const COACH_FOLLOW_UP_KEY = 'zhifan.coach-follow-up:v1'
 
+function centralWorkbenchForThread(threadId: string) {
+  return (
+    threadWorkbenchBridge.getCentralWorkbench(threadId) ?? {
+      threadId,
+      tab: 'source' as const,
+      artifact: null,
+    }
+  )
+}
+
 function readCoachFollowUpPreference(): boolean {
   try {
     return globalThis.localStorage?.getItem(COACH_FOLLOW_UP_KEY) === 'true'
@@ -1687,12 +1697,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       if (value !== null && value !== undefined) payload[key] = value
     }
     if (selection.studyThreadId) {
-      payload.centralWorkbench =
-        threadWorkbenchBridge.getCentralWorkbench(selection.studyThreadId) ?? {
-          threadId: selection.studyThreadId,
-          tab: 'source',
-          artifact: null,
-        }
+      payload.centralWorkbench = centralWorkbenchForThread(selection.studyThreadId)
     }
     return payload
   }
@@ -1915,7 +1920,13 @@ export function createAgentSessionStore(): AgentSessionStore {
       patch({ sending: true, error: null })
 
       try {
-        const created = await requestCoachReview(input, controller.signal)
+        const created = await requestCoachReview(
+          {
+            ...input,
+            context: { centralWorkbench: centralWorkbenchForThread(input.threadId) },
+          },
+          controller.signal,
+        )
         if (ticket !== generation) {
           return {
             ok: false,
@@ -2026,7 +2037,10 @@ export function createAgentSessionStore(): AgentSessionStore {
       patch({ sending: true, error: null })
 
       try {
-        const started = await requestCoachExplain(threadId, recommendationId, controller.signal)
+        const started = await requestCoachExplain(threadId, recommendationId, {
+          signal: controller.signal,
+          context: { centralWorkbench: centralWorkbenchForThread(threadId) },
+        })
         if (ticket !== generation) {
           return {
             ok: false,
