@@ -1,6 +1,25 @@
 # 知返离线学习成效试点协议（NOT RUN）
 
-真实学习收益：NOT RUN。当前仅有冻结题卷、合成数据自检、离线评分工具与合成演练；尚未独立审题、尚未招募参与者、尚未收集真人数据。
+真实学习收益：NOT RUN。当前仅有冻结题卷、合成数据自检、离线评分工具与合成演练；尚未独立审题、尚未获得研究授权、尚未招募参与者、尚未收集真人数据。
+
+研究授权：NOT AUTHORIZED / NOT RUN。执行入口为隔离研究目录，禁止读取或写入正式学习数据库与真实用户数据。
+
+## 终点、分母与报告口径
+
+- 主要终点（逐人先报告，再组汇总）：独立即时后测收益 gain = post − pre；延迟保持 retained_gain = d7 − pre（d7 距 post 实际经过至少 168 小时才计入）；未见迁移题解决方案 fork_solution 与迁移题理由 fork_reason（分别计分）。
+- 次要终点：change_since_post = d7 − post；每有效小时收益 gain_hour（仅 post 有效分钟 > 0 时计算）；有效学习分钟 minutes；退出、缺失、无效记录与排除计数。
+- 有效终点分母：answer/reason 0/1 单元；四个阶段均需 first=1、unaided=1、unseen=1；不合格单元按 not_first/assisted/exposed/invalid_score 分别计数并从得分分母排除，不记 0 分；缺口计入 missing，汇总 n 只计有效值。冻结题数 pre 5、post 5、d7 5、fork 3 题；对比率同时报告分子、分母、有效 n、缺失 n、未知 n、错误 n、未运行 n，分母为 0 时写“无有效分母”。
+- 退出/缺失/无效记录：参与者可随时无惩罚退出并立即停止采集；退出后的阶段保持缺失（None），不追问、不回填、不插补、不填零；无法判定（含分歧复核留空）单列未知，不按 0 分计。
+- 评分冻结后解盲：评分者只看到盲评表，组别对评分者隐藏；评分冻结后才解除盲法；分歧复核，无法判定留空而不填零。
+- 模拟时间戳只验证记录校验，不等于真实延迟；真实保持须实际经过至少 168 小时并单独测量。
+- 结果与 L3 模型教学行为评分严格分开报告：L3 模型评分、L1/L2 演练、CI 通过或 Agent 过程指标不得报告、换算或暗示为真人学习收益；本试点不调用模型、不读取产品数据。
+
+## 参与者授权、隐私同意与匿名记录生命周期
+
+- 当前状态 NOT AUTHORIZED / NOT RUN：没有真人研究授权、没有真实参与者，不得招募或采集真实数据。
+- 采集前逐人取得知情同意；同意与撤回台账记录 consent_version（当前 learning-pilot-consent-1）、同意时间、撤回时间与撤回选择（delete 或 export_then_delete），字段为：consent_id、participant、consent_version、granted_at_utc、withdrawn_at_utc、withdrawal_choice、anonymous_summary_allowed、identity_mapping_ref。
+- 记录只用化名或匿名编号；identity_mapping_ref 只指向协调者单独保管的身份映射，真实身份与联系方式不进入产品库、CSV、同意台账或报告；仅保留匿名汇总须在同意说明中预先说明并由 anonymous_summary_allowed 标记。
+- 退出后按选择删除或导出后删除；匿名记录目录与正式学习数据库隔离，由 `python scripts/learning_pilot.py prepare <dir>` 创建并显式写入 NOT AUTHORIZED / NOT RUN；工具拒绝使用仓库 data/ 产品数据路径。
 
 ## 正式使用前置（启动前清单，全部完成后才可招募）
 
@@ -11,6 +30,7 @@
 - 评分者对组别盲评，评分冻结后才解除盲法；分歧复核，无法判定留空而不填零。
 - 主持人的答案、评分依据与正式题卷不得进入教练上下文；不执行参与者输入的代码，不调用模型，不上传数据。
 - 模拟时间戳只验证记录校验，不得当作真实保持；真实延迟保持须实际经过至少 168 小时并单独测量。
+- A/B 两组使用同资料、同模型与版本和同一 30 分钟时间预算；真实 Provider 若使用须另行授权，当前 provider_calls_authorized=0。
 
 未完成正式前置：
 
@@ -38,3 +58,5 @@
 2. `python scripts/learning_pilot.py freeze <dir>` 生成四套题、rubric、CSV 模板、协议、启动前清单与冻结 hash。
 3. `python scripts/learning_pilot.py rehearse <dir>` 用合成记录演练分组、发卷、盲评、提示/退出/缺失处理与结果复算，写出报告和清单。
 4. `python scripts/learning_pilot.py analyze <records.csv>` 输出逐人与分组统计 JSON。
+5. `python scripts/learning_pilot.py prepare <dir>` 在隔离研究目录写出未授权研究清单、同意台账模板与授权记录（NOT AUTHORIZED / NOT RUN），拒绝仓库 data/ 产品数据路径。
+6. `python scripts/learning_pilot.py validate-consent <consent.csv>` 校验同意/撤回台账；`analyze <records.csv> --consent <consent.csv>` 额外核对逐人同意覆盖与撤回后无采集记录。

@@ -1,18 +1,23 @@
 {
+  "authorization_status": "NOT AUTHORIZED",
+  "authorized": false,
+  "consent_version": "learning-pilot-consent-1",
   "delay_hours": 168,
   "files": {
+    "authorization.json": "0478816b4b9de053a72757cd331df1777fa88f380ce5aaa075af168797770140",
+    "consent-records.csv": "32f66265bb12c8281d925e7d2c3179ee40510e0aaf77d86232f1c396d0c81fb6",
     "d7.txt": "1baa650f93d8b2114e34a0113c2255f2fe431561d90c0c047901ba079eaecbac",
     "empty.csv": "a642d10234b759ae4f608457c661799ffad2608969db92230401a91b8a2e231f",
     "fork.txt": "dacb32ca347a9bee96a51b3e53da9c95a981f5271b64922ca3d971bd51519848",
     "post.txt": "2d224b94db90076e74ec034ffd3c04affd45122e77deb3867e1b5e07583f2293",
     "pre.txt": "d466120d1f8193975c5e577bac041084fbfb469e5be0ccac28b275eebdffaa46",
-    "preflight.json": "e4e2155f6e8ece73217bf49f4f8aed99aaca587b8affd373a89ec94f9cd85dd8",
-    "protocol.md": "d4cf7107404a70e0813b67b95493e1fff78f1d54642870808ee6d8c27f29898e",
+    "preflight.json": "5f09e09811c7e534881adc3043b28233ce9b9a17aac5796aa24ff55e6307c0c2",
+    "protocol.md": "bc1b6385a2545af8cfe23426102ff5d183948b7f0763116c7f06077c29a4b222",
     "rehearsal-records.csv": "bdae94f948a71394d28270dc316a120441108dccc63ce3a9b5caf50f9fccf55f",
-    "rehearsal-report.json": "085d3349f8646598879c38c82a1955c4f3425a9ebb832ff8221e18245ba281d7",
-    "rubric.json": "e2023db157ff8a72d02f45268343fbfd0bf3850db5ed78a7048adcda8a9f5a1d"
+    "rehearsal-report.json": "d93b8543eff4c7dec077d16d23810a2c0cbe752924ab7c593a238c645e648196",
+    "rubric.json": "343c4e293470fe5835397f15b5e8500a7695ce208827e75a50c9644c32c3aef7"
   },
-  "freeze_version": "d2dac04ae65d7701fbbb54a1551cedda5dbd6eac916eae714203b71ae10556fd",
+  "freeze_version": "5c1eb69811727a0c5a441570d2a0eca3c938e5ec44c1433639fbde10c95658b5",
   "independent_review_required": true,
   "min_reportable_n": 5,
   "real_learning_effect": "NOT RUN",
