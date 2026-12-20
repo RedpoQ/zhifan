@@ -142,6 +142,11 @@ def start_conversation_run(
             authorized_thread_id=None if thread is None else thread.id,
             authorized_thread_revision=None if thread is None else thread.revision,
             authorized_global_scope=global_scope,
+            skills_available=(
+                runtime_kind != "native"
+                and not (runtime_kind == "dsh" and not supports_native_skills)
+            ),
+            extra_context=extra_context,
         )
         run_context = adaptive_turn.run_context
     else:

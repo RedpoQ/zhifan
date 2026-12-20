@@ -216,3 +216,146 @@ def test_docs_index_the_ci_entry_and_gate_note() -> None:
         "NOT RUN",
     ):
         assert phrase in gate, phrase
+
+
+def test_section_error_fallback_writes_reports_and_failure_line(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    def explode():
+        raise RuntimeError("assembly exploded")
+
+    monkeypatch.setattr(ci.input_diff, "build_report", explode)
+    code = ci.main(["--out-dir", str(tmp_path / "report")])
+    captured = capsys.readouterr()
+    assert code == 1
+    payload = json.loads(
+        (tmp_path / "report" / "report.json").read_text(encoding="utf-8")
+    )
+    assert payload["status"] == "FAIL"
+    assert payload["failures"] == [
+        {
+            "section": "inputDiff",
+            "caseId": "inputDiff",
+            "failureType": "section_error",
+            "denominator": 0,
+            "detail": "RuntimeError: assembly exploded",
+        }
+    ]
+    markdown = (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
+    assert "section_error" in markdown
+    assert (
+        "FAIL inputDiff case=inputDiff type=section_error denominator=0"
+        in captured.err
+    )
+
+
+@pytest.mark.parametrize(
+    ("builder_name", "section_name"),
+    [
+        ("_eval_set_section", "evalSet"),
+        ("_input_diff_section", "inputDiff"),
+        ("_fixed_reply_replay_section", "fixedReplyReplay"),
+        ("_scorer_regression_section", "scorerRegression"),
+    ],
+)
+def test_every_section_error_fallback_renders_markdown(
+    monkeypatch, builder_name, section_name
+) -> None:
+    def explode():
+        raise RuntimeError("section exploded")
+
+    monkeypatch.setattr(ci, builder_name, explode)
+    report = ci.build_report()
+    assert report["status"] == "FAIL"
+    assert report["failures"][0]["section"] == section_name
+    markdown = ci.render_markdown(report)
+    assert section_name in markdown
+    assert "## 失败报告" in markdown
+
+
+def test_scorer_regression_case_status_reflects_disagreement(monkeypatch) -> None:
+    original = ci.scorer.score_case_reply
+    calls = {"count": 0}
+
+    def tampered(case, reply):
+        result = original(case, reply)
+        if calls["count"] == 0:
+            calls["count"] += 1
+            dimension = next(iter(result["dimensions"]))
+            verdict = dict(result["dimensions"][dimension])
+            verdict["verdict"] = "pass" if verdict["verdict"] != "pass" else "fail"
+            result["dimensions"] = {
+                **result["dimensions"],
+                dimension: verdict,
+            }
+        return result
+
+    monkeypatch.setattr(ci.scorer, "score_case_reply", tampered)
+    section, failures = ci._scorer_regression_section()
+    assert section["status"] == "FAIL"
+    assert failures
+    failed_ids = {str(failure["caseId"]) for failure in failures}
+    rows = [
+        case
+        for case in section["cases"]
+        if case["calibrationId"] in failed_ids
+    ]
+    assert rows
+    assert all(row["status"] == "FAIL" for row in rows)
+    assert all(
+        row["expectedDimensions"] != row["actualDimensions"] for row in rows
+    )
+
+
+def test_fixed_reply_replay_maps_invalid_record_to_its_entry(monkeypatch) -> None:
+    original_load = ci.scorer.load_calibration
+
+    def broken_load():
+        calibration = copy.deepcopy(original_load())
+        calibration["entries"][0]["caseId"] = "tb-dev-unknown-00"
+        return calibration
+
+    monkeypatch.setattr(ci.scorer, "load_calibration", broken_load)
+    entries = broken_load()["entries"]
+    cases = ci.eval_set.load_cases("dev")
+    second_expected = ci.scorer.score_records(
+        cases,
+        [
+            {
+                "caseId": entries[1]["caseId"],
+                "reply": entries[1]["reply"],
+                "source": "synthetic_calibration",
+            }
+        ],
+    )["results"][0]
+    section, failures = ci._fixed_reply_replay_section()
+    assert section["status"] == "FAIL"
+    assert failures[0]["caseId"] == "tb-dev-unknown-00"
+    first = section["cases"][0]
+    assert first["calibrationId"] == entries[0]["id"]
+    assert first["status"] == "error"
+    assert first["failureTypes"] == ["reply_input_error"]
+    assert first["dimensions"] == {}
+    second = section["cases"][1]
+    assert second["calibrationId"] == entries[1]["id"]
+    assert second["status"] == "scored"
+    assert second["dimensions"] == {
+        dimension: verdict["verdict"]
+        for dimension, verdict in second_expected["dimensions"].items()
+    }
+
+
+def test_markdown_rerun_command_matches_workflow() -> None:
+    markdown = ci.render_markdown(ci.build_report())
+    assert (
+        "bash scripts/backend-python.sh ../scripts/ci/offline-teaching-eval.py"
+        in markdown
+    )
+    assert (
+        "bash scripts/backend-python.sh ../scripts/ci/offline-teaching-eval.py \\"
+        in markdown
+    )
+    assert (
+        "bash scripts/backend-python.sh scripts/ci/offline-teaching-eval.py"
+        not in markdown
+    )
