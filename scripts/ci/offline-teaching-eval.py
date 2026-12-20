@@ -238,20 +238,48 @@ def _fixed_reply_replay_section() -> tuple[dict[str, Any], list[dict[str, Any]]]
     summary = report["summary"]
     denominator = int(summary["recordsTotal"])
     failures: list[dict[str, Any]] = []
+    errors_by_index = {
+        int(error["index"]): error
+        for error in report["inputErrors"]
+        if isinstance(error.get("index"), int)
+    }
     for error in report["inputErrors"]:
+        raw_index = error.get("index")
+        case_id = f"record[{raw_index}]"
+        if isinstance(raw_index, int) and 0 <= raw_index < len(entries):
+            case_id = str(entries[raw_index]["caseId"])
         failures.append(
             _failure(
                 "fixedReplyReplay",
-                f"record[{error.get('index')}]",
+                case_id,
                 "reply_input_error",
                 denominator,
                 error,
             )
         )
     results = list(report["results"])
+    result_iter = iter(results)
     replay_cases: list[dict[str, Any]] = []
     for index, entry in enumerate(entries):
-        result = results[index] if index < len(results) else {}
+        error = errors_by_index.get(index)
+        if error is not None:
+            replay_cases.append(
+                {
+                    "caseId": str(entry["caseId"]),
+                    "calibrationId": str(entry["id"]),
+                    "source": "synthetic_calibration",
+                    "synthetic": True,
+                    "notModelOutput": True,
+                    "notHumanLearningOutcome": True,
+                    "status": "error",
+                    "error": str(error.get("error")),
+                    "dimensions": {},
+                    "failureTypes": ["reply_input_error"],
+                    "requiresExternalReview": False,
+                }
+            )
+            continue
+        result = next(result_iter, {})
         if result.get("status") == "missing":
             failures.append(
                 _failure(
@@ -329,7 +357,8 @@ def _scorer_regression_section() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     summary = report["summary"]
     denominator = int(summary["denominator"])
     failures: list[dict[str, Any]] = []
-    for disagreement in report["disagreements"]:
+    disagreements = list(report["disagreements"])
+    for disagreement in disagreements:
         failures.append(
             _failure(
                 "scorerRegression",
@@ -344,18 +373,26 @@ def _scorer_regression_section() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 },
             )
         )
-    cases = [
-        {
-            "caseId": str(result["caseId"]),
-            "calibrationId": str(result["id"]),
-            "status": "PASS",
-            "failureTypes": list(result["failureCategories"]),
-            "expectedDimensions": dict(result["expectedDimensions"]),
-            "actualDimensions": dict(result["actualDimensions"]),
-            "requiresExternalReview": bool(result["requiresExternalReview"]),
-        }
-        for result in report["results"]
-    ]
+    disagreement_ids = {str(item.get("entryId")) for item in disagreements}
+    cases = []
+    for result in report["results"]:
+        expected_dimensions = dict(result["expectedDimensions"])
+        actual_dimensions = dict(result["actualDimensions"])
+        failed = (
+            str(result["id"]) in disagreement_ids
+            or expected_dimensions != actual_dimensions
+        )
+        cases.append(
+            {
+                "caseId": str(result["caseId"]),
+                "calibrationId": str(result["id"]),
+                "status": "FAIL" if failed else "PASS",
+                "failureTypes": list(result["failureCategories"]),
+                "expectedDimensions": expected_dimensions,
+                "actualDimensions": actual_dimensions,
+                "requiresExternalReview": bool(result["requiresExternalReview"]),
+            }
+        )
     status = (
         "PASS"
         if not report["disagreements"]
@@ -384,6 +421,59 @@ def _scorer_regression_section() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     return section, failures
 
 
+def _failed_section(name: str, exc: Exception) -> dict[str, Any]:
+    error = f"{type(exc).__name__}: {exc}"
+    section: dict[str, Any] = {
+        "status": "FAIL",
+        "error": error,
+        "denominator": 0,
+        "cases": [],
+        "synthetic": True,
+        "notModelOutput": True,
+        "notHumanLearningOutcome": True,
+        "modelInvocation": "NOT RUN",
+    }
+    if name == "evalSet":
+        section.update({
+            "publicSplits": {},
+            "hidden": "NOT LOADED (explicit-only)",
+        })
+    elif name == "inputDiff":
+        section.update({
+            "denominators": {
+                "scenarioTotal": 0,
+                "completed": 0,
+                "failed": 0,
+                "missing": 0,
+                "notRun": 0,
+            },
+            "toolPermissionEquivalence": {
+                "status": "FAIL",
+                "passedScenarios": 0,
+                "checkedScenarios": 0,
+            },
+        })
+    elif name == "fixedReplyReplay":
+        section.update({
+            "dimensionDenominator": 0,
+            "missing": 0,
+            "errors": 1,
+            "notRun": 0,
+            "source": "synthetic_calibration",
+            "modelCalls": 0,
+            "failureTypeMeaning": "section_error 兜底：无法计算固定回复回放失败分类。",
+        })
+    elif name == "scorerRegression":
+        section.update({
+            "agreementCount": 0,
+            "entryCount": 0,
+            "missing": 0,
+            "errors": 1,
+            "unknownCount": 0,
+        })
+    return section
+
+
 def build_report() -> dict[str, Any]:
     sections: dict[str, Any] = {}
     failures: list[dict[str, Any]] = []
@@ -399,15 +489,7 @@ def build_report() -> dict[str, Any]:
             failures.append(
                 _failure(name, name, "section_error", 0, f"{type(exc).__name__}: {exc}")
             )
-            sections[name] = {
-                "status": "FAIL",
-                "error": f"{type(exc).__name__}: {exc}",
-                "denominator": 0,
-                "cases": [],
-                "synthetic": name != "evalSet",
-                "notModelOutput": True,
-                "modelInvocation": "NOT RUN",
-            }
+            sections[name] = _failed_section(name, exc)
             continue
         sections[name] = section
         failures.extend(section_failures)
@@ -629,7 +711,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "## 可复跑命令",
             "",
             "```bash",
-            "bash scripts/backend-python.sh scripts/ci/offline-teaching-eval.py \\",
+            "bash scripts/backend-python.sh ../scripts/ci/offline-teaching-eval.py \\",
             "  --out-dir backend/evals/out/offline-teaching-eval",
             "bash scripts/verify.sh backend --test tests/test_offline_teaching_eval_ci.py",
             "```",
@@ -654,11 +736,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / "report.json"
     markdown_path = out_dir / "report.md"
-    json_path.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    markdown_path.write_text(render_markdown(report), encoding="utf-8")
+    try:
+        json_path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        markdown_path.write_text(render_markdown(report), encoding="utf-8")
+        write_error: str | None = None
+    except Exception as exc:  # noqa: BLE001 - report write failures stay auditable
+        write_error = f"{type(exc).__name__}: {exc}"
+        try:
+            json_path.write_text(
+                json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+        try:
+            markdown_path.write_text(
+                "# 离线教学评测 CI 报告（#1030）\n\n"
+                f"- status: `FAIL`\n- report_error: `{write_error}`\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
     levels = report["evidenceLevels"]
     print(
         "offline_teaching_eval "
@@ -677,7 +778,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"type={failure['failureType']} denominator={failure['denominator']}",
             file=sys.stderr,
         )
-    return 0 if report["status"] == "PASS" else 1
+    if write_error is not None:
+        print(
+            "FAIL report case=report type=report_write_error denominator=0 "
+            f"detail={write_error}",
+            file=sys.stderr,
+        )
+    return 0 if report["status"] == "PASS" and write_error is None else 1
 
 
 if __name__ == "__main__":

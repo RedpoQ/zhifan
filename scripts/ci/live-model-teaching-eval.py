@@ -200,8 +200,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             preflight_problems=preflight,
         )
     unblind_out = Path(args.unblind_out) if args.unblind_out else None
+    if unblind_out is not None and not unblind_out.is_absolute():
+        unblind_out = live.ROOT / unblind_out
+    out_dir = Path(args.out_dir)
+    if not out_dir.is_absolute():
+        out_dir = live.ROOT / out_dir
     json_path, markdown_path, unblind_path = live.write_report(
-        report, args.out_dir, unblind_out=unblind_out
+        report, out_dir, unblind_out=unblind_out
     )
     print(_summary_line(report))
     print(f"json={json_path.resolve()}")

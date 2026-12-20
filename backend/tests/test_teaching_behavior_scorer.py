@@ -294,7 +294,7 @@ def test_blinding_fields_are_rejected_and_sealed_mapping_is_never_read(monkeypat
 
 
 def test_default_calibration_and_scoring_do_not_open_hidden_holdout(
-    monkeypatch, capsys
+    monkeypatch, capsys, tmp_path
 ):
     hidden_path = HIDDEN_DATA.resolve()
     original_open = Path.open
@@ -307,15 +307,18 @@ def test_default_calibration_and_scoring_do_not_open_hidden_holdout(
     monkeypatch.setattr(Path, "open", guarded_open)
     assert scorer.main(["--calibrate"]) == 0
     capsys.readouterr()
-    assert scorer.main(["--score", str(_write_records()), "--split", "dev"]) == 0
+    assert (
+        scorer.main(["--score", str(_write_records(tmp_path)), "--split", "dev"])
+        == 0
+    )
     report = json.loads(capsys.readouterr().out)
     assert report["summary"]["recordsScored"] == 1
     with pytest.raises(SystemExit):
-        scorer.main(["--score", str(_write_records()), "--split", "hidden"])
+        scorer.main(["--score", str(_write_records(tmp_path)), "--split", "hidden"])
 
 
-def _write_records() -> Path:
-    path = Path("/tmp/teaching_behavior_scorer_records.json")
+def _write_records(directory: Path) -> Path:
+    path = directory / "records.json"
     path.write_text(
         json.dumps(
             {
