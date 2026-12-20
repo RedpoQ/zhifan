@@ -22,19 +22,36 @@ afterEach(() => {
   threadWorkbenchBridge.resetForTests()
 })
 
-describe('evidence-recovery-v1 switch-gated E6 now-plan behavior', () => {
-  it('keeps now-plan default behavior unchanged when flag is off', () => {
-    const plan = buildNowPlan(EMPTY_NEXT_ACTION_FACTS)
-    expect(plan.actions[0]?.kind).toBe('onboarding')
-    expect(plan.actions[0]?.to).toBe('/threads')
-  })
-
-  it('derives direct thread continuation when flag is on', () => {
-    window.localStorage.setItem(EVIDENCE_RECOVERY_V1_STORAGE_KEY, '1')
-
+describe('evidence-recovery E6 now-plan defaults to direct thread continuation (#1070)', () => {
+  it('derives direct thread continuation by default without any switch configured', () => {
     const plan = buildNowPlan(EMPTY_NEXT_ACTION_FACTS)
     expect(plan.actions[0]?.kind).toBe('continue-thread')
     expect(plan.actions[0]?.to).toBe('/threads/thread-tree-1')
+    expect(plan.actions[0]?.detail).toBe('从上次停留位置继续下一步。')
+  })
+
+  it('prefers the manual nextAction over the derived fallback', () => {
+    const plan = buildNowPlan({
+      dueReviews: [],
+      todayChecks: [],
+      threads: [
+        {
+          id: 'thread-tree-1',
+          title: '数据结构的二叉树',
+          problemStatement: '数据结构的二叉树',
+          nextAction: '练习 /26 边界',
+        },
+      ],
+    })
+    expect(plan.actions[0]?.kind).toBe('continue-thread')
+    expect(plan.actions[0]?.to).toBe('/threads/thread-tree-1')
+    expect(plan.actions[0]?.detail).toBe('练习 /26 边界')
+  })
+
+  it('keeps the onboarding entry only when there is no thread at all', () => {
+    const plan = buildNowPlan({ dueReviews: [], todayChecks: [], threads: [] })
+    expect(plan.actions[0]?.kind).toBe('onboarding')
+    expect(plan.actions[0]?.to).toBe('/threads')
   })
 })
 

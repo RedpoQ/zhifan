@@ -20,7 +20,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from app.services import evidence_recovery_flag
 from app.services.study_thread_checkpoints import (
     append_checkpoint_in_tx,
     checkpoint_dict,
@@ -72,13 +71,11 @@ def derive_read_only_recovery_projection(
     unfinished_practice_item_id: str | None = None,
     unanswered_challenge_prompt: str | None = None,
     latest_user_message: str | None = None,
-    enabled: bool | None = None,
 ) -> dict[str, Any]:
     """Derive a read-only recovery checkpoint when manual wrap-up fields are empty."""
-    flag = enabled if enabled is not None else evidence_recovery_flag.is_enabled()
     manual_checkpoint = _clean_text(thread["checkpoint_summary"])
     manual_next = _clean_text(thread["next_action"])
-    if not flag or manual_next is not None:
+    if manual_next is not None:
         return {
             "checkpointSummary": manual_checkpoint,
             "nextAction": manual_next,

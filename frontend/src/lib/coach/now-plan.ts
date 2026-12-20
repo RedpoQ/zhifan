@@ -10,7 +10,6 @@
  * - 动作的时长与上限只在这里声明一次，页面不再各写一份数字。
  */
 
-import { isEvidenceRecoveryV1Enabled } from '@/lib/evidence-recovery-flag'
 import { dueReviewPath, studyThreadPath } from '@/lib/routes'
 
 /** 一天一次坐下学习的时间预算。 */
@@ -120,7 +119,6 @@ function continueThreadAction(facts: NowPlanFacts): NowPlanAction | null {
       to: studyThreadPath(thread.id),
     }
   }
-  if (!isEvidenceRecoveryV1Enabled()) return null
   const fallback = facts.threads[0]
   if (!fallback) return null
   return {
