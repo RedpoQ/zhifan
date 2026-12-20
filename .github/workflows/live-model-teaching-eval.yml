@@ -1,0 +1,136 @@
+name: live-model-teaching-eval
+
+# Controlled real-model teaching evaluation (#1031). Pull requests never trigger
+# this workflow. A manual dispatch defaults to a zero-call dry-run plan unless
+# enable_real_model is explicitly true with a call limit, spend budget, provider
+# profile, model, authorization statement and run HEAD. A scheduled run always
+# produces the dry-run/NOT RUN plan report and never calls a Provider. Live
+# results are report-only artifacts and do not gate ordinary CI.
+on:
+  workflow_dispatch:
+    inputs:
+      enable_real_model:
+        description: 'Explicitly enable controlled real-model calls (requires budget and authorization)'
+        type: boolean
+        default: false
+      max_calls:
+        description: 'Maximum total Provider calls allowed for this run (positive integer)'
+        type: string
+        default: '0'
+      budget_usd:
+        description: 'Maximum spend allowed for this run in USD (positive number)'
+        type: string
+        default: '0'
+      provider_profile:
+        description: 'Provider profile id (for example magpie)'
+        type: string
+        default: ''
+      model:
+        description: 'Requested model id (for example auto/deepseek-v4.1-flash)'
+        type: string
+        default: ''
+      sample_set:
+        description: 'Fixed frozen sample set'
+        type: choice
+        default: 'teaching-behavior-dev'
+        options:
+          - teaching-behavior-dev
+          - teaching-behavior-validation
+          - teaching-behavior-public
+      run_head:
+        description: 'Pinned Git commit SHA to evaluate (empty means the dispatched commit)'
+        type: string
+        default: ''
+      authorization_statement:
+        description: 'Who authorized this spend and its scope'
+        type: string
+        default: ''
+  schedule:
+    - cron: '17 4 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-model-teaching-eval-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  controlled-eval:
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_BACKEND || '["self-hosted","zhifan-ci-fast"]') }}
+    timeout-minutes: 45
+    steps:
+      - name: Route github.com over SSH
+        shell: bash
+        run: |
+          authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
+          case "$authenticated" in
+            *"successfully authenticated"*) ;;
+            *)
+              echo "::error::This runner cannot reach github.com over SSH, and HTTPS is"
+              echo "::error::measured unusable here. Provision ~/.ssh for the runner user"
+              echo "::error::or revert the transport step. Output was: $authenticated"
+              exit 1
+              ;;
+          esac
+          git config --global url."git@github.com:".insteadOf "https://github.com/"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-backend-runtime
+
+      - name: Build controlled dry-run plan report
+        if: github.event_name != 'workflow_dispatch' || inputs.enable_real_model != true
+        shell: bash
+        env:
+          INPUT_SAMPLE_SET: ${{ inputs.sample_set || 'teaching-behavior-dev' }}
+          INPUT_RUN_HEAD: ${{ inputs.run_head || '' }}
+        run: |
+          set -euo pipefail
+          sample_set="${INPUT_SAMPLE_SET:-teaching-behavior-dev}"
+          run_head="${INPUT_RUN_HEAD:-$GITHUB_SHA}"
+          bash scripts/backend-python.sh ../scripts/ci/live-model-teaching-eval.py \
+            --out-dir backend/evals/out/live-model-teaching-eval \
+            --sample-set "$sample_set" \
+            --run-head "$run_head"
+
+      - name: Run authorized real-model evaluation
+        if: github.event_name == 'workflow_dispatch' && inputs.enable_real_model == true
+        shell: bash
+        env:
+          MAGPIE_JUDGE_KEY: ${{ secrets.MAGPIE_JUDGE_KEY }}
+          INPUT_SAMPLE_SET: ${{ inputs.sample_set }}
+          INPUT_RUN_HEAD: ${{ inputs.run_head }}
+          INPUT_PROVIDER_PROFILE: ${{ inputs.provider_profile }}
+          INPUT_MODEL: ${{ inputs.model }}
+          INPUT_MAX_CALLS: ${{ inputs.max_calls }}
+          INPUT_BUDGET_USD: ${{ inputs.budget_usd }}
+          INPUT_AUTHORIZATION_STATEMENT: ${{ inputs.authorization_statement }}
+        run: |
+          set -euo pipefail
+          run_head="${INPUT_RUN_HEAD:-$GITHUB_SHA}"
+          bash scripts/backend-python.sh ../scripts/ci/live-model-teaching-eval.py \
+            --out-dir backend/evals/out/live-model-teaching-eval \
+            --sample-set "$INPUT_SAMPLE_SET" \
+            --run-head "$run_head" \
+            --run \
+            --enable-real-model \
+            --allow-real-model-cost \
+            --provider-profile "$INPUT_PROVIDER_PROFILE" \
+            --model "$INPUT_MODEL" \
+            --max-calls "$INPUT_MAX_CALLS" \
+            --budget-usd "$INPUT_BUDGET_USD" \
+            --statement "$INPUT_AUTHORIZATION_STATEMENT" \
+            --sender magpie
+
+      - name: Upload live-model evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-model-teaching-eval-report
+          path: backend/evals/out/live-model-teaching-eval/
+          retention-days: 14
+          if-no-files-found: error

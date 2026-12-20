@@ -391,3 +391,54 @@ artifact, including on failure so a failed report can be downloaded. The
 architecture-gate Tier 1/2 selection rules are unchanged. Its regression test is
 `backend/tests/test_offline_teaching_eval_ci.py`:
 `bash scripts/verify.sh backend --test tests/test_offline_teaching_eval_ci.py`.
+
+
+## Controlled live-model teaching evaluation (#1031)
+
+Run from the repository root for the pure-local dry-run/plan report (zero model,
+network or Provider calls):
+
+```bash
+bash scripts/backend-python.sh ../scripts/ci/live-model-teaching-eval.py \
+  --out-dir backend/evals/out/live-model-teaching-eval
+```
+
+`scripts/ci/live-model-teaching-eval.py` and
+`backend/evals/live_model_teaching_eval.py` define the controlled real-model
+workflow contract. The fixed sample set is the frozen #1028
+teaching-behaviour library (`teaching-behavior-dev` by default; `validation` and
+`public` are also selectable, and hidden holdout stays unopened). Each case is
+assembled for Legacy and Adaptive through the existing #1025 production-input
+owners, and both model-visible input hashes and the per-sample sealed blind
+mapping digest are recorded. The dry-run report records provider/model
+placeholders, sample set content hash, run HEAD and tree, input hashes, planned
+calls, budget contract, `NOT RUN` denominators and separate L1-L4 evidence
+levels; it makes zero Provider calls and never reads the sealed mapping.
+
+`--run` requires all of the following before any request: `--enable-real-model`,
+`--allow-real-model-cost`, `--provider-profile`, `--model`, positive
+`--max-calls` and `--budget-usd`, `--statement` and an explicit `--sender`
+(`magpie` with repository secret `MAGPIE_JUDGE_KEY`, or `module:attribute`).
+Over-limit plans, missing configuration, missing results and invalid model
+output fail closed as `NOT RUN` or `FAIL CLOSED` with no automatic retries and
+remaining cases retained as missing/not-run denominators. A response without a
+reported cost fails closed (`budget_cost_missing`) instead of continuing under
+an unenforceable budget. Completed runs record
+requested/response model versions, call count, input/output tokens, latency,
+reported spend, per-case blind scoring through #1029, and per-case failures;
+the sealed unblinding mapping is never in the main report or scorer input and is
+written only to a separate `--unblind-out` file. The report carries an
+`evaluationFingerprint` over provider profile, requested model, sample set, run
+HEAD, inputs, arms and blind seed so the same evaluation version can be
+manually rerun and checked with `--rerun-of`.
+
+`.github/workflows/live-model-teaching-eval.yml` is manual/schedule only
+(`default PR does not trigger real-model calls`); its manual inputs default to
+dry-run with `enable_real_model: false`, and live runs require explicit
+enablement plus call/budget limits, provider/model, sample set, pinned run HEAD
+and authorization statement. The scheduled path writes the dry-run `NOT RUN`
+report only. Live results are uploaded as the `live-model-teaching-eval-report`
+artifact and are report-only, not a gate on ordinary CI. L3 real-model results
+and L4 human learning outcomes are never reported as human learning gains. The
+regression test is `backend/tests/test_live_model_teaching_eval.py`:
+`bash scripts/verify.sh backend --test tests/test_live_model_teaching_eval.py`.
