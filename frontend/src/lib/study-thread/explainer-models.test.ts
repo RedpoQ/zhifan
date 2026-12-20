@@ -45,8 +45,9 @@ describe('explainerModels（本节模型候选的唯一派生规则）', () => {
     expect(explainerModels([], null)).toEqual([])
   })
 
-  it('胶囊条的名字只有一份：模型 1 / 模型 2', () => {
+  it('胶囊条的名字只有一份：模型 1 / 模型 2，带标题时附加标题区分', () => {
     expect(modelCapsuleLabel(1)).toBe('模型 1')
     expect(modelCapsuleLabel(2)).toBe('模型 2')
+    expect(modelCapsuleLabel(2, '树结构')).toBe('模型 2 · 树结构')
   })
 })

@@ -157,6 +157,8 @@ function renderPane(
   options: {
     modelBlockedReason?: import('@/lib/model-guidance').ModelUnavailableReason | null
     hasMaterial?: boolean
+    sourceState?: import('@/lib/clients/study-threads').SourceState
+    onBindMaterial?: () => void
     onOpenSource?: () => void
     onAppendToNote?: (text: string) => boolean | void
     onOpenNote?: () => void
@@ -174,6 +176,8 @@ function renderPane(
         onContinueLearning={options.onContinueLearning}
         modelBlockedReason={options.modelBlockedReason}
         hasMaterial={options.hasMaterial}
+        sourceState={options.sourceState}
+        onBindMaterial={options.onBindMaterial}
         onOpenSource={options.onOpenSource}
       />
     </MemoryRouter>,
@@ -4112,5 +4116,48 @@ describe('ThreadPracticePackPane 高度填充布局（#1016）', () => {
     expect(within(active).getByText(longPrompt)).toBeInTheDocument()
     expect(verdictBanner).toHaveTextContent('因为前提先成立，结论才成立。')
     expect(active.className).not.toMatch(/\boverflow-hidden\b|\bmax-h-|\boverflow-y-auto\b/)
+  })
+})
+
+describe('ThreadPracticePackPane 资料状态与自由课题提示（#1060）', () => {
+  it('sourceState 为 none 时展示非强制绑定提示且不阻塞生成入口', async () => {
+    getPackMock.mockResolvedValue(readResponse(null))
+    const onBindMaterial = vi.fn()
+    renderPane(undefined, {
+      sourceState: { status: 'none', source: null, detail: null },
+      onBindMaterial,
+    })
+
+    const hint = await screen.findByTestId('practice-free-topic-hint')
+    expect(hint).toHaveTextContent('无资料也可继续生成练习、作答与记笔记')
+    expect(screen.getByRole('button', { name: '生成本节练习' })).toBeEnabled()
+
+    const bindBtn = within(hint).getByRole('button', { name: '去绑定资料' })
+    expect(bindBtn.className).not.toContain('bg-[var(--primary)]')
+    fireEvent.click(bindBtn)
+    expect(onBindMaterial).toHaveBeenCalledOnce()
+  })
+
+  it('sourceState 为 missing 时不误导展示查看原文对照，给出失效原因与重新绑定入口', async () => {
+    getPackMock.mockResolvedValue(readResponse(null))
+    const onBindMaterial = vi.fn()
+    renderPane(undefined, {
+      modelBlockedReason: 'no_credential',
+      hasMaterial: true,
+      onOpenSource: vi.fn(),
+      sourceState: {
+        status: 'missing',
+        source: { documentId: 'doc-1', learningUnitId: 'unit-1' },
+        detail: 'document_not_found',
+      },
+      onBindMaterial,
+    })
+
+    const invalid = await screen.findByTestId('practice-source-invalid')
+    expect(invalid).toHaveTextContent('关联资料已缺失')
+    expect(screen.queryByRole('button', { name: '查看原文对照' })).not.toBeInTheDocument()
+
+    fireEvent.click(within(invalid).getByRole('button', { name: '重新绑定资料' }))
+    expect(onBindMaterial).toHaveBeenCalledOnce()
   })
 })

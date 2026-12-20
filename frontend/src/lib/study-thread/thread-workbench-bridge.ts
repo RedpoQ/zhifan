@@ -4,6 +4,30 @@ import type { ChallengeSnapshot } from './challenge-snapshot'
 
 export type CentralStageTab = 'source' | 'draft' | 'challenge' | 'explainer'
 
+export type CentralExplainerStep = {
+  step: number
+  total: number
+  label: string
+  text: string
+  page: number | null
+}
+
+export type CentralArtifactState = {
+  artifactId: string
+  revision: number | null
+  title: string
+  kind: string
+  summary: string | null
+  currentStep: CentralExplainerStep | null
+  interaction: Record<string, unknown> | null
+}
+
+export type CentralWorkbenchState = {
+  threadId: string
+  tab: CentralStageTab
+  artifact: CentralArtifactState | null
+}
+
 export type PracticeSuggestionRef = {
   runId: string
   seq: number
@@ -44,6 +68,7 @@ type BridgeStoreState = ActiveThreadBridgeState & {
    * 空 = 回到本节讲解。它是 UI 指针，不缓存工件内容，也不推断工件类型。
    */
   artifactAnchorByThread: Record<string, string>
+  centralWorkbenchByThread: Record<string, CentralWorkbenchState>
   practiceRequest: CentralPracticeRequest | null
   consumedPracticeSuggestion: PracticeSuggestionRef | null
   acceptedChallengeFocus: { id: number; threadId: string; challengeId: string } | null
@@ -67,12 +92,45 @@ const EMPTY_ACTIVE: ActiveThreadBridgeState = {
 
 let nextPracticeRequestId = 0
 
+const ARTIFACT_ANCHOR_STORAGE_KEY = 'zhifan.thread-artifact-anchors'
+
+function readStoredAnchors(): Record<string, string> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = window.sessionStorage.getItem(ARTIFACT_ANCHOR_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const result: Record<string, string> = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'string' && value.trim()) result[key] = value.trim()
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+function writeStoredAnchors(anchors: Record<string, string>): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (Object.keys(anchors).length === 0) {
+      window.sessionStorage.removeItem(ARTIFACT_ANCHOR_STORAGE_KEY)
+      return
+    }
+    window.sessionStorage.setItem(ARTIFACT_ANCHOR_STORAGE_KEY, JSON.stringify(anchors))
+  } catch {
+    // 忽略受限存储环境。
+  }
+}
+
 function emptyState(): BridgeStoreState {
   return {
     ...EMPTY_ACTIVE,
     activeTabByThread: {},
     previousTabByThread: {},
-    artifactAnchorByThread: {},
+    artifactAnchorByThread: readStoredAnchors(),
+    centralWorkbenchByThread: {},
     practiceRequest: null,
     consumedPracticeSuggestion: null,
     acceptedChallengeFocus: null,
@@ -145,10 +203,12 @@ export const threadWorkbenchBridge = {
     if (!threadId || !id) return
     // 先写锚点再切视图：`switchTab` 的那一次 emit 就带上两者，订阅者看不到
     // 「已经切到讲解、却还没定位」的中间态。上一次标签的规则仍只有 `switchTab` 一份。
+    const next = { ...state.artifactAnchorByThread, [threadId]: id }
     state = {
       ...state,
-      artifactAnchorByThread: { ...state.artifactAnchorByThread, [threadId]: id },
+      artifactAnchorByThread: next,
     }
+    writeStoredAnchors(next)
     threadWorkbenchBridge.switchTab(threadId, 'explainer', { recordPrevious: true })
   },
 
@@ -164,11 +224,39 @@ export const threadWorkbenchBridge = {
     if (id) next[threadId] = id
     else delete next[threadId]
     state = { ...state, artifactAnchorByThread: next }
+    writeStoredAnchors(next)
     emit()
   },
 
   getArtifactAnchor(threadId: string): string | null {
     return state.artifactAnchorByThread[threadId] ?? null
+  },
+
+  setCentralWorkbench(threadId: string, patch: Omit<CentralWorkbenchState, 'threadId'>) {
+    if (!threadId) return
+    const current = state.centralWorkbenchByThread[threadId]
+    const next: CentralWorkbenchState = { threadId, ...patch }
+    if (current && JSON.stringify(current) === JSON.stringify(next)) return
+    state = {
+      ...state,
+      centralWorkbenchByThread: {
+        ...state.centralWorkbenchByThread,
+        [threadId]: next,
+      },
+    }
+    emit()
+  },
+
+  setCentralTab(threadId: string, tab: CentralStageTab) {
+    const current = state.centralWorkbenchByThread[threadId]
+    threadWorkbenchBridge.setCentralWorkbench(threadId, {
+      tab,
+      artifact: tab === 'explainer' ? current?.artifact ?? null : null,
+    })
+  },
+
+  getCentralWorkbench(threadId: string): CentralWorkbenchState | null {
+    return state.centralWorkbenchByThread[threadId] ?? null
   },
 
   /** A user click asks the central owner to start one existing bound question. */
@@ -265,11 +353,19 @@ export const threadWorkbenchBridge = {
     state = {
       ...state,
       ...EMPTY_ACTIVE,
+      ...(threadId
+        ? (() => {
+            const centralWorkbenchByThread = { ...state.centralWorkbenchByThread }
+            delete centralWorkbenchByThread[threadId]
+            return { centralWorkbenchByThread }
+          })()
+        : { centralWorkbenchByThread: {} }),
     }
     emit()
   },
 
   resetForTests() {
+    writeStoredAnchors({})
     state = emptyState()
     emit()
   },

@@ -1,5 +1,5 @@
 import { artifactIdFromRef, type AgentMessage } from '@/lib/agent/session-store'
-import type { AgentEvent } from '@/lib/clients/agent'
+import type { AgentEvent, ConversationArtifactRef } from '@/lib/clients/agent'
 
 /** 对话流里的一张教练卡：身份 + 消息/事件里能读到的信封标签。 */
 export type AgentConversationArtifact = {
@@ -8,6 +8,32 @@ export type AgentConversationArtifact = {
   artifactKind: string | null
   rendererKind: string | null
   revision: number | null
+}
+
+export function artifactKindLabel(artifact: Pick<AgentConversationArtifact, 'artifactKind' | 'rendererKind'>): string {
+  const kind = artifact.rendererKind ?? artifact.artifactKind
+  if (kind === 'openui') return '交互卡'
+  if (kind === 'interactive_html') return '讲解图解'
+  if (kind === 'lesson') return '讲解'
+  return '图解'
+}
+
+export function formatArtifactMeta(
+  artifact: Pick<AgentConversationArtifact, 'artifactKind' | 'rendererKind' | 'revision'>,
+): string | null {
+  const parts: string[] = []
+  if (artifact.rendererKind || artifact.artifactKind) {
+    parts.push(artifactKindLabel(artifact))
+  }
+  if (typeof artifact.revision === 'number' && artifact.revision > 0) {
+    parts.push(`v${artifact.revision}`)
+  }
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
+export function formatArtifactTitle(index: number, title?: string | null): string {
+  const trimmed = title?.trim()
+  return trimmed ? `图解 ${index}：${trimmed}` : `图解 ${index}`
 }
 
 function textField(value: unknown): string | null {
@@ -32,16 +58,13 @@ function metadataFromRef(ref: Record<string, unknown>): AgentConversationArtifac
 }
 
 /**
- * 把会话已知的卡片 ID 与会话内消息 refs / run 事件里的标签合成一份有序列表。
- *
- * 列表成员只来自 `snapshot.artifactIds`（实时 `artifact_ready`、消息 refs 与
- * `list_artifact_refs` 窄投影合并后的唯一集合），所以刷新后旧库消息没有 refs
- * 也能照常找回；这里不另建列表入口。
+ * 把会话已知的卡片 ID 与会话内消息 refs / run 事件 / 服务端窄投影合成一份有序列表。
  */
 export function collectAgentArtifacts(
   artifactIds: readonly string[],
   messages: readonly AgentMessage[],
   events: readonly AgentEvent[],
+  serverRefs: readonly ConversationArtifactRef[] = [],
 ): AgentConversationArtifact[] {
   const metadata = new Map<string, AgentConversationArtifact>()
   const remember = (entry: AgentConversationArtifact | null) => {
@@ -53,6 +76,17 @@ export function collectAgentArtifacts(
       artifactKind: entry.artifactKind ?? previous?.artifactKind ?? null,
       rendererKind: entry.rendererKind ?? previous?.rendererKind ?? null,
       revision: entry.revision ?? previous?.revision ?? null,
+    })
+  }
+  for (const ref of serverRefs) {
+    const artifactId = textField(ref.artifactId)
+    if (!artifactId) continue
+    remember({
+      artifactId,
+      title: textField(ref.title),
+      artifactKind: textField(ref.artifactKind),
+      rendererKind: textField(ref.rendererKind),
+      revision: revisionField(ref.revision),
     })
   }
   for (const message of messages) {

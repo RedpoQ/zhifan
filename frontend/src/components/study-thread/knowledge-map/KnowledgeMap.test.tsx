@@ -29,10 +29,21 @@ function projected(learningUnitId: string, state: ReleaseState, isBlindSpot = fa
   }
 }
 
-function renderDialog(documentId: string | null = 'project') {
+function renderDialog(
+  documentId: string | null = 'project',
+  onBindMaterial?: () => void,
+) {
   const onOpenThread = vi.fn()
   const onClose = vi.fn()
-  render(<KnowledgeMapDialog documentId={documentId} currentUnitId="current" onClose={onClose} onOpenThread={onOpenThread} />)
+  render(
+    <KnowledgeMapDialog
+      documentId={documentId}
+      currentUnitId="current"
+      onClose={onClose}
+      onOpenThread={onOpenThread}
+      onBindMaterial={onBindMaterial}
+    />,
+  )
   return { onClose, onOpenThread }
 }
 
@@ -81,9 +92,16 @@ describe('project knowledge map', () => {
   })
 
   it('distinguishes unbound document, empty units and load failure instead of release unavailable', async () => {
-    renderDialog(null)
-    expect(screen.getByTestId('knowledge-map-no-document')).toHaveTextContent('当前还没有绑定资料')
+    const onBindMaterial = vi.fn()
+    const { onClose } = renderDialog(null, onBindMaterial)
+    expect(screen.getByRole('dialog', { name: '资料范围导图' })).toBeInTheDocument()
+    expect(screen.getByTestId('knowledge-map-no-document')).toHaveTextContent('自由课题（未绑定资料）')
+    expect(screen.getByText(/自由课题没有资料范围导图/)).toBeInTheDocument()
     expect(screen.queryByText(/释放状态不可用/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '去绑定资料' }))
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(onBindMaterial).toHaveBeenCalledOnce()
   })
 
   it('explains an empty unit list without claiming release status is unavailable', async () => {
@@ -262,7 +280,7 @@ describe('project knowledge map', () => {
 
   it('closes when clicking the viewport backdrop outside the centered modal card', () => {
     const { onClose } = renderDialog(null)
-    const dialog = screen.getByRole('dialog', { name: '项目知识导图' })
+    const dialog = screen.getByRole('dialog', { name: '资料范围导图' })
     expect(dialog).toHaveClass('knowledge-map-dialog')
 
     fireEvent.click(screen.getByTestId('knowledge-map-no-document'))
@@ -270,5 +288,16 @@ describe('project knowledge map', () => {
 
     fireEvent.click(dialog)
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('clearly states material scope when a bound document has units', async () => {
+    const units = [unit('current', '基础')]
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units, total: 1 })
+    vi.mocked(getLearningUnitRelease).mockResolvedValue(projected('current', 'learning'))
+    renderDialog()
+
+    await screen.findByRole('button', { name: '基础，◐ 学习中' })
+    expect(screen.getByTestId('knowledge-map-scope-hint')).toHaveTextContent('资料范围导图')
+    expect(screen.getByTestId('knowledge-map-scope-hint')).toHaveTextContent('不是主题范围导图')
   })
 })

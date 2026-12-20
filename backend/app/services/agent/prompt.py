@@ -33,6 +33,10 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from app.services.agent import teaching_decision
+from app.services.agent.central_workbench import (
+    SECTION_CENTRAL_WORKBENCH,
+    render_central_workbench_section,
+)
 from app.services.agent.openui_catalog import (
     SKILL_ID as OPENUI_CATALOG_SKILL_ID,
     SKILL_SUMMARY as OPENUI_CATALOG_SKILL_SUMMARY,
@@ -228,6 +232,7 @@ def render_prompt(
     history_truncated: bool = False,
     history_has_older: bool = False,
     learning_context: Mapping[str, object] | None = None,
+    central_workbench: Mapping[str, object] | None = None,
     coach_submission: str | None = None,
     procedure_directory: str | None = None,
 ) -> str:
@@ -235,6 +240,9 @@ def render_prompt(
 
 
     sections: list[str] = [render_context_block(learning_context)]
+    central_section = render_central_workbench_section(central_workbench)
+    if central_section:
+        sections.append(central_section)
     decision = teaching_decision.decide_from_learning_context(
         learning_context,
         learner_message=user_input,
@@ -286,6 +294,11 @@ def build_prompt(
         if isinstance(request.context, Mapping)
         else None
     )
+    central = (
+        request.context.get("centralWorkbench")
+        if isinstance(request.context, Mapping)
+        else None
+    )
     if _teaching_harness(request.context) == "adaptive":
         from app.services.agent.adaptive_teaching import (
             render_adaptive_request_prompt,
@@ -304,6 +317,7 @@ def build_prompt(
         history_truncated=bool(history_meta.get("truncated")),
         history_has_older=bool(history_meta.get("hasOlder")),
         learning_context=learning if isinstance(learning, Mapping) else None,
+        central_workbench=central if isinstance(central, Mapping) else None,
         coach_submission=coach_submission(request.context),
         procedure_directory=directory,
     )
@@ -730,6 +744,7 @@ __all__ = [
     "PRODUCT_PERSONA",
     "RECALL_NONE_NOTE",
     "SECTION_GOAL",
+    "SECTION_CENTRAL_WORKBENCH",
     "SECTION_HISTORY",
     "SECTION_MATERIAL",
     "SECTION_QUESTION",
@@ -746,6 +761,7 @@ __all__ = [
     "context_fingerprint",
     "recall_fingerprint",
     "render_context_block",
+    "render_central_workbench_section",
     "render_context_sections",
     "render_history_section",
     "render_procedure_directory",

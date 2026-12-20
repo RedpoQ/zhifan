@@ -26,6 +26,134 @@ class LearningSelection:
     selection: dict[str, object] | None = None
 
 
+_CENTRAL_TABS = frozenset({"source", "draft", "challenge", "explainer"})
+
+
+def _bounded_text(
+    value: object, field: str, limit: int, *, required: bool = True
+) -> str | None:
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise validation_failed(f"{field} 必须是非空文本。")
+    return value.strip()
+
+
+def central_workbench(
+    context: Mapping[str, object] | None,
+    *,
+    expected_thread_id: str | None = None,
+) -> dict[str, object] | None:
+    raw = context.get("centralWorkbench") if isinstance(context, Mapping) else None
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise validation_failed("context.centralWorkbench 必须是对象。")
+    thread_id = _bounded_text(
+        raw.get("threadId"), "context.centralWorkbench.threadId", 200
+    )
+    if expected_thread_id is None or thread_id != expected_thread_id:
+        raise validation_failed("中央工件必须属于当前学习线程。")
+    tab = raw.get("tab")
+    if tab not in _CENTRAL_TABS:
+        raise validation_failed("context.centralWorkbench.tab 不是受支持的中央视图。")
+    raw_artifact = raw.get("artifact")
+    if raw_artifact is None:
+        artifact = None
+    else:
+        if not isinstance(raw_artifact, Mapping):
+            raise validation_failed(
+                "context.centralWorkbench.artifact 必须是对象或 null。"
+            )
+        artifact_id = _bounded_text(
+            raw_artifact.get("artifactId"),
+            "context.centralWorkbench.artifact.artifactId",
+            200,
+        )
+        title = _bounded_text(
+            raw_artifact.get("title"), "context.centralWorkbench.artifact.title", 200
+        )
+        kind = _bounded_text(
+            raw_artifact.get("kind"), "context.centralWorkbench.artifact.kind", 80
+        )
+        revision = raw_artifact.get("revision")
+        if revision is not None and (
+            not isinstance(revision, int) or isinstance(revision, bool) or revision < 1
+        ):
+            raise validation_failed(
+                "context.centralWorkbench.artifact.revision 必须是正整数或 null。"
+            )
+        summary = _bounded_text(
+            raw_artifact.get("summary"),
+            "context.centralWorkbench.artifact.summary",
+            4_000,
+            required=False,
+        )
+        raw_step = raw_artifact.get("currentStep")
+        if raw_step is None:
+            current_step = None
+        else:
+            if not isinstance(raw_step, Mapping):
+                raise validation_failed(
+                    "context.centralWorkbench.artifact.currentStep 必须是对象或 null。"
+                )
+            step = raw_step.get("step")
+            total = raw_step.get("total")
+            if (
+                not isinstance(step, int)
+                or isinstance(step, bool)
+                or step < 0
+                or not isinstance(total, int)
+                or isinstance(total, bool)
+                or total < 1
+                or step > total
+            ):
+                raise validation_failed("当前可视化步骤必须位于有效范围内。")
+            label = _bounded_text(
+                raw_step.get("label"),
+                "context.centralWorkbench.artifact.currentStep.label",
+                200,
+            )
+            text = _bounded_text(
+                raw_step.get("text"),
+                "context.centralWorkbench.artifact.currentStep.text",
+                2_000,
+            )
+            page = raw_step.get("page")
+            if page is not None and (
+                not isinstance(page, int) or isinstance(page, bool) or page < 0
+            ):
+                raise validation_failed("当前可视化步骤的页码必须是非负整数或 null。")
+            current_step = {
+                "step": step,
+                "total": total,
+                "label": label,
+                "text": text,
+                "page": page,
+            }
+        artifact = {
+            "artifactId": artifact_id,
+            "revision": revision,
+            "title": title,
+            "kind": kind,
+            "summary": summary,
+            "currentStep": current_step,
+        }
+    return {"threadId": thread_id, "tab": tab, "artifact": artifact}
+
+
+def central_workbench_extra(
+    context: Mapping[str, object] | None,
+    thread: object = None,
+) -> dict[str, object] | None:
+    thread_id = getattr(thread, "id", None) if thread is not None else None
+    central = central_workbench(
+        context,
+        expected_thread_id=thread_id if isinstance(thread_id, str) else None,
+    )
+    return {"centralWorkbench": central} if central is not None else None
+
+
 _CONTEXT_ID_KEYS = (
     ("goalId", "goal_id"),
     ("documentId", "document_id"),

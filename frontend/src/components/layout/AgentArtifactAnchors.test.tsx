@@ -117,7 +117,7 @@ describe('右栏图解入口（#217）', () => {
 
     const first = screen.getByTestId('agent-artifact-anchor-1')
     expect(first.tagName).toBe('BUTTON')
-    expect(first).toHaveAccessibleName(/在中央查看图解 1/)
+    expect(first).toHaveAccessibleName(/在副栏打开图解 1/)
 
     await user.tab()
     expect(first).toHaveFocus()
@@ -216,6 +216,38 @@ describe('右栏图解入口（#217）', () => {
     expect(await screen.findByTestId('agent-open-artifact')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-artifact-anchors')).not.toBeInTheDocument()
 
+    snapSpy.mockRestore()
+  })
+
+  it('区分类型与版本，展示选中态并支持再次点击关闭副栏（#1058）', async () => {
+    listArtifactsMock.mockResolvedValue([
+      { artifactId: 'art_a', artifactKind: 'openui', rendererKind: 'openui', title: '二分查找对比', revision: 2 },
+      { artifactId: 'art_b', artifactKind: 'interactive_html', rendererKind: 'interactive_html', title: ' ', revision: 1 },
+    ])
+    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue(
+      threadSnapshot() as ReturnType<typeof agentSession.getSnapshot>,
+    )
+
+    renderAnchors()
+
+    const first = await screen.findByTestId('agent-artifact-anchor-1')
+    const second = await screen.findByTestId('agent-artifact-anchor-2')
+    await waitFor(() => {
+      expect(first).toHaveTextContent('交互卡 · v2')
+      expect(second).toHaveTextContent('讲解图解 · v1')
+    })
+    expect(second).toHaveTextContent('图解 2')
+    expect(first).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(first)
+    expect(first).toHaveAttribute('data-selected', 'true')
+    expect(first).toHaveAttribute('aria-pressed', 'true')
+    expect(first).toHaveTextContent('关闭副栏')
+    expect(second).toHaveTextContent('打开副栏')
+
+    fireEvent.click(first)
+    expect(threadWorkbenchBridge.getArtifactAnchor('thread-1')).toBeNull()
+    expect(first).toHaveAttribute('data-selected', 'false')
     snapSpy.mockRestore()
   })
 })

@@ -5,7 +5,11 @@ import { ThreadOpenUICard } from '@/components/study-thread/ThreadOpenUICard'
 import { Button } from '@/components/ui/button'
 import { Collapse } from '@/components/ui/collapse'
 import { Icon } from '@/components/ui/icon'
-import type { AgentConversationArtifact } from '@/lib/agent/conversation-artifacts'
+import {
+  formatArtifactMeta,
+  formatArtifactTitle,
+  type AgentConversationArtifact,
+} from '@/lib/agent/conversation-artifacts'
 
 function rendersAsOpenUI(artifact: AgentConversationArtifact): boolean {
   if (artifact.rendererKind) return artifact.rendererKind === 'openui'
@@ -30,7 +34,8 @@ function AgentConversationArtifactCard({
 }) {
   const [open, setOpen] = useState(false)
   const panelId = useId()
-  const label = artifact.title ? `图解 ${index + 1}：${artifact.title}` : `图解 ${index + 1}`
+  const label = formatArtifactTitle(index + 1, artifact.title)
+  const meta = formatArtifactMeta(artifact)
   return (
     <article
       data-testid={`agent-conversation-artifact-${index + 1}`}
@@ -58,8 +63,15 @@ function AgentConversationArtifactCard({
               .join(' ')}
             iconClassName="size-4"
           />
-          <span className="min-w-0 truncate">{label}</span>
-          <span className="ml-auto shrink-0 text-[var(--secondary)]">{open ? '收起' : '展开'}</span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="min-w-0 truncate">{label}</span>
+            {meta ? (
+              <span className="min-w-0 truncate text-xs font-normal text-[var(--muted)]">
+                {meta}
+              </span>
+            ) : null}
+          </span>
+          <span className="ml-auto shrink-0 text-[var(--secondary)]">{open ? '收起预览' : '展开预览'}</span>
         </Button>
         <Button
           type="button"
@@ -68,7 +80,7 @@ function AgentConversationArtifactCard({
           data-testid={`agent-conversation-artifact-open-${index + 1}`}
           onClick={() => onOpenArtifact(artifact.artifactId)}
         >
-          在中央打开
+          打开副栏
         </Button>
       </div>
       <Collapse id={panelId} open={open}>

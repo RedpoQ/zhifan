@@ -1175,3 +1175,95 @@ def test_preview_is_read_only(tmp_path: Path, owner: _ThreadOwner) -> None:
 
     assert response.status_code == 200
     assert _nothing_written(store)
+
+
+def test_run_accepts_matching_central_workbench_and_renders_it_in_prompt(
+    tmp_path: Path, owner: _ThreadOwner
+) -> None:
+    runtime = FakeRuntime(
+        outcome=RuntimeOutcome(
+            finish_reason=FinishReason.COMPLETED, final_response="收到"
+        )
+    )
+    services, _store, _clock = _wire(db_path=_db(tmp_path), runtime=runtime)
+    conversation = services.conversations.create(title="线程对话")
+    owner.add(_bundle(conversation_id=conversation.id))
+    client = _client()
+    stamp = client.get(
+        "/api/agent/learning-context", params={"studyThreadId": "thr-1"}
+    ).json()["stamp"]
+
+    created = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "当前这一步是什么意思？",
+            "context": {
+                "studyThreadId": "thr-1",
+                **stamp,
+                "centralWorkbench": {
+                    "threadId": "thr-1",
+                    "tab": "explainer",
+                    "artifact": {
+                        "artifactId": "art_central_1",
+                        "revision": 2,
+                        "title": "二分查找演示",
+                        "kind": "interactive_html",
+                        "summary": "每次折半缩小范围。",
+                        "currentStep": {
+                            "step": 2,
+                            "total": 4,
+                            "label": "比较中点",
+                            "text": "目标小于中点，保留左半段。",
+                            "page": 3,
+                        },
+                    },
+                },
+            },
+        },
+    )
+
+    assert created.status_code == 202, created.text
+    run_id = created.json()["runId"]
+    record = _store.get_run(run_id)
+    assert record is not None
+    assert record.context["centralWorkbench"]["threadId"] == "thr-1"
+    assert record.context["centralWorkbench"]["artifact"]["artifactId"] == "art_central_1"
+    rendered = prompt.render_prompt(
+        user_input="当前这一步是什么意思？",
+        central_workbench=record.context["centralWorkbench"],
+    )
+    assert "二分查找演示" in rendered
+    assert "art_central_1" in rendered
+    assert "当前可视化步骤：2/4 · 比较中点" in rendered
+    assert "目标小于中点，保留左半段。" in rendered
+
+
+def test_run_rejects_mismatched_central_workbench_thread_before_writing(
+    tmp_path: Path, owner: _ThreadOwner
+) -> None:
+    services, store, _clock = _wire(db_path=_db(tmp_path))
+    conversation = services.conversations.create(title="线程对话")
+    owner.add(_bundle(conversation_id=conversation.id))
+    client = _client()
+    stamp = client.get(
+        "/api/agent/learning-context", params={"studyThreadId": "thr-1"}
+    ).json()["stamp"]
+
+    response = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "现在看的是什么？",
+            "context": {
+                "studyThreadId": "thr-1",
+                **stamp,
+                "centralWorkbench": {
+                    "threadId": "thr-other",
+                    "tab": "explainer",
+                    "artifact": None,
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 422, response.text
+    assert store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []

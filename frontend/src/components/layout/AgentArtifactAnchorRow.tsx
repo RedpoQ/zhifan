@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button'
+import { formatArtifactTitle } from '@/lib/agent/conversation-artifacts'
 import { agentSession } from '@/lib/agent/session-store'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 
@@ -8,50 +9,62 @@ export type ArtifactAnchorRowProps = {
   /** 本对话里的序号（从 1 起）：没有标题时它就是这一行的全部标签。 */
   index: number
   title?: string
+  meta?: string | null
+  selected?: boolean
   testId: string
   className?: string
 }
 
 /**
- * 右栏的图解锚点：**一行**一个入口，不内嵌任何 OpenUI 渲染。
- *
- * 「点哪张看哪张」只有一份实现——点一下经 `threadWorkbenchBridge.openArtifact`
- * 让中央「建模理解」定位到这一份工件并切到讲解视图。同一份工件重复点，写进去的
- * 还是同一个工件 ID，中央不会多出第二个视图。
- *
- * 不抢焦、不打断当前编辑；未读提醒只由用户这次点击清掉。右栏的工件入口
- * （`AgentArtifactAnchors`）只渲染这一行，标签规则只有一份。
+ * 右栏的图解导航行：点击在副栏打开该图解，再次点击（或选中态点「关闭副栏」）关闭副栏。
  */
 export function ArtifactAnchorRow({
   threadId,
   artifactId,
   index,
   title,
+  meta,
+  selected = false,
   testId,
   className,
 }: ArtifactAnchorRowProps) {
-  const label = title ? `图解 ${index}：${title}` : `图解 ${index}`
+  const label = formatArtifactTitle(index, title)
+  const actionLabel = selected ? '关闭副栏' : '打开副栏'
   return (
     <Button
       type="button"
-      variant="ghost"
+      variant={selected ? 'secondary' : 'ghost'}
       className={[
         'h-auto min-h-8 w-full justify-between gap-2 px-2 py-1 text-left text-xs',
+        selected ? 'border border-[var(--brand-border)] font-medium text-[var(--ink)]' : '',
         className ?? '',
       ]
         .filter(Boolean)
         .join(' ')}
       data-testid={testId}
       data-artifact-id={artifactId}
-      aria-label={`在中央查看${label}`}
-      title={title ? `${title} → 定位到中央` : '定位到中央'}
+      data-selected={selected ? 'true' : 'false'}
+      aria-pressed={selected}
+      aria-label={selected ? `关闭副栏${label}` : `在副栏打开${label}`}
+      title={title ? `${title}${meta ? `（${meta}）` : ''} → ${actionLabel}` : actionLabel}
       onClick={() => {
         agentSession.markArtifactsViewed()
+        if (selected) {
+          threadWorkbenchBridge.setArtifactAnchor(threadId, null)
+          return
+        }
         threadWorkbenchBridge.openArtifact(threadId, artifactId)
       }}
     >
-      <span className="min-w-0 truncate">{label}</span>
-      <span className="shrink-0 text-[var(--muted)]">定位到中央 →</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="min-w-0 truncate">{label}</span>
+        {meta ? (
+          <span className="min-w-0 truncate text-xs font-normal text-[var(--muted)]">
+            {meta}
+          </span>
+        ) : null}
+      </span>
+      <span className="shrink-0 text-[var(--muted)]">{actionLabel}</span>
     </Button>
   )
 }

@@ -20,6 +20,7 @@ import {
   requestThreadChallengeFeedback,
   startThreadChallenge,
   submitThreadChallenge,
+  type SourceState,
   type StudyThread,
   type StudyThreadChallenge,
   type StudyThreadScheduleProjection,
@@ -28,10 +29,17 @@ import {
 import { captureChallengeSnapshot, isModelFeedback, matchesChallenge, visibleChallengeSnapshot, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
 import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { REVIEW_SELF_ASSESSMENT_TEXT } from '@/lib/review/review-labels'
+import {
+  THREAD_SOURCE_COPY,
+  threadSourceBindingKey,
+  threadSourceMode,
+  type ThreadSourceMode,
+} from '@/lib/study-thread/thread-source-state'
 import type { CentralPracticeRequest } from '@/lib/study-thread/thread-workbench-bridge'
 
 type ThreadChallengeSectionProps = {
   thread: StudyThread
+  sourceState?: SourceState
   activeChallenge: StudyThreadChallenge | null
   schedule: StudyThreadScheduleProjection | null
   isPrimaryFocus?: boolean
@@ -42,6 +50,7 @@ type ThreadChallengeSectionProps = {
   snapshot: ChallengeSnapshot | null
   setSnapshot: Dispatch<SetStateAction<ChallengeSnapshot | null>>
   onOpenExplainer: (responseId: string) => void
+  onBindMaterial?: () => void
   externalTriggerError?: string | null
   practiceRequest?: CentralPracticeRequest | null
   onPracticeRequestHandled?: (requestId: number) => void
@@ -65,6 +74,7 @@ function formatDueDate(iso: string | null): string {
 
 export function ThreadChallengeSection({
   thread,
+  sourceState,
   activeChallenge,
   schedule,
   isPrimaryFocus = false,
@@ -75,12 +85,27 @@ export function ThreadChallengeSection({
   snapshot,
   setSnapshot,
   onOpenExplainer,
+  onBindMaterial,
   externalTriggerError = null,
   practiceRequest = null,
   onPracticeRequestHandled,
 }: ThreadChallengeSectionProps) {
   const modelBlocked = modelBlockedReason !== null
   const modelPending = modelCapabilityLoading && !modelBlocked
+  const effectiveSourceMode: ThreadSourceMode = sourceState
+    ? threadSourceMode(sourceState)
+    : thread.sourceRef?.documentId && thread.sourceRef?.learningUnitId
+      ? 'ready'
+      : 'none'
+  const sourceReady = effectiveSourceMode === 'ready'
+  const sourceKey = threadSourceBindingKey(
+    thread.id,
+    sourceState ?? {
+      status: sourceReady ? 'ready' : 'none',
+      source: thread.sourceRef,
+      detail: null,
+    },
+  )
   const operations = useOperationGate()
   const [start, setStart] = useState<ActionPhase>({ status: 'idle' })
   const starting = start.status === 'pending'
@@ -88,10 +113,21 @@ export function ThreadChallengeSection({
   const [manualModeOpen, setManualModeOpen] = useState(false)
   const [manualPrompt, setManualPrompt] = useState('')
 
-  const [boundPickerOpen, setBoundPickerOpen] = useState(false)
-  const [practiceCandidates, setPracticeCandidates] = useState<ThreadPracticeQuestion[] | null>(null)
+  const [boundPickerState, setBoundPickerState] = useState({ key: '', open: false })
+  const [practiceCandidatesState, setPracticeCandidatesState] = useState<{
+    key: string
+    items: ThreadPracticeQuestion[]
+  } | null>(null)
   // 与上面四个请求一致：读取中不可能同时带着错误（#578 R-11）。
-  const [practiceLoad, setPracticeLoad] = useState<ActionPhase>({ status: 'idle' })
+  const [practiceLoadState, setPracticeLoadState] = useState<{
+    key: string
+    phase: ActionPhase
+  } | null>(null)
+  const boundPickerOpen = boundPickerState.key === sourceKey && boundPickerState.open
+  const practiceCandidates =
+    practiceCandidatesState?.key === sourceKey ? practiceCandidatesState.items : null
+  const practiceLoad: ActionPhase =
+    practiceLoadState?.key === sourceKey ? practiceLoadState.phase : { status: 'idle' }
   const practiceLoading = practiceLoad.status === 'pending'
   const practiceError = practiceLoad.status === 'error' ? practiceLoad.message : null
 
@@ -209,32 +245,39 @@ export function ThreadChallengeSection({
 
   async function handleToggleBoundPicker() {
     if (boundPickerOpen) {
-      setBoundPickerOpen(false)
+      setBoundPickerState({ key: sourceKey, open: false })
       return
     }
-    setBoundPickerOpen(true)
+    setBoundPickerState({ key: sourceKey, open: true })
     if (practiceCandidates !== null || practiceLoading) return
-    setPracticeLoad({ status: 'pending' })
+    const requestKey = sourceKey
+    setPracticeLoadState({ key: requestKey, phase: { status: 'pending' } })
     try {
       const response = await listThreadPracticeQuestions(thread.id)
-      setPracticeCandidates(response.questions)
+      setPracticeCandidatesState({ key: requestKey, items: response.questions })
       if (response.questions.length === 0) {
-        setPracticeLoad({
-          status: 'error',
-          message:
-            response.reason === 'thread_has_no_source_unit'
-              ? '当前学习还没有绑定资料章节，暂时没有可绑定的标准题。'
-              : modelBlocked
-                ? '本单元暂时没有可绑定的标准题，可继续手动出题。'
-                : '本单元暂时没有可绑定的标准题，可继续手动或让 AI 出题。',
+        setPracticeLoadState({
+          key: requestKey,
+          phase: {
+            status: 'error',
+            message:
+              response.reason === 'thread_has_no_source_unit'
+                ? THREAD_SOURCE_COPY.standardQuestionsBlocked('none')
+                : modelBlocked
+                  ? '本单元暂时没有可绑定的标准题，可继续手动出题。'
+                  : '本单元暂时没有可绑定的标准题，可继续手动或让 AI 出题。',
+          },
         })
         return
       }
-      setPracticeLoad({ status: 'idle' })
+      setPracticeLoadState({ key: requestKey, phase: { status: 'idle' } })
     } catch (reason: unknown) {
-      setPracticeLoad({
-        status: 'error',
-        message: reason instanceof Error ? reason.message : '读取标准题失败，请重试',
+      setPracticeLoadState({
+        key: requestKey,
+        phase: {
+          status: 'error',
+          message: reason instanceof Error ? reason.message : '读取标准题失败，请重试',
+        },
       })
     }
   }
@@ -252,7 +295,7 @@ export function ThreadChallengeSection({
           if (!candidate) {
             throw new Error(
               response.reason === 'thread_has_no_source_unit'
-                ? '当前学习还没有绑定资料章节，暂时没有可作的正式题。'
+                ? THREAD_SOURCE_COPY.standardQuestionsBlocked('none')
                 : '本单元暂时没有可自动判定的正式题，可继续手动出题。',
             )
           }
@@ -267,8 +310,8 @@ export function ThreadChallengeSection({
           mode: 'manual',
           practiceQuestionId: questionId,
         })
-        setBoundPickerOpen(false)
-        setPracticeCandidates(null)
+        setBoundPickerState({ key: '', open: false })
+        setPracticeCandidatesState(null)
         setAnswerDraft({ promptId: null, text: '' })
         setAssessmentDraft({ promptId: null, value: '' })
         setSelectedOptions({ promptId: null, keys: [] })
@@ -508,7 +551,7 @@ export function ThreadChallengeSection({
               >
                 手动出题继续
               </Button>
-              {thread.sourceRef?.learningUnitId && (
+              {sourceReady && (
                 <Button
                   type="button"
                   variant="secondary"
@@ -522,6 +565,51 @@ export function ThreadChallengeSection({
                 </Button>
               )}
             </div>
+
+            {!sourceReady && effectiveSourceMode === 'invalid' && (
+              <div
+                role="status"
+                data-testid="challenge-standard-question-blocked"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
+              >
+                <p className="min-w-0 flex-1 leading-relaxed">
+                  {THREAD_SOURCE_COPY.standardQuestionsBlocked('invalid')}
+                </p>
+                {onBindMaterial && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="h-7 min-h-0 shrink-0 px-2 text-xs"
+                    onClick={onBindMaterial}
+                  >
+                    {THREAD_SOURCE_COPY.rebindAction}
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {!sourceReady && effectiveSourceMode === 'none' && (
+              <div
+                data-testid="challenge-standard-question-hint"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-[var(--panel-bg)] px-3 py-2 text-xs text-[var(--secondary)]"
+              >
+                <p className="min-w-0 flex-1 leading-relaxed">
+                  {modelBlocked
+                    ? THREAD_SOURCE_COPY.freeTopicStandardQuestionModelBlocked
+                    : THREAD_SOURCE_COPY.freeTopicStandardQuestionHint}
+                </p>
+                {onBindMaterial && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-7 min-h-0 shrink-0 px-2 text-xs"
+                    onClick={onBindMaterial}
+                  >
+                    {THREAD_SOURCE_COPY.bindAction}
+                  </Button>
+                )}
+              </div>
+            )}
 
             {boundPickerOpen && (
               <div className="space-y-2 rounded-card bg-[var(--paper)] p-3">

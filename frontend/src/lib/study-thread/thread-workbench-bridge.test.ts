@@ -61,4 +61,32 @@ describe('threadWorkbenchBridge 工件锚点（#217）', () => {
     expect(threadWorkbenchBridge.getArtifactAnchor('t1')).toBeNull()
     expect(threadWorkbenchBridge.getTabForThread('t1')).toBeNull()
   })
+
+  it('按线程保存中央当前工件和交互步骤，切换到无工件视图时可以明确清空', () => {
+    threadWorkbenchBridge.setCentralWorkbench('t1', {
+      tab: 'explainer',
+      artifact: {
+        artifactId: 'art_a',
+        revision: 2,
+        title: '二分查找',
+        kind: 'interactive_html',
+        summary: '每次把区间折半。',
+        currentStep: { step: 2, total: 4, label: '缩小区间', text: '保留左半段。', page: 3 },
+        interaction: null,
+      },
+    })
+
+    expect(threadWorkbenchBridge.getCentralWorkbench('t1')).toEqual({
+      threadId: 't1',
+      tab: 'explainer',
+      artifact: expect.objectContaining({ artifactId: 'art_a', currentStep: { step: 2, total: 4, label: '缩小区间', text: '保留左半段。', page: 3 } }),
+    })
+
+    threadWorkbenchBridge.setCentralWorkbench('t1', { tab: 'challenge', artifact: null })
+    expect(threadWorkbenchBridge.getCentralWorkbench('t1')).toEqual({
+      threadId: 't1',
+      tab: 'challenge',
+      artifact: null,
+    })
+  })
 })

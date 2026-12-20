@@ -32,6 +32,7 @@ from app.services.explainer_generic_script import (
     GENERIC_EXECUTABLE_SCRIPT_SHA256,
 )
 from app.services.explainer_svg_visualization import (
+    SVG_VISUALIZATION_SCRIPT_LEGACY_SHA256,
     SVG_VISUALIZATION_SCRIPT_SHA256,
 )
 from app.services.explainer_visualization_plan import read_visualization_plan
@@ -44,6 +45,7 @@ TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256 = frozenset(
         "c0de6c81e7944498621bdc8c0fe258c289dff05e5308100b62991742f0da949a",
         "3e224cdb40877dea36e201d4721f5d01e3099f41b78457362aae51e88b01037f",
         "722c6c4de458b98e60c6f5c1bf7460018e3f7ba21abe997aa9e1aeef87ca52b8",
+        "ba8f729fd5d175dccf7a9d34fdd62f711b2af094499359864e6e43484371fa61",
     }
 )
 
@@ -150,6 +152,7 @@ def project_known_script(html: str) -> str:
         digest in (GENERIC_EXECUTABLE_SCRIPT_SHA256, EXECUTABLE_SCRIPT_SHA256)
         or digest in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
         or digest == SVG_VISUALIZATION_SCRIPT_SHA256
+        or digest in SVG_VISUALIZATION_SCRIPT_LEGACY_SHA256
     )
     if known_generic:
         candidate = html

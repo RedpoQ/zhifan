@@ -184,16 +184,17 @@ function typeAndSend(text: string) {
 }
 
 describe('教练顶部', () => {
-  it('shows the same read-only empty context on a notes or reading route', async () => {
+  it('shows global scope on notes and read-only empty context on reading route', async () => {
     const { unmount } = renderDock('/notes')
     fireEvent.click(agentTrigger())
     const badge = screen.getByTestId('agent-context-badge')
-    expect(badge).toHaveTextContent('当前未关联学习内容')
+    expect(badge).toHaveTextContent('全局学习导航')
     expect(within(badge).queryByRole('button')).not.toBeInTheDocument()
     expect(within(badge).queryByRole('link')).not.toBeInTheDocument()
     await screen.findByTestId('agent-unconfigured')
     unmount()
     setAgentOpen(false)
+    act(() => agentSession.reset())
 
     renderDock('/read/doc_1/unit_2')
     fireEvent.click(agentTrigger())

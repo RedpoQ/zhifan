@@ -874,7 +874,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       get: () => fakeFrameWin,
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /演示状态记入笔记/ }))
+    fireEvent.click(screen.getByRole('button', { name: /记录当前步骤到本线程笔记/ }))
     expect(postMessage).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'zhifan:explainer:request-snapshot' }),
       '*',
@@ -956,7 +956,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       get: () => fakeFrameWin,
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /演示状态记入笔记/ }))
+    fireEvent.click(screen.getByRole('button', { name: /记录当前步骤到本线程笔记/ }))
     const [{ requestId }] = postMessage.mock.calls[0] as [{ requestId: string }]
     act(() => {
       window.dispatchEvent(
@@ -1281,15 +1281,15 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     )
   })
 
-  it('shows 前往资料库上传资料 as sole primary without disabled 确认绑定资料 when no documents exist (#157)', async () => {
+  it('shows inline 上传资料 as sole primary without disabled 确认绑定资料 when no documents exist (#157/#1061)', async () => {
     getBundleMock.mockResolvedValue(fixtureBundle())
     getDocumentsMock.mockResolvedValue({ documents: [], total: 0 })
 
     renderThread()
 
     fireEvent.click(await screen.findByRole('button', { name: '去绑定资料' }))
-    const uploadLink = await screen.findByRole('link', { name: '前往资料库上传资料' })
-    expect(uploadLink.className).toContain('bg-[var(--primary)]')
+    const uploadButton = await screen.findByRole('button', { name: '上传资料' })
+    expect(uploadButton.className).toContain('bg-[var(--primary)]')
     expect(screen.queryByRole('button', { name: '确认绑定资料' })).not.toBeInTheDocument()
   })
 
@@ -1662,9 +1662,9 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     })
     try {
       fireEvent.click(screen.getByRole('button', { name: '导图' }))
-      const map = screen.getByRole('dialog', { name: '项目知识导图' })
+      const map = screen.getByRole('dialog', { name: '资料范围导图' })
       expect(within(map).getByTestId('knowledge-map-no-document')).toHaveTextContent(
-        '当前还没有绑定资料',
+        '自由课题',
       )
       fireEvent.click(within(map).getByRole('button', { name: '关闭导图' }))
       expect(map).not.toBeInTheDocument()

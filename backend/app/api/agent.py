@@ -21,11 +21,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Body, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 
-from app.api.agent_context_request import (
-    learning_selection,
-    selection_request_from_query,
-    validation_failed,
-)
+from app.api import agent_context_request as ctx
 from app.api.agent_drafts import to_provider_draft as _draft
 from app.services import study_thread_coach_recommendation as coach_recommendation
 from app.services.agent import learning_context
@@ -550,7 +546,7 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
                 "no agent runtime is configured; DSH integration is not authorized yet"
             )
         )
-    selection = learning_selection(request.context)
+    selection = ctx.learning_selection(request.context)
     learning = None
     if selection.ids or selection.global_scope or selection.selection is not None:
         try:
@@ -597,6 +593,7 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             learning=learning,
             thread=thread,
             global_scope=selection.global_scope,
+            extra_context=ctx.central_workbench_extra(request.context, thread),
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
@@ -638,7 +635,7 @@ def preview_learning_context(
             },
         )
     if scope is not None and scope != "global":
-        raise validation_failed("scope 只支持 global。")
+        raise ctx.validation_failed("scope 只支持 global。")
     global_scope = scope == "global"
     selected_ids = (
         goalId,
@@ -648,7 +645,7 @@ def preview_learning_context(
         submissionObservationId,
         submissionArtifactId,
     )
-    selection = selection_request_from_query(
+    selection = ctx.selection_request_from_query(
         document_id=selectionDocumentId,
         learning_unit_id=selectionLearningUnitId,
         content_revision_id=selectionContentRevisionId,
@@ -658,7 +655,7 @@ def preview_learning_context(
         quote=selectionQuote,
     )
     if global_scope and (any(value is not None for value in selected_ids) or selection is not None):
-        raise validation_failed("scope=global 不能与其他学习上下文选择同时使用。")
+        raise ctx.validation_failed("scope=global 不能与其他学习上下文选择同时使用。")
     services = _services()
     try:
         context = learning_context.resolve_learning_context(

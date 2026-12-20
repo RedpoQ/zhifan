@@ -266,6 +266,7 @@ export const EMPTY_THREAD_PANE_CONTENT: ThreadPaneContent = Object.freeze({
 
 const entries = new Map<string, ThreadPaneContent>()
 const listeners = new Map<string, Set<() => void>>()
+const explainReadSeq = new Map<string, number>()
 const practiceReadSeq = new Map<string, number>()
 const practiceGenerationSeq = new Map<string, number>()
 
@@ -399,18 +400,24 @@ export const paneContentStore = {
   },
 
   /** 读缓存前调用。已有内容时保持相位不变，避免把「已就绪」闪成「读取中」。 */
-  beginExplainerRead(threadId: string): void {
+  beginExplainerRead(threadId: string): number {
+    const readToken = nextPracticeSeq(explainReadSeq, threadId)
     const current = read(threadId).explain
-    if (current.explainer || current.phase === 'loading' || current.phase === 'generating') return
-    if (explainerReadFailureReason(current)) return
+    if (current.explainer || current.phase === 'loading' || current.phase === 'generating') {
+      return readToken
+    }
+    if (explainerReadFailureReason(current)) return readToken
     patchExplain(threadId, { phase: 'loading' })
+    return readToken
   },
 
   /** 缓存读结束。空缓存和服务端报告的模型不可用是不同的结果。 */
   resolveExplainerRead(
     threadId: string,
     result: UnitExplainerResponse | ModelNotConfiguredError | 'model-available' | null,
+    readToken?: number,
   ): void {
+    if (readToken !== undefined && readToken !== explainReadSeq.get(threadId)) return
     const current = read(threadId).explain
     // 生成中的结果更新，不能被另一处（工作区标签 / 线程页）更早发起的缓存读覆盖。
     if (current.phase === 'generating') return
@@ -434,11 +441,18 @@ export const paneContentStore = {
   },
 
   beginExplainerGeneration(threadId: string): void {
+    nextPracticeSeq(explainReadSeq, threadId)
     patchExplain(threadId, { phase: 'generating', failure: null })
   },
 
   resolveExplainerGeneration(threadId: string, explainer: UnitExplainerResponse): void {
+    nextPracticeSeq(explainReadSeq, threadId)
     patchExplain(threadId, { phase: 'ready', explainer, failure: null })
+  },
+
+  resetExplainerForSourceChange(threadId: string): void {
+    nextPracticeSeq(explainReadSeq, threadId)
+    patchExplain(threadId, { phase: 'idle', explainer: null, failure: null })
   },
 
   /** 生成失败：保留 `explainer`，只记失败与重试动作。 */
@@ -853,6 +867,7 @@ export const paneContentStore = {
   resetForTests(): void {
     entries.clear()
     listeners.clear()
+    explainReadSeq.clear()
     practiceReadSeq.clear()
     practiceGenerationSeq.clear()
     clearAllPracticeDrafts()

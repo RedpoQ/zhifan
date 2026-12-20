@@ -43,6 +43,64 @@ export function findOpenContentTab(
   return null
 }
 
+export function artifactContentRef(artifact: {
+  artifactId: string
+  artifactKind?: string | null
+  rendererKind?: string | null
+  revision?: number | null
+}): ContentRef {
+  const kind = artifact.rendererKind ?? artifact.artifactKind
+  if (kind === 'interactive_html') {
+    return {
+      kind: 'explainer',
+      id: artifact.artifactId,
+      ...(typeof artifact.revision === 'number' && artifact.revision > 0
+        ? { revision: artifact.revision }
+        : {}),
+    }
+  }
+  return { kind: 'openui', id: artifact.artifactId }
+}
+
+/**
+ * 在工作区并排打开两份内容：主内容落在当前焦点分区，副内容优先复用已有其它分区，
+ * 仅在只有一个分区时横向分屏，不生成无意义的空分区。
+ */
+export function openContentInSplit(
+  primary: ContentRef,
+  secondary: ContentRef,
+  store: WorkspaceStore = workspaceStore,
+): { primary: { paneId: string; tabId: string }; secondary: { paneId: string; tabId: string } } {
+  const primaryCoord = openContent(primary, store)
+  const existingSecondary = findOpenContentTab(secondary, store)
+  if (existingSecondary && existingSecondary.paneId !== primaryCoord.paneId) {
+    store.focusTab(existingSecondary.paneId, existingSecondary.tabId)
+    return { primary: primaryCoord, secondary: existingSecondary }
+  }
+  const snapshot = store.getSnapshot()
+  const otherPaneIds = Object.keys(snapshot.layout.panes).filter((id) => id !== primaryCoord.paneId)
+  let targetPaneId = otherPaneIds[0] ?? null
+  if (!targetPaneId) {
+    const before = new Set(Object.keys(snapshot.layout.panes))
+    store.split(primaryCoord.paneId, 'horizontal')
+    const afterPanes = Object.keys(store.getSnapshot().layout.panes)
+    targetPaneId = afterPanes.find((id) => !before.has(id)) ?? primaryCoord.paneId
+  }
+  if (existingSecondary) {
+    if (targetPaneId !== primaryCoord.paneId) {
+      store.moveTab(existingSecondary.tabId, targetPaneId)
+      return {
+        primary: primaryCoord,
+        secondary: { paneId: targetPaneId, tabId: existingSecondary.tabId },
+      }
+    }
+    store.focusTab(existingSecondary.paneId, existingSecondary.tabId)
+    return { primary: primaryCoord, secondary: existingSecondary }
+  }
+  const secondaryCoord = openContent(secondary, store, { paneId: targetPaneId })
+  return { primary: primaryCoord, secondary: secondaryCoord }
+}
+
 /**
  * 打开内容：已打开就只切焦点，否则新增一个标签。
  *

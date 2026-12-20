@@ -75,6 +75,7 @@ import {
 } from '@/lib/clients/study-threads'
 import { openContent } from '@/lib/workspace/open-content'
 import type { ReadingSelectionRequest } from '@/lib/workspace/reading-selection'
+import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 
 /** 本次构建没有接入 Agent 对话时唯一的一句话（空状态与运行错误共用，文案归 model-guidance）。 */
 export const RUNTIME_UNAVAILABLE_REASON = modelGuidance('no_runtime').detail
@@ -1684,6 +1685,14 @@ export function createAgentSessionStore(): AgentSessionStore {
     for (const [key, value] of Object.entries(preview.stamp ?? {})) {
       if (key.startsWith('selection') && !selectionConfirmed) continue
       if (value !== null && value !== undefined) payload[key] = value
+    }
+    if (selection.studyThreadId) {
+      payload.centralWorkbench =
+        threadWorkbenchBridge.getCentralWorkbench(selection.studyThreadId) ?? {
+          threadId: selection.studyThreadId,
+          tab: 'source',
+          artifact: null,
+        }
     }
     return payload
   }

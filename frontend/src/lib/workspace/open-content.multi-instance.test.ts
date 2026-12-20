@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_MAX_PANES } from './layout'
-import { findOpenContentTab, openContent } from './open-content'
+import { artifactContentRef, findOpenContentTab, openContent, openContentInSplit } from './open-content'
 import { createWorkspaceStore } from './workspace-store'
 
 function allTabs(store: ReturnType<typeof createWorkspaceStore>) {
@@ -109,5 +109,52 @@ describe('同一讲解的多个实例', () => {
     expect(findOpenContentTab({ kind: 'explainer', id: 'art_a', revision: 1 }, store)).toBeNull()
     expect(findOpenContentTab({ kind: 'explainer', id: 'art_a', revision: 2 }, store)).toEqual(second)
     expect(allTabs(store)).toHaveLength(1)
+  })
+
+  it('分屏打开主讲解和副图解：单分区时横切一次，已有副分区时直接复用，不产生空分区（#1059）', () => {
+    const store = createWorkspaceStore({ workspaceId: 'ws_split' })
+    const primary = artifactContentRef({
+      artifactId: 'art_lesson',
+      artifactKind: 'interactive_html',
+      revision: 2,
+    })
+    const secondary = artifactContentRef({
+      artifactId: 'art_card',
+      artifactKind: 'openui',
+    })
+    expect(primary).toEqual({ kind: 'explainer', id: 'art_lesson', revision: 2 })
+    expect(secondary).toEqual({ kind: 'openui', id: 'art_card' })
+
+    const first = openContentInSplit(primary, secondary, store)
+    expect(first.primary.paneId).not.toBe(first.secondary.paneId)
+    expect(Object.keys(store.getSnapshot().layout.panes)).toHaveLength(2)
+
+    const third = artifactContentRef({ artifactId: 'art_other', rendererKind: 'interactive_html', revision: 1 })
+    const reused = openContentInSplit(primary, third, store)
+    expect(reused.secondary.paneId).toBe(first.secondary.paneId)
+    expect(Object.keys(store.getSnapshot().layout.panes)).toHaveLength(2)
+  })
+
+  it('副图解已打开在主分区时直接移到副分区，不留空分区（#1059）', () => {
+    const store = createWorkspaceStore({ workspaceId: 'ws_move' })
+    const primary = artifactContentRef({
+      artifactId: 'art_primary',
+      artifactKind: 'interactive_html',
+      revision: 1,
+    })
+    const secondary = artifactContentRef({
+      artifactId: 'art_secondary',
+      artifactKind: 'openui',
+    })
+    const opened = openContent(secondary, store)
+    expect(Object.keys(store.getSnapshot().layout.panes)).toHaveLength(1)
+
+    const result = openContentInSplit(primary, secondary, store)
+    const panes = store.getSnapshot().layout.panes
+    expect(Object.keys(panes)).toHaveLength(2)
+    expect(result.primary.paneId).toBe(opened.paneId)
+    expect(result.secondary.paneId).not.toBe(result.primary.paneId)
+    expect(panes[result.primary.paneId]?.tabs.map((tab) => tab.content)).toEqual([primary])
+    expect(panes[result.secondary.paneId]?.tabs.map((tab) => tab.content)).toEqual([secondary])
   })
 })

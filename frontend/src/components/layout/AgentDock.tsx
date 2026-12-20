@@ -358,8 +358,8 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
     // 即使不能发送，也要恢复本地已保存的工件。线程页由 bindStudyThread 指定对话。
     if (!pathname.startsWith('/threads/')) {
       void agentSession.recover()
-      // 今天默认是全局学习导航：不沿用任何刚离开的线程绑定/旧历史。
-      if (pathname === '/') void agentSession.enterGlobalScope()
+      // 首页与笔记页默认是全局学习导航：不沿用刚离开的线程绑定或旧历史。
+      if (pathname === '/' || pathname === '/notes') void agentSession.enterGlobalScope()
     }
     return () => {
       const reason: AgentDetachReason =

@@ -7,17 +7,19 @@ import { getLearningUnits } from '@/lib/api'
 import type { LearningUnitResponse } from '@/lib/api-types'
 import { getLearningUnitRelease, type UnitRelease } from '@/lib/clients/release'
 import { findOrCreateUnitThread } from '@/lib/study-thread/open-unit-thread'
+import { THREAD_SOURCE_COPY } from '@/lib/study-thread/thread-source-state'
 import { KnowledgeMapCanvas } from './KnowledgeMapCanvas'
 import { layoutKnowledgeMap } from './map-layout'
 import './knowledge-map.css'
 
 const RELEASE_READ_CONCURRENCY = 4
 
-export function KnowledgeMapDialog({ documentId, currentUnitId, onClose, onOpenThread }: {
+export function KnowledgeMapDialog({ documentId, currentUnitId, onClose, onOpenThread, onBindMaterial }: {
   documentId: string | null
   currentUnitId: string | null
   onClose: () => void
   onOpenThread: (threadId: string) => void
+  onBindMaterial?: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const opening = useRef<AbortController | null>(null)
@@ -133,7 +135,9 @@ export function KnowledgeMapDialog({ documentId, currentUnitId, onClose, onOpenT
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <Icon icon={GitBranch} className="size-4 text-[var(--primary)]" iconClassName="size-4" />
-            <h2 id={titleId} className="text-base font-semibold text-[var(--ink)]">项目知识导图</h2>
+            <h2 id={titleId} className="text-base font-semibold text-[var(--ink)]">
+              {THREAD_SOURCE_COPY.knowledgeMapTitle}
+            </h2>
             {units && units.length > 0 && (
               <span className="rounded-control bg-[var(--surface-soft)] px-2 py-1 text-xs font-medium tabular-nums text-[var(--secondary)]">
                 共 {units.length} 个单元
@@ -156,18 +160,33 @@ export function KnowledgeMapDialog({ documentId, currentUnitId, onClose, onOpenT
         </header>
         {!documentId ? (
           <div className="flex flex-1 items-center justify-center p-6">
-            <div className="max-w-md space-y-2 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-5 text-center">
+            <div className="max-w-md space-y-3 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-5 text-center">
               <Icon icon={BookOpen} className="mx-auto size-6 text-[var(--secondary)]" iconClassName="size-6" />
               <p
                 role="status"
                 data-testid="knowledge-map-no-document"
                 className="text-sm font-medium text-[var(--ink)]"
               >
-                当前还没有绑定资料，绑定后可以查看项目知识导图。
+                {THREAD_SOURCE_COPY.knowledgeMapNoDocument}
               </p>
               <p className="text-xs leading-relaxed text-[var(--secondary)]">
-                关闭导图后，可在学习工作台绑定已有资料，或在「资料」页导入文档并组织教学。
+                {THREAD_SOURCE_COPY.knowledgeMapNoDocumentDetail}
               </p>
+              {onBindMaterial && (
+                <div className="flex justify-center pt-1">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    className="min-h-8 px-3 text-xs"
+                    onClick={() => {
+                      close()
+                      onBindMaterial()
+                    }}
+                  >
+                    {THREAD_SOURCE_COPY.bindAction}
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         ) : loadFailed ? (
@@ -207,8 +226,11 @@ export function KnowledgeMapDialog({ documentId, currentUnitId, onClose, onOpenT
           </div>
         ) : (
           <>
-            <p className="border-b border-[var(--border-soft)] bg-[var(--panel-bg)] px-4 py-2 text-xs text-[var(--secondary)]">
-              滚轮缩放或拖动空白处平移，点击或按 Enter 打开对应单元工作台；当前单元点击直接返回。
+            <p
+              data-testid="knowledge-map-scope-hint"
+              className="border-b border-[var(--border-soft)] bg-[var(--panel-bg)] px-4 py-2 text-xs text-[var(--secondary)]"
+            >
+              {THREAD_SOURCE_COPY.knowledgeMapScopeHint} 滚轮缩放或拖动空白处平移，点击或按 Enter 打开对应单元工作台；当前单元点击直接返回。
             </p>
             <KnowledgeMapCanvas
               key={pageIndex}

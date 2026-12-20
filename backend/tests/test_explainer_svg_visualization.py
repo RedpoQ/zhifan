@@ -370,6 +370,7 @@ def test_svg_shell_carries_fixed_csp_style_script_and_snapshot_bridge() -> None:
     assert svg_viz.SVG_VISUALIZATION_SCRIPT in html
     assert "zhifan:explainer-height" in html
     assert "zhifan:explainer:request-snapshot" in html
+    assert html.count('type: "zhifan:explainer:snapshot"') == 2
     assert "event.source !== window.parent" in html
     assert "<script>alert" not in html
     document = {
