@@ -966,6 +966,29 @@ export type PracticePackCoachRevealResult = {
   independentMastery: boolean
 }
 
+export type PracticePackHintExposureResult = {
+  status: string
+  threadId: string
+  packId: string | null
+  observationId: string | null
+  tag: string
+  tagLabel: string
+  independentMastery: boolean
+}
+
+export function recordPracticePackHintExposure(
+  threadId: string,
+  idempotencyKey: string,
+  signal?: AbortSignal,
+): Promise<PracticePackHintExposureResult> {
+  return request<PracticePackHintExposureResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/hint-exposure`,
+    json: { idempotencyKey },
+    signal,
+  })
+}
+
 export function recordPracticePackCoachReveal(
   threadId: string,
   itemId: string,

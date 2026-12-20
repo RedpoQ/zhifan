@@ -28,6 +28,7 @@ from app.services import (
     study_thread_continuity as continuity,
     study_thread_objective,
     study_thread_pack_coach_reveal as coach_reveal,
+    study_thread_pack_hint_exposure as hint_exposure,
     study_thread_practice_pack as practice_pack,
     study_thread_service as service,
     study_thread_source_recovery as source_recovery,
@@ -485,6 +486,18 @@ def record_study_thread_practice_pack_coach_reveal(
         coach_reveal.record_practice_pack_coach_reveal,
         thread_id,
         item_id,
+        idempotency_key=body.idempotencyKey,
+    )
+
+
+@router.post("/study-threads/{thread_id}/practice-pack/hint-exposure")
+def record_study_thread_practice_pack_hint_exposure(
+    thread_id: str, body: PracticePackCoachRevealRequest
+):
+    """Record an idempotent hint exposure for the active pack."""
+    return _call(
+        hint_exposure.record_practice_pack_hint_exposure,
+        thread_id,
         idempotency_key=body.idempotencyKey,
     )
 
