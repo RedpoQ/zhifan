@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -101,6 +102,17 @@ def _git_rev(expression: str) -> str | None:
 
 def resolve_run_head(requested: str = "HEAD") -> dict[str, Any]:
     ref = requested.strip() or "HEAD"
+    if ref != "HEAD" and not re.fullmatch(r"[0-9a-f]{40}", ref):
+        return {
+            "requested": requested,
+            "head": None,
+            "tree": None,
+            "resolved": False,
+            "error": (
+                "run HEAD must be HEAD or a full 40-character lowercase commit SHA: "
+                f"{requested!r}"
+            ),
+        }
     head = _git_rev(f"{ref}^{{commit}}")
     if head is None:
         return {
@@ -288,6 +300,8 @@ def build_plan(
     sample_set_id: str = DEFAULT_SAMPLE_SET,
     run_head: str = "HEAD",
     blind_seed: str = DEFAULT_BLIND_SEED,
+    provider_profile: str = "",
+    model: str = "",
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     cases, sample_meta = load_sample_set(sample_set_id)
     head = resolve_run_head(run_head)
@@ -304,6 +318,8 @@ def build_plan(
         "sampleSet": sample_meta,
         "runHead": {"head": head["head"], "tree": head["tree"]},
         "inputsSha256": inputs["overallSha256"],
+        "providerProfile": provider_profile or None,
+        "model": model or None,
     }
     report = {
         "schema": SCHEMA,
@@ -560,6 +576,8 @@ def run_evaluation(
         sample_set_id=sample_set_id,
         run_head=run_head,
         blind_seed=blind_seed,
+        provider_profile=provider_profile,
+        model=model,
     )
     planned_calls = int(plan["budget"]["providerCallsPlanned"])
     problems = authorization_problems(
@@ -773,6 +791,13 @@ def run_evaluation(
             cost = normalized["costUsd"]
             if cost is None:
                 cost_complete = False
+                aborted = True
+                abort_reason = (
+                    "budget cannot be enforced: Provider did not report costUsd"
+                )
+                failures.append(
+                    _failure(case_id, blind_id, "budget_cost_missing", abort_reason)
+                )
             else:
                 spend_total += cost
                 if spend_total > float(budget_usd):
@@ -877,7 +902,11 @@ def run_evaluation(
     summary = scoring_report["summary"]
     total_calls = planned_calls
     missing_calls = not_run_calls + invalid_calls
-    within_budget = spend_total <= float(budget_usd) and calls_made <= max_calls
+    within_budget = (
+        cost_complete
+        and spend_total <= float(budget_usd)
+        and calls_made <= max_calls
+    )
     if missing_calls > 0 and abort_reason:
         plan["failClosed"] = True
         if abort_reason not in plan["failClosedReasons"]:
@@ -1126,7 +1155,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "",
             f"- {report['boundary']}",
             "- 默认 PR 不触发真实模型调用；本工作流只手动或定时运行，报告型不阻塞普通 CI。",
-            "- 相同样本集、运行 HEAD、输入哈希、模型与盲化种子得到同一 `evaluationFingerprint`，"
+            "- 相同样本集、运行 HEAD、输入哈希、provider profile、模型与盲化种子得到同一 `evaluationFingerprint`，"
             "可用相同参数手动复跑并传入 `--rerun-of` 校验。",
             "- 密封映射默认不导出；仅显式 `--unblind-out` 写入独立文件，评分器与主报告不读取。",
             "",

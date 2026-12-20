@@ -421,14 +421,16 @@ levels; it makes zero Provider calls and never reads the sealed mapping.
 (`magpie` with repository secret `MAGPIE_JUDGE_KEY`, or `module:attribute`).
 Over-limit plans, missing configuration, missing results and invalid model
 output fail closed as `NOT RUN` or `FAIL CLOSED` with no automatic retries and
-remaining cases retained as missing/not-run denominators. Completed runs record
+remaining cases retained as missing/not-run denominators. A response without a
+reported cost fails closed (`budget_cost_missing`) instead of continuing under
+an unenforceable budget. Completed runs record
 requested/response model versions, call count, input/output tokens, latency,
-estimated spend when the Provider reports it, per-case blind scoring through
-#1029, and per-case failures; the sealed unblinding mapping is never in the main
-report or scorer input and is written only to a separate `--unblind-out` file.
-The report carries an `evaluationFingerprint` over sample set, run HEAD, inputs,
-arms, model and blind seed so the same evaluation version can be manually rerun
-and checked with `--rerun-of`.
+reported spend, per-case blind scoring through #1029, and per-case failures;
+the sealed unblinding mapping is never in the main report or scorer input and is
+written only to a separate `--unblind-out` file. The report carries an
+`evaluationFingerprint` over provider profile, requested model, sample set, run
+HEAD, inputs, arms and blind seed so the same evaluation version can be
+manually rerun and checked with `--rerun-of`.
 
 `.github/workflows/live-model-teaching-eval.yml` is manual/schedule only
 (`default PR does not trigger real-model calls`); its manual inputs default to

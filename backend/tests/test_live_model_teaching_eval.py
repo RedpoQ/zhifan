@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -281,9 +282,57 @@ def test_budget_overrun_aborts_without_retries_and_records_missing_denominator()
     )
 
 
+def test_missing_cost_fails_closed_and_never_claims_within_budget() -> None:
+    calls: list[dict] = []
+
+    def no_cost_sender(request: dict) -> dict:
+        calls.append(dict(request))
+        return {
+            "reply": "先说明你的判断依据。",
+            "responseModel": "group/test-model-v1",
+            "usage": {"calls": 1, "inputTokens": 100, "outputTokens": 20},
+            "latencyMs": 20.0,
+        }
+
+    report = live.run_evaluation(
+        enable_real_model=True,
+        allow_real_model_cost=True,
+        provider_profile="magpie",
+        model="auto/test-model",
+        max_calls=12,
+        budget_usd=5.0,
+        statement="user approved a fixed budget for #1031 missing cost test",
+        sender=no_cost_sender,
+    )
+
+    assert len(calls) == 1
+    assert report["status"] == "FAIL CLOSED"
+    assert report["failClosed"] is True
+    assert report["budget"]["withinBudget"] is False
+    assert report["budget"]["costComplete"] is False
+    assert report["budget"]["providerCallsMade"] == 1
+    assert report["denominators"]["completedCalls"] == 1
+    assert report["denominators"]["notRun"] == 11
+    assert any(
+        failure["failureType"] == "budget_cost_missing"
+        for failure in report["failures"]
+    )
+
+
 def test_rerun_fingerprint_matches_identical_version_and_rejects_drift() -> None:
-    first, _assembled, _cases = live.build_plan()
-    second, _assembled2, _cases2 = live.build_plan()
+    first = live.run_evaluation(
+        enable_real_model=True,
+        allow_real_model_cost=True,
+        provider_profile="magpie",
+        model="auto/test-model",
+        max_calls=12,
+        budget_usd=5.0,
+        statement="user approved a fixed budget for #1031 baseline test",
+        sender=_good_sender([]),
+    )
+    second, _assembled2, _cases2 = live.build_plan(
+        provider_profile="magpie", model="auto/test-model"
+    )
     assert first["evaluationFingerprint"] == second["evaluationFingerprint"]
     report = live.run_evaluation(
         enable_real_model=True,
@@ -299,7 +348,11 @@ def test_rerun_fingerprint_matches_identical_version_and_rejects_drift() -> None
     assert report["status"] == "COMPLETED"
     assert report["rerunOf"]["evaluationFingerprint"] == first["evaluationFingerprint"]
 
-    drifted, _a, _c = live.build_plan(sample_set_id="teaching-behavior-validation")
+    drifted, _a, _c = live.build_plan(
+        sample_set_id="teaching-behavior-validation",
+        provider_profile="magpie",
+        model="auto/test-model",
+    )
     refused = live.run_evaluation(
         enable_real_model=True,
         allow_real_model_cost=True,
@@ -315,6 +368,25 @@ def test_rerun_fingerprint_matches_identical_version_and_rejects_drift() -> None
     assert any(
         "fingerprint mismatch" in reason
         for reason in refused["failClosedReasons"]
+    )
+
+    other_model_calls: list[dict] = []
+    other_model = live.run_evaluation(
+        enable_real_model=True,
+        allow_real_model_cost=True,
+        provider_profile="magpie",
+        model="auto/other-model",
+        max_calls=12,
+        budget_usd=5.0,
+        statement="user approved a fixed budget for #1031 model mismatch test",
+        sender=_good_sender(other_model_calls),
+        rerun_of=first,
+    )
+    assert other_model["status"] == "NOT RUN"
+    assert other_model_calls == []
+    assert any(
+        "fingerprint mismatch" in reason
+        for reason in other_model["failClosedReasons"]
     )
 
 
@@ -395,6 +467,74 @@ def test_cli_dry_run_writes_report_and_run_without_auth_fails_closed(tmp_path: P
     assert refused_report["failClosed"] is True
     assert refused_report["modelInvocation"]["callsMade"] == 0
     assert refused_report["authorization"]["authorized"] is False
+
+
+def test_cli_relative_out_dir_resolves_from_repo_root() -> None:
+    relative = Path("backend/evals/out/live-model-teaching-eval-relative-test")
+    target = ROOT / relative
+    wrong = ROOT / "backend" / relative
+    shutil.rmtree(target, ignore_errors=True)
+    shutil.rmtree(wrong, ignore_errors=True)
+    try:
+        result = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "scripts" / "backend-python.sh"),
+                "../scripts/ci/live-model-teaching-eval.py",
+                "--out-dir",
+                str(relative),
+            ],
+            cwd=ROOT / "backend",
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stderr
+        assert (target / "report.json").is_file()
+        assert (target / "report.md").is_file()
+        assert not wrong.exists()
+    finally:
+        shutil.rmtree(target, ignore_errors=True)
+
+
+def test_run_head_requires_full_commit_sha() -> None:
+    unresolved = live.resolve_run_head("main")
+    assert unresolved["resolved"] is False
+    assert "40-character" in unresolved["error"]
+
+
+def test_workflow_passes_inputs_only_through_env_and_pins_checkout() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    run_blocks: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if line.strip() == "run: |":
+            base_indent = len(line) - len(line.lstrip())
+            index += 1
+            block: list[str] = []
+            while index < len(lines):
+                next_line = lines[index]
+                if (
+                    next_line.strip()
+                    and len(next_line) - len(next_line.lstrip()) <= base_indent
+                ):
+                    break
+                block.append(next_line)
+                index += 1
+            run_blocks.append("\n".join(block))
+            continue
+        index += 1
+    assert run_blocks
+    for block in run_blocks:
+        assert "${{ inputs." not in block
+        assert "${{ secrets." not in block
+    checkout = text.split("- uses: actions/checkout@v4", 1)[1].split(
+        "- name:", 1
+    )[0]
+    assert "inputs.run_head" not in checkout
+    assert "fetch-depth: 0" in checkout
 
 
 def test_workflow_is_manual_or_scheduled_default_closed_and_report_only() -> None:
