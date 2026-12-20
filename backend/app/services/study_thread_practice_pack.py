@@ -31,6 +31,7 @@ from app.services.study_thread_common import (
 # The model call itself (attempt + feedback retry) lives in its own module; the
 # names are re-exported here because this service owns the pack command that
 # ``study_thread_service`` imports them for.
+from app.services.study_thread_pack_exposure import pack_exposure_index
 from app.services.study_thread_pack_generation import (
     generate_compliant_pack,
     generate_pack_from_model,
@@ -493,9 +494,8 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
     """Pure read of the committed pack. Never generates, writes or calls a model.
 
     The delivered pack is the pre-submit projection
-    (:func:`pack_learner_delivery`): a read never answers the items it lists. The
-    committed receipt keeps the frozen options, which submission reads through
-    :func:`load_current_pack`.
+    (:func:`pack_learner_delivery`): a read never answers the items it lists and
+    derives each item's persisted exposure state without writing anything.
     """
     identifier = require_id(thread_id, what="学习线程标识")
     with readable_thread_connection(db_path) as conn:
@@ -552,10 +552,8 @@ def _pack_read(
     """The read answer for a resolved target: a delivered pack or "not generated".
 
     A sealed Objective target has no document revision to go stale and no chapter
-    text to lose, so its only unusable state is a version that is no longer a
-    sealed row; :func:`get_practice_pack` answers that before reading a pack. The
-    explainer target's liveness is its own artifact revision (#782), which the
-    active-pack lookup compares.
+    text to lose, so its only unusable state is a sealed row that is gone; the
+    explainer target's own liveness is checked by :func:`get_practice_pack`.
     """
     pack = _find_active_pack(conn, thread_id, target)
     identity = {
@@ -575,7 +573,9 @@ def _pack_read(
     return {
         **identity,
         "status": "ready",
-        "pack": pack_learner_delivery(pack),
+        "pack": pack_learner_delivery(
+            pack, exposure=pack_exposure_index(conn, thread_id)
+        ),
         "submissions": _pack_submissions(conn, thread_id, pack),
     }
 

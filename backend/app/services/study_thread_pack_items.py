@@ -25,6 +25,7 @@ from app.models.question_delivery import (
 )
 from app.services import answer_service, model_call_record, question_service
 from app.services.study_thread_common import StudyThreadError
+from app.services.study_thread_pack_exposure import item_exposure
 
 PACK_KIND_TRUE_FALSE = "true_false"
 PACK_KIND_SINGLE_CHOICE = "single_choice"
@@ -345,7 +346,30 @@ def normalize_pack(
 #: | ``noteTakeaway``            | no        | one-sentence restatement of the answer: 判断题「两个变量同时变化。」的 takeaway 就是「两个变量是先后关系。」 |
 
 
-def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
+def _delivered_item(
+    item: Mapping[str, Any], exposure: Mapping[str, Mapping[str, Any]] | None
+) -> dict[str, Any]:
+    state = item_exposure(exposure, str(item["itemId"]))
+    return {
+        "itemId": str(item["itemId"]),
+        "questionId": str(item["questionId"]),
+        "kind": str(item["kind"]),
+        "prompt": str(item["prompt"]),
+        "options": [
+            {"key": str(option["key"]), "label": str(option["label"])}
+            for option in item.get("options") or []
+        ],
+        "needsReview": bool(state["needsReview"]),
+        "coachRevealed": bool(state["coachRevealed"]),
+        "lastRevealedAt": state["lastRevealedAt"],
+    }
+
+
+def pack_learner_delivery(
+    pack: Mapping[str, Any],
+    *,
+    exposure: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     """The only pack shape a client may receive before it submits an answer.
 
     Built field by field from the table above: identity, ``kind``, the stem, and
@@ -359,6 +383,13 @@ def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
     solution from the submission receipt (``correctKey`` / ``correctLabel`` /
     ``correctExplanation`` / ``noteTakeaway``), which is the path that already
     exists — this function adds no second one.
+
+    ``exposure`` is the persisted non-mastery exposure index of the read path
+    (#1075): ``needsReview`` and ``coachRevealed`` state whether a reveal was
+    already recorded for the item, and ``lastRevealedAt`` says when (ISO string
+    or null). It states the learner's exposure, not the answer, so it is
+    delivered by name like every other field here. An item without an entry is
+    delivered as ``false``/``false``/``null``.
     """
 
     return {
@@ -371,19 +402,7 @@ def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
             else str(pack["objectiveVersionId"])
         ),
         "hint": pack.get("hint"),
-        "items": [
-            {
-                "itemId": str(item["itemId"]),
-                "questionId": str(item["questionId"]),
-                "kind": str(item["kind"]),
-                "prompt": str(item["prompt"]),
-                "options": [
-                    {"key": str(option["key"]), "label": str(option["label"])}
-                    for option in item.get("options") or []
-                ],
-            }
-            for item in pack["items"]
-        ],
+        "items": [_delivered_item(item, exposure) for item in pack["items"]],
     }
 
 

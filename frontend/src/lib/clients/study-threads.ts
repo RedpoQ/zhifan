@@ -802,6 +802,13 @@ export interface PracticePackItem {
   kind: PracticePackItemKind
   prompt: string
   options: PracticePackOption[]
+  /**
+   * 服务端派生的需回看状态（#1075）：读取时基于已落库的非独立暴露观测得出，
+   * 未暴露过的题为 `false`/`false`/`null`。旧响应或缓存可能不带这三个字段。
+   */
+  needsReview?: boolean
+  coachRevealed?: boolean
+  lastRevealedAt?: string | null
 }
 
 export interface PracticePack {

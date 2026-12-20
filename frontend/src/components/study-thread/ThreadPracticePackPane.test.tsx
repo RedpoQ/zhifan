@@ -4261,3 +4261,85 @@ describe('ThreadPracticePackPane 教练直接讲默认放行（#1072）', () => 
     )
   })
 })
+
+describe('ThreadPracticePackPane 服务端派生的需回看状态（#1075）', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    threadWorkbenchBridge.resetForTests()
+  })
+
+  it('清空 sessionStorage 后仍按服务端 coachRevealed 显示标签并放行 revealRequested', async () => {
+    const serverRevealed = pack()
+    serverRevealed.items = [
+      {
+        ...serverRevealed.items[0],
+        needsReview: true,
+        coachRevealed: true,
+        lastRevealedAt: '2026-01-01T00:00:00+00:00',
+      },
+    ]
+    getPackMock.mockResolvedValue(readResponse(serverRevealed))
+    renderPane()
+
+    expect(await screen.findByTestId('practice-needs-review-tag')).toHaveTextContent(
+      '教练已讲 · 需回看',
+    )
+    await waitFor(() => {
+      const central = threadWorkbenchBridge.getCentralWorkbench(THREAD_ID)
+      expect(central?.practiceItem?.revealRequested).toBe(true)
+      expect(central?.practiceItem?.hintViewed).toBe(true)
+      expect(central?.practiceItem?.prompt).toBe('相关性能否直接推出因果？')
+    })
+  })
+
+  it('服务端未暴露的题不显示标签、不放行 revealRequested', async () => {
+    const serverPack = pack()
+    serverPack.items = [
+      {
+        ...serverPack.items[0],
+        needsReview: false,
+        coachRevealed: false,
+        lastRevealedAt: null,
+      },
+    ]
+    getPackMock.mockResolvedValue(readResponse(serverPack))
+    renderPane()
+
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(
+        threadWorkbenchBridge.getCentralWorkbench(THREAD_ID)?.practiceItem?.itemId,
+      ).toBe('item-1')
+    })
+    expect(screen.queryByTestId('practice-needs-review-tag')).not.toBeInTheDocument()
+    const central = threadWorkbenchBridge.getCentralWorkbench(THREAD_ID)
+    expect(central?.practiceItem?.revealRequested).toBe(false)
+    expect(central?.practiceItem?.hintViewed).toBe(false)
+    expect(central?.practiceItem?.prompt).toBeNull()
+  })
+
+  it('切换到未经服务端暴露的新题组后不再显示上一组的需回看标签', async () => {
+    const revealedPack = pack('旧题组题干', 'pack-1')
+    revealedPack.items = [
+      {
+        ...revealedPack.items[0],
+        needsReview: true,
+        coachRevealed: true,
+        lastRevealedAt: '2026-01-01T00:00:00+00:00',
+      },
+    ]
+    getPackMock.mockResolvedValueOnce(readResponse(revealedPack))
+    generatePackMock.mockResolvedValue(
+      generateResponse(pack('新题组题干', 'pack-2')),
+    )
+    renderPane()
+
+    expect(await screen.findByTestId('practice-needs-review-tag')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+
+    expect(await screen.findByText('新题组题干')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByTestId('practice-needs-review-tag')).not.toBeInTheDocument()
+    })
+  })
+})

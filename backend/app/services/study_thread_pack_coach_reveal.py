@@ -11,6 +11,10 @@ from app.services.study_thread_common import (
     require_thread,
     writable_thread_connection,
 )
+from app.services.study_thread_pack_exposure import (
+    COACH_REVEAL_METHOD,
+    COACH_REVEAL_TAG,
+)
 from app.services.study_thread_pack_submission import record_observation_in_tx
 from app.services.study_thread_practice_pack import (
     find_pack_item,
@@ -24,7 +28,6 @@ from app.services.study_thread_receipts import (
 )
 
 COACH_REVEAL_COMMAND = "record_practice_pack_coach_reveal"
-COACH_REVEAL_TAG = "coach_revealed_needs_review"
 
 
 def record_practice_pack_coach_reveal(
@@ -63,7 +66,7 @@ def record_practice_pack_coach_reveal(
             hint_used=True,
             idempotency_key=key,
             timestamp=timestamp,
-            method="practice_pack_coach_reveal",
+            method=COACH_REVEAL_METHOD,
             extra_details={
                 "tag": COACH_REVEAL_TAG,
                 "assistance": "assisted",
