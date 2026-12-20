@@ -1,0 +1,61 @@
+{
+  "status": "NOT RUN",
+  "evidenceLevel": "L3",
+  "authorizationRequired": true,
+  "decision": "user accepted recommendation: first batch is the 2-arm comparison; OpenUI arm only if needed later",
+  "samples": 20,
+  "arms": [
+    {
+      "id": "free_inline_svg",
+      "callsPerSample": 1,
+      "samples": 20
+    },
+    {
+      "id": "constrained_template",
+      "callsPerSample": 1,
+      "samples": 20
+    }
+  ],
+  "plannedCalls": 40,
+  "maxCalls": 48,
+  "estimatedInputTokens": 72000,
+  "estimatedOutputTokens": 12000,
+  "fullPlan": {
+    "arms": [
+      {
+        "id": "free_inline_svg",
+        "callsPerSample": 1,
+        "samples": 20
+      },
+      {
+        "id": "constrained_template",
+        "callsPerSample": 1,
+        "samples": 20
+      },
+      {
+        "id": "openui_graphic",
+        "callsPerSample": 1,
+        "samples": 20
+      }
+    ],
+    "plannedCalls": 60,
+    "maxCalls": 72
+  },
+  "budgetUsd": null,
+  "budgetStatus": "NOT SET — requires explicit user authorization",
+  "provider": null,
+  "commandStyle": "scripts/run_coach_evals.py --plan (same plan fields); a future live sender must be supplied explicitly",
+  "requiredAuthorizationFlags": [
+    "--allow-real-model-cost",
+    "--provider-profile <id>",
+    "--max-calls <n>",
+    "--budget-usd <n>",
+    "--statement '<who authorized this spend>'",
+    "--sender <module:attr>"
+  ],
+  "notes": [
+    "No real provider was called by this probe.",
+    "Token estimates are local character/4 estimates, not provider tokenizer counts.",
+    "L3 real-model teaching behavior and L4 human learning effect remain NOT RUN."
+  ]
+}

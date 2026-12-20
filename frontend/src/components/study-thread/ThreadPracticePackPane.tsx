@@ -379,7 +379,6 @@ export function ThreadPracticePackPane({
   )
 
   useEffect(() => {
-    if (!isEvidenceRecoveryV1Enabled()) return
     if (!pack || pack.items.length === 0) return
     const currentItem =
       (activeView.packKey === packKey && activeView.itemId

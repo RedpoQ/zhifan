@@ -343,6 +343,7 @@ def test_no_material_svg_generation_drops_invented_anchors(
     response = {
         "title": "DNS 解析 [原文 p.4]",
         "summaryMarkdown": "## DNS 解析过程\n\n本地解析器逐级询问 [原文 p.3]。",
+        "textAlternative": "DNS 递归解析：解析器逐级询问根服务器、.com 服务器与权威服务器。",
         "complexity": "interactive",
         "steps": [],
         "svg": (
@@ -383,6 +384,7 @@ def test_no_material_svg_with_split_anchor_degrades_to_text(
     response = {
         "title": "DNS 解析",
         "summaryMarkdown": "## DNS 解析过程\n\n本地解析器逐级询问。",
+        "textAlternative": "DNS 递归解析：解析器逐级询问根服务器、.com 服务器与权威服务器。",
         "complexity": "interactive",
         "steps": [],
         "svg": (

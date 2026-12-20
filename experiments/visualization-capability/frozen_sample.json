@@ -1,0 +1,1744 @@
+{
+  "schema": "visualization-capability-frozen-sample/v1",
+  "frozenAt": "2026-12-21",
+  "sourceNote": "Stratified frozen sample drawn from existing B04 fixtures/scenarios, the demo contract, the SVG pure-definition test fixture, and backend/evals/coach_case_review_cases.json. No provider calls; candidate responses are deterministic fixtures.",
+  "layers": {
+    "flow_mechanism": "流程/机制",
+    "structure_hierarchy": "结构/层级",
+    "parameter_relation": "参数关系",
+    "algorithm_trace": "算法追踪",
+    "pure_definition": "纯定义",
+    "geometry_vector": "几何/向量"
+  },
+  "samples": [
+    {
+      "id": "net_tcp_handshake",
+      "layer": "flow_mechanism",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#net_tcp_handshake",
+      "sourceKind": "existing_fixture",
+      "title": "TCP 三次握手",
+      "expectedLearningIntent": "看懂 SYN、SYN+ACK、ACK 的往返顺序与双方状态迁移。",
+      "provenance": "existing B04 fixture scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "TCP 三次握手",
+        "summaryMarkdown": "## TCP 三次握手\n\n按步骤查看 SYN、SYN+ACK 与 ACK 的状态迁移。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "process",
+          "entities": [
+            {
+              "id": "client",
+              "name": "客户端",
+              "sub": "发起连接"
+            },
+            {
+              "id": "server",
+              "name": "服务端",
+              "sub": "监听端口"
+            }
+          ],
+          "steps": [
+            {
+              "from": "client",
+              "to": "server",
+              "label": "SYN",
+              "note": "客户端请求建立连接，携带初始序列号"
+            },
+            {
+              "from": "server",
+              "to": "client",
+              "label": "SYN + ACK",
+              "note": "服务端确认并同步自己的序列号"
+            },
+            {
+              "from": "client",
+              "to": "server",
+              "label": "ACK",
+              "note": "客户端确认，连接进入 ESTABLISHED"
+            }
+          ],
+          "states": [
+            {
+              "after": 1,
+              "values": {
+                "client": "SYN-SENT"
+              }
+            },
+            {
+              "after": 2,
+              "values": {
+                "server": "SYN-RECEIVED"
+              }
+            },
+            {
+              "after": 3,
+              "values": {
+                "client": "ESTABLISHED",
+                "server": "ESTABLISHED"
+              }
+            }
+          ]
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "流程/时序",
+          "rationale": "多角色往返时序用消息箭头比文字更清楚。",
+          "learningIntent": "看懂 SYN、SYN+ACK、ACK 的往返顺序与双方状态迁移。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"msg-1\"",
+          "id=\"msg-2\"",
+          "id=\"msg-3\"",
+          "id=\"state-client\"",
+          "id=\"state-server\"",
+          "id=\"step-next\"",
+          "id=\"step-prev\"",
+          "id=\"step-reset\""
+        ],
+        "htmlExcludes": [
+          "id=\"mode-controls\""
+        ]
+      },
+      "semanticConcepts": [
+        "SYN",
+        "SYN+ACK",
+        "ACK",
+        "ESTABLISHED",
+        "往返"
+      ],
+      "textAlternative": "TCP 三次握手：客户端发 SYN，服务端回 SYN+ACK，客户端回 ACK；往返顺序完成，双方进入 ESTABLISHED。"
+    },
+    {
+      "id": "net_dns_recursive",
+      "layer": "flow_mechanism",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#net_dns_recursive",
+      "sourceKind": "existing_fixture",
+      "title": "DNS 递归解析",
+      "expectedLearningIntent": "看懂客户端、本地解析器与各级服务器之间的递归查询顺序。",
+      "provenance": "existing B04 fixture scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "DNS 递归解析",
+        "summaryMarkdown": "## DNS 递归解析\n\n查看客户端、本地解析器与根/顶级/权威服务器的交互。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "process",
+          "entities": [
+            {
+              "id": "client",
+              "name": "客户端",
+              "sub": "发起查询"
+            },
+            {
+              "id": "resolver",
+              "name": "本地解析器"
+            },
+            {
+              "id": "root",
+              "name": "根服务器"
+            },
+            {
+              "id": "tld",
+              "name": ".com 服务器"
+            },
+            {
+              "id": "auth",
+              "name": "权威服务器"
+            }
+          ],
+          "steps": [
+            {
+              "from": "client",
+              "to": "resolver",
+              "label": "查询 www.example.com",
+              "note": "客户端向本地解析器发起递归查询"
+            },
+            {
+              "from": "resolver",
+              "to": "root",
+              "label": "询问根服务器",
+              "note": "根服务器返回 .com 顶级域"
+            },
+            {
+              "from": "resolver",
+              "to": "tld",
+              "label": "询问 .com 服务器",
+              "note": ".com 返回权威服务器地址"
+            },
+            {
+              "from": "resolver",
+              "to": "auth",
+              "label": "询问权威服务器",
+              "note": "权威服务器返回 A 记录 93.184.216.34"
+            }
+          ],
+          "states": [
+            {
+              "after": 1,
+              "values": {
+                "client": "等待应答"
+              }
+            },
+            {
+              "after": 4,
+              "values": {
+                "client": "拿到 A 记录",
+                "resolver": "缓存结果"
+              }
+            }
+          ]
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "流程/时序",
+          "rationale": "递归解析是多角色往返时序。",
+          "learningIntent": "看懂客户端、本地解析器与各级服务器之间的递归查询顺序。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"msg-1\"",
+          "id=\"msg-4\"",
+          "id=\"state-resolver\"",
+          "id=\"state-auth\""
+        ],
+        "htmlExcludes": [
+          "id=\"mode-controls\""
+        ]
+      },
+      "semanticConcepts": [
+        "递归",
+        "根服务器",
+        ".com",
+        "权威服务器",
+        "A 记录"
+      ],
+      "textAlternative": "DNS 递归解析：客户端向本地解析器发起递归查询，解析器依次询问根服务器、.com 服务器与权威服务器，最后返回 A 记录。"
+    },
+    {
+      "id": "db_commit_rollback",
+      "layer": "flow_mechanism",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#db_commit_rollback",
+      "sourceKind": "existing_fixture",
+      "title": "事务提交与回滚",
+      "expectedLearningIntent": "看懂事务提交/回滚时日志与数据库的写入顺序。",
+      "provenance": "existing B04 fixture scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "事务提交与回滚",
+        "summaryMarkdown": "## 事务提交与回滚\n\n查看 BEGIN、WAL 日志与 COMMIT 的先后顺序。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "process",
+          "entities": [
+            {
+              "id": "app",
+              "name": "应用"
+            },
+            {
+              "id": "db",
+              "name": "数据库"
+            },
+            {
+              "id": "wal",
+              "name": "日志"
+            }
+          ],
+          "steps": [
+            {
+              "from": "app",
+              "to": "db",
+              "label": "BEGIN",
+              "note": "开启事务"
+            },
+            {
+              "from": "app",
+              "to": "wal",
+              "label": "写日志",
+              "note": "先写 WAL 日志"
+            },
+            {
+              "from": "wal",
+              "to": "db",
+              "label": "写入数据页",
+              "note": "日志落盘后写数据"
+            },
+            {
+              "from": "db",
+              "to": "app",
+              "label": "COMMIT",
+              "note": "提交成功，返回应用"
+            }
+          ],
+          "states": [
+            {
+              "after": 1,
+              "values": {
+                "app": "事务开始"
+              }
+            },
+            {
+              "after": 3,
+              "values": {
+                "db": "已写入"
+              }
+            },
+            {
+              "after": 4,
+              "values": {
+                "app": "提交成功",
+                "db": "已提交",
+                "wal": "已落盘"
+              }
+            }
+          ]
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "流程/时序",
+          "rationale": "提交与回滚是带状态的消息时序。",
+          "learningIntent": "看懂事务提交/回滚时日志与数据库的写入顺序。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"msg-1\"",
+          "id=\"msg-4\"",
+          "id=\"state-wal\"",
+          "id=\"state-db\""
+        ],
+        "htmlExcludes": [
+          "id=\"mode-controls\""
+        ]
+      },
+      "semanticConcepts": [
+        "WAL",
+        "日志",
+        "数据页",
+        "COMMIT"
+      ],
+      "textAlternative": "事务提交：BEGIN 后先写 WAL 日志，日志落盘后写数据页，最后 COMMIT 提交成功；回滚则撤销未提交写入。"
+    },
+    {
+      "id": "tcp_handshake_demo_contract",
+      "layer": "flow_mechanism",
+      "source": "backend/app/services/explainer_demo_contract.py#DEMO_CONTRACT_PROMPT",
+      "sourceKind": "contract_example",
+      "title": "TCP 三次握手（demo 契约）",
+      "expectedLearningIntent": "看懂三次握手的消息顺序、状态与判定。",
+      "provenance": "demo mechanism contract example from DEMO_CONTRACT_PROMPT",
+      "candidateResponse": {
+        "title": "TCP 三次握手（demo 契约）",
+        "summaryMarkdown": "## TCP 三次握手\n\nSYN、SYN+ACK、ACK 三步完成双向序列号同步。",
+        "complexity": "interactive",
+        "steps": [],
+        "demo": {
+          "shape": "mechanism",
+          "participants": [
+            {
+              "id": "client",
+              "name": "客户端",
+              "sub": "发起连接"
+            },
+            {
+              "id": "server",
+              "name": "服务端",
+              "sub": "被动打开"
+            }
+          ],
+          "messages": [
+            {
+              "from": "client",
+              "to": "server",
+              "label": "SYN seq=x",
+              "note": "客户端选初始序列号"
+            },
+            {
+              "from": "server",
+              "to": "client",
+              "label": "SYN+ACK seq=y ack=x+1",
+              "note": "服务端确认并同步序列号"
+            },
+            {
+              "from": "client",
+              "to": "server",
+              "label": "ACK ack=y+1",
+              "note": "客户端确认"
+            }
+          ],
+          "states": [
+            {
+              "after": 1,
+              "values": {
+                "client": "SYN_SENT",
+                "server": "SYN_RCVD"
+              }
+            },
+            {
+              "after": 3,
+              "values": {
+                "client": "ESTABLISHED",
+                "server": "ESTABLISHED"
+              }
+            }
+          ],
+          "verdicts": [
+            {
+              "after": 0,
+              "text": "握手要同步初始序列号并确认双向可收发",
+              "tone": "ok"
+            },
+            {
+              "after": 3,
+              "text": "三步完成，双向通道才可用",
+              "tone": "warn"
+            }
+          ]
+        },
+        "visualization": {
+          "needed": true,
+          "type": "mechanism",
+          "medium": "mechanism",
+          "genre": "流程/机制",
+          "rationale": "角色往返与状态迁移用 lifeline 更清楚。",
+          "learningIntent": "看懂三次握手的消息顺序与状态变化。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"msg-1\"",
+          "id=\"msg-3\"",
+          "id=\"state-client\"",
+          "id=\"state-server\"",
+          "SYN+ACK"
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "SYN",
+        "SYN+ACK",
+        "ACK",
+        "ESTABLISHED",
+        "双向"
+      ],
+      "textAlternative": "TCP 三次握手：客户端发 SYN，服务端回 SYN+ACK，客户端回 ACK；双向确认后双方进入 ESTABLISHED。"
+    },
+    {
+      "id": "db_bplus_index",
+      "layer": "structure_hierarchy",
+      "source": "backend/tests/explainer_b04_100_scenarios.py#db_bplus_index",
+      "sourceKind": "scenario_catalog",
+      "title": "B+ 树索引查找",
+      "expectedLearningIntent": "看懂根结点、内部结点与叶结点之间的层级与叶链表。",
+      "provenance": "B04 scenario db_bplus_index (no fixture) + probe-authored minimal static SVG",
+      "candidateResponse": {
+        "title": "B+ 树索引查找",
+        "summaryMarkdown": "## B+ 树索引\n\n根结点分流到内部结点，内部结点再定位到有序叶结点，叶结点之间用链表相连。",
+        "complexity": "interactive",
+        "steps": [],
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 720 420\">\n  <g id=\"bplus-root\">\n    <rect x=\"250\" y=\"20\" width=\"220\" height=\"44\" rx=\"8\" fill=\"#eff6ff\" stroke=\"#1d4ed8\"></rect>\n    <text x=\"360\" y=\"48\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">根结点 [17 | 35]</text>\n  </g>\n  <line x1=\"330\" y1=\"64\" x2=\"180\" y2=\"140\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <line x1=\"390\" y1=\"64\" x2=\"540\" y2=\"140\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <g id=\"bplus-left\">\n    <rect x=\"70\" y=\"140\" width=\"220\" height=\"44\" rx=\"8\" fill=\"#eff6ff\" stroke=\"#93c5fd\"></rect>\n    <text x=\"180\" y=\"168\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">内部结点 [5 | 11]</text>\n  </g>\n  <g id=\"bplus-right\">\n    <rect x=\"430\" y=\"140\" width=\"220\" height=\"44\" rx=\"8\" fill=\"#eff6ff\" stroke=\"#93c5fd\"></rect>\n    <text x=\"540\" y=\"168\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">内部结点 [23 | 29]</text>\n  </g>\n  <line x1=\"140\" y1=\"184\" x2=\"100\" y2=\"260\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <line x1=\"220\" y1=\"184\" x2=\"260\" y2=\"260\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <line x1=\"500\" y1=\"184\" x2=\"460\" y2=\"260\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <line x1=\"580\" y1=\"184\" x2=\"620\" y2=\"260\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <g id=\"bplus-leaf-a\">\n    <rect x=\"30\" y=\"260\" width=\"140\" height=\"40\" rx=\"8\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></rect>\n    <text x=\"100\" y=\"286\" font-size=\"13\" text-anchor=\"middle\" fill=\"#18181b\">叶结点 1 | 3</text>\n  </g>\n  <g id=\"bplus-leaf-b\">\n    <rect x=\"190\" y=\"260\" width=\"140\" height=\"40\" rx=\"8\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></rect>\n    <text x=\"260\" y=\"286\" font-size=\"13\" text-anchor=\"middle\" fill=\"#18181b\">叶结点 5 | 7</text>\n  </g>\n  <g id=\"bplus-leaf-c\">\n    <rect x=\"390\" y=\"260\" width=\"140\" height=\"40\" rx=\"8\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></rect>\n    <text x=\"460\" y=\"286\" font-size=\"13\" text-anchor=\"middle\" fill=\"#18181b\">叶结点 19 | 23</text>\n  </g>\n  <g id=\"bplus-leaf-d\">\n    <rect x=\"550\" y=\"260\" width=\"140\" height=\"40\" rx=\"8\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></rect>\n    <text x=\"620\" y=\"286\" font-size=\"13\" text-anchor=\"middle\" fill=\"#18181b\">叶结点 29 | 35</text>\n  </g>\n  <line x1=\"170\" y1=\"280\" x2=\"190\" y2=\"280\" stroke=\"#1d4ed8\" stroke-width=\"1.5\" stroke-dasharray=\"4 3\"></line>\n  <line x1=\"330\" y1=\"280\" x2=\"390\" y2=\"280\" stroke=\"#1d4ed8\" stroke-width=\"1.5\" stroke-dasharray=\"4 3\"></line>\n  <line x1=\"530\" y1=\"280\" x2=\"550\" y2=\"280\" stroke=\"#1d4ed8\" stroke-width=\"1.5\" stroke-dasharray=\"4 3\"></line>\n</svg>",
+        "visualization": {
+          "needed": true,
+          "type": "inline_svg",
+          "medium": "inline_svg",
+          "genre": "结构/层级关系图",
+          "rationale": "B+ 树的父子层级与叶链表用节点连线更清楚。",
+          "learningIntent": "看懂根结点、内部结点与叶结点之间的层级与叶链表。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "根结点",
+          "内部结点",
+          "叶结点",
+          "viewBox=\"0 0 720 420\""
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "根结点",
+        "内部结点",
+        "叶结点",
+        "链表"
+      ],
+      "textAlternative": "B+ 树：根结点 [17|35] 分到两个内部结点，再分到四个有序叶结点；叶结点之间有链表。",
+      "openuiGraphic": {
+        "layout": "tree",
+        "nodes": [
+          {
+            "id": "root",
+            "label": "根结点 [17|35]"
+          },
+          {
+            "id": "il",
+            "label": "内部结点 [5|11]"
+          },
+          {
+            "id": "ir",
+            "label": "内部结点 [23|29]"
+          },
+          {
+            "id": "la",
+            "label": "叶结点 1|3"
+          },
+          {
+            "id": "lb",
+            "label": "叶结点 5|7"
+          },
+          {
+            "id": "lc",
+            "label": "叶结点 19|23"
+          },
+          {
+            "id": "ld",
+            "label": "叶结点 29|35"
+          }
+        ],
+        "edges": [
+          {
+            "from": "root",
+            "to": "il"
+          },
+          {
+            "from": "root",
+            "to": "ir"
+          },
+          {
+            "from": "il",
+            "to": "la"
+          },
+          {
+            "from": "il",
+            "to": "lb"
+          },
+          {
+            "from": "ir",
+            "to": "lc"
+          },
+          {
+            "from": "ir",
+            "to": "ld"
+          },
+          {
+            "from": "la",
+            "to": "lb"
+          },
+          {
+            "from": "lb",
+            "to": "lc"
+          },
+          {
+            "from": "lc",
+            "to": "ld"
+          }
+        ]
+      }
+    },
+    {
+      "id": "lang_morpheme_split",
+      "layer": "structure_hierarchy",
+      "source": "backend/tests/explainer_b04_100_scenarios.py#lang_morpheme_split",
+      "sourceKind": "scenario_catalog",
+      "title": "词根词缀拆解",
+      "expectedLearningIntent": "看懂前缀、词根、后缀如何组成单词并改变词义。",
+      "provenance": "B04 scenario lang_morpheme_split (no fixture) + probe-authored minimal static SVG",
+      "candidateResponse": {
+        "title": "词根词缀拆解",
+        "summaryMarkdown": "## 词根词缀\n\nunhappiness 由前缀 un-、词根 happy、后缀 -ness 组成。",
+        "complexity": "interactive",
+        "steps": [],
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 720 320\">\n  <g id=\"morph-word\">\n    <rect x=\"250\" y=\"20\" width=\"220\" height=\"44\" rx=\"8\" fill=\"#eff6ff\" stroke=\"#1d4ed8\"></rect>\n    <text x=\"360\" y=\"48\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">unhappiness</text>\n  </g>\n  <line x1=\"300\" y1=\"64\" x2=\"150\" y2=\"150\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <line x1=\"360\" y1=\"64\" x2=\"360\" y2=\"150\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <line x1=\"420\" y1=\"64\" x2=\"570\" y2=\"150\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <g id=\"morph-prefix\">\n    <rect x=\"70\" y=\"150\" width=\"160\" height=\"44\" rx=\"8\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></rect>\n    <text x=\"150\" y=\"178\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">前缀 un-</text>\n  </g>\n  <g id=\"morph-root\">\n    <rect x=\"280\" y=\"150\" width=\"160\" height=\"44\" rx=\"8\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></rect>\n    <text x=\"360\" y=\"178\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">词根 happy</text>\n  </g>\n  <g id=\"morph-suffix\">\n    <rect x=\"490\" y=\"150\" width=\"160\" height=\"44\" rx=\"8\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></rect>\n    <text x=\"570\" y=\"178\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">后缀 -ness</text>\n  </g>\n</svg>",
+        "visualization": {
+          "needed": true,
+          "type": "inline_svg",
+          "medium": "inline_svg",
+          "genre": "结构/层级关系图",
+          "rationale": "词素层级用节点连线比线性文字更清楚。",
+          "learningIntent": "看懂前缀、词根、后缀如何组成单词并改变词义。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "unhappiness",
+          "前缀 un-",
+          "词根 happy",
+          "后缀 -ness",
+          "viewBox=\"0 0 720 320\""
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "un-",
+        "happy",
+        "-ness",
+        "词根"
+      ],
+      "textAlternative": "unhappiness = un-（否定）+ happy（词根）+ -ness（名词后缀）。",
+      "openuiGraphic": {
+        "layout": "tree",
+        "nodes": [
+          {
+            "id": "word",
+            "label": "unhappiness"
+          },
+          {
+            "id": "prefix",
+            "label": "前缀 un-"
+          },
+          {
+            "id": "root",
+            "label": "词根 happy"
+          },
+          {
+            "id": "suffix",
+            "label": "后缀 -ness"
+          }
+        ],
+        "edges": [
+          {
+            "from": "word",
+            "to": "prefix"
+          },
+          {
+            "from": "word",
+            "to": "root"
+          },
+          {
+            "from": "word",
+            "to": "suffix"
+          }
+        ]
+      }
+    },
+    {
+      "id": "algo_bfs",
+      "layer": "structure_hierarchy",
+      "source": "backend/tests/explainer_b04_100_scenarios.py#algo_bfs",
+      "sourceKind": "scenario_catalog",
+      "title": "广度优先搜索",
+      "expectedLearningIntent": "看懂 BFS 按层扩展与队列顺序的图拓扑。",
+      "provenance": "B04 scenario algo_bfs (no fixture) + probe-authored minimal static SVG",
+      "candidateResponse": {
+        "title": "广度优先搜索",
+        "summaryMarkdown": "## 广度优先搜索\n\n从 A 出发，按队列顺序访问 B、C，再访问下一层 D、E。",
+        "complexity": "interactive",
+        "steps": [],
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 720 360\">\n  <g id=\"bfs-a\"><circle cx=\"360\" cy=\"60\" r=\"26\" fill=\"#eff6ff\" stroke=\"#1d4ed8\"></circle><text x=\"360\" y=\"66\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">A</text></g>\n  <line x1=\"336\" y1=\"78\" x2=\"204\" y2=\"156\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <line x1=\"384\" y1=\"78\" x2=\"516\" y2=\"156\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <g id=\"bfs-b\"><circle cx=\"180\" cy=\"180\" r=\"26\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></circle><text x=\"180\" y=\"186\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">B</text></g>\n  <g id=\"bfs-c\"><circle cx=\"540\" cy=\"180\" r=\"26\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></circle><text x=\"540\" y=\"186\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">C</text></g>\n  <line x1=\"156\" y1=\"198\" x2=\"104\" y2=\"276\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <line x1=\"204\" y1=\"198\" x2=\"256\" y2=\"276\" stroke=\"#1d4ed8\" stroke-width=\"1.5\"></line>\n  <g id=\"bfs-d\"><circle cx=\"80\" cy=\"300\" r=\"26\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></circle><text x=\"80\" y=\"306\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">D</text></g>\n  <g id=\"bfs-e\"><circle cx=\"280\" cy=\"300\" r=\"26\" fill=\"#f8fafc\" stroke=\"#93c5fd\"></circle><text x=\"280\" y=\"306\" font-size=\"14\" text-anchor=\"middle\" fill=\"#18181b\">E</text></g>\n  <text x=\"360\" y=\"330\" font-size=\"13\" text-anchor=\"middle\" fill=\"#71717a\">队列：A → B → C → D → E</text>\n</svg>",
+        "visualization": {
+          "needed": true,
+          "type": "inline_svg",
+          "medium": "inline_svg",
+          "genre": "图拓扑/层级关系图",
+          "rationale": "图的节点与边用图拓扑比文字更清楚。",
+          "learningIntent": "看懂 BFS 按层扩展与队列顺序的图拓扑。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "队列：A → B → C → D → E",
+          "id=\"bfs-a\"",
+          "id=\"bfs-e\"",
+          "viewBox=\"0 0 720 360\""
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "队列",
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "textAlternative": "BFS 从 A 出发：队列 A → B → C → D → E，先访问同层再进入下一层。",
+      "openuiGraphic": {
+        "layout": "flow",
+        "nodes": [
+          {
+            "id": "a",
+            "label": "A"
+          },
+          {
+            "id": "b",
+            "label": "B"
+          },
+          {
+            "id": "c",
+            "label": "C"
+          },
+          {
+            "id": "d",
+            "label": "D"
+          },
+          {
+            "id": "e",
+            "label": "E"
+          }
+        ],
+        "edges": [
+          {
+            "from": "a",
+            "to": "b"
+          },
+          {
+            "from": "a",
+            "to": "c"
+          },
+          {
+            "from": "b",
+            "to": "d"
+          },
+          {
+            "from": "b",
+            "to": "e"
+          }
+        ]
+      }
+    },
+    {
+      "id": "math_exp_vs_quadratic",
+      "layer": "parameter_relation",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#math_exp_vs_quadratic",
+      "sourceKind": "existing_fixture",
+      "title": "指数与二次增长对比",
+      "expectedLearningIntent": "看懂指数与二次增长在同一坐标系中的差异。",
+      "provenance": "existing B04 fixture relation scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "指数与二次增长对比",
+        "summaryMarkdown": "## 指数与二次增长\n\n拖动强度 a，观察指数曲线与二次曲线的增长差异。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "relation",
+          "variables": [
+            {
+              "id": "a",
+              "label": "强度",
+              "min": 1,
+              "max": 3,
+              "step": 0.5,
+              "value": 1
+            }
+          ],
+          "plot": {
+            "xVariable": "x",
+            "xLabel": "x",
+            "yLabel": "y",
+            "expression": "a * 2^x",
+            "id": "main",
+            "label": "指数"
+          },
+          "series": [
+            {
+              "id": "quad",
+              "label": "二次",
+              "expression": "a * x^2 / 4"
+            }
+          ],
+          "readouts": [
+            {
+              "id": "coef",
+              "label": "强度",
+              "expression": "a"
+            }
+          ],
+          "domain": {
+            "xMin": 0,
+            "xMax": 5,
+            "yMin": 0,
+            "yMax": 40
+          }
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "函数曲线/参数关系",
+          "rationale": "多曲线对比用函数图像更清楚。",
+          "learningIntent": "看懂指数与二次增长在同一坐标系中的差异。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"relation-legend\"",
+          ">指数<",
+          ">二次<",
+          "id=\"relation-curve\"",
+          "id=\"relation-curve-quad\"",
+          "id=\"readout-coef\">1<",
+          "id=\"var-a\""
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "指数",
+        "二次",
+        "坐标系",
+        "增长"
+      ],
+      "textAlternative": "指数与二次增长对比：看懂指数与二次增长在同一坐标系中的差异。"
+    },
+    {
+      "id": "relation_quadratic_clip",
+      "layer": "parameter_relation",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#relation_quadratic_clip",
+      "sourceKind": "existing_fixture",
+      "title": "二次函数越界裁剪",
+      "expectedLearningIntent": "看懂系数 a 缩放抛物线以及越界裁剪。",
+      "provenance": "existing B04 fixture relation scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "二次函数越界裁剪",
+        "summaryMarkdown": "## 二次函数\n\n拖动系数 a，抛物线随参数缩放，越界部分被裁剪。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "relation",
+          "variables": [
+            {
+              "id": "a",
+              "label": "系数",
+              "min": 1,
+              "max": 3,
+              "step": 0.5,
+              "value": 1,
+              "unit": "m"
+            }
+          ],
+          "plot": {
+            "xVariable": "x",
+            "xLabel": "x",
+            "yLabel": "y",
+            "expression": "a * x^2",
+            "label": "抛物线"
+          },
+          "readouts": [
+            {
+              "id": "coef",
+              "label": "当前系数",
+              "expression": "a",
+              "unit": "m"
+            }
+          ],
+          "domain": {
+            "xMin": -8,
+            "xMax": 8,
+            "yMin": -8,
+            "yMax": 8
+          }
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "函数曲线/参数关系",
+          "rationale": "参数与曲线联动用函数图像更清楚。",
+          "learningIntent": "看懂系数 a 缩放抛物线以及越界裁剪。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"relation-curve\"",
+          "id=\"var-a\"",
+          "id=\"readout-coef\">1 m<",
+          "stroke=\"#94a3b8\""
+        ],
+        "htmlExcludes": [
+          "-0.04"
+        ]
+      },
+      "semanticConcepts": [
+        "抛物线",
+        "系数",
+        "裁剪",
+        "缩放"
+      ],
+      "textAlternative": "二次函数越界裁剪：看懂系数 a 缩放抛物线以及越界裁剪。"
+    },
+    {
+      "id": "physics_projectile",
+      "layer": "parameter_relation",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#physics_projectile",
+      "sourceKind": "existing_fixture",
+      "title": "抛体运动轨迹",
+      "expectedLearningIntent": "看懂初速度与抛体轨迹峰值的关系。",
+      "provenance": "existing B04 fixture relation scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "抛体运动轨迹",
+        "summaryMarkdown": "## 抛体运动\n\n拖动初速度参数 v，观察轨迹与最大高度读数。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "relation",
+          "variables": [
+            {
+              "id": "v",
+              "label": "初速度",
+              "min": 1,
+              "max": 3,
+              "step": 0.5,
+              "value": 2
+            }
+          ],
+          "plot": {
+            "xVariable": "x",
+            "xLabel": "水平距离",
+            "yLabel": "高度",
+            "expression": "v * x - x^2 / 4",
+            "id": "main",
+            "label": "轨迹"
+          },
+          "readouts": [
+            {
+              "id": "peak",
+              "label": "最大高度",
+              "expression": "v^2"
+            }
+          ],
+          "domain": {
+            "xMin": 0,
+            "xMax": 6,
+            "yMin": 0,
+            "yMax": 12
+          }
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "函数曲线/参数关系",
+          "rationale": "参数与轨迹联动用函数图像更清楚。",
+          "learningIntent": "看懂初速度与抛体轨迹峰值的关系。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"relation-curve\"",
+          "id=\"readout-peak\">4<",
+          "id=\"var-v\""
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "初速度",
+        "轨迹",
+        "峰值"
+      ],
+      "textAlternative": "抛体运动轨迹：看懂初速度与抛体轨迹峰值的关系。"
+    },
+    {
+      "id": "quadratic_param_demo",
+      "layer": "parameter_relation",
+      "source": "backend/app/services/explainer_demo_contract.py#DEMO_CONTRACT_PROMPT",
+      "sourceKind": "contract_example",
+      "title": "二次函数顶点式（demo 契约）",
+      "expectedLearningIntent": "看懂 a、h、k 如何改变抛物线、顶点、对称轴、判别式与根。",
+      "provenance": "demo param contract example from DEMO_CONTRACT_PROMPT",
+      "candidateResponse": {
+        "title": "二次函数顶点式（demo 契约）",
+        "summaryMarkdown": "## 二次函数顶点式\n\n拖动 a、h、k，观察抛物线、顶点、对称轴、判别式与根一起变化。",
+        "complexity": "interactive",
+        "steps": [],
+        "demo": {
+          "shape": "param",
+          "family": "quadratic",
+          "params": [
+            {
+              "id": "a",
+              "label": "a",
+              "min": -3,
+              "max": 3,
+              "step": 0.1,
+              "value": 1
+            },
+            {
+              "id": "h",
+              "label": "h",
+              "min": -5,
+              "max": 5,
+              "step": 0.1,
+              "value": 0
+            },
+            {
+              "id": "k",
+              "label": "k",
+              "min": -5,
+              "max": 5,
+              "step": 0.1,
+              "value": 0
+            }
+          ],
+          "readouts": [
+            "vertex",
+            "axis",
+            "discriminant",
+            "roots",
+            "yIntercept"
+          ],
+          "domain": {
+            "xMin": -8,
+            "xMax": 8,
+            "yMin": -8,
+            "yMax": 8
+          }
+        },
+        "visualization": {
+          "needed": true,
+          "type": "param",
+          "medium": "param",
+          "genre": "参数关系",
+          "rationale": "系数与图像/派生量联动，滑杆比静态文字更直接。",
+          "learningIntent": "看懂 a、h、k 如何改变抛物线。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"param-a\"",
+          "id=\"param-h\"",
+          "id=\"param-k\"",
+          "id=\"readout-vertex\"",
+          "id=\"readout-roots\""
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "a",
+        "h",
+        "k",
+        "顶点",
+        "对称轴",
+        "判别式",
+        "根"
+      ],
+      "textAlternative": "二次函数 y=a(x−h)²+k：a 决定开口，h 决定对称轴，k 决定顶点纵坐标；判别式与根随参数变化。"
+    },
+    {
+      "id": "trace_binary_search_legacy",
+      "layer": "algorithm_trace",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#trace_binary_search_legacy",
+      "sourceKind": "existing_fixture",
+      "title": "二分查找（指针/区间/高亮）",
+      "expectedLearningIntent": "看懂二分查找每步的区间、指针与命中位置。",
+      "provenance": "existing B04 fixture trace scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "二分查找（指针/区间/高亮）",
+        "summaryMarkdown": "## 二分查找\n\n每轮比较中点并缩小一半区间。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "trace",
+          "elements": [
+            {
+              "label": "1"
+            },
+            {
+              "label": "3"
+            },
+            {
+              "label": "5"
+            },
+            {
+              "label": "7"
+            },
+            {
+              "label": "9"
+            }
+          ],
+          "pointers": [
+            {
+              "id": "low",
+              "label": "low"
+            },
+            {
+              "id": "high",
+              "label": "high"
+            },
+            {
+              "id": "mid",
+              "label": "mid"
+            }
+          ],
+          "steps": [
+            {
+              "label": "取中点",
+              "note": "mid=2，a[2]=5 < 7，搜索右半段",
+              "pointers": {
+                "low": 0,
+                "high": 4,
+                "mid": 2
+              },
+              "interval": [
+                0,
+                4
+              ],
+              "highlight": [
+                2
+              ]
+            },
+            {
+              "label": "锁定右半",
+              "note": "mid=3，a[3]=7 命中目标",
+              "pointers": {
+                "low": 3,
+                "high": 4,
+                "mid": 3
+              },
+              "interval": [
+                3,
+                4
+              ],
+              "highlight": [
+                3
+              ]
+            }
+          ]
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "算法追踪",
+          "rationale": "数组区间与指针随步骤变化，用轨迹图更清楚。",
+          "learningIntent": "看懂二分查找每步的区间、指针与命中位置。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"trace-cell-0\"",
+          "id=\"trace-value-0\"",
+          "text-anchor=\"middle\">1</text>",
+          "id=\"trace-pointer-mid\"",
+          "id=\"trace-badge-mid\" data-active=\"true\">mid = 2（5）<",
+          "id=\"trace-interval\""
+        ],
+        "htmlExcludes": [
+          "trace-badge-ghost"
+        ]
+      },
+      "semanticConcepts": [
+        "区间",
+        "指针",
+        "命中",
+        "中点"
+      ],
+      "textAlternative": "二分查找：每轮取中点比较，根据结果缩小搜索区间，并移动 low/high/mid 指针直到命中。"
+    },
+    {
+      "id": "algo_bubble_pass",
+      "layer": "algorithm_trace",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#algo_bubble_pass",
+      "sourceKind": "existing_fixture",
+      "title": "冒泡排序单趟交换",
+      "expectedLearningIntent": "看懂冒泡排序单趟交换中相邻元素的比较与交换。",
+      "provenance": "existing B04 fixture trace scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "冒泡排序单趟交换",
+        "summaryMarkdown": "## 冒泡排序单趟\n\n通过 swap 让相邻逆序元素真实交换。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "trace",
+          "elements": [
+            {
+              "label": "5"
+            },
+            {
+              "label": "3"
+            },
+            {
+              "label": "8"
+            },
+            {
+              "label": "1"
+            }
+          ],
+          "pointers": [
+            {
+              "id": "i",
+              "label": "i"
+            },
+            {
+              "id": "j",
+              "label": "j"
+            }
+          ],
+          "steps": [
+            {
+              "label": "比较 5 与 3",
+              "note": "逆序，准备交换",
+              "pointers": {
+                "i": 0,
+                "j": 1
+              },
+              "interval": [
+                0,
+                1
+              ],
+              "highlight": [
+                0,
+                1
+              ]
+            },
+            {
+              "label": "交换 5 与 3",
+              "note": "交换后 3 在前",
+              "pointers": {
+                "i": 0,
+                "j": 1
+              },
+              "interval": [
+                0,
+                3
+              ],
+              "highlight": [
+                0
+              ],
+              "swap": [
+                0,
+                1
+              ]
+            },
+            {
+              "label": "交换 8 与 1",
+              "note": "末尾逆序对交换",
+              "pointers": {
+                "i": 2,
+                "j": 3
+              },
+              "interval": [
+                2,
+                3
+              ],
+              "highlight": [
+                2,
+                3
+              ],
+              "swap": [
+                2,
+                3
+              ]
+            }
+          ]
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "算法追踪",
+          "rationale": "数组元素交换与指针变化用轨迹图更清楚。",
+          "learningIntent": "看懂冒泡排序单趟交换中相邻元素的比较与交换。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"trace-value-0\"",
+          "text-anchor=\"middle\">5</text>",
+          "id=\"trace-badge-i\" data-active=\"true\">i = 0（5）<",
+          "id=\"trace-badge-j\" data-active=\"true\">j = 1（3）<"
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "冒泡",
+        "交换",
+        "相邻",
+        "比较"
+      ],
+      "textAlternative": "冒泡排序单趟交换：看懂冒泡排序单趟交换中相邻元素的比较与交换。"
+    },
+    {
+      "id": "trace_swap_only",
+      "layer": "algorithm_trace",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#trace_swap_only",
+      "sourceKind": "existing_fixture",
+      "title": "交换步骤驱动的可变数组",
+      "expectedLearningIntent": "看懂交换步骤如何改变数组与指针位置。",
+      "provenance": "existing B04 fixture trace scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "交换步骤驱动的可变数组",
+        "summaryMarkdown": "## 快速排序分区\n\n每一步通过 swap 真实交换数组元素。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "trace",
+          "elements": [
+            {
+              "label": "4"
+            },
+            {
+              "label": "2"
+            },
+            {
+              "label": "7"
+            },
+            {
+              "label": "1"
+            }
+          ],
+          "pointers": [
+            {
+              "id": "i",
+              "label": "i"
+            },
+            {
+              "id": "j",
+              "label": "j"
+            }
+          ],
+          "steps": [
+            {
+              "label": "初始化",
+              "note": "基准 4，i=0，j=3",
+              "pointers": {
+                "i": 0,
+                "j": 3
+              },
+              "interval": [
+                0,
+                3
+              ],
+              "highlight": [
+                0
+              ]
+            },
+            {
+              "label": "交换首尾",
+              "note": "1 < 4，交换 i 与 j",
+              "pointers": {
+                "i": 0,
+                "j": 3
+              },
+              "interval": [
+                0,
+                3
+              ],
+              "highlight": [
+                3
+              ],
+              "swap": [
+                0,
+                3
+              ]
+            },
+            {
+              "label": "交换中段",
+              "note": "继续交换 2 与 7",
+              "pointers": {
+                "i": 1,
+                "j": 2
+              },
+              "interval": [
+                1,
+                3
+              ],
+              "highlight": [
+                1,
+                2
+              ],
+              "swap": [
+                1,
+                2
+              ]
+            }
+          ]
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "算法追踪",
+          "rationale": "可变数组与交换步骤用轨迹图更清楚。",
+          "learningIntent": "看懂交换步骤如何改变数组与指针位置。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"trace-value-0\"",
+          "text-anchor=\"middle\">4</text>",
+          "text-anchor=\"middle\">1</text>",
+          "id=\"trace-badge-i\" data-active=\"true\">i = 0（4）<",
+          "id=\"trace-badge-j\" data-active=\"true\">j = 3（1）<"
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "交换",
+        "数组",
+        "指针"
+      ],
+      "textAlternative": "交换步骤驱动的可变数组：看懂交换步骤如何改变数组与指针位置。"
+    },
+    {
+      "id": "pure_definition_bst",
+      "layer": "pure_definition",
+      "source": "backend/tests/test_explainer_svg_visualization.py#needed_false_definition",
+      "sourceKind": "test_fixture",
+      "title": "什么是二叉搜索树",
+      "expectedLearningIntent": "记住左子树、右子树与根结点的大小关系，文字已足够。",
+      "provenance": "existing needed=false pure-definition test fixture",
+      "candidateResponse": {
+        "title": "什么是二叉搜索树",
+        "summaryMarkdown": "## 二叉搜索树\n\n左子树结点都小于根结点，右子树结点都大于根结点。",
+        "complexity": "static_card",
+        "steps": [
+          {
+            "label": "定义",
+            "text": "左小右大，且左右子树也都是二叉搜索树。",
+            "page": null
+          }
+        ],
+        "visualization": {
+          "needed": false,
+          "type": "none",
+          "medium": "none",
+          "genre": "纯定义",
+          "rationale": "这是一条定义，文字已经足够说明，不需要额外画图。",
+          "learningIntent": "记住左右子树与根结点的大小关系。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "左子树",
+          "右子树",
+          "根结点"
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "左子树",
+        "右子树",
+        "根结点",
+        "二叉搜索树"
+      ],
+      "textAlternative": "二叉搜索树：左子树结点都小于根结点，右子树结点都大于根结点，左右子树也分别是二叉搜索树。"
+    },
+    {
+      "id": "human_civilization_compare",
+      "layer": "pure_definition",
+      "source": "backend/tests/explainer_b04_100_scenarios.py#human_civilization_compare",
+      "sourceKind": "scenario_catalog",
+      "title": "文明维度对比",
+      "expectedLearningIntent": "用文字对照说清文字、城市、礼制三个定义维度，不硬造图形。",
+      "provenance": "B04 scenario human_civilization_compare (no fixture) + probe-authored static steps",
+      "candidateResponse": {
+        "title": "文明维度对比",
+        "summaryMarkdown": "## 文明维度对比\n\n从文字、城市与礼制三个维度比较早期文明。",
+        "complexity": "static_card",
+        "steps": [
+          {
+            "label": "定义",
+            "text": "文字：记录与传递制度信息。",
+            "page": null
+          },
+          {
+            "label": "定义",
+            "text": "城市：人口与分工聚集的空间。",
+            "page": null
+          },
+          {
+            "label": "定义",
+            "text": "礼制：等级与秩序的规范。",
+            "page": null
+          }
+        ],
+        "visualization": {
+          "needed": false,
+          "type": "none",
+          "medium": "none",
+          "genre": "纯定义",
+          "rationale": "概念对照用分步文字已经足够，不需要图形。",
+          "learningIntent": "说清三个定义维度及其区别。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "文字",
+          "城市",
+          "礼制"
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "文字",
+        "城市",
+        "礼制"
+      ],
+      "textAlternative": "文明三维度：文字用于记录与传递制度信息，城市是人口与分工聚集空间，礼制是等级与秩序规范。"
+    },
+    {
+      "id": "eval_deep_05_base_rate",
+      "layer": "pure_definition",
+      "source": "backend/evals/coach_case_review_cases.json#deep-05",
+      "sourceKind": "eval_case",
+      "title": "检测准确率与基础概率",
+      "expectedLearningIntent": "说清基础概率、假阳性、真阳性三个定义，文字已足够。",
+      "provenance": "eval case deep-05 topic + probe-authored static steps",
+      "candidateResponse": {
+        "title": "检测准确率与基础概率",
+        "summaryMarkdown": "## 基础概率\n\n检测准确率 90% 不等于阳性后患病概率 90%。",
+        "complexity": "static_card",
+        "steps": [
+          {
+            "label": "定义",
+            "text": "基础概率：人群中真正患病的比例。",
+            "page": null
+          },
+          {
+            "label": "定义",
+            "text": "真阳性：有病且检测为阳性。",
+            "page": null
+          },
+          {
+            "label": "定义",
+            "text": "假阳性：无病但检测为阳性。",
+            "page": null
+          }
+        ],
+        "visualization": {
+          "needed": false,
+          "type": "none",
+          "medium": "none",
+          "genre": "纯定义",
+          "rationale": "这是概率概念定义，文字和分步说明已经足够。",
+          "learningIntent": "区分基础概率、真阳性与假阳性。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "基础概率",
+          "真阳性",
+          "假阳性"
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "基础概率",
+        "真阳性",
+        "假阳性"
+      ],
+      "textAlternative": "检测准确率 90% 同时包含真阳性与假阳性；基础概率低时，阳性中假阳性可能更多。"
+    },
+    {
+      "id": "math_complex_vector",
+      "layer": "geometry_vector",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#math_complex_vector",
+      "sourceKind": "existing_fixture",
+      "title": "复数平面与模长夹角",
+      "expectedLearningIntent": "看懂复数平面向量的实部、虚部、模长与夹角。",
+      "provenance": "existing B04 fixture vector scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "复数平面与模长夹角",
+        "summaryMarkdown": "## 复数平面\n\n把实部与虚部当作二维分量，拖动观察模长与夹角。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "vector",
+          "variables": [
+            {
+              "id": "vx",
+              "label": "实部",
+              "min": -5,
+              "max": 5,
+              "step": 0.5,
+              "value": 3
+            },
+            {
+              "id": "vy",
+              "label": "虚部",
+              "min": -5,
+              "max": 5,
+              "step": 0.5,
+              "value": 4
+            }
+          ],
+          "vector": {
+            "xVariable": "vx",
+            "yVariable": "vy",
+            "angleUnit": "deg"
+          },
+          "domain": {
+            "xMin": -6,
+            "xMax": 6,
+            "yMin": -6,
+            "yMax": 6
+          }
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "几何/向量",
+          "rationale": "向量分量、模长与夹角用几何图更清楚。",
+          "learningIntent": "看懂复数平面向量的实部、虚部、模长与夹角。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"vector-magnitude\">5<",
+          "id=\"vector-angle\">53.13°<",
+          "id=\"vector-arrow-line\"",
+          "id=\"vector-arrow-head\"",
+          "id=\"vector-comp-x\"",
+          "id=\"vector-comp-y\""
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "实部",
+        "虚部",
+        "模长",
+        "夹角"
+      ],
+      "textAlternative": "复数平面与模长夹角：看懂复数平面向量的实部、虚部、模长与夹角。"
+    },
+    {
+      "id": "geo_quadrant_vector",
+      "layer": "geometry_vector",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#geo_quadrant_vector",
+      "sourceKind": "existing_fixture",
+      "title": "向量象限与夹角",
+      "expectedLearningIntent": "看懂向量所在象限与夹角方向。",
+      "provenance": "existing B04 fixture vector scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "向量象限与夹角",
+        "summaryMarkdown": "## 向量象限\n\n拖动 x 分量，观察向量在象限之间变化时夹角如何变化。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "vector",
+          "variables": [
+            {
+              "id": "vx",
+              "label": "x 分量",
+              "min": -4,
+              "max": 4,
+              "step": 0.5,
+              "value": -2
+            },
+            {
+              "id": "vy",
+              "label": "y 分量",
+              "min": -4,
+              "max": 4,
+              "step": 0.5,
+              "value": 3
+            }
+          ],
+          "vector": {
+            "xVariable": "vx",
+            "yVariable": "vy",
+            "angleUnit": "deg"
+          },
+          "domain": {
+            "xMin": -5,
+            "xMax": 5,
+            "yMin": -5,
+            "yMax": 5
+          }
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "几何/向量",
+          "rationale": "向量象限与夹角用几何图更清楚。",
+          "learningIntent": "看懂向量所在象限与夹角方向。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"vector-magnitude\">3.61<",
+          "id=\"vector-angle\">123.69°<",
+          "id=\"vector-arrow-line\""
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "象限",
+        "夹角"
+      ],
+      "textAlternative": "向量象限与夹角：看懂向量所在象限与夹角方向。"
+    },
+    {
+      "id": "vector_deg_negative",
+      "layer": "geometry_vector",
+      "source": "backend/tests/explainer_b04_100_fixtures.py#vector_deg_negative",
+      "sourceKind": "existing_fixture",
+      "title": "负分量平面向量（角度制）",
+      "expectedLearningIntent": "看懂负分量向量的角度与模长。",
+      "provenance": "existing B04 fixture vector scene wrapped with an explicit visualization plan",
+      "candidateResponse": {
+        "title": "负分量平面向量（角度制）",
+        "summaryMarkdown": "## 平面向量\n\n拖动两个分量滑块，观察箭头方向、模长与夹角。",
+        "complexity": "interactive",
+        "steps": [],
+        "scene": {
+          "kind": "vector",
+          "variables": [
+            {
+              "id": "vx",
+              "label": "x 分量",
+              "min": -5,
+              "max": 5,
+              "step": 0.5,
+              "value": -3
+            },
+            {
+              "id": "vy",
+              "label": "y 分量",
+              "min": -5,
+              "max": 5,
+              "step": 0.5,
+              "value": -4
+            }
+          ],
+          "vector": {
+            "xVariable": "vx",
+            "yVariable": "vy",
+            "angleUnit": "deg"
+          },
+          "domain": {
+            "xMin": -6,
+            "xMax": 6,
+            "yMin": -6,
+            "yMax": 6
+          }
+        },
+        "visualization": {
+          "needed": true,
+          "type": "declarative_scene",
+          "medium": "declarative_scene",
+          "genre": "几何/向量",
+          "rationale": "负分量向量的方向用几何图更清楚。",
+          "learningIntent": "看懂负分量向量的角度与模长。"
+        }
+      },
+      "assertions": {
+        "htmlContains": [
+          "id=\"vector-magnitude\">5<",
+          "id=\"vector-angle\">-126.87°<",
+          "id=\"vector-comp-x\"",
+          "id=\"vector-comp-y\"",
+          "id=\"vector-arrow-line\"",
+          "id=\"vector-arrow-head\""
+        ],
+        "htmlExcludes": []
+      },
+      "semanticConcepts": [
+        "负分量",
+        "角度",
+        "模长"
+      ],
+      "textAlternative": "负分量平面向量（角度制）：看懂负分量向量的角度与模长。"
+    }
+  ],
+  "sha256": "2ff5d222e136a34384c974576b49eda68b927fa6f497deda6bfae350950cf915"
+}

@@ -2,7 +2,7 @@
 
 The generic explainer picks a *visualization form* from the learning goal
 rather than from a knowledge topic, then answers with a restricted declarative
-scene. Four forms exist and the model must pick one:
+scene. Five forms exist and the model must pick one:
 
 * ``process`` — a message/state sequence diagram for protocols, handshakes and
   anything whose point is who sends what to whom, with optional mode presets;
@@ -11,7 +11,9 @@ scene. Four forms exist and the model must pick one:
 * ``relation`` — one or more y=f(x) curves with sliders and deterministic
   readouts; optional keypoints compute curve intersections at runtime;
 * ``vector`` — a 2D vector with two component sliders, magnitude and atan2
-  angle readouts.
+  angle readouts;
+* ``tree`` — a hierarchy/graph with labelled nodes and edges, laid out
+  deterministically and rendered as static trusted SVG.
 
 Every bound is enforced before the trusted templates see the data: ids are
 references, indices are range-checked, unknown keys are refused, and formulas
@@ -29,6 +31,7 @@ from app.services.explainer_generic_contract_base import (
     GENERIC_KIND_PROCESS,
     GENERIC_KIND_RELATION,
     GENERIC_KIND_TRACE,
+    GENERIC_KIND_TREE,
     GENERIC_KIND_VECTOR,
     GENERIC_KINDS,
     GENERIC_RUNTIME_MARKER,
@@ -67,6 +70,7 @@ from app.services.explainer_generic_plot_contract import (
     parse_relation_scene,
     parse_vector_scene,
 )
+from app.services.explainer_generic_tree import parse_tree_scene
 
 
 def _parse_entities(scene: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -405,6 +409,8 @@ def parse_generic_scene(kind: Any, scene: Any) -> dict[str, Any]:
         parsed = parse_relation_scene(body)
     elif kind == GENERIC_KIND_VECTOR:
         parsed = parse_vector_scene(body)
+    elif kind == GENERIC_KIND_TREE:
+        parsed = parse_tree_scene(body)
     else:
         raise GenericContractError("kind")
     return parsed
@@ -438,7 +444,7 @@ def validate_generic_data(data: Any) -> dict[str, Any]:
 
 
 GENERIC_CONTRACT_PROMPT = (
-    "按学习目标选择可视化形态（scene.kind 四选一），不要按知识点套固定模板："
+    "按学习目标选择可视化形态（scene.kind 五选一），不要按知识点套固定模板："
     "内容是多角色交互、时序流程、协议（例如 DNS 解析、TCP 握手）、"
     "SQL/事务或缓存状态迁移（含可按模式切换的 JOIN/隔离级别/TTL 预设）→ process；"
     "内容是算法或程序的逐步执行过程（例如二分查找、排序指针与区间演进，"
@@ -446,7 +452,8 @@ GENERIC_CONTRACT_PROMPT = (
     "内容是单条或多条 y=f(x) 函数关系，读者拖参数后曲线和读数一起变"
     "（例如 a*sin(b*x)，可用 series 声明多条带标签曲线、"
     "可选 keypoints 声明两曲线交点）→ relation；"
-    "内容是平面向量或二维几何，读者拖分量滑块看箭头、模长与 atan2 夹角 → vector。"
+    "内容是平面向量或二维几何，读者拖分量滑块看箭头、模长与 atan2 夹角 → vector；"
+    "内容是层级、树、图或分类结构（例如 B+ 树索引、词根词缀拆解、BFS 图）→ tree。"
     "回答只给声明式 JSON；不要写可执行脚本、外部资源或普通 HTML/CSS/JS 演示"
     "（静态自包含内联 SVG 是允许的例外，由顶层 svg 字段给出），"
     "不要给任何派生数值（曲线、读数、根、交点、模长、角度都由运行时算）。"
@@ -531,6 +538,17 @@ GENERIC_CONTRACT_PROMPT = (
     "且初始取值下必须为有限数值）；"
     "domain 的 xMin<xMax、yMin<yMax 且绝对值<=1000；"
     "初始取值下 plot 与每条 series 曲线在 domain 内整条曲线必须有限。"
+    "tree 示例（B+ 树层级）："
+    '{"kind": "tree", "layout": "tree", "nodes": ['
+    '{"id": "root", "label": "根结点 [17|35]"}, '
+    '{"id": "left", "label": "内部结点 [5|11]"}, '
+    '{"id": "leaf", "label": "叶结点 1|3"}], '
+    '"edges": [{"from": "root", "to": "left", "label": "≤17"}, '
+    '{"from": "left", "to": "leaf", "label": "≤5"}]}。'
+    "tree 边界：layout 可选 tree（默认 tree）；nodes 2..12 个"
+    "（id 字母/数字/下划线/短横线，<=16；label<=32；可选 group<=24）；"
+    "edges 0..24 条（from/to 必须是节点 id 且不能自环或重复；可选 label<=24）；"
+    "布局由代码按依赖分层计算，模型不写坐标、颜色或 SVG。"
     "vector 示例（可调分量）："
     '{"kind": "vector", "variables": ['
     '{"id": "vx", "label": "x 分量", "min": -5, "max": 5, '

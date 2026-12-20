@@ -52,7 +52,8 @@ GENERIC_GENERATION_PROMPT = (
 
 GENERIC_HINT_PROMPT = (
     " 动态交互/场景数据优先用下面的通用场景契约（流程→process、轨迹→trace、"
-    "曲线→relation、向量→vector；旧 demo 契约（mechanism / param）兼容保留）。"
+    "曲线→relation、向量→vector、层级/图→tree；"
+    "旧 demo 契约（mechanism / param）兼容保留）。"
     "是否需要图解由你的 visualization 计划显性决定，不按主题关键词套固定模板；"
     "选择不做图时用 needed=false + static_card steps 或文字讲解即可："
     + GENERIC_GENERATION_PROMPT

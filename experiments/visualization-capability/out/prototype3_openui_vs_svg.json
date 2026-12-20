@@ -1,0 +1,466 @@
+{
+  "evidenceLevels": [
+    "L1",
+    "L2"
+  ],
+  "denominator": 20,
+  "summary": {
+    "svg_channel": {
+      "denominator": 20,
+      "validationPassed": 20,
+      "geometryCorrect": 20,
+      "degraded": 0,
+      "missingPrimitive": 0,
+      "totalResponseTokensEst": 4785
+    },
+    "openui_graphic": {
+      "denominator": 20,
+      "validationPassed": 20,
+      "geometryCorrect": 17,
+      "degraded": 0,
+      "missingPrimitive": 3,
+      "totalResponseTokensEst": 2389
+    }
+  },
+  "maintenanceSurface": {
+    "svgAllowlistTags": 13,
+    "svgAllowlistAttrs": 41,
+    "svgValidatorLines": 541,
+    "openuiCatalogComponents": 11,
+    "openuiGraphicComponents": [
+      "diagram",
+      "codeTrace",
+      "plot"
+    ],
+    "frontendFilesToTouchForNewGraphic": [
+      "frontend/src/lib/workspace/openui/catalog.ts",
+      "frontend/src/lib/workspace/openui/validate.ts",
+      "frontend/src/lib/workspace/openui/visuals.ts",
+      "frontend/src/components (renderer)",
+      "backend prompt component table + test_openui_catalog_consistency.py"
+    ],
+    "note": "Counts are static repo facts (L1), not a cost estimate."
+  },
+  "cases": [
+    {
+      "id": "net_tcp_handshake",
+      "layer": "flow_mechanism",
+      "svgChannel": {
+        "shapeChosen": "process",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 231
+      },
+      "openuiGraphic": {
+        "component": "diagram",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 125
+      }
+    },
+    {
+      "id": "net_dns_recursive",
+      "layer": "flow_mechanism",
+      "svgChannel": {
+        "shapeChosen": "process",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 260
+      },
+      "openuiGraphic": {
+        "component": "diagram",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 165
+      }
+    },
+    {
+      "id": "db_commit_rollback",
+      "layer": "flow_mechanism",
+      "svgChannel": {
+        "shapeChosen": "process",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 222
+      },
+      "openuiGraphic": {
+        "component": "diagram",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 128
+      }
+    },
+    {
+      "id": "tcp_handshake_demo_contract",
+      "layer": "flow_mechanism",
+      "svgChannel": {
+        "shapeChosen": "mechanism",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 252
+      },
+      "openuiGraphic": {
+        "component": "diagram",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 133
+      }
+    },
+    {
+      "id": "db_bplus_index",
+      "layer": "structure_hierarchy",
+      "svgChannel": {
+        "shapeChosen": "svg",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 791
+      },
+      "openuiGraphic": {
+        "component": "diagram",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 188
+      }
+    },
+    {
+      "id": "lang_morpheme_split",
+      "layer": "structure_hierarchy",
+      "svgChannel": {
+        "shapeChosen": "svg",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 425
+      },
+      "openuiGraphic": {
+        "component": "diagram",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 123
+      }
+    },
+    {
+      "id": "algo_bfs",
+      "layer": "structure_hierarchy",
+      "svgChannel": {
+        "shapeChosen": "svg",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 475
+      },
+      "openuiGraphic": {
+        "component": "diagram",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 117
+      }
+    },
+    {
+      "id": "math_exp_vs_quadratic",
+      "layer": "parameter_relation",
+      "svgChannel": {
+        "shapeChosen": "relation",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 185
+      },
+      "openuiGraphic": {
+        "component": "plot",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 204
+      }
+    },
+    {
+      "id": "relation_quadratic_clip",
+      "layer": "parameter_relation",
+      "svgChannel": {
+        "shapeChosen": "relation",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 170
+      },
+      "openuiGraphic": {
+        "component": "plot",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 114
+      }
+    },
+    {
+      "id": "physics_projectile",
+      "layer": "parameter_relation",
+      "svgChannel": {
+        "shapeChosen": "relation",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 169
+      },
+      "openuiGraphic": {
+        "component": "plot",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 198
+      }
+    },
+    {
+      "id": "quadratic_param_demo",
+      "layer": "parameter_relation",
+      "svgChannel": {
+        "shapeChosen": "param",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 180
+      },
+      "openuiGraphic": {
+        "component": "plot",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 118
+      }
+    },
+    {
+      "id": "trace_binary_search_legacy",
+      "layer": "algorithm_trace",
+      "svgChannel": {
+        "shapeChosen": "trace",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 205
+      },
+      "openuiGraphic": {
+        "component": "codeTrace",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 89
+      }
+    },
+    {
+      "id": "algo_bubble_pass",
+      "layer": "algorithm_trace",
+      "svgChannel": {
+        "shapeChosen": "trace",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 217
+      },
+      "openuiGraphic": {
+        "component": "codeTrace",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 88
+      }
+    },
+    {
+      "id": "trace_swap_only",
+      "layer": "algorithm_trace",
+      "svgChannel": {
+        "shapeChosen": "trace",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 215
+      },
+      "openuiGraphic": {
+        "component": "codeTrace",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 95
+      }
+    },
+    {
+      "id": "pure_definition_bst",
+      "layer": "pure_definition",
+      "svgChannel": {
+        "shapeChosen": "steps",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 87
+      },
+      "openuiGraphic": {
+        "component": "steps",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 53
+      }
+    },
+    {
+      "id": "human_civilization_compare",
+      "layer": "pure_definition",
+      "svgChannel": {
+        "shapeChosen": "steps",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 111
+      },
+      "openuiGraphic": {
+        "component": "steps",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 59
+      }
+    },
+    {
+      "id": "eval_deep_05_base_rate",
+      "layer": "pure_definition",
+      "svgChannel": {
+        "shapeChosen": "steps",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 114
+      },
+      "openuiGraphic": {
+        "component": "steps",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degradedNodes": 0,
+        "missingPrimitive": null,
+        "geometryDeterministic": true,
+        "responseTokensEst": 61
+      }
+    },
+    {
+      "id": "math_complex_vector",
+      "layer": "geometry_vector",
+      "svgChannel": {
+        "shapeChosen": "vector",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 159
+      },
+      "openuiGraphic": {
+        "component": "plot",
+        "validationPassed": true,
+        "geometryCorrect": false,
+        "degradedNodes": 0,
+        "missingPrimitive": "catalog:no-vector-primitive",
+        "geometryDeterministic": true,
+        "responseTokensEst": 109
+      }
+    },
+    {
+      "id": "geo_quadrant_vector",
+      "layer": "geometry_vector",
+      "svgChannel": {
+        "shapeChosen": "vector",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 158
+      },
+      "openuiGraphic": {
+        "component": "plot",
+        "validationPassed": true,
+        "geometryCorrect": false,
+        "degradedNodes": 0,
+        "missingPrimitive": "catalog:no-vector-primitive",
+        "geometryDeterministic": true,
+        "responseTokensEst": 111
+      }
+    },
+    {
+      "id": "vector_deg_negative",
+      "layer": "geometry_vector",
+      "svgChannel": {
+        "shapeChosen": "vector",
+        "validationPassed": true,
+        "geometryCorrect": true,
+        "degraded": false,
+        "degradeReason": null,
+        "responseTokensEst": 159
+      },
+      "openuiGraphic": {
+        "component": "plot",
+        "validationPassed": true,
+        "geometryCorrect": false,
+        "degradedNodes": 0,
+        "missingPrimitive": "catalog:no-vector-primitive",
+        "geometryDeterministic": true,
+        "responseTokensEst": 111
+      }
+    }
+  ]
+}
