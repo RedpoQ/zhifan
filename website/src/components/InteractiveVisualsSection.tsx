@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowRight, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowRight, Lightbulb } from "lucide-react";
 import { DemoTabPanel, DemoTabs } from "./DemoTabs";
 import { FlashlightLab } from "./FlashlightLab";
 
@@ -77,18 +77,16 @@ function CoachCallout({
 }) {
   return (
     <div
-      className="rounded-[12px] border px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      className="rounded-[12px] border px-region py-stack flex flex-col sm:flex-row sm:items-center justify-between gap-stack"
       style={{
         backgroundColor: "var(--surface-subtle)",
         borderColor: "var(--border)",
-        borderLeftWidth: "3px",
-        borderLeftColor: "var(--primary)",
       }}
     >
-      <div className="flex items-start gap-2.5 min-w-0">
-        <Sparkles className="w-4 h-4 shrink-0 mt-1" style={{ color: "var(--primary)" }} aria-hidden="true" />
+      <div className="flex items-start gap-inline min-w-0">
+        <Lightbulb className="w-4 h-4 shrink-0 mt-tight" style={{ color: "var(--primary)" }} aria-hidden="true" />
         <p className="m-0 text-[14px] leading-[1.6]" style={{ color: "var(--ink)" }}>
-          <strong className="font-semibold mr-1.5" style={{ color: "var(--primary)" }}>
+          <strong className="font-semibold mr-inline" style={{ color: "var(--primary)" }}>
             教练点破
           </strong>
           {text}
@@ -98,7 +96,7 @@ function CoachCallout({
         <button
           type="button"
           onClick={action.onClick}
-          className="shrink-0 inline-flex items-center gap-1 min-h-[36px] text-[13px] font-semibold cursor-pointer hover:underline bg-transparent border-0 p-0 self-start sm:self-center"
+          className="shrink-0 inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] text-[13px] font-semibold cursor-pointer hover:underline bg-transparent border-0 p-0 self-start sm:self-center"
           style={{ color: "var(--primary)" }}
         >
           <span>{action.label}</span>
@@ -146,36 +144,40 @@ export function InteractiveVisualsSection() {
   return (
     <section
       id="visuals"
-      className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24 section-anchor"
+      className="mx-auto max-w-[1040px] px-region sm:px-group py-band sm:py-band-lg section-anchor"
     >
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-        <div className="max-w-[580px]">
+      <div className="flex flex-col gap-group">
+        <div className="max-w-[600px]">
           <h2
             className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
             style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
           >
-            把抽象原理，变成能动手试的图
+            把抽象原理，做成能动手试的图
           </h2>
-          <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-            遇到一听就绕的概念，教练不只给一段结论，而是陪你调两个条件，用不同视角看清同一件事，再点破最容易想偏的那一步。
+          <p className="mt-stack mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
+            同一个教练跨物理、概率与计算机：遇到绕口概念时，陪你调两个条件看清同一件事，再点破最容易想偏的那一步。
           </p>
         </div>
 
-        <DemoTabs
-          scope="visual"
-          label="交互图解示例"
-          items={VISUAL_TABS}
-          selected={tab}
-          onSelect={setTab}
-          className="section-tabs inline-grid grid-cols-3 sm:inline-flex shrink-0 bg-[var(--surface)]"
-        />
+        <div className="flex items-center justify-between gap-region flex-wrap">
+          <DemoTabs
+            scope="visual"
+            label="交互图解示例"
+            items={VISUAL_TABS}
+            selected={tab}
+            onSelect={setTab}
+            className="section-tabs inline-grid grid-cols-3 sm:inline-flex shrink-0 bg-[var(--surface)]"
+          />
+          <span className="hidden sm:inline text-[13px]" style={{ color: "var(--ink-muted)" }}>
+            切换 3 个跨学科互动切片
+          </span>
+        </div>
       </div>
 
-      {/* Unified fixed-height interactive stage using WAI-ARIA DemoTabPanel */}
+      {/* Unified stable-height interactive stage (outer group 24px > inner region 16px > block stack 12px) */}
       <div
-        className="mt-6 rounded-[18px] border p-4 sm:p-7 md:min-h-[600px] flex flex-col justify-between gap-5"
+        className="mt-region rounded-[16px] border p-region sm:p-group md:min-h-[640px] flex flex-col justify-between gap-region"
         style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
-        aria-live="polite"
       >
         <div className="flex-1 flex flex-col justify-center">
           <DemoTabPanel scope="visual" tab="light" active={tab === "light"}>
@@ -185,19 +187,19 @@ export function InteractiveVisualsSection() {
           </DemoTabPanel>
 
           <DemoTabPanel scope="visual" tab="bayes" active={tab === "bayes"}>
-            <div className="panel-enter flex flex-col gap-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="panel-enter flex flex-col gap-region">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-region">
                 <div>
-                  <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                    准确率 {accuracyPct}% 的检测，测出阳性意味着什么？
+                  <h3 className="m-0 text-[16px] font-semibold heading-balance" style={{ color: "var(--ink)" }}>
+                    准确率 {accuracyPct}% 的检测，阳性代表什么？
                   </h3>
-                  <p className="mt-1 mb-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-                    用 1000 人举例。假设对患病者和健康者的判断准确率相同，人数取整。
+                  <p className="mt-tight mb-0 text-[14px] heading-balance" style={{ color: "var(--ink-muted)" }}>
+                    以 1000 人举例，两组准确率相同，人数取整。
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3 flex-wrap shrink-0">
-                  <div className="inline-flex items-center gap-1.5 text-[13px]">
+                <div className="flex items-center gap-stack flex-wrap shrink-0">
+                  <div className="inline-flex items-center gap-inline text-[13px]">
                     <span style={{ color: "var(--ink-muted)" }}>患病率</span>
                     {([1, 5, 20] as const).map((r) => (
                       <button
@@ -205,7 +207,7 @@ export function InteractiveVisualsSection() {
                         type="button"
                         aria-pressed={prevalencePct === r}
                         onClick={() => setPrevalencePct(r)}
-                        className="min-w-[44px] min-h-[40px] px-2.5 py-1 rounded-[8px] border font-medium cursor-pointer transition-colors duration-150"
+                        className="min-w-[44px] min-h-[44px] sm:min-h-[36px] px-stack py-tight rounded-[8px] border font-medium cursor-pointer transition-colors duration-150"
                         style={{
                           backgroundColor: prevalencePct === r ? "var(--primary)" : "transparent",
                           borderColor: prevalencePct === r ? "var(--primary)" : "var(--border)",
@@ -217,7 +219,7 @@ export function InteractiveVisualsSection() {
                     ))}
                   </div>
 
-                  <div className="inline-flex items-center gap-1.5 text-[13px]">
+                  <div className="inline-flex items-center gap-inline text-[13px]">
                     <span style={{ color: "var(--ink-muted)" }}>准确率</span>
                     {([95, 99] as const).map((a) => (
                       <button
@@ -225,7 +227,7 @@ export function InteractiveVisualsSection() {
                         type="button"
                         aria-pressed={accuracyPct === a}
                         onClick={() => setAccuracyPct(a)}
-                        className="min-w-[44px] min-h-[40px] px-2.5 py-1 rounded-[8px] border font-medium cursor-pointer transition-colors duration-150"
+                        className="min-w-[44px] min-h-[44px] sm:min-h-[36px] px-stack py-tight rounded-[8px] border font-medium cursor-pointer transition-colors duration-150"
                         style={{
                           backgroundColor: accuracyPct === a ? "var(--primary)" : "transparent",
                           borderColor: accuracyPct === a ? "var(--primary)" : "var(--border)",
@@ -239,19 +241,20 @@ export function InteractiveVisualsSection() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
-                {/* Left: 100-dot population view (each dot = 10 people) */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-region items-stretch">
+                {/* Left: 100-dot population view (flat tint, role="img") */}
                 <div
-                  className="md:col-span-6 rounded-[12px] border p-5 flex flex-col justify-between gap-3"
-                  style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
+                  className="md:col-span-6 rounded-[12px] p-region flex flex-col justify-between gap-region"
+                  style={{ backgroundColor: "var(--surface-subtle)" }}
                 >
-                  <div className="flex items-center justify-between text-[13px]" style={{ color: "var(--ink-secondary)" }}>
-                    <span>1000 人分布图（每格约 10 人）</span>
-                    <span>共 {bayes.totalPos} 人测出阳性</span>
+                  <div className="flex flex-wrap items-center justify-between gap-inline text-[13px]" style={{ color: "var(--ink-secondary)" }}>
+                    <span className="whitespace-nowrap">1000 人分布（每格 10 人）</span>
+                    <span className="whitespace-nowrap font-medium">共 {bayes.totalPos} 人阳性</span>
                   </div>
 
                   <div
-                    className="grid grid-cols-10 gap-1.5 py-1"
+                    className="grid grid-cols-10 gap-tight py-inline"
+                    role="img"
                     aria-label={`1000人中真阳性${bayes.truePos}人，健康误报${bayes.falsePos}人`}
                   >
                     {Array.from({ length: 100 }).map((_, idx) => {
@@ -260,7 +263,7 @@ export function InteractiveVisualsSection() {
                       return (
                         <span
                           key={idx}
-                          className="h-3.5 rounded-[3px] transition-colors duration-200"
+                          className="h-4 rounded-[3px] transition-colors duration-200"
                           style={{
                             backgroundColor: isTp
                               ? "var(--accent)"
@@ -274,12 +277,12 @@ export function InteractiveVisualsSection() {
                     })}
                   </div>
 
-                  <div className="flex items-center gap-4 flex-wrap text-[13px]" style={{ color: "var(--ink-secondary)" }}>
-                    <span className="inline-flex items-center gap-1.5">
+                  <div className="flex items-center gap-region flex-wrap text-[13px]" style={{ color: "var(--ink-secondary)" }}>
+                    <span className="inline-flex items-center gap-tight whitespace-nowrap">
                       <span className="w-2.5 h-2.5 rounded-[2px]" style={{ backgroundColor: "var(--accent)" }} />
                       真生病且阳性：{bayes.truePos} 人
                     </span>
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-tight whitespace-nowrap">
                       <span className="w-2.5 h-2.5 rounded-[2px]" style={{ backgroundColor: "var(--primary)" }} />
                       健康但误报：{bayes.falsePos} 人
                     </span>
@@ -288,15 +291,15 @@ export function InteractiveVisualsSection() {
 
                 {/* Right: Posterior Probability Readout */}
                 <div
-                  className="md:col-span-6 rounded-[12px] border p-5 flex flex-col justify-between gap-4"
-                  style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
+                  className="md:col-span-6 rounded-[12px] p-region flex flex-col justify-between gap-region"
+                  style={{ backgroundColor: "var(--surface-subtle)" }}
                 >
-                  <div className="flex items-center justify-between gap-2 flex-wrap text-[13px]">
-                    <span style={{ color: "var(--ink-secondary)" }}>拿到「阳性」报告后，真正生病的概率</span>
+                  <div className="flex items-center justify-between gap-inline flex-wrap text-[13px]">
+                    <span style={{ color: "var(--ink-secondary)" }}>阳性报告中真正生病的概率</span>
                     <span style={{ color: "var(--ink-muted)" }}>直觉常误以为接近 {accuracyPct}%</span>
                   </div>
 
-                  <div className="flex items-baseline gap-3">
+                  <div className="flex items-baseline gap-stack">
                     <span
                       className="text-[42px] font-bold tracking-[-0.03em] leading-none"
                       style={{ color: bayes.posteriorPct <= 55 ? "var(--accent)" : "var(--verified)" }}
@@ -308,14 +311,14 @@ export function InteractiveVisualsSection() {
                     </span>
                   </div>
 
-                  <div className="space-y-2.5">
+                  <div className="space-y-inline">
                     <div className="h-3 w-full rounded-full overflow-hidden flex" style={{ backgroundColor: "var(--border)" }}>
                       <div
-                        className="h-full transition-all duration-300"
+                        className="h-full transition-[width] duration-300"
                         style={{ width: `${bayes.posteriorPct}%`, backgroundColor: "var(--accent)" }}
                       />
                       <div
-                        className="h-full transition-all duration-300"
+                        className="h-full transition-[width] duration-300"
                         style={{ width: `${100 - bayes.posteriorPct}%`, backgroundColor: "var(--primary)" }}
                       />
                     </div>
@@ -341,30 +344,30 @@ export function InteractiveVisualsSection() {
           </DemoTabPanel>
 
           <DemoTabPanel scope="visual" tab="matrix" active={tab === "matrix"}>
-            <div className="panel-enter flex flex-col gap-5">
+            <div className="panel-enter flex flex-col gap-region">
               <div>
                 <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
                   同步和阻塞是一回事吗？
                 </h3>
-                <p className="mt-1 mb-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
+                <p className="mt-tight mb-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
                   上下对照同步与异步，左右比较阻塞与非阻塞。选一格，看看烧水的例子。
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
-                <div className="md:col-span-6 flex flex-col gap-2">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-region items-stretch">
+                <div className="md:col-span-6 flex flex-col gap-inline">
                   {/* Column axis headers */}
-                  <div className="hidden sm:grid grid-cols-[52px_1fr_1fr] gap-2.5 text-[12px] font-medium px-0.5" style={{ color: "var(--ink-muted)" }}>
+                  <div className="hidden sm:grid grid-cols-[64px_1fr_1fr] gap-inline text-[13px] font-medium px-tight" style={{ color: "var(--ink-muted)" }}>
                     <span />
                     <span className="text-center">阻塞 · 原地等</span>
                     <span className="text-center">非阻塞 · 可切走</span>
                   </div>
 
                   {/* Row 1: Sync */}
-                  <div className="grid grid-cols-2 sm:grid-cols-[52px_1fr_1fr] gap-2.5 items-stretch">
-                    <div className="hidden sm:flex flex-col items-center justify-center text-[12px] font-medium leading-tight text-center" style={{ color: "var(--ink-muted)" }}>
+                  <div className="grid grid-cols-2 sm:grid-cols-[64px_1fr_1fr] gap-inline items-stretch">
+                    <div className="hidden sm:flex flex-col items-center justify-center text-[13px] font-medium leading-snug text-center" style={{ color: "var(--ink-muted)" }}>
                       <span>同步</span>
-                      <span className="text-[11px] opacity-80">自己拿</span>
+                      <span>自己拿</span>
                     </div>
                     {QUADRANTS.slice(0, 2).map((q) => {
                       const selected = q.key === quadrant;
@@ -374,7 +377,7 @@ export function InteractiveVisualsSection() {
                           type="button"
                           aria-pressed={selected}
                           onClick={() => setQuadrant(q.key)}
-                          className="rounded-[12px] border p-3 sm:p-4 text-left cursor-pointer transition-[border-color,background-color] duration-150 flex flex-col justify-between gap-2"
+                          className="rounded-[12px] border p-stack sm:p-region text-left cursor-pointer transition-[border-color,background-color] duration-150 flex flex-col justify-between gap-inline min-h-[96px]"
                           style={{
                             backgroundColor: selected ? "var(--surface-subtle)" : "var(--surface)",
                             borderColor: selected ? "var(--primary)" : "var(--border)",
@@ -393,10 +396,10 @@ export function InteractiveVisualsSection() {
                   </div>
 
                   {/* Row 2: Async */}
-                  <div className="grid grid-cols-2 sm:grid-cols-[52px_1fr_1fr] gap-2.5 items-stretch">
-                    <div className="hidden sm:flex flex-col items-center justify-center text-[12px] font-medium leading-tight text-center" style={{ color: "var(--ink-muted)" }}>
+                  <div className="grid grid-cols-2 sm:grid-cols-[64px_1fr_1fr] gap-inline items-stretch">
+                    <div className="hidden sm:flex flex-col items-center justify-center text-[13px] font-medium leading-snug text-center" style={{ color: "var(--ink-muted)" }}>
                       <span>异步</span>
-                      <span className="text-[11px] opacity-80">通知我</span>
+                      <span>通知我</span>
                     </div>
                     {QUADRANTS.slice(2, 4).map((q) => {
                       const selected = q.key === quadrant;
@@ -406,7 +409,7 @@ export function InteractiveVisualsSection() {
                           type="button"
                           aria-pressed={selected}
                           onClick={() => setQuadrant(q.key)}
-                          className="rounded-[12px] border p-3 sm:p-4 text-left cursor-pointer transition-[border-color,background-color] duration-150 flex flex-col justify-between gap-2"
+                          className="rounded-[12px] border p-stack sm:p-region text-left cursor-pointer transition-[border-color,background-color] duration-150 flex flex-col justify-between gap-inline min-h-[96px]"
                           style={{
                             backgroundColor: selected ? "var(--surface-subtle)" : "var(--surface)",
                             borderColor: selected ? "var(--primary)" : "var(--border)",
@@ -426,28 +429,28 @@ export function InteractiveVisualsSection() {
                 </div>
 
                 <div
-                  className="md:col-span-6 rounded-[12px] border p-5 flex flex-col justify-between gap-3"
-                  style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
+                  className="md:col-span-6 rounded-[12px] p-region flex flex-col justify-center gap-region"
+                  style={{ backgroundColor: "var(--surface-subtle)" }}
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-[15px] font-semibold" style={{ color: "var(--ink)" }}>
-                        {currentQ.title}
-                      </span>
-                    </div>
-                    <div className="mt-2.5 flex flex-wrap gap-2 text-[12px]">
-                      <span className="px-2.5 py-1 rounded-[6px] border" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)", color: "var(--ink-secondary)" }}>
-                        线程状态：{currentQ.threadState}
-                      </span>
-                      <span className="px-2.5 py-1 rounded-[6px] border" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)", color: "var(--ink-secondary)" }}>
-                        获取结果：{currentQ.resultWay}
-                      </span>
-                    </div>
-                    <p className="mt-3 mb-0 text-[14px]" style={{ color: "var(--ink)" }}>
+                    <span className="text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
+                      {currentQ.title}
+                    </span>
+                    <dl className="mt-stack mb-0 grid grid-cols-1 sm:grid-cols-2 gap-stack pt-stack border-t text-[13px]" style={{ borderColor: "var(--border)" }}>
+                      <div>
+                        <dt className="font-medium" style={{ color: "var(--ink-muted)" }}>线程状态</dt>
+                        <dd className="m-0 mt-tight font-medium" style={{ color: "var(--ink)" }}>{currentQ.threadState}</dd>
+                      </div>
+                      <div>
+                        <dt className="font-medium" style={{ color: "var(--ink-muted)" }}>获取结果</dt>
+                        <dd className="m-0 mt-tight font-medium" style={{ color: "var(--ink)" }}>{currentQ.resultWay}</dd>
+                      </div>
+                    </dl>
+                    <p className="mt-region mb-0 text-[14px]" style={{ color: "var(--ink)" }}>
                       <strong>生活类比：</strong>
                       {currentQ.analogy}
                     </p>
-                    <p className="mt-2 mb-0 text-[14px]" style={{ color: "var(--ink-secondary)" }}>
+                    <p className="mt-inline mb-0 text-[14px]" style={{ color: "var(--ink-secondary)" }}>
                       <strong>对应机制：</strong>
                       {currentQ.example}
                     </p>
@@ -462,7 +465,7 @@ export function InteractiveVisualsSection() {
 
         {/* Quiet stage footer bridging interactive delight to desktop adoption */}
         <div
-          className="pt-4 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[13px]"
+          className="pt-region border-t flex flex-col sm:flex-row sm:items-center justify-between gap-stack text-[13px]"
           style={{ borderColor: "var(--border)" }}
         >
           <span style={{ color: "var(--ink-muted)" }}>
@@ -472,7 +475,7 @@ export function InteractiveVisualsSection() {
             <button
               type="button"
               onClick={() => setTab("bayes")}
-              className="inline-flex items-center gap-1 min-h-[36px] font-semibold cursor-pointer hover:underline bg-transparent border-0 p-0 self-start sm:self-auto"
+              className="inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] font-semibold cursor-pointer hover:underline bg-transparent border-0 p-0 self-start sm:self-auto"
               style={{ color: "var(--primary)" }}
             >
               <span>下一张：检测概率</span>
@@ -483,7 +486,7 @@ export function InteractiveVisualsSection() {
             <button
               type="button"
               onClick={() => setTab("matrix")}
-              className="inline-flex items-center gap-1 min-h-[36px] font-semibold cursor-pointer hover:underline bg-transparent border-0 p-0 self-start sm:self-auto"
+              className="inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] font-semibold cursor-pointer hover:underline bg-transparent border-0 p-0 self-start sm:self-auto"
               style={{ color: "var(--primary)" }}
             >
               <span>下一张：同步与异步</span>
@@ -493,11 +496,11 @@ export function InteractiveVisualsSection() {
           {tab === "matrix" && (
             <a
               href="#beta"
-              className="inline-flex items-center gap-1 min-h-[36px] font-semibold hover:underline self-start sm:self-auto"
+              className="shrink-0 whitespace-nowrap inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] font-semibold hover:underline self-start sm:self-auto"
               style={{ color: "var(--primary)" }}
             >
               <span>去电脑上试跑 Windows 早期版</span>
-              <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+              <ArrowDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             </a>
           )}
         </div>
