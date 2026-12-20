@@ -27,6 +27,7 @@ from app.services.explainer_generic_contract import (
     GENERIC_KIND_PROCESS,
     GENERIC_KIND_RELATION,
     GENERIC_KIND_TRACE,
+    GENERIC_KIND_TREE,
     GENERIC_KIND_VECTOR,
     parse_generic_scene,
     trace_step_arrays,
@@ -39,6 +40,7 @@ from app.services.explainer_generic_template_support import (
     generic_trusted_style as _generic_trusted_style,
     text_attr as _text,
 )
+from app.services.explainer_generic_tree import render_tree_html, tree_fallback_points
 from app.services.explainer_generic_vector_templates import render_vector_html
 
 GENERIC_TRUSTED_STYLE_SHA256 = TRUSTED_STYLE_SHA256
@@ -453,6 +455,8 @@ def generic_fallback_points(generic: Mapping[str, Any] | None) -> list[str]:
     """Visible text points for a generic scene, including every process mode."""
     if not isinstance(generic, Mapping):
         return []
+    if generic.get("kind") == GENERIC_KIND_TREE:
+        return tree_fallback_points(generic)
     modes = generic.get("modes")
     if isinstance(modes, list):
         points: list[str] = []
@@ -503,6 +507,13 @@ def render_generic_html(
         )
     if kind == GENERIC_KIND_RELATION:
         return render_relation_html(
+            title=title,
+            summary=summary,
+            scene=scene,
+            snapshot_template=snapshot_template,
+        )
+    if kind == GENERIC_KIND_TREE:
+        return render_tree_html(
             title=title,
             summary=summary,
             scene=scene,
