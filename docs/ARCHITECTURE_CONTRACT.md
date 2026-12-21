@@ -84,8 +84,9 @@
 | 电路静态原型（离线） | 单回路 DC 电路声明式载荷闭集校验、确定性节点电势/带符号电流/功率求解、静态 SVG 示意图与文字回退；不接产品 API/提示词/前端默认路径，不写库、不调用模型 | 无自有持久状态；无产品调用点 | `validate_single_loop_circuit`、`solve_single_loop_circuit`、`render_circuit_svg`、`render_circuit_text`、`build_circuit_static` | `app/services/circuit_static.py` |
 | 多支路 DC 电路静态原型（离线） | 多支路 DC 电路声明式载荷闭集校验（节点、必填参考节点、电压源与电阻支路）、确定性节点电势/带符号支路电流/功率求解、KCL/KVL 校验、静态 SVG 示意图与文字回退；不接产品 API/提示词/前端默认路径，不写库、不调用模型 | 无自有持久状态；无产品调用点 | `validate_multibranch_circuit`、`solve_circuit_network`、`render_network_svg`、`render_network_text`、`build_circuit_network` | `app/services/circuit_network.py`、`app/services/circuit_network_presentation.py` |
 | 电路边界状态与安全降级原型（离线） | 对 `circuit-static/v1`、`circuit-static/v2` 载荷输出确定性 valid/invalid/unknown 状态与原因码（开路、理想短路、零阻/负值/越界、悬空节点、断开/奇异网络、冲突/冗余理想源、契约拒绝），非法或未知状态不产出任何电路读数，仅给出文字/步骤回退与经既有白名单校验的无读数静态状态卡；不接产品 API/提示词/前端默认路径，不写库、不调用模型 | 无自有持久状态；无产品调用点 | `build_circuit_boundary` | `app/services/circuit_boundary.py` |
+| 受控 Vega-Lite 图表契约（离线） | 声明式图表受控 JSON 子集的纯 Python 校验：只允许内联数据与受控 mark/encoding/transform，拒绝外部 URL/图片/数据/loader/signal/参数/表达式与未知键，限制 spec 字节数、节点数、递归深度、数据行数与组合深度，失败返回带 code/path 的可读诊断；不接默认讲解写路径/API/前端默认渲染，不写库、不调用模型 | 无自有持久状态；无产品调用点（仅能力注册表与显式前端入口引用） | `validate_vega_lite_spec`、`VegaLiteSpecError` | `app/services/vega_lite_contract.py` |
 
-`app/services/` 共 148 个业务模块 + `__init__.py`（另 `agent/` 子包 89 个模块 + `__init__.py`；2026-12-21 本候选按计数命令核对，含 6 个未接入产品的实验模块：辅助策略 2 个、电路静态/网络/边界 4 个）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l` 与 `ls app/services/agent/*.py | grep -v __init__ | wc -l`。
+`app/services/` 共 149 个业务模块 + `__init__.py`（另 `agent/` 子包 89 个模块 + `__init__.py`；2026-12-21 本候选按计数命令核对，含 7 个未接入产品的实验模块：辅助策略 2 个、电路静态/网络/边界 4 个、受控 Vega-Lite 契约 1 个）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l` 与 `ls app/services/agent/*.py | grep -v __init__ | wc -l`。
 
 ### 2.2 前端
 
@@ -105,6 +106,7 @@
 | Agent 运行事实投影（S4，**未实现**） | 本会话最近一次 run 的只读投影（`runId`/`state`/开始时间），供设置页摘要读；**不接管 tracker** | 最近一次 run 的只读快照（内存，不落盘） | 待定：`readRunFacts()`/`subscribeRunFacts()` | `src/lib/agent/run-facts.ts`（S4 新建） |
 | 工作区布局（前端） | pane/tab 结构、焦点、宽度、打开的内容引用；结构持久化经服务端快照 | 布局与临时 UI 状态；**不拥有任何学习事实** | `workspaceStore`、`openContent`、`contentRef`、`workspacePersistence`、`resourceDraftStore` | `src/lib/workspace/*`、`src/components/workspace-host/`（`WorkspaceHost`/`SplitContainer`/`TabStrip`/`PaneView`/`registry`） |
 | Agent 面板与工件渲染 | 面板组合、OpenUI 渲染与沙箱 iframe 宿主、讲解/练习窗格 | 仅展示状态；渲染不产生 Attempt | `AgentDock`、`OpenUIView`、`ThreadExplainPane`、`ThreadPracticePackPane` | `src/components/layout/AgentDock.tsx`、`src/components/workspace-host/openui/`、`src/components/study-thread/` |
+| 受控声明式图表（显式入口，未接入默认路径） | 用 vega-interpreter（AST 解释器，CSP 兼容）把经 `vega_lite_contract` 合同约束的 Vega-Lite 子集离线渲染为静态 SVG；自定义 loader 拒绝所有加载，前端重复最小运行时防护与 SVG 安全校验，失败返回可读文字降级，不抛宿主错误；仅显式调用，不替换既有 diagram/步骤/OpenUI 渲染 | 无业务状态；渲染结果仅局部组件状态 | `renderVegaLiteOffline`、`createOfflineVegaLoader`、`describeVegaLiteSpec`、`VegaLiteChart` | `src/lib/visual/vega-lite-renderer.ts`、`src/components/ui/vega-lite-chart.tsx` |
 | 页面 | 组合布局与页面局部视图状态；不持有资料读取状态 | 部分页面仍有状态文案副本（§8.3） | 各页面组件 | `src/pages/`（18 个页面组件） |
 | 组件 | 纯展示与交互回调 | 无业务状态 | props | `src/components/`（`layout`/`study`/`reading`/`settings`/`ui`/…） |
 
