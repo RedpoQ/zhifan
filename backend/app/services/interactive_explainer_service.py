@@ -22,6 +22,7 @@ from typing import Any
 from app.services import (
     artifact_service,
     artifact_sources,
+    explainer_capability_routing,
     explainer_fallback,
     explainer_generic_generation,
     explainer_generic_templates,
@@ -1293,6 +1294,7 @@ def _generate_and_store(
     """Call the model under this cache id's turn and persist the single row; a
     model failure propagates unchanged and writes nothing."""
     data = _call_model(binding, force_interactive=force_interactive, db_path=db_path)
+    data = explainer_capability_routing.apply_write_path_routing(data)
     complexity = data["complexity"]
     title = data["title"]
     summary_markdown = data["summaryMarkdown"]
@@ -1301,9 +1303,7 @@ def _generate_and_store(
     generic = data.get("generic")
     svg = data.get("svg")
     demo_shape = data["demoShape"]
-    renderable = (
-        bool(steps) or demo is not None or generic is not None or svg is not None
-    )
+    renderable = bool(steps) or (demo, generic, svg) != (None, None, None)
     if not renderable or complexity != COMPLEXITY_INTERACTIVE:
         complexity = complexity if renderable else COMPLEXITY_STATIC
         demo_shape = DEMO_SHAPE_STEPS
