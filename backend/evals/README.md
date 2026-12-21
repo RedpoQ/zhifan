@@ -489,3 +489,39 @@ non-zero with `NOT RUN` before any network request. Reported cost is mandatory
 and the run fails closed when spend exceeds the budget or the call ceiling;
 sender failures are recorded without being treated as L4 learning outcomes.
 Regression test: `backend/tests/test_visualization_l3_eval.py`.
+
+## CSV rubric evaluation skeleton and strict Socratic/R2 rows (#1113)
+
+Run from the repository root for the zero-cost deterministic entry (no model,
+network, database or provider calls):
+
+```bash
+bash scripts/backend-python.sh -m evals.csv_rubric_eval --out evals/out/csv-rubric/report.json
+```
+
+`backend/evals/csv_rubric_eval.py` reads rubric rows from
+`backend/evals/fixtures/csv_rubric/rubric.csv` with the closed columns
+`id,group,criterion,pass_condition,condition` (ID、分组、criterion、通过条件、
+条件列). Each row maps to one deterministic rule and reports a per-criterion
+pass rate (`pass`, `fail`, `skipped`, `denominator`, `passRate`) through
+`evals.teaching_behavior_scorer.summarize_criteria`; there is no aggregate total
+score. When a row's `condition` (for example `mode=tutoring` or
+`has_visual=true`) does not match an observation context, the result is
+`skipped` and excluded from the denominator instead of counted as a failure.
+`backend/evals/fixtures/csv_rubric/observations.json` holds controlled
+synthetic positive, negative and skipped observations; the CLI exits non-zero
+when an observation does not match its recorded `expected` status. Regression
+test: `backend/tests/test_csv_rubric_eval.py`.
+
+The nine rubric rows cover the strict Socratic rules (`independent_check_escalation`,
+`unaided_recall`, `one_question_per_turn`, `ambiguous_not_correct`) and the R2
+constraints (`structural_validation`, `signaling_proximity`, `animation_gating`,
+`predict_reveal_consolidate`, `scaffold_fading`). Rules reuse existing owners
+instead of creating a second state machine or scoring policy: the production
+Socratic/teaching-decision state machine, the #990 premature-leak and
+multiple-question detectors, the study-thread retest transition, assistance
+policy and reveal-gate contracts, explainer/SVG validators and the visual
+capability router. The #1029 scorer report fields are extended with per-criterion
+pass rates and explicit `skipped` counts. L3 real-model quality and L4 human
+learning outcomes remain `NOT RUN`; the fixture is explicitly synthetic,
+`notModelOutput` and `notHumanLearningOutcome`.
