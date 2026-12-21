@@ -135,6 +135,14 @@ _SCHEMA_REF_VALIDATORS: Mapping[str, SchemaRefTarget] = {
     "markdown_text_only_no_html_links": SchemaRefTarget(
         "markdown_text_only_no_html_links", (_OPENUI_VALIDATOR,), variant="markdown"
     ),
+    "vega_lite_controlled_subset": SchemaRefTarget(
+        "vega_lite_controlled_subset",
+        (
+            SchemaRefValidator(
+                "app.services.vega_lite_contract", "validate_vega_lite_spec"
+            ),
+        ),
+    ),
     "compute_kernel:symbolic.differentiate": _compute_schema_target(
         "symbolic.differentiate", "validate_differentiate_payload"
     ),
@@ -357,6 +365,20 @@ DEFAULT_CAPABILITIES: tuple[VisualCapability, ...] = (
         safety_surface="frozen_iframe_script_style_csp",
         schema_ref="explainer_generic_plot_contract:vector",
         fallback_ids=("explainer.static_svg",),
+    ),
+    VisualCapability(
+        id="vega_lite.chart",
+        version=1,
+        family="static_svg",
+        renderer=(
+            "frontend/src/lib/visual/vega-lite-renderer.ts:renderVegaLiteOffline"
+        ),
+        needs=("declarative_chart", "vega_lite_chart"),
+        interaction="none",
+        compute_owner="frontend/src/lib/visual/vega-lite-renderer.ts",
+        safety_surface="vega_lite_controlled_subset_offline_svg",
+        schema_ref="vega_lite_controlled_subset",
+        fallback_ids=("explainer.static_svg", "explainer.steps", "text.markdown"),
     ),
     VisualCapability(
         id="openui.diagram",
