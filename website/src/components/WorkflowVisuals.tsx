@@ -7,34 +7,34 @@ const ORGANIZE_NODES = [
   {
     id: "n1",
     code: "01",
-    title: "地址空间",
-    status: "已有观察",
+    title: "稀缺与选择",
+    status: "上次答稳",
     tone: "var(--verified)",
-    detail: "已有一次无提示闭卷作答记录 · 为「TLB 与页表」提供前置寻址概念。",
+    detail: "自己试答过一遍了 · 为后面「边际分析」和「机会成本」打底。",
   },
   {
     id: "n2",
     code: "02",
-    title: "TLB 与页表",
+    title: "边际收益与成本",
     status: "前置概念 · 已读",
     tone: "var(--ink-secondary)",
-    detail: "前置依赖：01 地址空间 · 已读原文，可随时发起回忆检验。",
+    detail: "前置依赖：01 稀缺与选择 · 看过原文，随时能点开练一道。",
   },
   {
     id: "n3",
     code: "03",
-    title: "缺页异常处理",
+    title: "沉没与机会成本",
     status: "学到这里 · 3 条摘录",
     tone: "var(--primary)",
-    detail: "当前停靠单元 · 已关联 3 条原文摘录与 1 条改写笔记。",
+    detail: "当前停在这里 · 挂着 3 条原文摘录和 1 条你写的笔记。",
   },
   {
     id: "n4",
     code: "04",
-    title: "页面置换与脏页",
-    status: "待复查",
+    title: "价格弹性与替代",
+    status: "该再练一次",
     tone: "var(--accent)",
-    detail: "上次试答漏掉修改位（Dirty Bit）写回判断 · 已排入今日复习。",
+    detail: "上次把弹性和斜率搞混了 · 已经放进今天的提醒里。",
   },
 ] as const;
 
@@ -82,7 +82,7 @@ export function WorkflowVisual({
       <div className="flex flex-col gap-region">
         <div className="flex flex-wrap items-baseline justify-between gap-x-region gap-y-tight text-[14px]">
           <span className="font-semibold" style={{ color: "var(--ink)" }}>
-            知识结构图 · <span className="whitespace-nowrap">虚拟内存</span>
+            知识结构图 · <span className="whitespace-nowrap">决策原则</span>
           </span>
           <span style={{ color: "var(--ink-muted)" }}>点击或回车查看单元状态</span>
         </div>
@@ -95,7 +95,7 @@ export function WorkflowVisual({
           <svg
             viewBox="0 0 560 156"
             className="w-full h-auto block"
-            aria-label="虚拟内存章节前置依赖结构图"
+            aria-label="经济学基础章节前置依赖结构图"
           >
             <defs>
               <marker id={wfArrowId} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
@@ -117,7 +117,7 @@ export function WorkflowVisual({
               role="button"
               tabIndex={0}
               aria-pressed={selectedNode === "n1"}
-              aria-label="01 地址空间：已有观察"
+              aria-label="01 稀缺与选择：已有观察"
               onClick={() => setSelectedNode("n1")}
               onKeyDown={(event) => handleNodeKey(event, "n1")}
             >
@@ -131,8 +131,8 @@ export function WorkflowVisual({
                 stroke={selectedNode === "n1" ? "var(--primary)" : "var(--border-strong)"}
                 strokeWidth={selectedNode === "n1" ? "2" : "1.2"}
               />
-              <text x="18" y="46" fill="var(--ink)" fontSize="13" fontWeight="600">01 地址空间</text>
-              <text x="18" y="66" fill="var(--verified)" fontSize="13">已有观察</text>
+              <text x="18" y="46" fill="var(--ink)" fontSize="13" fontWeight="600">01 稀缺与选择</text>
+              <text x="18" y="66" fill="var(--verified)" fontSize="13">上次答稳</text>
             </g>
 
             {/* Node 2 */}
@@ -141,7 +141,7 @@ export function WorkflowVisual({
               role="button"
               tabIndex={0}
               aria-pressed={selectedNode === "n2"}
-              aria-label="02 TLB 与页表：前置概念已读"
+              aria-label="02 边际收益与成本：前置概念已读"
               onClick={() => setSelectedNode("n2")}
               onKeyDown={(event) => handleNodeKey(event, "n2")}
             >
@@ -155,7 +155,7 @@ export function WorkflowVisual({
                 stroke={selectedNode === "n2" ? "var(--primary)" : "var(--border-strong)"}
                 strokeWidth={selectedNode === "n2" ? "2" : "1.2"}
               />
-              <text x="190" y="46" fill="var(--ink)" fontSize="13" fontWeight="600">02 TLB 与页表</text>
+              <text x="190" y="46" fill="var(--ink)" fontSize="13" fontWeight="600">02 边际分析</text>
               <text x="190" y="66" fill="var(--ink-secondary)" fontSize="13">前置 · 已读</text>
             </g>
 
@@ -165,7 +165,7 @@ export function WorkflowVisual({
               role="button"
               tabIndex={0}
               aria-pressed={selectedNode === "n3"}
-              aria-label="03 缺页异常处理：学到这里，3 条摘录"
+              aria-label="03 沉没与机会成本：学到这里，3 条摘录"
               onClick={() => setSelectedNode("n3")}
               onKeyDown={(event) => handleNodeKey(event, "n3")}
             >
@@ -180,7 +180,7 @@ export function WorkflowVisual({
                 strokeWidth={selectedNode === "n3" ? "2" : "1.2"}
               />
               <circle cx="378" cy="42" r="3.5" fill="var(--primary)" />
-              <text x="388" y="46" fill="var(--ink)" fontSize="13" fontWeight="700">03 缺页异常处理</text>
+              <text x="388" y="46" fill="var(--ink)" fontSize="13" fontWeight="700">03 沉没与机会成本</text>
               <text x="378" y="66" fill="var(--primary)" fontSize="13" fontWeight="500">学到这里 · 3 摘录</text>
             </g>
 
@@ -190,7 +190,7 @@ export function WorkflowVisual({
               role="button"
               tabIndex={0}
               aria-pressed={selectedNode === "n4"}
-              aria-label="04 页面置换与脏页：待复查"
+              aria-label="04 价格弹性与替代：待复查"
               onClick={() => setSelectedNode("n4")}
               onKeyDown={(event) => handleNodeKey(event, "n4")}
             >
@@ -205,8 +205,8 @@ export function WorkflowVisual({
                 strokeWidth={selectedNode === "n4" ? "2" : "1.2"}
               />
               <circle cx="378" cy="116" r="3.5" fill="var(--accent)" />
-              <text x="388" y="120" fill="var(--ink)" fontSize="13" fontWeight="600">04 页面置换</text>
-              <text x="502" y="120" fill="var(--accent)" fontSize="13" fontWeight="500">待复查</text>
+              <text x="388" y="120" fill="var(--ink)" fontSize="13" fontWeight="600">04 价格弹性</text>
+              <text x="488" y="120" fill="var(--accent)" fontSize="13" fontWeight="500">待再试</text>
             </g>
           </svg>
         </div>
@@ -251,9 +251,9 @@ export function WorkflowVisual({
       <div className="flex flex-col gap-region">
         <div className="flex flex-wrap items-baseline justify-between gap-x-region gap-y-tight text-[14px]">
           <span className="font-semibold" style={{ color: "var(--ink)" }}>
-            概念流程图 · 缺页如何恢复现场
+            概念流程图 · 理性止损怎么判
           </span>
-          <span style={{ color: "var(--ink-muted)" }}>原文第 3 节 · 互动图解示意</span>
+          <span style={{ color: "var(--ink-muted)" }}>教材第 2 章 · 互动图解示意</span>
         </div>
 
         {/* Visual Concept Flow Diagram */}
@@ -265,7 +265,7 @@ export function WorkflowVisual({
             viewBox="0 0 560 124"
             className="w-full h-auto block"
             role="img"
-            aria-label="缺页异常处理与指令重执行概念流程图"
+            aria-label="划掉沉没成本并比较机会成本的概念流程图"
           >
             <defs>
               <marker id={cfArrowId} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
@@ -277,22 +277,22 @@ export function WorkflowVisual({
             </defs>
 
             <rect x="6" y="16" width="106" height="44" rx="9" fill="var(--surface)" stroke="var(--border)" strokeWidth="1.2" />
-            <text x="59" y="42" textAnchor="middle" fill="var(--ink)" fontSize="13" fontWeight="600">访问虚拟地址</text>
+            <text x="59" y="42" textAnchor="middle" fill="var(--ink)" fontSize="13" fontWeight="600">面临新决定</text>
 
             <path d="M112 38 H142" stroke="var(--border-strong)" strokeWidth="1.4" markerEnd={`url(#${cfArrowId})`} />
 
             <rect x="146" y="16" width="122" height="44" rx="9" fill="var(--surface)" stroke="var(--border)" strokeWidth="1.2" />
-            <text x="207" y="42" textAnchor="middle" fill="var(--ink)" fontSize="13" fontWeight="600">有效位 = 0 缺页</text>
+            <text x="207" y="42" textAnchor="middle" fill="var(--ink)" fontSize="13" fontWeight="600">划掉退不回成本</text>
 
             <path d="M268 38 H298" stroke="var(--border-strong)" strokeWidth="1.4" markerEnd={`url(#${cfArrowId})`} />
 
             <rect x="302" y="16" width="116" height="44" rx="9" fill="var(--surface)" stroke="var(--border)" strokeWidth="1.2" />
-            <text x="360" y="42" textAnchor="middle" fill="var(--ink)" fontSize="13" fontWeight="600">内核换入页面</text>
+            <text x="360" y="42" textAnchor="middle" fill="var(--ink)" fontSize="13" fontWeight="600">对比最好替代</text>
 
             <path d="M418 38 H448" stroke="var(--border-strong)" strokeWidth="1.4" markerEnd={`url(#${cfArrowId})`} />
 
             <rect x="452" y="16" width="102" height="44" rx="9" fill="var(--surface)" stroke="var(--primary)" strokeWidth="1.6" />
-            <text x="503" y="42" textAnchor="middle" fill="var(--primary)" fontSize="13" fontWeight="700">更新页表</text>
+            <text x="503" y="42" textAnchor="middle" fill="var(--primary)" fontSize="13" fontWeight="700">继续或止损</text>
 
             {/* Feedback return loop */}
             <path
@@ -303,18 +303,18 @@ export function WorkflowVisual({
               strokeDasharray="5 4"
               markerEnd={`url(#${cfLoopId})`}
             />
-            <rect x="190" y="83" width="186" height="26" rx="6" fill="var(--surface)" stroke="var(--border)" strokeWidth="1" />
+            <rect x="172" y="83" width="222" height="26" rx="6" fill="var(--surface)" stroke="var(--border)" strokeWidth="1" />
             <text x="283" y="100" textAnchor="middle" fill="var(--primary)" fontSize="13" fontWeight="600">
-              返回并重执行原指令
+              关键：只比较未来增量得失
             </text>
           </svg>
         </div>
 
         <ol className="sm:hidden list-decimal list-inside space-y-inline rounded-[12px] bg-[var(--surface-subtle)] p-region text-[14px]">
-          <li>访问虚拟地址，发现页面不在内存</li>
-          <li>内核将页面调入内存</li>
-          <li>更新页表</li>
-          <li className="font-semibold" style={{ color: "var(--primary)" }}>返回并重新执行原指令</li>
+          <li>面临「要不要继续」的新决定</li>
+          <li>划掉已经退不回的时间或钱（沉没成本）</li>
+          <li>对比接下来最好的替代方案（机会成本）</li>
+          <li className="font-semibold" style={{ color: "var(--primary)" }}>只按未来增量得失决定继续或止损</li>
         </ol>
 
         {/* Paired confirmed personal note (flat divider instead of nested bordered card) */}
@@ -326,7 +326,7 @@ export function WorkflowVisual({
             <span style={{ color: "var(--ink-muted)" }}>用自己的话复述</span>
           </div>
           <p className="m-0 text-[14px]" style={{ color: "var(--ink-secondary)" }}>
-            刚才那条指令还没执行完。把页面调入内存后，要重新执行它，才能完成这次访问。
+            退不回的钱不管怎么选都已经花了。真正要算的，是「接下来这段时间干什么更值」。
           </p>
         </div>
       </div>
@@ -338,9 +338,9 @@ export function WorkflowVisual({
       <div className="flex flex-col gap-region">
         <div className="flex flex-wrap items-baseline justify-between gap-x-region gap-y-tight text-[14px]">
           <span className="font-semibold" style={{ color: "var(--ink)" }}>
-            变式简答题 · 原文已遮蔽
+            小测 · 先别翻原文
           </span>
-          <span style={{ color: "var(--ink-muted)" }}>无提示作答</span>
+          <span style={{ color: "var(--ink-muted)" }}>先自己写一句</span>
         </div>
 
         <div
@@ -348,20 +348,19 @@ export function WorkflowVisual({
           style={{ backgroundColor: "var(--surface-subtle)" }}
         >
           <p className="m-0 text-[15px] font-medium" style={{ color: "var(--ink)" }}>
-            题目：当物理内存已没有空闲页框时，缺页处理流程会多出哪两个关键判断？
+            题目：花 60 元买了电影票，开场 20 分钟发现非常难看，决定要不要离场时该做哪两个判断？
           </p>
           <p className="m-0 pt-stack border-t text-[14px]" style={{ borderColor: "var(--border)", color: "var(--ink-secondary)" }}>
             {isRevised ? (
               <>
-                补全后作答：先通过 LRU 算法选中淘汰页，再<strong style={{ color: "var(--ink)" }}>检查其修改位（Dirty Bit），若已修改则先写回外存</strong>，最后载入目标页面。
+                改完的回答：先<strong style={{ color: "var(--ink)" }}>划掉已退不回的 60 元（沉没成本）</strong>，再对比接下来「继续看」和「提前走去做另一件更有价值的事」（机会成本）。
               </>
             ) : (
-              "我的作答：通过 LRU 算法淘汰最久未使用的页面，然后把目标页面载入该物理页框。"
+              "我的回答：看继续看下去还能获得多少乐趣，但 60 元已经花了，走掉太亏，能忍就坐完吧。"
             )}
           </p>
         </div>
 
-        {/* Diagnostic Agent Pinpoint Panel (full border + soft tint, no rounded one-sided bar) */}
         <div
           className="rounded-[12px] border p-region flex flex-col gap-inline"
           style={{
@@ -375,20 +374,20 @@ export function WorkflowVisual({
         >
           <div className="flex items-center justify-between gap-stack text-[14px]">
             <span className="font-semibold" style={{ color: isRevised ? "var(--verified)" : "var(--accent)" }}>
-              {isRevised ? "关键条件补齐 · 本次复核观察已记录" : "你漏掉了一个关键条件"}
+              {isRevised ? "这次想明白了 · 已记下来" : "这一步想偏了"}
             </span>
             <span className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
-              教练点评示意
+              Agent 点评示意
             </span>
           </div>
           <p className="m-0 text-[14px]" style={{ color: "var(--ink)" }}>
             {isRevised ? (
               <>
-                置换选择和<strong>脏页写回判断</strong>都答全了。这次无提示作答已记入观察记录，后续按遗忘节奏拉长下次复查间隔。
+                <strong>划掉沉没成本</strong>和<strong>对比机会成本</strong>都抓住了。这道题这次就算过关，过阵子再顺手让你过一遍。
               </>
             ) : (
               <>
-                你答对了页面置换这一步。覆盖之前还要检查<strong>修改位（Dirty Bit）</strong>：如果页面被改过，必须先写回外存再覆盖。
+                你算了后面的体验，但把 60 元也算进了决定。票钱属于退不回的<strong>沉没成本</strong>，真正该比的是留下来和提前走的<strong>机会成本</strong>。
               </>
             )}
           </p>
@@ -405,11 +404,11 @@ export function WorkflowVisual({
               {isRevised ? (
                 <>
                   <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>切回漏答态</span>
+                  <span>切回刚才的错答</span>
                 </>
               ) : (
                 <>
-                  <span>补上「修改位」判断，看复核</span>
+                  <span>改掉这一步，看看 Agent 怎么回应</span>
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </>
               )}
@@ -421,7 +420,7 @@ export function WorkflowVisual({
                 className="inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] font-medium cursor-pointer hover:underline bg-transparent border-0 p-0"
                 style={{ color: "var(--ink-secondary)" }}
               >
-                <span>看它如何排进复习队列</span>
+                <span>看它怎么安排下次复习</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
@@ -441,17 +440,17 @@ export function WorkflowVisual({
       <div className="flex flex-col gap-inline">
         <div className="flex items-baseline justify-between gap-region text-[14px]">
           <span className="font-semibold" style={{ color: "var(--ink)" }}>
-            本周学习观察 · 虚拟内存专题
+            这周的进度 · 决策原则
           </span>
           <span className="font-semibold" style={{ color: "var(--ink)" }}>
-            {observedCount} / 12 已有观察
+            {observedCount} / 12 答稳过
           </span>
         </div>
         <div
           className="h-2 w-full rounded-full overflow-hidden flex gap-tight"
           style={{ backgroundColor: "var(--surface-subtle)" }}
           role="img"
-          aria-label={`已有观察 ${observedCount} 项，待巩固 ${pendingCount} 项，上次漏答 ${weakCount} 项`}
+          aria-label={`答稳过 ${observedCount} 项，还得巩固 ${pendingCount} 项，上次想偏 ${weakCount} 项`}
         >
           <span className="h-full rounded-l-full transition-[width] duration-300" style={{ width: `${(observedCount / 12) * 100}%`, backgroundColor: "var(--verified)" }} />
           <span className={`h-full transition-[width] duration-300 ${weakCount === 0 ? "rounded-r-full" : ""}`} style={{ width: `${(pendingCount / 12) * 100}%`, backgroundColor: "var(--primary)" }} />
@@ -462,20 +461,20 @@ export function WorkflowVisual({
         <div className="flex flex-wrap items-center gap-x-region gap-y-tight text-[13px]" style={{ color: "var(--ink-muted)" }}>
           <span className="inline-flex items-center gap-tight">
             <span className="w-2 h-2 rounded-full" style={{ backgroundColor: "var(--verified)" }} />
-            已有观察 {observedCount}
+            答稳过 {observedCount}
           </span>
           <span className="inline-flex items-center gap-tight">
             <span className="w-2 h-2 rounded-full" style={{ backgroundColor: "var(--primary)" }} />
-            待巩固 {pendingCount}
+            还得巩固 {pendingCount}
           </span>
           <span className="inline-flex items-center gap-tight">
             <span className="w-2 h-2 rounded-full" style={{ backgroundColor: "var(--accent)" }} />
-            上次漏答 {weakCount}
+            上次想偏 {weakCount}
           </span>
         </div>
       </div>
 
-      {/* Spaced Review Timeline (outer region 16px > inner row stack 12px >= row gap stack 12px) */}
+      {/* Spaced Review Timeline */}
       <div
         className="rounded-[12px] p-region divide-y"
         style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
@@ -493,14 +492,14 @@ export function WorkflowVisual({
             />
             <div className="min-w-0">
               <div className="text-[14px] font-semibold truncate" style={{ color: "var(--ink)" }}>
-                缺页置换与脏页写回边界
+                沉没成本与止损判断
               </div>
               <div className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
                 {isRevised
-                  ? "刚刚补齐「修改位」并复核 · 下次复查按动态间隔拉长"
+                  ? "刚才自己改对了 · 过阵子再顺手问你一次"
                   : highlightFromTrain
-                    ? "来自刚才漏答的「修改位」条件 · 自动提前排期"
-                    : "上次漏答条件，建议提前复查"}
+                    ? "刚才漏了「划掉沉没成本」· 提前提醒你再试"
+                    : "上次这里卡住了，建议先过一遍"}
               </div>
             </div>
           </div>
@@ -508,7 +507,7 @@ export function WorkflowVisual({
             className="shrink-0 text-[13px] font-semibold"
             style={{ color: isRevised ? "var(--verified)" : "var(--accent)" }}
           >
-            {isRevised ? "已延期复查" : "今日到期"}
+            {isRevised ? "过阵子再问" : "今天再试"}
           </span>
         </div>
 
@@ -517,10 +516,10 @@ export function WorkflowVisual({
             <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: "var(--primary)" }} />
             <div className="min-w-0">
               <div className="text-[14px] font-semibold truncate" style={{ color: "var(--ink)" }}>
-                TLB 未命中与多级页表访存次数
+                机会成本：只算最好的那个替代
               </div>
               <div className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                无提示回忆检验
+                不看原文再试一遍
               </div>
             </div>
           </div>
@@ -534,15 +533,15 @@ export function WorkflowVisual({
             <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: "var(--verified)" }} />
             <div className="min-w-0">
               <div className="text-[14px] font-semibold truncate" style={{ color: "var(--ink)" }}>
-                多级页表压缩常驻内存原理
+                边际成本如何影响定价决定
               </div>
               <div className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                已有多次无提示观察记录
+                已经连续答稳过几回
               </div>
             </div>
           </div>
           <span className="shrink-0 text-[13px] font-medium" style={{ color: "var(--verified)" }}>
-            较长间隔
+            隔久一点
           </span>
         </div>
       </div>

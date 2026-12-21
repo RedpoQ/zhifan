@@ -8,18 +8,18 @@ type VisualTab = "light" | "bayes" | "matrix";
 const VISUAL_TABS: { key: VisualTab; label: string }[] = [
   { key: "light", label: "手电筒照墙" },
   { key: "bayes", label: "检测概率" },
-  { key: "matrix", label: "同步与异步" },
+  { key: "matrix", label: "强化与惩罚" },
 ];
 
-// --- Demo 3: 2x2 Concept Boundary Matrix ---
-type QuadrantKey = "sb" | "sn" | "ab" | "an";
+// --- Demo 3: 2x2 Concept Boundary Matrix (Operant Conditioning — universally relevant across psychology, education, exams) ---
+type QuadrantKey = "pr" | "nr" | "pp" | "np";
 
 interface QuadrantItem {
   key: QuadrantKey;
   title: string;
   tag: string;
-  threadState: string;
-  resultWay: string;
+  actionKind: string;
+  behaviorTrend: string;
   analogy: string;
   example: string;
   coachPoint: string;
@@ -27,44 +27,44 @@ interface QuadrantItem {
 
 const QUADRANTS: QuadrantItem[] = [
   {
-    key: "sb",
-    title: "同步 + 阻塞",
-    tag: "原地干等结果",
-    threadState: "线程挂起等待",
-    resultWay: "调用方自己拿结果",
-    analogy: "烧水时一直站在水壶旁盯着，水不开什么都不干。",
-    example: "传统阻塞式 read()：数据未就绪时线程直接挂起。",
-    coachPoint: "别把阻塞和同步混成一个词：阻塞看的是「线程能不能切走干别的」，同步看的是「结果由谁主动来拿」。",
+    key: "pr",
+    title: "正强化",
+    tag: "给好的 → 做更多",
+    actionKind: "增加愉快刺激",
+    behaviorTrend: "目标行为变多",
+    analogy: "孩子按时写完作业后得到一句表扬，之后更愿意主动完成。",
+    example: "答对练习后获得正向反馈，巩固主动回忆的习惯。",
+    coachPoint: "这里的「正」不是表扬好坏的评价，而是数学意义上的「加上一个刺激」。",
   },
   {
-    key: "sn",
-    title: "同步 + 非阻塞",
-    tag: "不等，但要反复问",
-    threadState: "线程不挂起",
-    resultWay: "业务层主动轮询",
-    analogy: "把水烧上后回桌看书，但每过一分钟都要起身看一眼水开没。",
-    example: "O_NONBLOCK 轮询：没数据时立刻返回 EAGAIN，需业务层循环再查。",
-    coachPoint: "最容易答反的一格：线程没卡死（非阻塞），不代表就是异步——只要还在自己反复问，依然属于同步。",
+    key: "nr",
+    title: "负强化",
+    tag: "撤走烦的 → 做更多",
+    actionKind: "移除讨厌刺激",
+    behaviorTrend: "目标行为变多",
+    analogy: "一系上安全带，车里刺耳的「嘀嘀」声立刻停了，系安全带的行为就变多了。",
+    example: "按时复习让积压的考前焦虑明显减轻，后续更愿意按节奏复查。",
+    coachPoint: "最容易答反的一格！「负」表示拿走讨厌的东西，「强化」表示行为变多——它不是惩罚。",
   },
   {
-    key: "ab",
-    title: "异步 + 阻塞",
-    tag: "逻辑可行但浪费",
-    threadState: "线程仍被卡住",
-    resultWay: "系统完成后通知",
-    analogy: "买了响笛水壶，却还是搬个板凳坐水壶边干等它响。",
-    example: "发起异步任务后立刻调用 future.get() 原地阻塞等待结果。",
-    coachPoint: "考研与面试高频辨析题：两个维度正交，所以这格逻辑上存在，只是在工程上抵消了异步的优势。",
+    key: "pp",
+    title: "正惩罚",
+    tag: "加讨厌的 → 做更少",
+    actionKind: "增加讨厌刺激",
+    behaviorTrend: "目标行为变少",
+    analogy: "违章停车被贴罚单，多了额外损失，之后减少乱停。",
+    example: "考试超时未交卷直接扣分，促使考前加强计时训练。",
+    coachPoint: "「正」只说明额外施加了一个后果；因为结果让人不舒服、行为减少，所以属于惩罚。",
   },
   {
-    key: "an",
-    title: "异步 + 非阻塞",
-    tag: "好了主动通知我",
-    threadState: "线程自由切走",
-    resultWay: "内核搬完主动回调",
-    analogy: "用响笛水壶烧水，水开了自动鸣笛提醒你去倒水。",
-    example: "Linux io_uring / 异步回调：内核搬完数据后再通知用户态。",
-    coachPoint: "真正把等待交给系统：既不占着线程干等，也不用自己反复轮询，是高并发系统的主力组合。",
+    key: "np",
+    title: "负惩罚",
+    tag: "撤走喜欢的 → 做更少",
+    actionKind: "移除愉快刺激",
+    behaviorTrend: "目标行为变少",
+    analogy: "连续熬夜后手机被收走，失去了睡前娱乐时间，熬夜频率降低。",
+    example: "比赛中犯规被罚下场，减少再次做出违规动作的可能。",
+    coachPoint: "同样是「拿走东西」，别和负强化混淆：拿走后行为变多是负强化，行为变少才是负惩罚。",
   },
 ];
 
@@ -114,8 +114,8 @@ export function InteractiveVisualsSection() {
   const [prevalencePct, setPrevalencePct] = useState<1 | 5 | 20>(1);
   const [accuracyPct, setAccuracyPct] = useState<95 | 99>(99);
 
-  // Demo 3 state: Active quadrant
-  const [quadrant, setQuadrant] = useState<QuadrantKey>("sn");
+  // Demo 3 state: Active quadrant (default to the classic trap: 负强化)
+  const [quadrant, setQuadrant] = useState<QuadrantKey>("nr");
 
   // Demo 2 derived values: 1000 people population, visualized as 100 dots (1 dot = 10 people)
   const bayes = useMemo(() => {
@@ -152,10 +152,10 @@ export function InteractiveVisualsSection() {
             className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
             style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
           >
-            把抽象原理，做成能动手试的图
+            别光看文字解释，亲手调两个数试试
           </h2>
           <p className="mt-stack mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-            同一个教练跨物理、概率与计算机：遇到绕口概念时，陪你调两个条件看清同一件事，再点破最容易想偏的那一步。
+            遇到一听就绕的概念，Agent 不会扔给你一大段结论，而是先给你一张能动手的图——你试出哪里不对，它再点破关键。
           </p>
         </div>
 
@@ -347,10 +347,10 @@ export function InteractiveVisualsSection() {
             <div className="panel-enter flex flex-col gap-region">
               <div>
                 <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                  同步和阻塞是一回事吗？
+                  「负强化」和「惩罚」是一回事吗？
                 </h3>
                 <p className="mt-tight mb-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-                  上下对照同步与异步，左右比较阻塞与非阻塞。选一格，看看烧水的例子。
+                  上下对照行为变化（强化 / 惩罚），左右比较刺激增减（正 / 负）。点一格看看生活例子。
                 </p>
               </div>
 
@@ -359,15 +359,15 @@ export function InteractiveVisualsSection() {
                   {/* Column axis headers */}
                   <div className="hidden sm:grid grid-cols-[64px_1fr_1fr] gap-inline text-[13px] font-medium px-tight" style={{ color: "var(--ink-muted)" }}>
                     <span />
-                    <span className="text-center">阻塞 · 原地等</span>
-                    <span className="text-center">非阻塞 · 可切走</span>
+                    <span className="text-center">正 · 加上刺激</span>
+                    <span className="text-center">负 · 撤走刺激</span>
                   </div>
 
-                  {/* Row 1: Sync */}
+                  {/* Row 1: Reinforcement */}
                   <div className="grid grid-cols-2 sm:grid-cols-[64px_1fr_1fr] gap-inline items-stretch">
                     <div className="hidden sm:flex flex-col items-center justify-center text-[13px] font-medium leading-snug text-center" style={{ color: "var(--ink-muted)" }}>
-                      <span>同步</span>
-                      <span>自己拿</span>
+                      <span>强化</span>
+                      <span>变多</span>
                     </div>
                     {QUADRANTS.slice(0, 2).map((q) => {
                       const selected = q.key === quadrant;
@@ -395,11 +395,11 @@ export function InteractiveVisualsSection() {
                     })}
                   </div>
 
-                  {/* Row 2: Async */}
+                  {/* Row 2: Punishment */}
                   <div className="grid grid-cols-2 sm:grid-cols-[64px_1fr_1fr] gap-inline items-stretch">
                     <div className="hidden sm:flex flex-col items-center justify-center text-[13px] font-medium leading-snug text-center" style={{ color: "var(--ink-muted)" }}>
-                      <span>异步</span>
-                      <span>通知我</span>
+                      <span>惩罚</span>
+                      <span>变少</span>
                     </div>
                     {QUADRANTS.slice(2, 4).map((q) => {
                       const selected = q.key === quadrant;
@@ -438,20 +438,20 @@ export function InteractiveVisualsSection() {
                     </span>
                     <dl className="mt-stack mb-0 grid grid-cols-1 sm:grid-cols-2 gap-stack pt-stack border-t text-[13px]" style={{ borderColor: "var(--border)" }}>
                       <div>
-                        <dt className="font-medium" style={{ color: "var(--ink-muted)" }}>线程状态</dt>
-                        <dd className="m-0 mt-tight font-medium" style={{ color: "var(--ink)" }}>{currentQ.threadState}</dd>
+                        <dt className="font-medium" style={{ color: "var(--ink-muted)" }}>刺激变化</dt>
+                        <dd className="m-0 mt-tight font-medium" style={{ color: "var(--ink)" }}>{currentQ.actionKind}</dd>
                       </div>
                       <div>
-                        <dt className="font-medium" style={{ color: "var(--ink-muted)" }}>获取结果</dt>
-                        <dd className="m-0 mt-tight font-medium" style={{ color: "var(--ink)" }}>{currentQ.resultWay}</dd>
+                        <dt className="font-medium" style={{ color: "var(--ink-muted)" }}>行为趋势</dt>
+                        <dd className="m-0 mt-tight font-medium" style={{ color: "var(--ink)" }}>{currentQ.behaviorTrend}</dd>
                       </div>
                     </dl>
                     <p className="mt-region mb-0 text-[14px]" style={{ color: "var(--ink)" }}>
-                      <strong>生活类比：</strong>
+                      <strong>生活例子：</strong>
                       {currentQ.analogy}
                     </p>
                     <p className="mt-inline mb-0 text-[14px]" style={{ color: "var(--ink-secondary)" }}>
-                      <strong>对应机制：</strong>
+                      <strong>学习场景：</strong>
                       {currentQ.example}
                     </p>
                   </div>
@@ -469,7 +469,7 @@ export function InteractiveVisualsSection() {
           style={{ borderColor: "var(--border)" }}
         >
           <span style={{ color: "var(--ink-muted)" }}>
-            交互讲解演示示意 · 新版内测打磨中（在桌面版按需生成需配置模型）
+            干中学互动演示示意 · 新版内测打磨中（桌面版按需生成需接模型）
           </span>
           {tab === "light" && (
             <button
@@ -489,17 +489,17 @@ export function InteractiveVisualsSection() {
               className="inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] font-semibold cursor-pointer hover:underline bg-transparent border-0 p-0 self-start sm:self-auto"
               style={{ color: "var(--primary)" }}
             >
-              <span>下一张：同步与异步</span>
+              <span>下一张：强化与惩罚</span>
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           )}
           {tab === "matrix" && (
             <a
-              href="#beta"
+              href="#activate"
               className="shrink-0 whitespace-nowrap inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] font-semibold hover:underline self-start sm:self-auto"
               style={{ color: "var(--primary)" }}
             >
-              <span>去电脑上试跑 Windows 早期版</span>
+              <span>去电脑上 5 分钟跑一遍</span>
               <ArrowDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             </a>
           )}

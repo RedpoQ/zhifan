@@ -6,8 +6,8 @@ import { InteractiveVisualsSection } from "./components/InteractiveVisualsSectio
 import { WorkflowVisual, type StepKey } from "./components/WorkflowVisuals";
 
 const FEEDBACK_URL = "https://github.com/RedpoQ/zhifan-feedback";
-const NAV_SECTIONS = ["workflow", "visuals", "difference", "faq"] as const;
-const ALL_TRACKED_SECTIONS = ["workflow", "visuals", "difference", "principles", "faq", "beta"] as const;
+const NAV_SECTIONS = ["workflow", "visuals", "difference", "trust", "faq"] as const;
+const ALL_TRACKED_SECTIONS = ["workflow", "visuals", "difference", "trust", "faq", "activate"] as const;
 type NavSectionId = (typeof NAV_SECTIONS)[number];
 
 function Reveal({
@@ -87,136 +87,142 @@ interface StepItem {
 const LEARNING_STEPS: StepItem[] = [
   {
     key: "organize",
-    label: "组织资料",
-    heading: "导入后直接阅读，需要时再整理成学习单元",
+    label: "先理清脉络",
+    heading: "把教材或资料丢进来，先看清哪里学过、哪里容易混",
     summary:
-      "导入 PDF、Word、Markdown 或 PPT 就能阅读。按章节整理后，可以看到先学什么、哪些内容需要补习。",
-    boundary: "资料在本机解析，随时回到教材原文",
-    nextLabel: "看「03 缺页异常处理」如何拆解",
+      "支持文本型 PDF、Markdown、DOCX 和 PPTX。不用上来就硬啃一整本，Agent 会帮你顺着章节理出先后关系和卡住的地方。",
+    boundary: "资料就在你自己电脑里解析，随时翻回原文",
+    nextLabel: "看「沉没成本」怎么拆开看",
     nextStep: "understand",
   },
   {
     key: "understand",
-    label: "拆解理解",
-    heading: "把难懂的机制画成图，与原文和笔记并排对照",
+    label: "画图看明白",
+    heading: "光看文字容易发懵，直接把关系画出来对照着看",
     summary:
-      "顺着图看一遍缺页处理流程，再用自己的话记下为什么要重新执行那条指令。",
-    boundary: "原文和笔记保存在本机，生成图解需要模型",
-    nextLabel: "合上原文，看教练如何定位盲点",
+      "遇到绕口的概念，不扔给你一大段总结。先画出一步步的因果流程，你再用自己的话记一句笔记，看看是不是真顺了。",
+    boundary: "原文和笔记保存在本机；按需生成图解需要接模型",
+    nextLabel: "不看原文，自己试一道题",
     nextStep: "train",
   },
   {
     key: "train",
-    label: "主动训练",
-    heading: "合上资料试答，让教练帮你定位卡点",
+    label: "自己试一遍",
+    heading: "Agent 不直接替你答，而是看你哪步漏了再点破",
     summary:
-      "你记得要换掉一个页面，却漏了一个关键判断。教练指出漏掉的条件，再换个问法让你试一次。",
-    boundary: "出题和点评需要配置 AI 模型",
-    nextLabel: "看这次漏答如何排进复习队列",
+      "换个生活场景让你先动一下脑子。比如「买了难看的电影票要不要走」，你漏掉了「退不回的钱不算新决策」，它只点破这一步，再让你改一遍。",
+    boundary: "从资料自己练不调用模型；Agent 出题与点评需接模型",
+    nextLabel: "看这道题之后会怎么提醒你",
     nextStep: "review",
   },
   {
     key: "review",
-    label: "间隔复习",
-    heading: "看得见的掌握进度与间隔复查时间轴",
+    label: "过几天再问",
+    heading: "刚才踩过坑的地方早点再过一遍，稳的就少打扰你",
     summary:
-      "越容易忘的内容，越早安排复习。下次打开知返，先花几分钟看看上次漏掉的条件还能不能想起来。",
-    boundary: "复习时间在本机安排",
-    nextLabel: "动手试一张难点图解",
+      "没有打卡任务，也不会因为答对一次就默认你会了。过几天打开软件，只把今天最容易忘的那几条递到你面前。",
+    boundary: "复习时间在本机安排，不用联网",
+    nextLabel: "往下亲手拖三张互动图",
   },
 ];
 
 const COMPARISON_ROWS = [
   {
-    way: "只看书、划线与记笔记",
-    problem: "阅读流畅容易制造学会了的错觉，合上书依然写不出来。",
-    zhifan: "合上原文试着回忆，卡住时能从笔记回到对应段落。",
+    way: "只看书、划线、抄笔记",
+    problem: "顺着读下来总觉得「看懂了」，真要用的时候脑子一片空白。",
+    zhifan: "留出动手试错的一步，先用自己的话答一遍，再翻回原文对照。",
   },
   {
-    way: "直接问通用 AI 聊天框",
-    problem: "答案来得太快，对话一关上下文就散，下次还要从头解释。",
-    zhifan: "留住上次的对话、资料和没弄懂的问题，下次接着学。",
+    way: "直接问普通 AI 聊天框",
+    problem: "答案来得太快，看两眼就滑过去了；关掉窗口，下次还得从头解释背景。",
+    zhifan: "学习 Agent 先让你试一步，卡哪儿点哪儿，还能留住上次的资料和进度。",
   },
   {
-    way: "纯背词或零散刷卡工具",
-    problem: "适合记孤立词条，很难串联整章概念、前提条件和推导逻辑。",
-    zhifan: "保留完整资料章节脉络，复习队列直接回链到原始卡点与笔记。",
+    way: "背词或零散刷卡软件",
+    problem: "适合记单个词，很难把一整章的来龙去脉、前提条件和例子串起来。",
+    zhifan: "每次练习都挂在原来的章节和笔记上，点一下就能回到当时卡住的地方。",
   },
   {
-    way: "强制闯关的 AI 辅导课",
-    problem: "不管你赶不赶时间都反复追问，剥夺学习节奏决定权。",
-    zhifan: "随时让教练直接给答案、分步带做、先自己试或暂不提示，决定权始终在你手里。",
+    way: "死板的闯关式 AI 课",
+    problem: "不管你赶不赶时间都要反复追问，根本不让人自己掌控节奏。",
+    zhifan: "节奏你说了算：赶时间就说「直接给我答案」，想琢磨就让它「一步步带我」。",
   },
 ];
 
-const PRODUCT_FACTS = [
+const TRUST_PILLARS = [
   {
-    image: "./card-local.webp",
-    alt: "瓷白桌面上摆放着哑光金属方块与一叠空白纸页，象征本地掌控",
-    title: "无账号、默认留在你的电脑上",
-    detail:
-      "不用注册账号，教材、笔记与学习记录默认存在本机；你决定何时接入哪一家模型服务。",
+    label: "安静不打扰",
+    title: "东西都在自己电脑上，不靠红点催你打开",
+    items: [
+      "不用注册账号，教材、笔记和学习记录默认都留在本地。",
+      "没有连续签到、没有小红点、没有弹窗打扰，打开只看今天该顾哪几件事。",
+      "免安装 Windows 64 位压缩包，不想用了直接删掉文件夹就干干净净。",
+    ],
   },
   {
-    image: "./card-calm.webp",
-    alt: "清晨阳光穿过百叶投在瓷白墙面与一枚深蓝色陶瓷镇纸上，象征安静专注",
-    title: "不靠打卡和红点制造焦虑",
-    detail:
-      "没有连续签到天数、没有弹窗催促；打开软件时，只呈现今天最值得复查的几项。",
+    label: "为什么「做」比「看」有用",
+    title: "自己试过、被点破过的东西，才记得住",
+    items: [
+      "记忆研究（Roediger & Karpicke, 2006）早就发现：合上资料自己试着写一遍、做一遍，过几天记得比来回看十遍牢得多。",
+      "我们不画「三天提分多少」的大饼，也不会把答对一次说成「彻底掌握」。",
+      "答对了只记作「这次答出来了」，过阵子还会顺手再让你过一次。",
+    ],
   },
   {
-    image: "./card-resume.webp",
-    alt: "平摊在瓷白桌面上的空白精装书与深蓝色丝带书签，象征随时接回上次现场",
-    title: "换天打开，直接接回现场",
-    detail:
-      "自动保留上次的对话、读到的段落、未解问题和草稿，不再因为中断几天就得从头理一遍。",
+    label: "现在能做到哪",
+    title: "把能用和还在做的，提前摊开说清楚",
+    items: [
+      "导入、阅读、记笔记、看历史和排复习都不联网、不花模型额度。",
+      "Agent 讲解、互动图解和点评支持填自己的 API Key，也能接本地免 Key 模型（如 Ollama / LM Studio）；没配模型时直接提示，绝不瞎编。",
+      "现在公开可下的是 v0.1-alpha 早期版（支持文本型 PDF / Markdown / PPTX；扫描图 PDF 需要先转文字）。",
+    ],
   },
-];
+] as const;
 
 const FAQ_ITEMS = [
   {
-    q: "要收费吗？没有 API Key 能不能先跑起来？",
-    a: "早期体验版免注册下载，软件本身不设付费墙。不配置模型时，资料导入、阅读、笔记、历史与已有内容的复习排期都在本地运行；需要教练讲解、出题或点评时，可填常用 OpenAI 兼容 API Key 或接入本机免 Key 服务（如 Ollama / LM Studio），无可用模型时会明确提示，绝不伪造结果。",
+    q: "要花钱吗？没有 API Key 能先跑起来吗？",
+    a: "早期版免费下载、不用注册。不填 Key 也能导入资料、阅读、记笔记、自己练一遍和看历史；想要 Agent 陪你拆题、点评和画图，填常用 OpenAI 兼容 API Key 或连本机 Ollama / LM Studio 就行。没可用模型时会明明白白提示你。",
   },
   {
-    q: "便携版会污染电脑吗？需要自己配环境吗？",
-    a: "不会。公开的是免安装 Windows 64 位便携包（.zip），解压双击即可运行，不需要单独装 Python 或 Node；不想用时直接删掉文件夹即可清理。",
+    q: "上面展示的界面，和现在能下载的 v0.1-alpha 一样吗？",
+    a: "说实话，不完全一样。现在公开可下载的 v0.1-alpha 已经能跑通「导资料 → 拆单元 → 自己试答回看原文 → 错题复查」；本页示意的新版工作台、多轮 Agent 陪学和按需互动图解还在内测打磨。你可以先用下面的 1 页样例花 5 分钟感受下。",
   },
   {
-    q: "没有教材也能直接开始吗？扫描版 PDF 怎么办？",
-    a: "新版工作台支持「直接提问」和「带资料陪学」共用同一空间；公开可下载的早期版 v0.1-alpha 侧重单份文本资料的主动回忆与弱点队列，可以先用页面底部提供的 1 页测试样例 5 分钟体验。如果是扫描图 PDF，建议先用 OCR 转成文本型 PDF 或 Markdown 再导入。",
+    q: "我的教材和笔记会被传到网上吗？",
+    a: "不会。我们没有账号系统也不做云同步，资料、笔记和记录都放在你电脑里。只有在你让 Agent 讲解或出题时，才会把这一步需要的内容发给你自己选的模型接口；如果用本地 Ollama，就完全不出本机。",
   },
   {
-    q: "我的学习资料和笔记保存在哪里？",
-    a: "默认保存在你自己的电脑本地，不建账号也不强制上传云端；调用云端模型时只发送当前教学所需上下文，你也可以接入自己信任的网关或本机模型。",
+    q: "手里只有扫描版 PDF 怎么办？",
+    a: "纯图片的扫描 PDF 目前还没法直接拆字，建议先用 OCR 工具转成文字版 PDF 或 Markdown 再导进来。如果想先看看顺不顺手，直接用本页提供的 1 页样例就能试。",
   },
   {
-    q: "知返最适合什么样的人？",
-    a: "适合考研、专业课备考的大学生，以及平时从具体问题出发、或需要啃下教材与技术文档的长期自学者。",
+    q: "装到电脑上会留一堆垃圾吗？",
+    a: "不会。公开的是免安装 Windows 64 位便携包（.zip），解压双击就能用，不用装 Python 或 Node，不想用了删文件夹就行。",
   },
   {
-    q: "目前支持 macOS 吗？什么时候能体验新版？",
-    a: "目前仅发布 Windows 64 位便携版 v0.1-alpha，macOS 尚未验证。新版仍在内测，可以在 GitHub 反馈仓库点 Watch 关注发版，或留一句你最常学的科目。",
+    q: "有 Mac 版吗？这个页面会偷偷跟踪我吗？",
+    a: "目前只有 Windows 64 位版本，Mac 版还没测过。这个页面没有任何 Cookie 跟踪、假人数或倒计时；我们更关心你扫一眼知不知道它是干嘛的，用完觉得别扭可以直接去反馈仓吐槽。",
   },
 ];
 
 const TODAY_SUGGESTIONS = [
   {
     key: "train",
-    title: "继续「缺页异常」变式试答",
-    detail: "上次答对了置换，但漏掉了覆写前的修改位判断；合上原文再试。",
-    basis: "上次试答漏答关键条件",
-    completion: "说清淘汰页选择与脏页写回判断",
-    ctaLabel: "继续这项练习",
+    title: "接着上次：沉没成本与机会成本",
+    detail: "刚才算到了后面的体验，却把退不回的票钱也算了进去。换个场景再试一次？",
+    basis: "上次试答漏掉关键判断",
+    completion: "分清「退不回的」和「接下来更值的」",
+    ctaLabel: "再试一次",
     targetStep: "train" as StepKey,
   },
   {
     key: "understand",
-    title: "回看「缺页如何恢复现场」图解",
-    detail: "对照流程图理清为什么调入页面后，必须返回并重新执行触发异常的原指令。",
-    basis: "学习线程 · 缺页异常处理第 3 节",
-    completion: "能用自己的话复述恢复现场的关键一步",
-    ctaLabel: "查看流程图解",
+    title: "先看张图：遇到要不要继续投入怎么想",
+    detail: "顺着流程图把「沉没成本」和「机会成本」分开，再自己写一句总结。",
+    basis: "经济学基础 · 第 2 章",
+    completion: "能用自己的话讲给别人听",
+    ctaLabel: "去看流程图",
     targetStep: "understand" as StepKey,
   },
 ] as const;
@@ -224,19 +230,12 @@ const TODAY_SUGGESTIONS = [
 export default function App() {
   const [scrolled, setScrolled] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
-  const [allowAmbientVideo] = useState(() => {
-    if (typeof window === "undefined") return false;
-    const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const isDesktop = window.matchMedia("(min-width: 640px)").matches;
-    return !prefersReduced && isDesktop;
-  });
   const [activeNav, setActiveNav] = useState<NavSectionId | null>(null);
   const [suggestionIdx, setSuggestionIdx] = useState(0);
   const [activeStep, setActiveStep] = useState<StepKey>("train");
   const [highlightFromTrain, setHighlightFromTrain] = useState(false);
   const [trainRevised, setTrainRevised] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "ok" | "error">("idle");
-  const stageRef = useRef<HTMLDivElement | null>(null);
 
   const currentSuggestion = TODAY_SUGGESTIONS[suggestionIdx];
 
@@ -268,8 +267,6 @@ export default function App() {
   };
 
   useEffect(() => {
-    const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
     if (window.location.hash.length > 1) {
       const targetId = decodeURIComponent(window.location.hash.slice(1));
       window.requestAnimationFrame(() => {
@@ -287,11 +284,6 @@ export default function App() {
       }
       const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
       setScrollProgress(Math.min(1, Math.max(0, y / maxScroll)));
-      if (!prefersReduced && stageRef.current) {
-        const p = Math.min(1, y / 420);
-        stageRef.current.style.setProperty("--hero-bg-y", `${(p * 14).toFixed(1)}px`);
-        stageRef.current.style.setProperty("--hero-window-y", `${(-p * 6).toFixed(1)}px`);
-      }
     };
 
     const onScroll = () => {
@@ -371,13 +363,16 @@ export default function App() {
 
           <nav className="hidden md:flex items-center gap-group text-[14px] font-medium" aria-label="主导航">
             <a href="#workflow" className="nav-link" data-active={activeNav === "workflow"}>
-              如何学习
+              怎么带你学
             </a>
             <a href="#visuals" className="nav-link" data-active={activeNav === "visuals"}>
-              难点图解
+              动手试一试
             </a>
             <a href="#difference" className="nav-link" data-active={activeNav === "difference"}>
               有什么不同
+            </a>
+            <a href="#trust" className="nav-link" data-active={activeNav === "trust"}>
+              凭什么信
             </a>
             <a href="#faq" className="nav-link" data-active={activeNav === "faq"}>
               常见问题
@@ -385,259 +380,220 @@ export default function App() {
           </nav>
 
           <a
-            href="#beta"
+            href="#activate"
             className="cta-primary inline-flex items-center gap-tight min-h-[44px] px-region rounded-full text-[14px] font-semibold whitespace-nowrap"
           >
-            <span>体验与反馈</span>
+            <span>5 分钟上手</span>
             <ArrowDown className="w-4 h-4" />
           </a>
         </div>
       </header>
 
       <main id="main-content" className="flex-1">
-        {/* Hero */}
+        {/* Hero — Human, sharp, Agent learning-by-doing positioning */}
         <section className="intro mx-auto max-w-[1040px] px-region sm:px-group pt-section sm:pt-band pb-band sm:pb-band-lg">
           <div className="mx-auto max-w-[900px] text-center">
             <h1
               className="m-0 font-bold tracking-[-0.03em] leading-[1.16] heading-balance"
               style={{
-                fontSize: "clamp(2.15rem, 4.5vw, 3.6rem)",
+                fontSize: "clamp(2.1rem, 4.5vw, 3.5rem)",
                 color: "var(--ink)",
               }}
             >
-              你的桌面学习教练
+              别只听 AI 讲，带着你边做边学
             </h1>
             <p
               className="mx-auto mt-region mb-0 px-inline max-w-[44em] text-[16px] heading-balance"
               style={{ color: "var(--ink-secondary)" }}
             >
-              直接问一个问题，或放进一份资料，都在同一个工作台里。<br className="hidden sm:inline" />
-              先理清现在该学什么、卡在哪里，随时可让教练直接给答案或陪你一步步想明白。
+              聊天框只会把答案甩给你，知返的学习 Agent 会先让你试一步——看你卡在哪，再画张图、换个例子点破你。教材、笔记和进度都在自己电脑上，模型随你选。
             </p>
             <div className="mt-group flex flex-wrap justify-center items-center gap-x-group gap-y-inline">
               <a
-                href="#beta"
+                href="#visuals"
                 className="cta-primary inline-flex items-center gap-inline min-h-[44px] px-group rounded-[12px] font-semibold"
               >
-                体验 Windows 早期版 <ArrowDown size={16} aria-hidden />
+                先亲手试一张互动图 <ArrowDown size={16} aria-hidden />
               </a>
               <a
-                href="#visuals"
+                href="#activate"
                 className="inline-flex items-center gap-tight min-h-[44px] font-medium text-[var(--primary)] hover:underline"
               >
-                动手试一张难点图解 <ArrowDown size={15} aria-hidden />
+                下载 Windows 早期版 (v0.1-alpha) <ArrowDown size={15} aria-hidden />
               </a>
             </div>
-            <p className="mx-auto mt-stack mb-0 max-w-[54ch] text-[13px] heading-balance" style={{ color: "var(--ink-muted)" }}>
-              公开体验版为 v0.1-alpha 便携包（新版工作台内测打磨中）· 阅读与笔记无需模型；教练与出题支持自配 Key 或免 Key 本地模型（Ollama / LM Studio）
+            <p className="mx-auto mt-stack mb-0 max-w-[60ch] text-[13px] heading-balance" style={{ color: "var(--ink-muted)" }}>
+              解压就能开 · 不用注册 · 看书、记笔记和排复习不花模型额度；Agent 讲解与出题可填 API Key 或接本地 Ollama · 新版工作台还在打磨
             </p>
           </div>
 
-          {/* Atmospheric Flowing Light Canvas + Floating Today Desk Mockup aligned to TodayDeskPage.tsx */}
+          {/* Clean architectural workbench frame — zero decorative stock imagery */}
           <div
-            ref={stageRef}
-            className="intro-stage mt-section relative rounded-[24px] overflow-hidden border p-stack sm:p-section md:p-band"
+            className="hero-window mt-section mx-auto max-w-[820px] rounded-[16px] border overflow-hidden text-left"
             style={{
+              backgroundColor: "var(--surface)",
               borderColor: "var(--border)",
-              boxShadow: "var(--stage-shadow)",
             }}
           >
-            {allowAmbientVideo ? (
-              <video
-                src="./hero-ambient.mp4"
-                poster="./studio-wide.webp"
-                autoPlay
-                loop
-                muted
-                playsInline
-                aria-hidden="true"
-                className="hero-wallpaper absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
-              />
-            ) : (
-              <img
-                src="./studio-wide.webp"
-                srcSet="./studio-small.webp 640w, ./studio-wide.webp 1280w"
-                sizes="(max-width: 640px) 95vw, 984px"
-                fetchPriority="high"
-                width={1280}
-                height={720}
-                alt=""
-                aria-hidden="true"
-                className="hero-wallpaper absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
-              />
-            )}
-            <div aria-hidden="true" className="hero-scrim absolute inset-0 pointer-events-none" />
-
             <div
-              className="hero-window relative z-10 mx-auto max-w-[780px] rounded-[16px] border overflow-hidden text-left"
-              style={{
-                backgroundColor: "var(--surface)",
-                borderColor: "var(--border)",
-              }}
+              className="flex flex-wrap items-center justify-between gap-inline px-region sm:px-group py-stack border-b text-[14px]"
+              style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
             >
-              {/* Platform-neutral slim header aligned to TodayDeskPage title "今天" */}
+              <span className="inline-flex items-center gap-inline whitespace-nowrap">
+                <BrandMark className="w-4 h-4 shrink-0" />
+                <span className="font-semibold" style={{ color: "var(--ink)" }}>
+                  今天
+                </span>
+                <span className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
+                  · 新版工作台示意
+                </span>
+              </span>
+              <span className="text-[13px] whitespace-nowrap" style={{ color: "var(--ink-muted)" }}>
+                经济学基础 · 第 2 章
+              </span>
+            </div>
+
+            <div className="p-stack sm:p-group flex flex-col gap-region sm:gap-group">
               <div
-                className="flex flex-wrap items-center justify-between gap-inline px-region sm:px-group py-stack border-b text-[14px]"
-                style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
+                className="rounded-[12px] p-stack sm:p-region flex flex-col gap-stack"
+                style={{ backgroundColor: "var(--surface-subtle)" }}
               >
-                <span className="inline-flex items-center gap-inline whitespace-nowrap">
-                  <BrandMark className="w-4 h-4 shrink-0" />
-                  <span className="font-semibold" style={{ color: "var(--ink)" }}>
-                    今天
+                <div className="flex flex-wrap items-center justify-between gap-inline text-[13px]">
+                  <span className="font-semibold" style={{ color: "var(--primary)" }}>
+                    现在先做
                   </span>
-                  <span className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                    · 新版工作台示意
+                  <span style={{ color: "var(--ink-muted)" }}>
+                    节奏你说了算 · 随时能跳过或直接看答案
                   </span>
-                </span>
-                <span className="text-[13px] whitespace-nowrap" style={{ color: "var(--ink-muted)" }}>
-                  虚拟内存专题
-                </span>
-              </div>
-
-              {/* Window Body: Gestalt hierarchy (outer group 24px > inner card region 16px > block stack 12px > inline 8px > tight 4px) */}
-              <div className="p-stack sm:p-group flex flex-col gap-region sm:gap-group">
-                <div
-                  className="rounded-[12px] p-stack sm:p-region flex flex-col gap-stack"
-                  style={{ backgroundColor: "var(--surface-subtle)" }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-inline text-[13px]">
-                    <span className="font-semibold" style={{ color: "var(--primary)" }}>
-                      现在先做
-                    </span>
-                    <span style={{ color: "var(--ink-muted)" }}>
-                      你保有决定权 · 可随时跳过或换个安排
-                    </span>
-                  </div>
-                  <div className="space-y-tight">
-                    <div className="text-[17px] font-semibold leading-snug heading-balance" style={{ color: "var(--ink)" }}>
-                      {currentSuggestion.title}
-                    </div>
-                    <p className="m-0 text-[14px] leading-[1.6]" style={{ color: "var(--ink-secondary)" }}>
-                      {currentSuggestion.detail}
-                    </p>
-                  </div>
-                  <dl
-                    className="m-0 pt-stack border-t grid grid-cols-1 sm:grid-cols-2 gap-x-region gap-y-inline text-[13px]"
-                    style={{ borderColor: "var(--border)" }}
-                  >
-                    <div className="flex gap-inline">
-                      <dt className="shrink-0 font-medium" style={{ color: "var(--ink-muted)" }}>依据</dt>
-                      <dd className="m-0" style={{ color: "var(--ink-secondary)" }}>{currentSuggestion.basis}</dd>
-                    </div>
-                    <div className="flex gap-inline">
-                      <dt className="shrink-0 font-medium" style={{ color: "var(--ink-muted)" }}>完成标准</dt>
-                      <dd className="m-0" style={{ color: "var(--ink)" }}>{currentSuggestion.completion}</dd>
-                    </div>
-                  </dl>
-                  <div className="pt-tight flex flex-wrap items-center gap-inline">
-                    <button
-                      type="button"
-                      onClick={() => jumpToWorkflow(currentSuggestion.targetStep)}
-                      className="cta-primary inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] px-region rounded-[10px] text-[14px] font-semibold cursor-pointer border-0"
-                    >
-                      <span>{currentSuggestion.ctaLabel}</span>
-                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSuggestionIdx((i) => (i + 1) % TODAY_SUGGESTIONS.length)}
-                      className="inline-flex items-center min-h-[44px] sm:min-h-[36px] px-stack rounded-[10px] text-[14px] font-medium cursor-pointer bg-transparent border-0 transition-colors hover:bg-[var(--surface)]"
-                      style={{ color: "var(--ink-secondary)" }}
-                    >
-                      换个安排
-                    </button>
-                  </div>
                 </div>
-
-                {/* Unified Quick Start Input matching TodayDeskPage */}
-                <div
-                  className="flex flex-wrap items-center justify-between gap-inline rounded-[10px] border px-region py-inline text-[14px]"
-                  style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
+                <div className="space-y-tight">
+                  <div className="text-[17px] font-semibold leading-snug heading-balance" style={{ color: "var(--ink)" }}>
+                    {currentSuggestion.title}
+                  </div>
+                  <p className="m-0 text-[14px] leading-[1.6]" style={{ color: "var(--ink-secondary)" }}>
+                    {currentSuggestion.detail}
+                  </p>
+                </div>
+                <dl
+                  className="m-0 pt-stack border-t grid grid-cols-1 sm:grid-cols-2 gap-x-region gap-y-inline text-[13px]"
+                  style={{ borderColor: "var(--border)" }}
                 >
-                  <span className="inline-flex items-center gap-inline min-w-0 flex-1" style={{ color: "var(--ink-muted)" }}>
-                    <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">输入问题按回车开始，或拖入 PDF / Markdown</span>
-                  </span>
+                  <div className="flex gap-inline">
+                    <dt className="shrink-0 font-medium" style={{ color: "var(--ink-muted)" }}>依据</dt>
+                    <dd className="m-0" style={{ color: "var(--ink-secondary)" }}>{currentSuggestion.basis}</dd>
+                  </div>
+                  <div className="flex gap-inline">
+                    <dt className="shrink-0 font-medium" style={{ color: "var(--ink-muted)" }}>目标</dt>
+                    <dd className="m-0" style={{ color: "var(--ink)" }}>{currentSuggestion.completion}</dd>
+                  </div>
+                </dl>
+                <div className="pt-tight flex flex-wrap items-center gap-inline">
                   <button
                     type="button"
-                    onClick={() => jumpToWorkflow("organize")}
-                    className="inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] px-stack rounded-[8px] text-[13px] font-medium shrink-0 cursor-pointer bg-transparent border-0 transition-colors hover:bg-[var(--surface-subtle)]"
+                    onClick={() => jumpToWorkflow(currentSuggestion.targetStep)}
+                    className="cta-primary inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] px-region rounded-[10px] text-[14px] font-semibold cursor-pointer border-0"
+                  >
+                    <span>{currentSuggestion.ctaLabel}</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSuggestionIdx((i) => (i + 1) % TODAY_SUGGESTIONS.length)}
+                    className="inline-flex items-center min-h-[44px] sm:min-h-[36px] px-stack rounded-[10px] text-[14px] font-medium cursor-pointer bg-transparent border-0 transition-colors hover:bg-[var(--surface)]"
                     style={{ color: "var(--ink-secondary)" }}
                   >
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>导入资料</span>
+                    换个安排
                   </button>
                 </div>
+              </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-group">
-                  <div>
-                    <div className="text-[13px] font-semibold mb-inline px-stack" style={{ color: "var(--ink-muted)" }}>
-                      今日复习
-                    </div>
-                    <div className="border-t" style={{ borderColor: "var(--border)" }}>
-                      <button
-                        type="button"
-                        onClick={() => jumpToWorkflow("train")}
-                        className="hero-row-btn min-h-[44px] py-stack px-stack flex items-center justify-between gap-inline"
-                        style={{ borderBottom: "1px solid var(--border)" }}
-                      >
-                        <span className="min-w-0 text-[14px]" style={{ color: "var(--ink)" }}>
-                          缺页异常与脏页写回
-                        </span>
-                        <span className="shrink-0 inline-flex items-center gap-tight text-[13px] font-medium" style={{ color: "var(--accent)" }}>
-                          <span>到期复查</span>
-                          <ArrowRight className="hero-row-arrow w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => jumpToWorkflow("review")}
-                        className="hero-row-btn min-h-[44px] py-stack px-stack flex items-center justify-between gap-inline"
-                      >
-                        <span className="min-w-0 text-[14px]" style={{ color: "var(--ink)" }}>
-                          多级页表的内存压缩原理
-                        </span>
-                        <span className="shrink-0 inline-flex items-center gap-tight text-[13px] font-medium" style={{ color: "var(--verified)" }}>
-                          <span>已有当前观察</span>
-                          <ArrowRight className="hero-row-arrow w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
-                      </button>
-                    </div>
+              <div
+                className="flex flex-wrap items-center justify-between gap-inline rounded-[10px] border px-region py-inline text-[14px]"
+                style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
+              >
+                <span className="inline-flex items-center gap-inline min-w-0 flex-1" style={{ color: "var(--ink-muted)" }}>
+                  <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">带个问题直接开始，或者拖进你的教材 / 笔记</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => jumpToWorkflow("organize")}
+                  className="inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] px-stack rounded-[8px] text-[13px] font-medium shrink-0 cursor-pointer bg-transparent border-0 transition-colors hover:bg-[var(--surface-subtle)]"
+                  style={{ color: "var(--ink-secondary)" }}
+                >
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>导入资料</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-group">
+                <div>
+                  <div className="text-[13px] font-semibold mb-inline px-stack" style={{ color: "var(--ink-muted)" }}>
+                    今日复习
                   </div>
+                  <div className="border-t" style={{ borderColor: "var(--border)" }}>
+                    <button
+                      type="button"
+                      onClick={() => jumpToWorkflow("train")}
+                      className="hero-row-btn min-h-[44px] py-stack px-stack flex items-center justify-between gap-inline"
+                      style={{ borderBottom: "1px solid var(--border)" }}
+                    >
+                      <span className="min-w-0 text-[14px]" style={{ color: "var(--ink)" }}>
+                        沉没成本与止损判断
+                      </span>
+                      <span className="shrink-0 inline-flex items-center gap-tight text-[13px] font-medium" style={{ color: "var(--accent)" }}>
+                        <span>到期再试</span>
+                        <ArrowRight className="hero-row-arrow w-3.5 h-3.5" aria-hidden="true" />
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => jumpToWorkflow("review")}
+                      className="hero-row-btn min-h-[44px] py-stack px-stack flex items-center justify-between gap-inline"
+                    >
+                      <span className="min-w-0 text-[14px]" style={{ color: "var(--ink)" }}>
+                        边际成本如何影响定价
+                      </span>
+                      <span className="shrink-0 inline-flex items-center gap-tight text-[13px] font-medium" style={{ color: "var(--verified)" }}>
+                        <span>上次答稳</span>
+                        <ArrowRight className="hero-row-arrow w-3.5 h-3.5" aria-hidden="true" />
+                      </span>
+                    </button>
+                  </div>
+                </div>
 
-                  <div>
-                    <div className="text-[13px] font-semibold mb-inline px-stack" style={{ color: "var(--ink-muted)" }}>
-                      接着上次
-                    </div>
-                    <div className="border-t" style={{ borderColor: "var(--border)" }}>
-                      <button
-                        type="button"
-                        onClick={() => jumpToWorkflow("organize")}
-                        className="hero-row-btn min-h-[44px] py-stack px-stack flex items-center justify-between gap-inline"
-                        style={{ borderBottom: "1px solid var(--border)" }}
-                      >
-                        <span className="min-w-0 text-[14px]" style={{ color: "var(--ink)" }}>
-                          操作系统 · 虚拟内存第 3 节
-                        </span>
-                        <span className="shrink-0 inline-flex items-center gap-tight text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                          <span>昨天</span>
-                          <ArrowRight className="hero-row-arrow w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => jumpToWorkflow("understand")}
-                        className="hero-row-btn min-h-[44px] py-stack px-stack flex items-center justify-between gap-inline"
-                      >
-                        <span className="min-w-0 text-[14px]" style={{ color: "var(--ink)" }}>
-                          缺页恢复现场与指令重执行
-                        </span>
-                        <span className="shrink-0 inline-flex items-center gap-tight text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                          <span>3 天前</span>
-                          <ArrowRight className="hero-row-arrow w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
-                      </button>
-                    </div>
+                <div>
+                  <div className="text-[13px] font-semibold mb-inline px-stack" style={{ color: "var(--ink-muted)" }}>
+                    接着上次
+                  </div>
+                  <div className="border-t" style={{ borderColor: "var(--border)" }}>
+                    <button
+                      type="button"
+                      onClick={() => jumpToWorkflow("organize")}
+                      className="hero-row-btn min-h-[44px] py-stack px-stack flex items-center justify-between gap-inline"
+                      style={{ borderBottom: "1px solid var(--border)" }}
+                    >
+                      <span className="min-w-0 text-[14px]" style={{ color: "var(--ink)" }}>
+                        经济学基础 · 第 2 章 决策原则
+                      </span>
+                      <span className="shrink-0 inline-flex items-center gap-tight text-[13px]" style={{ color: "var(--ink-muted)" }}>
+                        <span>昨天</span>
+                        <ArrowRight className="hero-row-arrow w-3.5 h-3.5" aria-hidden="true" />
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => jumpToWorkflow("understand")}
+                      className="hero-row-btn min-h-[44px] py-stack px-stack flex items-center justify-between gap-inline"
+                    >
+                      <span className="min-w-0 text-[14px]" style={{ color: "var(--ink)" }}>
+                        机会成本与最好替代方案
+                      </span>
+                      <span className="shrink-0 inline-flex items-center gap-tight text-[13px]" style={{ color: "var(--ink-muted)" }}>
+                        <span>3 天前</span>
+                        <ArrowRight className="hero-row-arrow w-3.5 h-3.5" aria-hidden="true" />
+                      </span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -645,7 +601,7 @@ export default function App() {
           </div>
         </section>
 
-        {/* Section 2: Learning Moments (Focused Single-Moment View + Causal Relay) */}
+        {/* Section 2: How the Agent teaches you by doing */}
         <section
           id="workflow"
           className="border-t section-anchor"
@@ -657,16 +613,16 @@ export default function App() {
                 className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
                 style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
               >
-                教练怎样发现你的盲点？
+                它怎么带你把一个容易混的概念，真正弄明白？
               </h2>
               <p className="mt-stack mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-                以操作系统课上的「缺页异常」为例，看看一次漏答如何变成下一次复习。你也可以从任意一步切入。
+                拿人人都会碰到的「沉没成本」举例：不是给你背定义，而是让你做一次决定、踩个坑、看懂图，再顺手记牢。
               </p>
             </div>
 
             <DemoTabs
               scope="workflow"
-              label="学习工作台环节"
+              label="学习流程演示"
               items={LEARNING_STEPS}
               selected={activeStep}
               onSelect={(next) => handleStepSelect(next, false)}
@@ -735,14 +691,14 @@ export default function App() {
           </Reveal>
         </section>
 
-        {/* Section 3: Interactive Visuals (Full 3-View Flashlight Lab as Primary Tab) */}
+        {/* Section 3: Interactive Visuals — the core proof of Learning by Doing */}
         <div className="section-band border-t" style={{ borderColor: "var(--border)" }}>
           <Reveal>
             <InteractiveVisualsSection />
           </Reveal>
         </div>
 
-        {/* Section 4: Comparison Table (immediately follows visuals while curiosity is high) */}
+        {/* Section 4: Why not another chatbot */}
         <section
           id="difference"
           className="border-t section-anchor"
@@ -754,10 +710,10 @@ export default function App() {
                 className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
                 style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
               >
-                为什么不是又一个聊天框或笔记软件
+                为什么不是又一个聊天框
               </h2>
               <p className="mt-stack mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-                记下来和聊过一遍都只是学习的开始，真正拉开差距的是合上资料后还能不能调出来。
+                聊完觉得「懂了」，往往只是看顺眼了；亲手做过、踩过坑、被点破过的东西，才是你自己的。
               </p>
             </div>
 
@@ -803,10 +759,10 @@ export default function App() {
           </Reveal>
         </section>
 
-        {/* Section 5: Editorial Visual Principle Cards (Flow Porcelain Still-Life Trio on subtle band) */}
+        {/* Section 5: Straight talk & verifiable trust */}
         <section
-          id="principles"
-          className="section-band border-t"
+          id="trust"
+          className="section-band border-t section-anchor"
           style={{ borderColor: "var(--border)" }}
         >
           <Reveal className="mx-auto max-w-[1040px] px-region sm:px-group py-band sm:py-band-lg">
@@ -815,45 +771,42 @@ export default function App() {
                 className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
                 style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
               >
-                安静、克制，留在你自己的电脑上
+                不摆花架子，直接把底牌摊给你看
               </h2>
               <p className="mt-stack mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-                把注意力还给思考本身，不被账号墙、红点和割裂的上下文打断。
+                好不好学不是靠宣传图吹出来的。这里只写清楚我们怎么做、依据是什么，以及现在还做不到哪。
               </p>
             </div>
 
-            {/* Borderless editorial trio directly on band surface (conforms to DESIGN.md §5) */}
-            <div className="mt-section grid grid-cols-1 md:grid-cols-3 gap-section">
-              {PRODUCT_FACTS.map((item) => (
-                <div key={item.title} className="editorial-card flex flex-col gap-region">
-                  <div
-                    className="editorial-card-media aspect-[16/10] rounded-[14px] overflow-hidden"
-                    style={{ backgroundColor: "var(--surface-subtle)" }}
-                  >
-                    <img
-                      src={item.image}
-                      alt={item.alt}
-                      width={960}
-                      height={536}
-                      loading="lazy"
-                      className="editorial-card-img w-full h-full object-cover block"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-inline">
-                    <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                      {item.title}
+            <div className="mt-section flex flex-col divide-y border-t border-b" style={{ borderColor: "var(--border)" }}>
+              {TRUST_PILLARS.map((pillar) => (
+                <div
+                  key={pillar.label}
+                  className="py-group sm:py-section grid grid-cols-1 md:grid-cols-12 gap-region md:gap-group items-start"
+                >
+                  <div className="md:col-span-4 flex flex-col gap-tight">
+                    <span className="text-[13px] font-semibold" style={{ color: "var(--primary)" }}>
+                      {pillar.label}
+                    </span>
+                    <h3 className="m-0 text-[17px] font-semibold leading-snug heading-balance" style={{ color: "var(--ink)" }}>
+                      {pillar.title}
                     </h3>
-                    <p className="m-0 text-[15px] leading-[1.65]" style={{ color: "var(--ink-secondary)" }}>
-                      {item.detail}
-                    </p>
                   </div>
+                  <ul className="md:col-span-8 m-0 p-0 list-none flex flex-col gap-stack text-[15px] leading-[1.65]" style={{ color: "var(--ink-secondary)" }}>
+                    {pillar.items.map((line) => (
+                      <li key={line} className="flex items-start gap-inline">
+                        <Check className="w-4 h-4 shrink-0 mt-tight" style={{ color: "var(--verified)" }} aria-hidden="true" />
+                        <span>{line}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               ))}
             </div>
           </Reveal>
         </section>
 
-        {/* Section 6: FAQ Static Architectural Grid (2x3, zero bounce, directly answers adoption doubts) */}
+        {/* Section 6: FAQ */}
         <section
           id="faq"
           className="border-t section-anchor"
@@ -868,7 +821,7 @@ export default function App() {
                 常见问题
               </h2>
               <p className="mt-stack mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-                关于收费、API Key、免安装清理与平台支持的直接回答。
+                收费、模型、隐私、版本差别，直接说人话。
               </p>
             </div>
 
@@ -887,9 +840,9 @@ export default function App() {
           </Reveal>
         </section>
 
-        {/* Closing: Honest Version Scope + 5-Minute Starter Guide + Cross-Device Copy */}
+        {/* Closing: 5-minute hands-on start */}
         <section
-          id="beta"
+          id="activate"
           className="section-band section-anchor border-t"
           style={{ borderColor: "var(--border)" }}
         >
@@ -899,79 +852,53 @@ export default function App() {
                 className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
                 style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
               >
-                在电脑上试跑知返（Windows 早期版）
+                5 分钟，在自己电脑上动手跑一遍
               </h2>
               <p className="mt-stack mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-                先把版本边界说清楚，避免下载后有落差；5 分钟就能不填 Key 跑通第一次闭卷回忆。
+                不用注册，也不用先折腾 API Key。解压打开，拖进下面的 1 页样例，亲手试一遍合不合你的胃口。
               </p>
             </div>
 
-            {/* Clear version boundary without static decorative badges */}
-            <div className="mt-section grid grid-cols-1 md:grid-cols-2 gap-group pt-region border-t" style={{ borderColor: "var(--border)" }}>
-              <div>
-                <div className="text-[13px] font-semibold mb-inline" style={{ color: "var(--verified)" }}>
-                  现在可验证的核心体验 · 公开版 v0.1-alpha
-                </div>
-                <p className="m-0 text-[15px] leading-[1.65]" style={{ color: "var(--ink-secondary)" }}>
-                  导入单份文本型 PDF / Markdown / PPTX → 拆分学习单元与地图 → 合上原文主动回忆并回看原文锚点 → 弱点队列；配置 OpenAI 兼容模型后可体验 AI 出题。
-                </p>
-              </div>
-
-              <div>
-                <div className="text-[13px] font-semibold mb-inline" style={{ color: "var(--primary)" }}>
-                  新版工作台方向 · 内测打磨中
-                </div>
-                <p className="m-0 text-[15px] leading-[1.65]" style={{ color: "var(--ink-secondary)" }}>
-                  上面演示的双视角「今天」工作台、可调指导方式的学习教练、互动难点图解、独立笔记与 FSRS 到期复查排期（按遗忘节奏动态安排）仍在打磨。
-                </p>
-              </div>
-            </div>
-
-            {/* 5-minute quickstart steps */}
             <div
               className="mt-section rounded-[16px] border p-region sm:p-group"
               style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
             >
-              <div className="text-[15px] font-semibold mb-region" style={{ color: "var(--ink)" }}>
-                5 分钟跑通第一次学习
-              </div>
               <ol className="m-0 p-0 list-none grid grid-cols-1 md:grid-cols-3 gap-group text-[14px]">
                 <li className="flex flex-col gap-tight">
                   <span className="font-semibold" style={{ color: "var(--primary)" }}>
-                    1. 解压即开
+                    1. 下载解压就能开
                   </span>
                   <span style={{ color: "var(--ink-secondary)" }}>
-                    进入 GitHub Release 页底部 <code className="text-[13px]">Assets</code>，下载便携版 <code className="text-[13px]">.zip</code> 解压双击运行，无需配环境。
+                    去 GitHub Release 的 <code className="text-[13px]">Assets</code> 下载 Windows 64 位 <code className="text-[13px]">.zip</code>，解压双击运行。
                   </span>
                 </li>
                 <li className="flex flex-col gap-tight">
                   <span className="font-semibold" style={{ color: "var(--primary)" }}>
-                    2. 用 1 份短文本试闭环
+                    2. 放进这 1 页样例
                   </span>
                   <span style={{ color: "var(--ink-secondary)" }}>
-                    先导一份 3–10 页文本型 PDF 或 Markdown（避开扫描图 PDF），无需模型即可试完阅读与回忆。
+                    不用找自己的书，先用这页《沉没成本与机会成本》试一轮。
                     <a
                       href="./active-recall-mini.md"
-                      download="zhifan-starter-sample.md"
+                      download="zhifan-econ-sample.md"
                       className="mt-tight inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] font-medium hover:underline"
                       style={{ color: "var(--primary)" }}
                     >
                       <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span>下载 1 页测试样例 (.md)</span>
+                      <span>下载 1 页样例 (.md)</span>
                     </a>
                   </span>
                 </li>
                 <li className="flex flex-col gap-tight">
                   <span className="font-semibold" style={{ color: "var(--primary)" }}>
-                    3. 按需接上模型
+                    3. 先自己试，再接模型
                   </span>
                   <span style={{ color: "var(--ink-secondary)" }}>
-                    想试 AI 出题时，在设置中填入 OpenAI 兼容 API Key 或连接本机免 Key 服务（如 Ollama）测通即可。
+                    不填 Key 就能完成第一轮练习；想让 Agent 出题和点评，随时在设置里填 Key 或连本地 Ollama。
                   </span>
                 </li>
               </ol>
 
-              {/* Focused Primary + Secondary Actions */}
               <div className="mt-group pt-region border-t flex flex-wrap items-center gap-stack" style={{ borderColor: "var(--border)" }}>
                 <a
                   href={`${FEEDBACK_URL}/releases/tag/v0.1-alpha`}
@@ -996,7 +923,7 @@ export default function App() {
                   {copyState === "ok" ? (
                     <>
                       <Check className="w-4 h-4" aria-hidden="true" />
-                      <span>已复制链接，回电脑打开即可</span>
+                      <span>已复制链接，回电脑打开就行</span>
                     </>
                   ) : (
                     <>
@@ -1032,7 +959,7 @@ export default function App() {
                   className="inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] font-medium hover:underline"
                   style={{ color: "var(--primary)" }}
                 >
-                  <span>试用反馈或留言科目</span>
+                  <span>用完觉得哪里别扭？去反馈仓直说</span>
                   <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </a>
                 <a
@@ -1042,7 +969,7 @@ export default function App() {
                   className="inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] hover:underline"
                   style={{ color: "var(--ink-secondary)" }}
                 >
-                  <span>关注新版与 macOS 进展</span>
+                  <span>看看新版和 Mac 版进展</span>
                   <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </a>
               </div>
@@ -1053,16 +980,24 @@ export default function App() {
 
       <footer className="border-t" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
         <div className="mx-auto max-w-[1040px] px-region sm:px-group py-region flex items-center justify-between gap-region flex-wrap text-[14px]">
-          <span style={{ color: "var(--ink-muted)" }}>知返 Zhifan · 桌面学习教练工作台</span>
+          <div className="flex flex-col gap-tight">
+            <span style={{ color: "var(--ink-muted)" }}>知返 Zhifan · 带你边做边学的桌面学习 Agent</span>
+            <span className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
+              无 Cookie 跟踪 · 无弹窗与虚假紧迫感
+            </span>
+          </div>
           <div className="flex items-center gap-group flex-wrap" style={{ color: "var(--ink-secondary)" }}>
             <a href="#workflow" className="inline-flex items-center min-h-[44px] hover:underline">
-              如何学习
+              怎么带你学
             </a>
             <a href="#visuals" className="inline-flex items-center min-h-[44px] hover:underline">
-              难点图解
+              动手试一试
             </a>
             <a href="#difference" className="inline-flex items-center min-h-[44px] hover:underline">
               有什么不同
+            </a>
+            <a href="#trust" className="inline-flex items-center min-h-[44px] hover:underline">
+              凭什么信
             </a>
             <a href="#faq" className="inline-flex items-center min-h-[44px] hover:underline">
               常见问题
