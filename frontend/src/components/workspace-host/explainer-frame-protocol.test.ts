@@ -2,8 +2,25 @@ import { describe, expect, it } from 'vitest'
 
 import {
   EXPLAINER_STATE_MESSAGE_TYPE,
+  describeExplainerDegradedReason,
   parseExplainerStateMessage,
 } from './explainer-frame-protocol'
+
+describe('explainer capability degraded reasons', () => {
+  it('把能力缺口与不可用原因映射为可读降级说明', () => {
+    for (const reason of [
+      'capability:need_not_in_registry',
+      'capability:capability_unavailable',
+      'capability:requires_submission',
+      'capability:requires_deterministic_compute',
+    ]) {
+      const copy = describeExplainerDegradedReason(reason)
+      expect(copy.headline).toContain('当前渲染能力不支持这次图解')
+      expect(copy.headline).toContain('已降级为可读内容')
+      expect(copy.detail).toContain('步骤与文字讲解')
+    }
+  })
+})
 
 describe('explainer frame state protocol', () => {
   it('读取当前可视化步骤，不把畸形状态交给教练上下文', () => {

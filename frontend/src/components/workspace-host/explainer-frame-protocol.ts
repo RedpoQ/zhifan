@@ -204,6 +204,12 @@ export function describeExplainerDegradedReason(reason: string): DegradedReasonC
       detail: '当前不包含机制演进图示；可以重新生成再试。',
     }
   }
+  if (normalized.startsWith('capability:')) {
+    return {
+      headline: '当前渲染能力不支持这次图解，已降级为可读内容（分步文字）。',
+      detail: '该能力不在当前可用渲染器内；已保留步骤与文字讲解，可以重新生成再试。',
+    }
+  }
   if (normalized === 'html:untrusted') {
     return {
       headline: '演示内容未通过安全校验，已降级为可读内容。',
