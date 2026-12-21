@@ -1,12 +1,13 @@
 /**
- * 数学公式的只读呈现：所有节点都经 React 文本与语义元素输出，不注入 HTML、
- * 不加载外部字体或脚本。表达式在本地解析失败时由调用方回退到原始文本，
- * 所以本组件只接收已经确认可解析的 `MathNode`。
+ * 数学公式的只读呈现：可见排版由本地 KaTeX 静态 HTML 提供（`trust: false`，
+ * 无脚本、无外部字体或网络请求）；同一公式另渲染一份语义文字替代（`sr-only`），
+ * 供读屏与不支持 CSS 排版的场景读取。表达式在本地解析失败时由调用方回退到
+ * 原始文本，所以本组件只接收已经确认可解析的 `MathNode` 与 KaTeX HTML。
  */
 
 import { Fragment, type ReactNode } from 'react'
 
-import type { MathNode } from './math-formula'
+import type { MathNode } from '@/lib/math-formula'
 
 const SPACE_TEXT: Record<Extract<MathNode, { kind: 'space' }>['width'], string> = {
   thin: '\u2009',
@@ -113,34 +114,50 @@ function renderMathNode(node: MathNode, key: string): ReactNode {
 export interface MathFormulaProps {
   node: MathNode
   source: string
+  html: string | null
   display: boolean
 }
 
-export function MathFormula({ node, source, display }: MathFormulaProps) {
+const BLOCK_WRAPPER_CLASS =
+  'my-2 min-w-0 max-w-full overflow-x-auto py-1 text-center text-[1.05em] leading-loose text-[var(--ink)]'
+const INLINE_WRAPPER_CLASS = 'mx-0.5 inline align-middle'
+
+export function MathFormula({ node, source, html, display }: MathFormulaProps) {
+  const semanticClass = html ? 'sr-only' : undefined
   if (display) {
     return (
-      <div
-        role="math"
-        data-testid="math-block"
-        data-math-source={source}
-        title={source}
-        className="my-2 min-w-0 max-w-full overflow-x-auto py-1 text-center text-[1.05em] leading-loose text-[var(--ink)]"
-      >
-        <span className="inline-block whitespace-nowrap">
+      <div role="math" className={BLOCK_WRAPPER_CLASS}>
+        <span
+          data-testid="math-block"
+          data-math-source={source}
+          title={source}
+          className={semanticClass}
+        >
           {renderMathNode(node, 'block')}
         </span>
+        {html ? (
+          <span
+            aria-hidden="true"
+            className="inline-block whitespace-nowrap"
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        ) : null}
       </div>
     )
   }
   return (
-    <span
-      role="math"
-      data-testid="math-inline"
-      data-math-source={source}
-      title={source}
-      className="mx-0.5 inline align-middle"
-    >
-      {renderMathNode(node, 'inline')}
+    <span role="math" className={INLINE_WRAPPER_CLASS}>
+      <span
+        data-testid="math-inline"
+        data-math-source={source}
+        title={source}
+        className={semanticClass}
+      >
+        {renderMathNode(node, 'inline')}
+      </span>
+      {html ? (
+        <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: html }} />
+      ) : null}
     </span>
   )
 }
