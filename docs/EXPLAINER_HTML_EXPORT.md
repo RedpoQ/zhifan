@@ -334,6 +334,10 @@ fc "%SMOKE%\before.txt" "%SMOKE%\after.txt"
   `EXPLAINER_PREVIEW_UNAVAILABLE`；Linux/macOS 走 detached launcher（`xdg-open`/`gio`/`open`），
   `that_detached` 只报告 launcher 进程是否启动成功，**不保证**桌面真的打开了窗口（本机实测见 §6.2）。
   因此页面必须保留「下载」作为用户可见的退路，不能把「命令返回成功」当成「用户一定看到了浏览器」。
+- **公式导出**：导出页不加载 KaTeX CSS/字体。冻结的预览 CSP 是 `default-src 'none'`（`font-src` 也随之拒绝），
+  静态白名单也拒绝 `style` 属性、`<link>` 与 CSS `url(`；模板 `frontend/src/lib/study-thread/visual-explainer-html.ts`
+  改为把可安全解析的行内/块级公式渲染为语义 HTML（`span`/`sup`/`sub`，带 `role="math"`，随文档内联样式排布），
+  无法解析时保留转义后的原文。应用内 KaTeX 的本地字体与资源不进入导出文档，CSP 与脚本边界保持不变。
 - 不提供「选择保存位置」「另存为」：那属于用户文件写入，需要独立的文件对话框与权限切片。
 - 不打开 `https://` 外链、不打开用户文件、不做「用指定浏览器打开」。
 - 不清理历史缓存之外的东西：预览目录里非本模块命名的文件永远不动。
