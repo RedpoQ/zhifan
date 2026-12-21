@@ -41,6 +41,9 @@ bash scripts/verify.sh frontend --test src/components/ui/math-katex.test.tsx
 | `numpy` | `2.2.6` | BSD-3-Clause（`numpy-2.2.6.dist-info/LICENSE.txt`） | 约 35 MiB + `numpy.libs` 约 27 MiB | 数组运算与线性代数内核 |
 | `scipy` | `1.15.3` | BSD-3-Clause（`scipy-1.15.3.dist-info/LICENSE.txt`） | 约 97 MiB + `scipy.libs` 约 27 MiB | 数值积分内核 |
 
+- 便携运行时：`scripts/portable_python_runtime.py` 的排除表不再丢弃 `numpy`/`scipy`
+  （它们已进入 `backend/pyproject.toml` 的生产依赖闭包，且被 `backend/app` 的计算内核导入），
+  便携包会随应用一起携带这四个包；`polars` 等其它无关数据栈仍按原表丢弃。
 - 入口：`backend/app/services/compute_kernel_registry.py::invoke_kernel` 校验输入后在子进程
   (`app.services.compute_kernel_worker`) 执行单个内核并施加墙钟超时；`compute_kernel_routing.py::invoke_routed_kernel`
   经能力路由选中 `compute.*` 能力，能力缺失或内核失败显式降级为步骤/文字。

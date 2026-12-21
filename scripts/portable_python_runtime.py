@@ -136,13 +136,13 @@ _EXCLUDED_DISTRIBUTION_GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "data-ml": (
         "Data/ML runtimes installed for unrelated development work. Nothing in "
-        "the shipped code imports numpy/pandas/torch-style stacks; the document "
-        "pipeline uses PyMuPDF, Pillow, lxml, python-docx and python-pptx only.",
+        "the shipped code imports these data/ML stacks; numpy and scipy are now "
+        "declared runtime dependencies of the deterministic compute kernels and "
+        "stay in the production closure. The document pipeline uses PyMuPDF, "
+        "Pillow, lxml, python-docx and python-pptx only.",
         (
             "polars-runtime-32",
             "opencv-contrib-python",
-            "scipy",
-            "numpy",
             "modelscope",
             "hf-xet",
             "tokenizers",

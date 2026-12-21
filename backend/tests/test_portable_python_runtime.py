@@ -165,8 +165,8 @@ def test_build_portable_python_runtime_prunes_distributions_outside_the_closure(
     _write_record(
         site_packages / "pymupdf-1.27.2.3.dist-info", ("pymupdf/__init__.py",)
     )
-    _write(site_packages / "scipy" / "__init__.py", "pollution\n")
-    _write_record(site_packages / "scipy-1.18.1.dist-info", ("scipy/__init__.py",))
+    _write(site_packages / "polars" / "__init__.py", "pollution\n")
+    _write_record(site_packages / "polars-1.9.0.dist-info", ("polars/__init__.py",))
     _write(site_packages / "~otebook" / "notebook.py", "corrupt\n")
     _write(site_packages / "README.txt", "leftover\n")
 
@@ -180,8 +180,8 @@ def test_build_portable_python_runtime_prunes_distributions_outside_the_closure(
     staged = destination / "Lib" / "site-packages"
     assert (staged / "pymupdf" / "__init__.py").exists()
     assert (staged / "pymupdf-1.27.2.3.dist-info" / "RECORD").exists()
-    assert not (staged / "scipy").exists()
-    assert not (staged / "scipy-1.18.1.dist-info").exists()
+    assert not (staged / "polars").exists()
+    assert not (staged / "polars-1.9.0.dist-info").exists()
     assert not (staged / "~otebook").exists()
     assert not (staged / "README.txt").exists()
 
@@ -237,7 +237,7 @@ def test_plan_reports_exclusions_the_build_environment_does_not_have(
 
     assert plan.kept == ("pymupdf",)
     assert plan.excluded == ()
-    assert "scipy" in plan.not_installed
+    assert "polars" in plan.not_installed
     assert plan.skip_paths == frozenset()
 
 
