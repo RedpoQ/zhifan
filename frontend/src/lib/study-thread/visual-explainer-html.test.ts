@@ -220,3 +220,42 @@ describe('buildStudyThreadExplainerHtml reference solution', () => {
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
   })
 })
+describe('buildStudyThreadExplainerHtml formulas', () => {
+  function formulaBundle(bodyMarkdown: string): StudyThreadBundle {
+    const bundle = sampleBundle()
+    return {
+      ...bundle,
+      artifactNoteState: {
+        status: 'ready',
+        note: {
+          ...bundle.artifactNoteState.note,
+          bodyMarkdown,
+        },
+      } as StudyThreadBundle['artifactNoteState'],
+    }
+  }
+
+  it('renders inline and block formulas as offline semantic HTML without external resources', () => {
+    const html = buildStudyThreadExplainerHtml(
+      formulaBundle('行内 $x^2 + y^2 = z^2$ 与\n\n$$\n\\frac{1}{2}\n$$'),
+    )
+    expect(html).toContain('<span class="math-inline" role="math">')
+    expect(html).toContain('<div class="math-block" role="math">')
+    expect(html).toContain('<span class="math-frac"><span class="math-num">1</span>')
+    expect(html).toContain('<sup>2</sup>')
+    expect(html).not.toContain('$x^2 + y^2 = z^2$')
+    expect(html).not.toMatch(/https?:\/\//i)
+    expect(html).not.toMatch(/<script|<link|<img|<iframe|<math/i)
+    expect(html).not.toMatch(/\burl\(/i)
+  })
+
+  it('keeps malformed formulas as escaped readable text', () => {
+    const html = buildStudyThreadExplainerHtml(
+      formulaBundle('价格 $12.50 与坏公式 $\\frac{1}$ 以及 a < b'),
+    )
+    expect(html).toContain('价格 $12.50 与坏公式 $\\frac{1}$')
+    expect(html).toContain('&lt;')
+    expect(html).not.toContain('class="math-inline"')
+    expect(html).not.toContain('class="math-block"')
+  })
+})

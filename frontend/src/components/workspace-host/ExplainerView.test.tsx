@@ -535,6 +535,31 @@ const SVG_TREE_PLAN = {
   learningIntent: '看懂根结点与左右子树。',
 }
 
+describe('讲解标签页：能力缺口降级（#1111）', () => {
+  it('服务端返回 capability 原因时前置既有降级提示与摘要提示', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      revision: 1,
+      document: {
+        ...ARTIFACT.document,
+        complexity: 'interactive',
+        html: '<html><body><p>分步文字卡</p></body></html>',
+        summaryMarkdown: '拖动滑块观察参数变化。',
+        demoFallbackReason: 'capability:capability_unavailable',
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 })
+
+    const notice = await screen.findByTestId('explainer-view-degraded')
+    expect(notice).toHaveAttribute('data-degraded-reason', 'capability:capability_unavailable')
+    expect(notice).toHaveTextContent('当前渲染能力不支持这次图解')
+    expect(screen.getByTestId('explainer-view-summary-degraded-hint')).toHaveTextContent(
+      '以当前界面实际可见控件为准',
+    )
+  })
+})
+
 describe('讲解标签页：模型显性 SVG 图解（#1017）', () => {
   it('树/层级 SVG 走同一沙箱 iframe 并保留计划元数据', async () => {
     getArtifact.mockResolvedValue({

@@ -36,6 +36,19 @@ describe('ExplainerDegradedNotice（#884）', () => {
     }
   })
 
+  it('能力缺口降级原因显示既有降级提示与核心语义', () => {
+    render(
+      <ExplainerDegradedNotice
+        reason="capability:capability_unavailable"
+        testId="capability-degraded"
+      />,
+    )
+    const notice = screen.getByTestId('capability-degraded')
+    expect(notice).toHaveAttribute('data-degraded-reason', 'capability:capability_unavailable')
+    expect(notice).toHaveTextContent('当前渲染能力不支持这次图解')
+    expect(notice).toHaveTextContent('已降级为可读内容')
+  })
+
   it('reason 为空时不渲染；有 reason 时状态区与可聚焦重新生成按钮分离（按钮不在 role="status" 内）', () => {
     const { rerender } = render(
       <>
