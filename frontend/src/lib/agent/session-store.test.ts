@@ -11,6 +11,7 @@ import { AgentApiError } from '@/lib/clients/agent'
 import type { MessagePage, MessageView, RunView } from '@/lib/clients/agent'
 import * as notes from '@/lib/clients/notes'
 import { NotesApiError } from '@/lib/clients/notes'
+import * as studyThreadClient from '@/lib/clients/study-threads'
 import { findOpenContentTab } from '@/lib/workspace/open-content'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 
@@ -39,6 +40,11 @@ vi.mock('@/lib/clients/notes', async (importOriginal) => {
   }
 })
 
+vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
+  return { ...actual, startCoachExplain: vi.fn() }
+})
+
 const createRun = vi.mocked(agent.createRun)
 const requestCoachReview = vi.mocked(agent.requestCoachReview)
 const cancelRun = vi.mocked(agent.cancelRun)
@@ -50,6 +56,7 @@ const getLearningContext = vi.mocked(agent.getLearningContext)
 const createNote = vi.mocked(notes.createNote)
 const getNote = vi.mocked(notes.getNote)
 const setNoteGoals = vi.mocked(notes.setNoteGoals)
+const startCoachExplain = vi.mocked(studyThreadClient.startCoachExplain)
 
 const STAMP = {
   goalId: 'goal_1',
@@ -1042,6 +1049,9 @@ describe('先诊后教闭环 (Diagnostic Tutor Loop)', () => {
         threadId: 'th_1',
         threadRevision: 3,
         submissionRef: { kind: 'openui_observation', observationId: 'obs_1', artifactId: 'art_1' },
+        context: {
+          centralWorkbench: { threadId: 'th_1', tab: 'source', artifact: null },
+        },
       },
       expect.any(AbortSignal),
     )
@@ -1053,6 +1063,92 @@ describe('先诊后教闭环 (Diagnostic Tutor Loop)', () => {
 
     store.updateRecommendationStatus('rec_1', 'accepted')
     expect(store.getSnapshot().messages.at(-1)?.recommendations?.[0]?.status).toBe('accepted')
+    store.detach('panel-closed')
+  })
+
+  it('startCoachReview 透传当前线程的中央工作台（#1073）', async () => {
+    listMessages.mockResolvedValue(page([]))
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: {} })
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_cw', conversationId: 'conv_1' })
+    threadWorkbenchBridge.setCentralWorkbench('th_cw', {
+      tab: 'challenge',
+      artifact: null,
+      practiceItem: {
+        itemId: 'pack-item-1',
+        kind: 'true_false',
+        prompt: '题干不应被下发',
+        visibleOptions: [{ key: 'true', label: '正确' }],
+        attemptCount: 3,
+        hintViewed: false,
+      },
+    })
+    requestCoachReview.mockResolvedValueOnce({
+      runId: 'run_review_cw',
+      conversationId: 'conv_1',
+      reviewBasis: 'judged',
+    })
+    getRun.mockResolvedValueOnce(runView({ runId: 'run_review_cw', state: 'completed' }))
+
+    await store.startCoachReview({
+      threadId: 'th_cw',
+      threadRevision: 4,
+      submissionRef: { kind: 'practice_pack_item', itemId: 'pack-item-1' },
+    })
+
+    expect(requestCoachReview).toHaveBeenCalledWith(
+      {
+        threadId: 'th_cw',
+        threadRevision: 4,
+        submissionRef: { kind: 'practice_pack_item', itemId: 'pack-item-1' },
+        context: {
+          centralWorkbench: {
+            threadId: 'th_cw',
+            tab: 'challenge',
+            artifact: null,
+            practiceItem: {
+              itemId: 'pack-item-1',
+              kind: 'true_false',
+              prompt: '题干不应被下发',
+              visibleOptions: [{ key: 'true', label: '正确' }],
+              attemptCount: 3,
+              hintViewed: false,
+            },
+          },
+        },
+      },
+      expect.any(AbortSignal),
+    )
+    store.detach('panel-closed')
+  })
+
+  it('startCoachExplain 透传当前线程的中央工作台（#1073）', async () => {
+    listMessages.mockResolvedValue(page([]))
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: {} })
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_cw', conversationId: 'conv_1' })
+    threadWorkbenchBridge.setCentralWorkbench('th_cw', {
+      tab: 'explainer',
+      artifact: null,
+    })
+    startCoachExplain.mockResolvedValueOnce({
+      status: 'applied',
+      threadId: 'th_cw',
+      recommendationId: 'rec_cw',
+      conversationId: 'conv_1',
+      runId: 'run_explain_cw',
+    })
+    getRun.mockResolvedValueOnce(runView({ runId: 'run_explain_cw', state: 'completed' }))
+
+    const result = await store.startCoachExplain('th_cw', 'rec_cw')
+
+    expect(result).toEqual({ ok: true, runId: 'run_explain_cw', conversationId: 'conv_1' })
+    expect(startCoachExplain).toHaveBeenCalledWith('th_cw', 'rec_cw', {
+      signal: expect.any(AbortSignal),
+      context: {
+        centralWorkbench: { threadId: 'th_cw', tab: 'explainer', artifact: null },
+      },
+    })
     store.detach('panel-closed')
   })
 

@@ -273,12 +273,15 @@ def central_workbench(
 def central_workbench_extra(
     context: Mapping[str, object] | None,
     thread: object = None,
+    *,
+    thread_id: str | None = None,
 ) -> dict[str, object] | None:
-    thread_id = getattr(thread, "id", None) if thread is not None else None
-    central = central_workbench(
-        context,
-        expected_thread_id=thread_id if isinstance(thread_id, str) else None,
-    )
+    """Validate the optional central workbench and wrap it for run extra context."""
+
+    if thread_id is None and thread is not None:
+        candidate = getattr(thread, "id", None)
+        thread_id = candidate if isinstance(candidate, str) else None
+    central = central_workbench(context, expected_thread_id=thread_id)
     return {"centralWorkbench": central} if central is not None else None
 
 

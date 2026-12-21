@@ -124,6 +124,7 @@ describe('release client（B0 只读投影）', () => {
       remaining_today: 1,
       deferred_reason: 'daily_limit',
       recoverable: [],
+      needs_review: [],
     }))
     const reviews = await getTodayReviews({ limit: 5 })
     expect(reviews.items[0].unitTitle).toBe('水的沸点')
@@ -166,6 +167,28 @@ describe('release client（B0 只读投影）', () => {
     })
   })
 
+  it('今日队列解码只读「需回看」投影并拒绝缺失该字段的响应', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, {
+      items: [], remaining_today: 0, deferred_reason: null, recoverable: [],
+      needs_review: [{
+        thread_id: 'thread-1', thread_title: '函数定义复习', item_id: 'item-1',
+        prompt_summary: '函数定义必须同时满足哪一组要求？', needs_review: true,
+        last_revealed_at: '2026-03-01T08:00:00+00:00',
+      }],
+    }))
+    const reviews = await getTodayReviews({ limit: 5 })
+    expect(reviews.needsReviewItems).toEqual([{
+      threadId: 'thread-1', threadTitle: '函数定义复习', itemId: 'item-1',
+      promptSummary: '函数定义必须同时满足哪一组要求？', needsReview: true,
+      lastRevealedAt: '2026-03-01T08:00:00+00:00',
+    }])
+
+    transport.send.mockResolvedValueOnce(respond(200, {
+      items: [], remaining_today: 0, deferred_reason: null, recoverable: [],
+    }))
+    await expect(getTodayReviews({ limit: 5 })).rejects.toThrow(/needs_review/)
+  })
+
   it('无资料目标：单元为空、带上 #286 的覆盖结论，且不改写状态', async () => {
     transport.send.mockResolvedValueOnce(respond(200, {
       items: [{
@@ -183,6 +206,7 @@ describe('release client（B0 只读投影）', () => {
       remaining_today: 1,
       deferred_reason: null,
       recoverable: [],
+      needs_review: [],
     }))
     const reviews = await getTodayReviews({ limit: 5 })
     expect(reviews.items[0]).toMatchObject({
@@ -208,6 +232,7 @@ describe('release client（B0 只读投影）', () => {
       remaining_today: 1,
       deferred_reason: null,
       recoverable: [],
+      needs_review: [],
     }))
     await expect(getTodayReviews({ limit: 5 })).rejects.toThrow(/coverageStatus/)
   })
@@ -225,6 +250,7 @@ describe('release client（B0 只读投影）', () => {
         reason: 'MATERIAL_CONTENT_CHANGED',
         message: '资料已重新解析，学习内容已变化；这张到期卡仅可回看旧版章节，不能继续作答。',
       }],
+      needs_review: [],
     }))
     const reviews = await getTodayReviews({ limit: 5 })
     expect(reviews.recoverableItems).toEqual([{

@@ -32,6 +32,7 @@ import {
   type ArtifactNoteState,
   type PracticePack,
   type SubmitPracticePackItemResult,
+  type SubmitPracticePackRetestVariantResult,
 } from '@/lib/clients/study-threads'
 import type { StudyThreadDraftSnapshot } from '@/lib/study-thread/draft-persistence'
 import { normalizeModelReason, type ModelUnavailableReason } from '@/lib/model-guidance'
@@ -624,6 +625,64 @@ export const paneContentStore = {
   },
 
   /** 组件只在用户真正展开提示时调用；同一题包重复调用不产生额外状态。 */
+  markPracticeItemRevealed(
+    threadId: string,
+    itemId: string,
+    expectedPackKey?: string | null,
+  ): boolean {
+    const current = read(threadId).practice
+    if (!current.pack) return false
+    if (
+      expectedPackKey !== undefined &&
+      expectedPackKey !== practicePackKey(current.pack)
+    ) {
+      return false
+    }
+    if (!current.pack.items.some((item) => item.itemId === itemId)) return false
+    const pack: PracticePack = {
+      ...current.pack,
+      items: current.pack.items.map((item) =>
+        item.itemId === itemId
+          ? { ...item, needsReview: true, coachRevealed: true }
+          : item,
+      ),
+    }
+    patchPractice(threadId, { pack })
+    return true
+  },
+
+  applyPracticeRetestVariantResult(
+    threadId: string,
+    sourceItemId: string,
+    result: SubmitPracticePackRetestVariantResult,
+    expectedPackKey?: string | null,
+  ): boolean {
+    const current = read(threadId).practice
+    if (current.phase === 'generating') return false
+    if (
+      expectedPackKey !== undefined &&
+      expectedPackKey !== practicePackKey(current.pack)
+    ) {
+      return false
+    }
+    if (!current.pack) return false
+    const pack: PracticePack = {
+      ...current.pack,
+      items: current.pack.items.map((item) =>
+        item.itemId === sourceItemId
+          ? {
+              ...item,
+              needsReview: result.needsReview,
+              coachRevealed: result.coachRevealed,
+              lastRevealedAt: result.lastRevealedAt ?? item.lastRevealedAt ?? null,
+            }
+          : item,
+      ),
+    }
+    patchPractice(threadId, { pack, submitFailure: null })
+    return true
+  },
+
   markPracticeHintExposed(threadId: string): void {
     const current = read(threadId).practice
     if (current.phase === 'generating') return

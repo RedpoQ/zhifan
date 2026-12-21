@@ -9,6 +9,7 @@
 import type { NoteRecord } from '@/lib/clients/notes'
 import type { ReviewFeedback, ReviewResponse, ReviewSelfAssessment } from '@/lib/clients/review'
 import type { HintStateView } from '@/lib/hint-state'
+import type { CentralWorkbenchState } from '@/lib/study-thread/thread-workbench-bridge'
 import { PRACTICE_PACK_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
 
@@ -801,6 +802,13 @@ export interface PracticePackItem {
   kind: PracticePackItemKind
   prompt: string
   options: PracticePackOption[]
+  /**
+   * 服务端派生的需回看状态（#1075）：读取时基于已落库的非独立暴露观测得出，
+   * 未暴露过的题为 `false`/`false`/`null`。旧响应或缓存可能不带这三个字段。
+   */
+  needsReview?: boolean
+  coachRevealed?: boolean
+  lastRevealedAt?: string | null
 }
 
 export interface PracticePack {
@@ -922,13 +930,19 @@ export function generatePracticePack(
  * 新回执带 `selectedKeys`；本次变更前落库的回执只有单个 `selectedKey`，它们
  * 仍是已提交的事实，所以按旧字段读回一个键。
  */
-export function selectedKeysOf(result: SubmitPracticePackItemResult): string[] {
+export function selectedKeysOf(result: {
+  selectedKeys?: string[]
+  selectedKey?: string
+}): string[] {
   if (Array.isArray(result.selectedKeys)) return result.selectedKeys
   return result.selectedKey ? [result.selectedKey] : []
 }
 
 /** 回执里正确答案的选项键集合；旧回执回退到 `correctKey`。 */
-export function correctKeysOf(result: SubmitPracticePackItemResult): string[] {
+export function correctKeysOf(result: {
+  correctKeys?: string[]
+  correctKey?: string
+}): string[] {
   if (Array.isArray(result.correctKeys)) return result.correctKeys
   return result.correctKey ? [result.correctKey] : []
 }
@@ -947,6 +961,38 @@ export function submitPracticePackItem(
   })
 }
 
+export type SubmitPracticePackRetestVariantInput = SubmitPracticePackItemInput
+
+export interface SubmitPracticePackRetestVariantResult
+  extends Omit<SubmitPracticePackItemResult, 'itemId'> {
+  threadId?: string
+  itemId: string
+  sourceItemId: string
+  variantId: string
+  firstAttempt: boolean
+  unaided: boolean
+  reviewState: 'cleared_independently' | 'needs_review' | string
+  needsReview: boolean
+  coachRevealed: boolean
+  lastRevealedAt: string | null
+  attemptId?: string | null
+}
+
+export function submitPracticePackRetestVariant(
+  threadId: string,
+  itemId: string,
+  variantId: string,
+  input: SubmitPracticePackRetestVariantInput,
+  signal?: AbortSignal,
+): Promise<SubmitPracticePackRetestVariantResult> {
+  return request<SubmitPracticePackRetestVariantResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/retest-variant/${encodeURIComponent(variantId)}/submit`,
+    json: { ...input, hintUsed: input.hintUsed ?? false },
+    signal,
+  })
+}
+
 export type PracticePackCoachRevealResult = {
   status: string
   threadId: string
@@ -956,6 +1002,66 @@ export type PracticePackCoachRevealResult = {
   tag: string
   tagLabel: string
   independentMastery: boolean
+}
+
+export interface PracticePackRetestVariant {
+  itemId: string
+  questionId: string
+  kind: PracticePackItemKind
+  prompt: string
+  options: PracticePackOption[]
+}
+
+export interface PracticePackRetestVariantResult {
+  status: 'applied' | 'already_applied' | string
+  threadId: string
+  sourcePackId: string | null
+  sourceItemId: string
+  sourceQuestionId: string | null
+  variantId: string
+  itemId: string
+  questionId: string
+  generatedAt: string
+  idempotencyKey: string
+  variant: PracticePackRetestVariant
+}
+
+export function requestPracticePackRetestVariant(
+  threadId: string,
+  itemId: string,
+  idempotencyKey: string,
+  signal?: AbortSignal,
+): Promise<PracticePackRetestVariantResult> {
+  return request<PracticePackRetestVariantResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/retest-variant`,
+    json: { idempotencyKey },
+    timeoutMs: PRACTICE_PACK_TIMEOUT_MS,
+    signal,
+  })
+}
+
+export type PracticePackHintExposureResult = {
+  status: string
+  threadId: string
+  packId: string | null
+  observationId: string | null
+  tag: string
+  tagLabel: string
+  independentMastery: boolean
+}
+
+export function recordPracticePackHintExposure(
+  threadId: string,
+  idempotencyKey: string,
+  signal?: AbortSignal,
+): Promise<PracticePackHintExposureResult> {
+  return request<PracticePackHintExposureResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/hint-exposure`,
+    json: { idempotencyKey },
+    signal,
+  })
 }
 
 export function recordPracticePackCoachReveal(
@@ -1010,20 +1116,28 @@ export type StartCoachExplainResult = {
 }
 
 /**
- * 真正发起「解释这一步」：服务端组装提示词并开一次 run，没有请求体。
+ * 真正发起「解释这一步」：服务端组装提示词并开一次 run。
  *
  * 它只负责请求发送：回执里的 `status` 说明服务端是否受理，「已发起」这一事实
  * 仍然只由回读投影里的 `explainRunId` 给出（不在这里写本地状态）。
+ *
+ * `options.context` 携带当前线程的中央工作台快照（#1073），不传则不发送请求体。
  */
+export type StartCoachExplainOptions = {
+  signal?: AbortSignal
+  context?: { centralWorkbench?: CentralWorkbenchState }
+}
+
 export function startCoachExplain(
   threadId: string,
   recommendationId: string,
-  signal?: AbortSignal,
+  options: StartCoachExplainOptions = {},
 ): Promise<StartCoachExplainResult> {
   return request<StartCoachExplainResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/coach-recommendations/${encodeURIComponent(recommendationId)}/explain-run`,
-    signal,
+    ...(options.context ? { json: { context: options.context } } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
   })
 }
 

@@ -172,7 +172,7 @@ beforeEach(() => {
   listReviewsMock.mockResolvedValue([])
   listChecksMock.mockResolvedValue([])
   getTodayReviewsMock.mockResolvedValue({
-    items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+    items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
   })
   getReviewSessionMock.mockRejectedValue(new Error('本次路径不读复习会话'))
   getUnitsPolicyMock.mockResolvedValue({ onDemand: true })
