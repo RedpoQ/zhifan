@@ -1,10 +1,11 @@
 /**
- * 本地数学公式解析与渲染模型：仅支持标记为可读的安全子集（分数、根号、上下标、
- * 希腊字母、常用运算符、定界符与文本），不执行 LaTeX、宏、环境或任意代码。
+ * 本地数学公式解析模型：仅接受可读的安全子集（分数、根号、上下标、希腊字母、
+ * 常用运算符、定界符与文本），不执行 LaTeX、宏、环境或任意代码；解析结果供
+ * 本地 KaTeX 排版与导出页静态语义 HTML 共用。
  *
  * 任何无法确认安全的输入（未闭合分组、未知命令、缺失参数、不支持的环境）
  * 都让 `parseMathFormula` 返回 `null`，由正文渲染把原始 `$…$` / `$$…$$` 文本
- * 原样交还给读者；解析与渲染不产生网络请求，也不使用 HTML 注入。
+ * 原样交还给读者；解析与渲染不产生网络请求。
  */
 
 export type MathSpaceWidth = 'thin' | 'normal' | 'quad'
@@ -580,4 +581,105 @@ export function parseMathFormula(source: string): MathNode | null {
   } catch {
     return null
   }
+}
+
+const MATH_BLOCK_DELIMITERS: readonly { open: string; close: string }[] = [
+  { open: '$$', close: '$$' },
+  { open: '\\[', close: '\\]' },
+]
+
+export interface MathBlockMatch {
+  lines: string[]
+  source: string
+  node: MathNode | null
+  nextIndex: number
+}
+
+export function mathBlockAt(lines: string[], index: number): MathBlockMatch | null {
+  const line = lines[index]
+  const trimmedStart = line.trimStart()
+  for (const { open, close } of MATH_BLOCK_DELIMITERS) {
+    if (!trimmedStart.startsWith(open)) continue
+    const afterOpen = trimmedStart.slice(open.length)
+    const trimmedRest = afterOpen.trimEnd()
+    if (trimmedRest.endsWith(close)) {
+      const source = trimmedRest.slice(0, trimmedRest.length - close.length)
+      if (!source.trim() || source.includes(close)) return null
+      return { lines: [line], source, node: parseMathFormula(source), nextIndex: index + 1 }
+    }
+    if (afterOpen.includes(close)) return null
+    let closingIndex = -1
+    for (let candidate = index + 1; candidate < lines.length; candidate += 1) {
+      if (lines[candidate].trimEnd().endsWith(close)) {
+        closingIndex = candidate
+        break
+      }
+    }
+    if (closingIndex === -1) return null
+    const closingLine = lines[closingIndex].trimEnd()
+    const beforeClose = closingLine.slice(0, closingLine.length - close.length)
+    const source = [afterOpen, ...lines.slice(index + 1, closingIndex), beforeClose]
+      .join('\n')
+      .trim()
+    if (!source) return null
+    return {
+      lines: lines.slice(index, closingIndex + 1),
+      source,
+      node: parseMathFormula(source),
+      nextIndex: closingIndex + 1,
+    }
+  }
+  return null
+}
+
+export type InlineMathMatch =
+  | { kind: 'math'; node: MathNode; source: string; nextIndex: number }
+  | { kind: 'invalid'; literal: string; nextIndex: number }
+
+function findUnescapedClosing(text: string, from: number, delimiter: string): number {
+  let index = from
+  while (index < text.length) {
+    if (text.startsWith(delimiter, index)) return index
+    const char = text[index]
+    if (char === '\n') return -1
+    if (char === '\\') {
+      index += 2
+      continue
+    }
+    index += 1
+  }
+  return -1
+}
+
+export function readInlineMath(text: string, index: number): InlineMathMatch | null {
+  const configurations: readonly { open: string; close: string; singleDollar: boolean }[] = [
+    { open: '$$', close: '$$', singleDollar: false },
+    { open: '\\(', close: '\\)', singleDollar: false },
+    { open: '\\[', close: '\\]', singleDollar: false },
+    { open: '$', close: '$', singleDollar: true },
+  ]
+  for (const config of configurations) {
+    if (!text.startsWith(config.open, index)) continue
+    if (config.singleDollar && text.startsWith('$$', index)) continue
+    const contentStart = index + config.open.length
+    const contentEnd = findUnescapedClosing(text, contentStart, config.close)
+    if (contentEnd === -1) return null
+    const content = text.slice(contentStart, contentEnd)
+    if (!content.trim()) return null
+    if (config.singleDollar) {
+      const firstChar = text[contentStart]
+      const lastChar = text[contentEnd - 1]
+      const charAfter = text[contentEnd + 1]
+      if (firstChar === undefined || lastChar === undefined) return null
+      if (/\s/.test(firstChar) || /\s/.test(lastChar)) return null
+      if (charAfter !== undefined && /[0-9]/.test(charAfter)) return null
+    }
+    const nextIndex = contentEnd + config.close.length
+    const node = parseMathFormula(content)
+    if (!node) {
+      return { kind: 'invalid', literal: text.slice(index, nextIndex), nextIndex }
+    }
+    return { kind: 'math', node, source: content, nextIndex }
+  }
+  return null
 }

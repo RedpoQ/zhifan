@@ -1,6 +1,8 @@
 import { judgedVerdictAnswer } from '@/lib/verdict-labels'
 import type { ReviewFeedback } from '@/lib/clients/review'
 import type { ChallengeSubmission, StudyThreadBundle } from '@/lib/clients/study-threads'
+import { mathBlockAt, readInlineMath } from '@/lib/math-formula'
+import type { MathNode } from '@/lib/math-formula'
 
 import { isModelFeedback } from './challenge-snapshot'
 import { parseChallengeCorrection } from './challenge-correction'
@@ -33,15 +35,122 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;')
 }
 
+const MATH_SPACE_TEXT: Record<Extract<MathNode, { kind: 'space' }>['width'], string> = {
+  thin: '\u2009',
+  normal: '\u2005',
+  quad: '\u2003',
+}
+
+function mathNodeToHtml(node: MathNode): string {
+  switch (node.kind) {
+    case 'row':
+      return node.children.map(mathNodeToHtml).join('')
+    case 'identifier':
+      return `<span class="math-var">${escapeHtml(node.text)}</span>`
+    case 'number':
+    case 'upright':
+      return escapeHtml(node.text)
+    case 'symbol':
+      return `<span class="math-op">${escapeHtml(node.text)}</span>`
+    case 'space':
+      return MATH_SPACE_TEXT[node.width]
+    case 'line-break':
+      return '<br />'
+    case 'bold':
+      return `<strong>${mathNodeToHtml(node.body)}</strong>`
+    case 'frac':
+      return `<span class="math-frac"><span class="math-num">${mathNodeToHtml(
+        node.numerator,
+      )}</span><span class="math-den">${mathNodeToHtml(node.denominator)}</span></span>`
+    case 'sqrt':
+      return `<span class="math-sqrt">${
+        node.index
+          ? `<span class="math-root-index">${mathNodeToHtml(node.index)}</span>`
+          : ''
+      }<span class="math-root-sign">√</span><span class="math-radicand">${mathNodeToHtml(
+        node.radicand,
+      )}</span></span>`
+    case 'script':
+      return `${mathNodeToHtml(node.base)}${node.sup ? `<sup>${mathNodeToHtml(node.sup)}</sup>` : ''}${
+        node.sub ? `<sub>${mathNodeToHtml(node.sub)}</sub>` : ''
+      }`
+    case 'delimited':
+      return `${node.open ? `<span>${escapeHtml(node.open)}</span>` : ''}${mathNodeToHtml(
+        node.body,
+      )}${node.close ? `<span>${escapeHtml(node.close)}</span>` : ''}`
+    default: {
+      const exhaustive: never = node
+      return exhaustive
+    }
+  }
+}
+
+function inlineMathHtml(text: string): string {
+  const parts: string[] = []
+  let index = 0
+  let plainStart = 0
+  const flushPlain = (end: number) => {
+    if (end <= plainStart) return
+    parts.push(escapeHtml(text.slice(plainStart, end)).replaceAll('\n', '<br />'))
+  }
+  while (index < text.length) {
+    const math = readInlineMath(text, index)
+    if (!math) {
+      index += 1
+      continue
+    }
+    flushPlain(index)
+    if (math.kind === 'math') {
+      parts.push(`<span class="math-inline" role="math">${mathNodeToHtml(math.node)}</span>`)
+    } else {
+      parts.push(escapeHtml(math.literal).replaceAll('\n', '<br />'))
+    }
+    index = math.nextIndex
+    plainStart = index
+  }
+  flushPlain(text.length)
+  return parts.join('')
+}
+
 function paragraphs(text: string | null | undefined, emptyLabel: string): string {
   const clean = text?.trim()
   if (!clean) {
     return `<p class="muted">${escapeHtml(emptyLabel)}</p>`
   }
-  return clean
-    .split(/\n{2,}/)
-    .map((block) => `<p>${escapeHtml(block).replaceAll('\n', '<br />')}</p>`)
-    .join('')
+  const lines = clean.split(/\r?\n/)
+  const html: string[] = []
+  let paragraph: string[] = []
+  const flushParagraph = () => {
+    if (paragraph.length === 0) return
+    html.push(`<p>${inlineMathHtml(paragraph.join('\n'))}</p>`)
+    paragraph = []
+  }
+  let index = 0
+  while (index < lines.length) {
+    const line = lines[index]
+    if (line.trim().length === 0) {
+      flushParagraph()
+      index += 1
+      continue
+    }
+    const mathBlock = mathBlockAt(lines, index)
+    if (mathBlock) {
+      flushParagraph()
+      if (mathBlock.node) {
+        html.push(
+          `<div class="math-block" role="math">${mathNodeToHtml(mathBlock.node)}</div>`,
+        )
+      } else {
+        html.push(`<p>${inlineMathHtml(mathBlock.lines.join('\n'))}</p>`)
+      }
+      index = mathBlock.nextIndex
+      continue
+    }
+    paragraph.push(line)
+    index += 1
+  }
+  flushParagraph()
+  return html.join('')
 }
 
 /**
@@ -241,6 +350,16 @@ export function buildStudyThreadExplainerHtml(
     .solution { border: 1px solid var(--border); background: var(--paper); border-radius: 8px; padding: 10px 12px; }
     .solution summary { cursor: pointer; font-weight: 600; color: var(--primary); }
     .solution p { margin-top: 8px; }
+    .math-var { font-style: italic; }
+    .math-op { margin: 0 1px; }
+    .math-inline { white-space: nowrap; }
+    .math-block { margin: 10px 0; text-align: center; overflow-x: auto; font-size: 1.05em; }
+    .math-frac { display: inline-flex; flex-direction: column; vertical-align: middle; margin: 0 2px; font-size: 0.92em; line-height: 1.15; }
+    .math-num { border-bottom: 1px solid currentColor; padding: 0 2px; text-align: center; }
+    .math-den { padding: 0 2px; text-align: center; }
+    .math-sqrt { white-space: nowrap; }
+    .math-root-index { font-size: 0.65em; vertical-align: super; }
+    .math-radicand { border-top: 1px solid currentColor; padding: 0 2px; }
   </style>
 </head>
 <body>
