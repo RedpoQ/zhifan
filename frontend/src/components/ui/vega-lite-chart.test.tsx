@@ -1,4 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { createHash } from 'node:crypto'
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { VegaLiteChart } from './vega-lite-chart'
@@ -50,5 +52,55 @@ describe('VegaLiteChart 显式渲染入口', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('VegaLiteChart 空白图降级与 artifact digest', () => {
+  it('渲染结果暴露可审计 artifact digest', async () => {
+    render(<VegaLiteChart spec={BAR_SPEC} />)
+    const image = await screen.findByTestId('vega-lite-svg')
+    const digest = image.getAttribute('data-artifact-digest')
+    expect(digest).toMatch(/^[0-9a-f]{64}$/)
+    const src = image.getAttribute('src') ?? ''
+    const svg = decodeURIComponent(src.slice(src.indexOf(',') + 1))
+    expect(digest).toBe(createHash('sha256').update(svg, 'utf8').digest('hex'))
+  })
+
+  it('空白图返回结构化降级状态并暴露原因与 digest', async () => {
+    render(<VegaLiteChart spec={{ ...BAR_SPEC, data: { values: [] } }} />)
+    const fallback = await screen.findByTestId('vega-lite-fallback')
+    expect(fallback.getAttribute('data-fallback-reason')).toBe('empty_chart')
+    expect(fallback.getAttribute('data-artifact-digest')).toMatch(/^[0-9a-f]{64}$/)
+    expect(screen.queryByTestId('vega-lite-svg')).not.toBeInTheDocument()
+  })
+})
+
+
+
+describe('VegaLiteChart 降级体验（#1144）', () => {
+  it('降级文案面向学习者且不暴露底层英文异常，提供继续阅读与可选重新生成入口', async () => {
+    const onRegenerate = vi.fn()
+    const spec = { ...BAR_SPEC, data: { url: 'https://example.com/data.json' } }
+    const { rerender } = render(
+      <VegaLiteChart spec={spec} textAlternative="甲类 1，乙类 2" onRegenerate={onRegenerate} />,
+    )
+    const fallback = await screen.findByTestId('vega-lite-fallback')
+    const degraded = screen.getByTestId('vega-lite-degraded')
+    expect(degraded).toHaveAttribute('data-degraded-reason', 'forbidden_key')
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('图表包含不受支持的设置')
+    expect(status).toHaveTextContent('已降级为文字说明')
+    expect(status).not.toHaveTextContent('forbidden_key')
+    expect(status).not.toHaveTextContent('controlled subset')
+    expect(fallback).toHaveTextContent('甲类 1，乙类 2')
+
+    fireEvent.click(screen.getByTestId('vega-lite-continue'))
+    expect(document.activeElement).toBe(fallback)
+
+    fireEvent.click(screen.getByTestId('vega-lite-regenerate'))
+    expect(onRegenerate).toHaveBeenCalledTimes(1)
+
+    rerender(<VegaLiteChart spec={spec} textAlternative="甲类 1，乙类 2" />)
+    expect(screen.queryByTestId('vega-lite-regenerate')).not.toBeInTheDocument()
   })
 })

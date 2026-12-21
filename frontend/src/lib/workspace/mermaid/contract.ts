@@ -19,31 +19,81 @@ export const MERMAID_LIMITS = {
 
 export const MERMAID_SCHEMA_REF = 'mermaid_text_dsl_v1'
 
-export type MermaidDiagnosticCode =
-  | 'invalid_source_type'
-  | 'empty_source'
-  | 'source_too_long'
-  | 'control_character'
-  | 'directive_not_allowed'
-  | 'frontmatter_not_allowed'
-  | 'external_url_not_allowed'
-  | 'link_not_allowed'
-  | 'markup_not_allowed'
-  | 'external_resource_not_allowed'
-  | 'dangerous_config_not_allowed'
-  | 'unsupported_diagram_type'
-  | 'unsupported_statement'
-  | 'empty_diagram'
-  | 'node_limit_exceeded'
-  | 'edge_limit_exceeded'
-  | 'depth_limit_exceeded'
-  | 'label_too_long'
-  | 'render_timeout'
-  | 'render_failed'
-  | 'runtime_unavailable'
-  | 'output_limit_exceeded'
-  | 'unsafe_output'
-  | 'aborted'
+export const MERMAID_VALIDATION_CODES = [
+  'invalid_source_type',
+  'empty_source',
+  'source_too_long',
+  'control_character',
+  'directive_not_allowed',
+  'frontmatter_not_allowed',
+  'external_url_not_allowed',
+  'link_not_allowed',
+  'markup_not_allowed',
+  'external_resource_not_allowed',
+  'dangerous_config_not_allowed',
+  'unsupported_diagram_type',
+  'unsupported_statement',
+  'empty_diagram',
+  'node_limit_exceeded',
+  'edge_limit_exceeded',
+  'depth_limit_exceeded',
+  'label_too_long',
+] as const
+
+export const MERMAID_RENDER_CODES = [
+  'render_timeout',
+  'render_failed',
+  'runtime_unavailable',
+  'output_limit_exceeded',
+  'unsafe_output',
+  'aborted',
+] as const
+
+export type MermaidValidationCode = (typeof MERMAID_VALIDATION_CODES)[number]
+export type MermaidRenderCode = (typeof MERMAID_RENDER_CODES)[number]
+export type MermaidDiagnosticCode = MermaidValidationCode | MermaidRenderCode
+
+export const MERMAID_DIAGNOSTIC_CODES = [
+  ...MERMAID_VALIDATION_CODES,
+  ...MERMAID_RENDER_CODES,
+] as const
+
+const MERMAID_DIAGNOSTIC_CODE_SET: ReadonlySet<string> = new Set(MERMAID_DIAGNOSTIC_CODES)
+
+export function isMermaidDiagnosticCode(value: unknown): value is MermaidDiagnosticCode {
+  return typeof value === 'string' && MERMAID_DIAGNOSTIC_CODE_SET.has(value)
+}
+
+export const MERMAID_DIAGNOSTIC_COPY: Record<MermaidDiagnosticCode, string> = {
+  invalid_source_type: '图解内容格式不正确，暂时无法显示。',
+  empty_source: '图解内容为空，暂时无法显示。',
+  source_too_long: '图解内容过长，暂时无法显示。',
+  control_character: '图解内容包含无法识别的字符，暂时无法显示。',
+  directive_not_allowed: '图解包含不受支持的配置指令，已改为文字显示。',
+  frontmatter_not_allowed: '图解包含不受支持的配置头，已改为文字显示。',
+  external_url_not_allowed: '图解引用了外部链接，为安全起见已改为文字显示。',
+  link_not_allowed: '图解包含点击链接语句，暂不支持，已改为文字显示。',
+  markup_not_allowed: '图解包含网页标记或脚本，为安全起见已改为文字显示。',
+  external_resource_not_allowed: '图解引用了外部资源，为安全起见已改为文字显示。',
+  dangerous_config_not_allowed: '图解包含不受支持的安全配置，已改为文字显示。',
+  unsupported_diagram_type: '暂不支持这种图解类型，已改为文字显示。',
+  unsupported_statement: '图解包含暂不支持的语句，已改为文字显示。',
+  empty_diagram: '图解没有可显示的内容，已保留文字。',
+  node_limit_exceeded: '图解节点过多，已改为文字显示。',
+  edge_limit_exceeded: '图解连线过多，已改为文字显示。',
+  depth_limit_exceeded: '图解嵌套层级过深，已改为文字显示。',
+  label_too_long: '图解中的文字标签过长，已改为文字显示。',
+  render_timeout: '图解渲染超时，已保留文字内容。',
+  render_failed: '图解渲染失败，已保留文字内容。',
+  runtime_unavailable: '当前环境无法显示图解，已保留文字内容。',
+  output_limit_exceeded: '图解生成结果过大，已改为文字显示。',
+  unsafe_output: '图解生成结果未通过安全检查，已改为文字显示。',
+  aborted: '图解渲染已取消，已保留文字内容。',
+}
+
+export function mermaidDiagnosticCopy(code: MermaidDiagnosticCode): string {
+  return MERMAID_DIAGNOSTIC_COPY[code]
+}
 
 export type MermaidDiagnostic = {
   code: MermaidDiagnosticCode
@@ -67,7 +117,7 @@ export type MermaidValidationFailure = {
 export type MermaidValidationResult = MermaidValidationOk | MermaidValidationFailure
 
 const FLOW_HEADER_RE = /^(?:flowchart|graph)\s+(?:TD|TB|LR|RL|BT)$/
-const FLOW_EDGE_RE = /<-->|<--|-->|---|-\.->|==>|--o|--x|~~~|--|==/g
+const FLOW_EDGE_RE = /<-->|-->|---|-\.->|==>|--o|--x|~~~/g
 const FLOW_LABEL_RE = /\[([^[\]]*)\]|\(([^()]*)\)|\{([^{}]*)\}|\|([^|]*)\|/g
 const FLOW_ID_RE = /^[A-Za-z_][A-Za-z0-9_]{0,79}$/
 const SEQUENCE_HEADER = 'sequenceDiagram'
@@ -77,8 +127,14 @@ const SEQUENCE_MESSAGE_RE =
   /^([A-Za-z_][A-Za-z0-9_]{0,79})\s*(->>|-->>|->|-->|-x|--x)\s*([A-Za-z_][A-Za-z0-9_]{0,79})\s*:\s*(.+)$/
 const SEQUENCE_NOTE_RE =
   /^Note\s+(?:over|left of|right of)\s+([A-Za-z_][A-Za-z0-9_]{0,79})(?:\s*,\s*([A-Za-z_][A-Za-z0-9_]{0,79}))?\s*:\s*(.+)$/
-const SEQUENCE_OPEN_RE = /^(?:loop|alt|opt|par|critical|break|rect)\b.*$/
-const SEQUENCE_BRANCH_RE = /^(?:else|and|option)\b.*$/
+const SEQUENCE_OPEN_RE = /^(loop|alt|opt|par|critical|break|rect)\b.*$/
+const SEQUENCE_BRANCH_RE = /^(else|and|option)\b.*$/
+const SEQUENCE_BRANCH_OWNER: Record<string, string> = {
+  else: 'alt',
+  and: 'par',
+  option: 'critical',
+}
+const FLOW_LABEL_UNQUOTED_FORBIDDEN_RE = /[|"(){}[\]]/
 const DIRECTIVE_RE = /%%\s*\{|\}%%/
 const FRONTMATTER_RE = /^\s*---(?:\r?\n|$)/
 const URL_RE = /\b(?:https?|ftp|file|mailto|javascript|vbscript|data):(?:\/\/)?/i
@@ -112,9 +168,32 @@ export function normalizeMermaidSource(source: string): string {
 }
 
 function checkLabel(label: string): MermaidValidationFailure | null {
-  const cleaned = label.trim().replace(/^"|"$/g, '')
+  const cleaned = label.trim().replace(/^"+|"+$/g, '')
   if (cleaned.length > MERMAID_LIMITS.maxLabelLength) {
     return fail('label_too_long', `Mermaid label exceeds ${MERMAID_LIMITS.maxLabelLength} characters`)
+  }
+  return null
+}
+
+function checkFlowchartLabel(label: string): MermaidValidationFailure | null {
+  const lengthFailure = checkLabel(label)
+  if (lengthFailure) return lengthFailure
+  if (label === '') {
+    return fail('unsupported_statement', 'flowchart label must not be empty')
+  }
+  const trimmed = label.trim()
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    const inner = trimmed.slice(1, -1)
+    if (inner === '' || inner.includes('"')) {
+      return fail('unsupported_statement', 'quoted flowchart label is empty or contains a quote')
+    }
+    return null
+  }
+  if (trimmed.includes('"')) {
+    return fail('unsupported_statement', 'flowchart label contains an unquoted quote')
+  }
+  if (FLOW_LABEL_UNQUOTED_FORBIDDEN_RE.test(label)) {
+    return fail('unsupported_statement', 'flowchart label contains unquoted special characters')
   }
   return null
 }
@@ -157,7 +236,7 @@ function validateFlowchartLines(lines: string[]): MermaidValidationOk | MermaidV
         return fail('unsupported_statement', `statement '${firstToken}' is outside the controlled subset`)
       }
       for (const label of flowchartLabels(stripped)) {
-        const labelFailure = checkLabel(label)
+        const labelFailure = checkFlowchartLabel(label)
         if (labelFailure) return labelFailure
       }
       const content = stripFlowchartLabels(stripped)
@@ -203,7 +282,7 @@ function validateSequenceLines(lines: string[]): MermaidValidationOk | MermaidVa
   }
   const nodes = new Set<string>()
   let edges = 0
-  let depth = 0
+  const blocks: string[] = []
   for (const line of lines.slice(1)) {
     const stripped = line.trim()
     if (stripped === '' || stripped.startsWith('%%')) continue
@@ -233,25 +312,34 @@ function validateSequenceLines(lines: string[]): MermaidValidationOk | MermaidVa
       if (labelFailure) return labelFailure
       continue
     }
-    if (SEQUENCE_OPEN_RE.test(stripped)) {
-      depth += 1
-      if (depth > MERMAID_LIMITS.maxDepth) {
+    const opening = SEQUENCE_OPEN_RE.exec(stripped)
+    if (opening) {
+      blocks.push(opening[1])
+      if (blocks.length > MERMAID_LIMITS.maxDepth) {
         return fail('depth_limit_exceeded', `diagram nesting exceeds limit ${MERMAID_LIMITS.maxDepth}`)
       }
       continue
     }
-    if (SEQUENCE_BRANCH_RE.test(stripped)) {
-      if (depth === 0) return fail('unsupported_statement', 'branch without opening block')
+    const branch = SEQUENCE_BRANCH_RE.exec(stripped)
+    if (branch) {
+      if (blocks.length === 0) return fail('unsupported_statement', 'branch without opening block')
+      const keyword = branch[1]
+      if (blocks[blocks.length - 1] !== SEQUENCE_BRANCH_OWNER[keyword]) {
+        return fail(
+          'unsupported_statement',
+          `'${keyword}' does not match opening block '${blocks[blocks.length - 1]}'`,
+        )
+      }
       continue
     }
     if (stripped === 'end') {
-      if (depth === 0) return fail('unsupported_statement', 'end without opening block')
-      depth -= 1
+      if (blocks.length === 0) return fail('unsupported_statement', 'end without opening block')
+      blocks.pop()
       continue
     }
     return fail('unsupported_statement', `sequence statement is outside the controlled subset: ${stripped.slice(0, 80)}`)
   }
-  if (depth !== 0) return fail('unsupported_statement', 'unclosed sequence block')
+  if (blocks.length !== 0) return fail('unsupported_statement', 'unclosed sequence block')
   if (nodes.size === 0) {
     return fail('empty_diagram', 'sequence diagram must declare a participant or message')
   }

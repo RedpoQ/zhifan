@@ -369,6 +369,31 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     expect(notice).toHaveTextContent('已降级为可读内容')
     expect(notice).toHaveAttribute('data-degraded-reason', 'param:family')
   })
+
+  it('结构化降级字段驱动提示、文字替代与继续阅读入口并保留重新生成按钮（#1144）', async () => {
+    const degraded = explainerResponse('降级后的可读正文')
+    Object.assign(degraded.artifact.document, {
+      degraded: true,
+      reason: 'fallback:incomplete',
+      textAlternative: '区间每次折半，可以继续阅读。',
+    })
+    getExplanationMock.mockResolvedValue(degraded)
+
+    renderPane()
+
+    expect(await screen.findByText('降级后的可读正文')).toBeInTheDocument()
+    const notice = screen.getByTestId('explainer-degraded')
+    expect(notice).toHaveAttribute('data-degraded', 'true')
+    expect(notice).toHaveAttribute('data-degraded-reason', 'fallback:incomplete')
+    expect(notice).toHaveTextContent('文字替代覆盖不完整')
+    expect(notice).not.toHaveTextContent('fallback:incomplete')
+    expect(screen.getByTestId('explainer-degraded-text-alternative')).toHaveTextContent(
+      '区间每次折半，可以继续阅读。',
+    )
+    fireEvent.click(screen.getByTestId('explainer-degraded-continue'))
+    expect(document.activeElement).toBe(screen.getByTestId('explainer-reading-body'))
+    expect(screen.getByTestId('explainer-degraded-regenerate')).toBeInTheDocument()
+  })
 })
 
 describe('交互讲解 iframe 头部去重（#788）', () => {

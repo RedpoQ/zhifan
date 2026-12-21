@@ -166,6 +166,30 @@ describe('Mermaid 隔离渲染调度', () => {
     })
   })
 
+  it('Worker 返回未知诊断码时按无效载荷降级为稳定错误码', async () => {
+    resetWorkerStub()
+    FakeWorker.responder = (worker, message) => {
+      worker.emit('message', {
+        data: {
+          id: message.id,
+          result: {
+            ok: false,
+            diagnostic: {
+              code: 'unknown_internal_code',
+              message: 'raw internal failure',
+              textAlternative: SOURCE.trim(),
+            },
+          },
+        },
+      })
+    }
+    const result = await renderMermaidIsolated(SOURCE)
+    expect(result).toMatchObject({
+      ok: false,
+      diagnostic: { code: 'render_failed', textAlternative: SOURCE.trim() },
+    })
+  })
+
   it('非法输入与缺少 Worker 环境都不阻塞宿主并返回诊断', async () => {
     resetWorkerStub()
     const invalid = await renderMermaidIsolated('pie title X\n')

@@ -20,6 +20,60 @@ logger = logging.getLogger(__name__)
 MAX_TEXT_ALTERNATIVE_LENGTH = 400
 FALLBACK_COMPLETENESS_THRESHOLD = 0.9
 _CONCEPT_SPLIT_RE = re.compile(r"[，。；、：:,.!?！？;；\n\r]+")
+_ASCII_TOKEN_RE = re.compile(r"[a-z0-9]+(?:\.[0-9]+)?")
+_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+_MATCH_NOISE_RE = re.compile(r"[^0-9a-z\u4e00-\u9fff]+")
+_VISUAL_PHRASE_RE = re.compile(
+    r"(?:如(?:下|上)?图(?:所示)?|图[中里内]|下[图]|上[图]|见图|示意图)"
+)
+_VISUAL_CLAIM_RE = re.compile(
+    r"拖动|拖拽|滑块|点击|按钮|动画|播放|图例|侧边(?:独立)?面板|交互式|可交互"
+)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;\n])")
+_SYNONYM_PAIRS = (
+    ("二叉查找树", "二叉搜索树"),
+    ("查找树", "搜索树"),
+    ("二分搜索", "二分查找"),
+    ("查询", "解析"),
+    ("查找", "搜索"),
+    ("搜寻", "搜索"),
+    ("左侧", "左"),
+    ("左边", "左"),
+    ("左端", "左"),
+    ("左孩子", "左"),
+    ("左分支", "左"),
+    ("右侧", "右"),
+    ("右边", "右"),
+    ("右端", "右"),
+    ("右孩子", "右"),
+    ("右分支", "右"),
+    ("树根", "根"),
+    ("根节点", "根"),
+    ("根结点", "根"),
+    ("父节点", "父"),
+    ("父结点", "父"),
+    ("父亲", "父"),
+    ("子节点", ""),
+    ("子结点", ""),
+    ("结点", ""),
+    ("节点", ""),
+    ("子树", ""),
+    ("孩子", "子"),
+    ("分支", ""),
+    ("分出", ""),
+    ("分为", ""),
+    ("分成", ""),
+    ("分开", ""),
+    ("指向", ""),
+    ("连接", ""),
+    ("连到", ""),
+    ("bst", "二叉搜索树"),
+    ("列表", "数组"),
+)
+_STOP_CHARS = frozenset(
+    "的了是在与和及或把被将为会能可等时从向由于就都也很更还只要有无这那其之所而但并且再先最每"
+)
+_DEGRADED_TEXT_FALLBACK = "已降级为文字讲解。"
 
 
 def parse_text_alternative(value: Any) -> str | None:
@@ -76,6 +130,99 @@ def _normalized(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
+def _compact(text: str) -> str:
+    return _MATCH_NOISE_RE.sub("", _canonical(text))
+
+
+def _canonical(text: str) -> str:
+    value = _normalized(text)
+    for source, target in _SYNONYM_PAIRS:
+        value = value.replace(source, target)
+    return value
+
+
+def _ascii_tokens(text: str) -> set[str]:
+    return set(_ASCII_TOKEN_RE.findall(_canonical(text)))
+
+
+def _content_chars(text: str) -> list[str]:
+    canonical = _canonical(text)
+    return [
+        char
+        for char in canonical
+        if _CJK_CHAR_RE.fullmatch(char) and char not in _STOP_CHARS
+    ]
+
+
+def _bigrams(chars: Sequence[str]) -> set[str]:
+    if len(chars) < 2:
+        return set()
+    return {"".join(chars[index:index + 2]) for index in range(len(chars) - 1)}
+
+
+def _concept_matches(concept: str, fallback_text: str) -> bool:
+    """Match a concept by canonical meaning, required numbers and fuzzy coverage."""
+    concept_compact = _compact(concept)
+    fallback_compact = _compact(fallback_text)
+    if not concept_compact:
+        return False
+    if concept_compact in fallback_compact:
+        return True
+    required_tokens = _ascii_tokens(concept)
+    fallback_tokens = _ascii_tokens(fallback_text)
+    if required_tokens and not required_tokens <= fallback_tokens:
+        return False
+    concept_chars = _content_chars(concept)
+    if not concept_chars:
+        return bool(required_tokens)
+    fallback_chars = _content_chars(fallback_text)
+    concept_set = set(concept_chars)
+    fallback_set = set(fallback_chars)
+    char_coverage = len(concept_set & fallback_set) / len(concept_set)
+    concept_bigrams = _bigrams(concept_chars)
+    if concept_bigrams:
+        bigram_coverage = len(
+            concept_bigrams & _bigrams(fallback_chars)
+        ) / len(concept_bigrams)
+    else:
+        bigram_coverage = 1.0 if concept_set <= fallback_set else 0.0
+    return (0.65 * char_coverage + 0.35 * bigram_coverage) >= 0.6
+
+
+def _strip_visual_claims(text: Any) -> str:
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    cleaned = _VISUAL_PHRASE_RE.sub("", text)
+    kept = [
+        sentence
+        for sentence in _SENTENCE_SPLIT_RE.split(cleaned)
+        if not _VISUAL_CLAIM_RE.search(sentence)
+    ]
+    return "".join(kept).strip()
+
+
+def _derive_text_alternative(answer: Mapping[str, Any]) -> str | None:
+    summary = answer.get("summaryMarkdown")
+    parts: list[str] = []
+    if isinstance(summary, str) and summary.strip():
+        parts.append(re.sub(r"^#{1,6}\s*", "", summary, flags=re.MULTILINE))
+    steps = answer.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if (
+                isinstance(step, Mapping)
+                and isinstance(step.get("text"), str)
+                and step["text"].strip()
+            ):
+                parts.append(step["text"])
+    text = " ".join(" ".join(parts).split())
+    if not text:
+        return None
+    if len(text) > MAX_TEXT_ALTERNATIVE_LENGTH:
+        text = text[: MAX_TEXT_ALTERNATIVE_LENGTH - 1] + "…"
+    return text
+
+
 def extract_concepts(text: str) -> list[str]:
     """Split a text alternative into ordered, deduplicated concept fragments."""
     normalized = unicodedata.normalize("NFKC", text)
@@ -105,6 +252,9 @@ def assess_fallback_completeness(
                 "matchedConcepts": [],
                 "missingConcepts": [],
                 "diagnostic": "text_alternative:missing",
+                "degraded": True,
+                "reason": "text_alternative:missing",
+                "textAlternative": text_alternative,
             }
         stripped = text_alternative.strip()
         if not stripped:
@@ -116,6 +266,9 @@ def assess_fallback_completeness(
                 "matchedConcepts": [],
                 "missingConcepts": [],
                 "diagnostic": "text_alternative:empty",
+                "degraded": True,
+                "reason": "text_alternative:empty",
+                "textAlternative": text_alternative,
             }
         concepts = extract_concepts(stripped)
     else:
@@ -133,12 +286,17 @@ def assess_fallback_completeness(
             "matchedConcepts": [],
             "missingConcepts": [],
             "diagnostic": "concepts:missing",
+            "degraded": True,
+            "reason": "concepts:missing",
+            "textAlternative": text_alternative,
         }
-    haystack = _normalized(fallback_text)
-    matched = [concept for concept in concepts if _normalized(concept) in haystack]
+    matched = [
+        concept for concept in concepts if _concept_matches(concept, fallback_text)
+    ]
     missing = [concept for concept in concepts if concept not in matched]
     recall = round(len(matched) / len(concepts), 4)
     complete = recall >= threshold
+    diagnostic = "complete" if complete else "fallback:incomplete"
     return {
         "complete": complete,
         "recall": recall,
@@ -146,7 +304,10 @@ def assess_fallback_completeness(
         "requiredConcepts": concepts,
         "matchedConcepts": matched,
         "missingConcepts": missing,
-        "diagnostic": "complete" if complete else "fallback:incomplete",
+        "diagnostic": diagnostic,
+        "degraded": not complete,
+        "reason": None if complete else diagnostic,
+        "textAlternative": text_alternative,
     }
 
 
@@ -183,13 +344,46 @@ def build_fallback_blocks(
     return blocks
 
 
+def _degradation_state(
+    answer: Mapping[str, Any],
+    *,
+    needed: bool,
+    complete: bool,
+    diagnostic: str,
+) -> tuple[bool, str | None]:
+    fallback_reason = answer.get("demoFallbackReason")
+    if not isinstance(fallback_reason, str) or not fallback_reason.strip():
+        fallback_reason = None
+    visual = has_visual_payload(answer)
+    degraded = bool(fallback_reason) or (needed and not visual)
+    if not complete and not visual and diagnostic.startswith("fallback:"):
+        degraded = True
+    reason = fallback_reason
+    if reason is None and diagnostic != "complete":
+        reason = diagnostic
+    return degraded, reason
+
+
+def _sanitize_degraded_answer(answer: dict[str, Any]) -> None:
+    summary = answer.get("summaryMarkdown")
+    if isinstance(summary, str):
+        sanitized = _strip_visual_claims(summary)
+        answer["summaryMarkdown"] = sanitized or _DEGRADED_TEXT_FALLBACK
+    steps = answer.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if isinstance(step, Mapping) and isinstance(step.get("text"), str):
+                cleaned = _strip_visual_claims(step["text"])
+                step["text"] = cleaned or _DEGRADED_TEXT_FALLBACK
+
+
 def apply_fallback_fields(
     answer: dict[str, Any],
     *,
     text_alternative: str | None,
     visualization: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """Attach text-alternative completeness diagnostics to a parsed answer."""
+    """Attach unified degradation fields and text-alternative completeness."""
     answer["textAlternative"] = text_alternative
     steps = answer.get("steps")
     points = [
@@ -205,8 +399,19 @@ def apply_fallback_fields(
         or answer.get("demoFallbackReason")
         or answer.get("demoShape") in DEMO_HTML_SHAPES
     )
+    pre_degraded = bool(answer.get("demoFallbackReason")) or (
+        needed and not has_visual_payload(answer)
+    )
+    if pre_degraded:
+        _sanitize_degraded_answer(answer)
+        if text_alternative is not None:
+            text_alternative = _strip_visual_claims(text_alternative) or None
+        if text_alternative is None:
+            text_alternative = _derive_text_alternative(answer)
+        answer["textAlternative"] = text_alternative
     if not needed and not has_visual:
         complete = bool(summary_text.strip() and (points or text_alternative))
+        diagnostic = "complete" if complete else "fallback:text_missing"
         report = {
             "complete": complete,
             "recall": 1.0 if complete else 0.0,
@@ -214,12 +419,23 @@ def apply_fallback_fields(
             "requiredConcepts": [],
             "matchedConcepts": [],
             "missingConcepts": [],
-            "diagnostic": "complete" if complete else "fallback:text_missing",
+            "diagnostic": diagnostic,
+            "degraded": not complete,
+            "reason": None if complete else diagnostic,
+            "textAlternative": text_alternative,
         }
     else:
         report = assess_fallback_completeness(
             _answer_fallback_text(answer), text_alternative=text_alternative
         )
+    degraded, reason = _degradation_state(
+        answer,
+        needed=needed,
+        complete=report["complete"],
+        diagnostic=report["diagnostic"],
+    )
+    answer["degraded"] = degraded
+    answer["reason"] = reason
     answer["fallbackComplete"] = report["complete"]
     answer["fallbackRecall"] = report["recall"]
     answer["fallbackMissingConcepts"] = report["missingConcepts"]

@@ -43,6 +43,7 @@ import {
 import {
   decodeExplainerArtifact,
   isDeterministicFallback,
+  isExplainerTextCovered,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
 } from '@/lib/workspace/explainer-artifact'
@@ -75,6 +76,8 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
   const activeKeyRef = useRef('')
   const mountedRef = useRef(true)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const summaryRef = useRef<HTMLDivElement | null>(null)
+  const blocksRef = useRef<HTMLUListElement | null>(null)
   const pendingSnapshotRef = useRef<{ requestId: string; timer: number; threadId: string | null } | null>(null)
   const snapshotSeqRef = useRef(0)
   const [currentStep, setCurrentStep] = useState<{ key: string; state: ParsedExplainerState } | null>(null)
@@ -331,12 +334,30 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
     }
   }
 
+  const degradedAlternative =
+    artifact.textAlternative &&
+    !isExplainerTextCovered(
+      artifact.textAlternative,
+      artifact.summaryMarkdown,
+      artifact.fallbackBlocks,
+    )
+      ? artifact.textAlternative
+      : null
+
+  function focusDegradedReading() {
+    const target = summaryRef.current ?? blocksRef.current
+    if (!target) return
+    target.focus()
+    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' })
+  }
+
   return (
     <div
       data-testid="explainer-view"
       data-artifact-id={artifact.artifactId}
       data-revision={artifact.revision}
       data-complexity={artifact.complexity}
+      data-degraded={artifact.degraded ? 'true' : 'false'}
       data-visualization-needed={
         artifact.visualization ? String(artifact.visualization.needed) : undefined
       }
@@ -402,8 +423,11 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
             </div>
           ) : null}
           <ExplainerDegradedNotice
-            reason={artifact.demoFallbackReason}
+            reason={artifact.degradationReason}
+            degraded={artifact.degraded}
+            textAlternative={degradedAlternative}
             testId="explainer-view-degraded"
+            onContinueReading={artifact.degraded ? focusDegradedReading : undefined}
             onRegenerate={artifact.regenerateTarget ? () => void handleRegenerate() : undefined}
             regenerating={isRegenerating}
           />
@@ -462,9 +486,15 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
         ) : null}
 
         {artifact.summaryMarkdown ? (
-          <div data-testid="explainer-view-summary" className="mx-auto w-full max-w-[68ch]">
+          <div
+            ref={summaryRef}
+            tabIndex={-1}
+            data-testid="explainer-view-summary"
+            className="mx-auto w-full max-w-[68ch] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          >
             <ExplainerSummaryDegradedHint
-              reason={artifact.demoFallbackReason}
+              reason={artifact.degradationReason}
+              degraded={artifact.degraded}
               testId="explainer-view-summary-degraded-hint"
             />
             <MarkdownText
@@ -476,8 +506,10 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
 
         {artifact.fallbackBlocks.length > 0 ? (
           <ul
+            ref={blocksRef}
+            tabIndex={-1}
             data-testid="explainer-view-blocks"
-            className="mx-auto w-full max-w-[68ch] space-y-1.5 text-sm leading-relaxed text-[var(--ink)]"
+            className="mx-auto w-full max-w-[68ch] space-y-1.5 text-sm leading-relaxed text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
           >
             {artifact.fallbackBlocks.map((block, index) => (
               <li key={`${block.kind}#${index}`}>

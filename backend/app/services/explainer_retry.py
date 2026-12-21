@@ -54,6 +54,11 @@ def mark_retry_result(data: dict[str, Any], reason: str) -> dict[str, Any]:
     data["fallbackRetryReason"] = reason
     if not has_visual_payload(data) and not data.get("demoFallbackReason"):
         data["demoFallbackReason"] = f"{RETRY_PREFIX}{reason}"
+    if data.get("demoFallbackReason"):
+        data["degraded"] = True
+        data["reason"] = data["demoFallbackReason"]
+    else:
+        data.setdefault("degraded", False)
     return data
 
 

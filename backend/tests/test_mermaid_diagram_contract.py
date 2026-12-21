@@ -14,6 +14,7 @@ from app.services.mermaid_diagram_contract import (
     MAX_OUTPUT_LENGTH,
     MAX_SOURCE_LENGTH,
     SCHEMA_REF,
+    VALIDATION_ERROR_CODES,
     MermaidDiagramError,
     mermaid_text_alternative,
     validate_mermaid_diagram,
@@ -111,6 +112,26 @@ def test_valid_sequence_diagram_is_counted_and_canonical() -> None:
         ("flowchart TD\nA -->\n", "unsupported_statement"),
         ("sequenceDiagram\nA->>B without colon\n", "unsupported_statement"),
         ("flowchart TD\nA-->B\nlinkStyle default stroke:red\n", "link_not_allowed"),
+        ("flowchart TD\nA--B\n", "unsupported_statement"),
+        ("flowchart TD\nA==B\n", "unsupported_statement"),
+        ("flowchart TD\nA<--B\n", "unsupported_statement"),
+        ("flowchart TD\nA[] --> B\n", "unsupported_statement"),
+        ('flowchart TD\nA[""] --> B\n', "unsupported_statement"),
+        ("flowchart TD\nA[a|b] --> B\n", "unsupported_statement"),
+        ('flowchart TD\nA[a"b] --> B\n', "unsupported_statement"),
+        ("flowchart TD\nA[a(b] --> B\n", "unsupported_statement"),
+        (
+            "sequenceDiagram\nparticipant A\nloop L\nelse X\nA->>A: x\nend\n",
+            "unsupported_statement",
+        ),
+        (
+            "sequenceDiagram\nparticipant A\nalt X\nand Y\nA->>A: x\nend\n",
+            "unsupported_statement",
+        ),
+        (
+            "sequenceDiagram\nparticipant A\ncritical X\nelse Y\nA->>A: x\nend\n",
+            "unsupported_statement",
+        ),
     ),
 )
 def test_invalid_sources_are_rejected_with_explicit_diagnostics(
@@ -119,6 +140,31 @@ def test_invalid_sources_are_rejected_with_explicit_diagnostics(
     with pytest.raises(MermaidDiagramError) as excinfo:
         validate_mermaid_diagram(source)
     assert excinfo.value.code == code
+
+
+def test_controlled_statements_accepted_by_contract_render_in_renderer_subset() -> None:
+    for source in (
+        "flowchart TD\nA<-->B\n",
+        "flowchart TD\nA---B\n",
+        "flowchart TD\nA-.->B\n",
+        "flowchart TD\nA==>B\n",
+        "flowchart TD\nA--oB\n",
+        "flowchart TD\nA--xB\n",
+        "flowchart TD\nA~~~B\n",
+        'flowchart TD\nA["a|b(c)"] --> B\n',
+        "sequenceDiagram\nparticipant A\nalt X\nA->>A: x\nelse Y\nA->>A: y\nend\n",
+        "sequenceDiagram\nparticipant A\npar X\nA->>A: x\nand Y\nA->>A: y\nend\n",
+        "sequenceDiagram\nparticipant A\ncritical X\nA->>A: x\noption Y\nA->>A: y\nend\n",
+    ):
+        diagram = validate_mermaid_diagram(source)
+        assert diagram.source == source
+
+
+def test_validation_error_codes_are_stable_and_mirrored_by_frontend() -> None:
+    contract = FRONTEND_CONTRACT.read_text(encoding="utf-8")
+    for code in VALIDATION_ERROR_CODES:
+        assert f"'{code}'" in contract
+    assert len(VALIDATION_ERROR_CODES) == 18
 
 
 def test_node_and_edge_and_label_limits_are_enforced() -> None:

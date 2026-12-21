@@ -1,0 +1,31 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "openui-valid-card",
+  "capability": "openui",
+  "provenance": "desensitized #1137 healthy control trace; synthetic card, no user data",
+  "payload": {
+    "kind": "openui",
+    "blocks": [
+      {
+        "id": "m1",
+        "component": "markdown",
+        "props": {
+          "text": "正文"
+        }
+      },
+      {
+        "id": "s1",
+        "component": "steps",
+        "props": {
+          "steps": [
+            "第一步"
+          ]
+        }
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "accept",
+    "classification": "openui_valid_card"
+  }
+}

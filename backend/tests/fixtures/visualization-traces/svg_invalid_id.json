@@ -1,0 +1,13 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "svg-invalid-id",
+  "capability": "svg",
+  "provenance": "desensitized #1138 SVG id regression trace; synthetic diagram, no user data",
+  "payload": {
+    "svg": "<svg viewBox=\"0 0 10 10\"><rect id=\"bad id\" width=\"1\" height=\"1\"/></svg>"
+  },
+  "expect": {
+    "outcome": "reject",
+    "classification": "svg_invalid_id"
+  }
+}

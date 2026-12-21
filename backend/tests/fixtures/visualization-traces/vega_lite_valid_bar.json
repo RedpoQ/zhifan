@@ -1,0 +1,39 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "vega-lite-valid-bar",
+  "capability": "vega_lite",
+  "provenance": "desensitized #1139 healthy control trace; synthetic two-row dataset, no user data",
+  "payload": {
+    "spec": {
+      "width": 240,
+      "height": 120,
+      "data": {
+        "values": [
+          {
+            "x": "甲",
+            "y": 1
+          },
+          {
+            "x": "乙",
+            "y": 2
+          }
+        ]
+      },
+      "mark": "bar",
+      "encoding": {
+        "x": {
+          "field": "x",
+          "type": "nominal"
+        },
+        "y": {
+          "field": "y",
+          "type": "quantitative"
+        }
+      }
+    }
+  },
+  "expect": {
+    "outcome": "accept",
+    "classification": "vega_lite_valid_spec"
+  }
+}

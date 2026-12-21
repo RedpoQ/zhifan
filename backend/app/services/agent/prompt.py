@@ -46,7 +46,14 @@ from app.services.agent.teaching import switch_approach_names
 from app.services.agent.teaching_decision import (
     SECTION_TEACHING_DECISION as SECTION_TEACHING_DECISION,
 )
-from app.services.agent.thread_context_projection import active_question_projection
+from app.services.agent.thread_context_projection import (
+    RECENT_OBSERVATIONS_NONE_NOTE as RECENT_OBSERVATIONS_NONE_NOTE,
+    RECENT_OBSERVATIONS_NOT_PROVIDED_NOTE as RECENT_OBSERVATIONS_NOT_PROVIDED_NOTE,
+    SECTION_RECENT_OBSERVATIONS as SECTION_RECENT_OBSERVATIONS,
+    active_question_projection,
+    recent_observations_fingerprint as recent_observations_fingerprint,
+    render_recent_observations_section,
+)
 from app.services.agent.thread_submission import render_thread_submission_lines
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, no runtime dependency
@@ -112,6 +119,9 @@ def render_context_sections(learning_context: Mapping[str, object] | None) -> st
     thread = _mapping(learning_context, "thread") if learning_context else None
     learning_state = _mapping(learning_context, "learningState") if learning_context else None
     recall = _mapping(learning_context, "recall") if learning_context else None
+    recent_observations = (
+        _mapping(learning_context, "recentObservations") if learning_context else None
+    )
     personal_facts = (
         _mapping(learning_context, "personalFacts") if learning_context else None
     )
@@ -126,6 +136,8 @@ def render_context_sections(learning_context: Mapping[str, object] | None) -> st
         parts.append(_selection_section(selection))
     if learning_state is not None:
         parts.append(_learning_state_section(learning_state))
+    if recent_observations is not None and recent_observations.get("state") == "records":
+        parts.append(render_recent_observations_section(recent_observations))
     if recall is not None:
         parts.append(render_recall_section(recall))
     if personal_facts is not None:
@@ -743,6 +755,8 @@ __all__ = [
     "PROCEDURE_DIRECTORY_HEADER",
     "PRODUCT_PERSONA",
     "RECALL_NONE_NOTE",
+    "RECENT_OBSERVATIONS_NONE_NOTE",
+    "RECENT_OBSERVATIONS_NOT_PROVIDED_NOTE",
     "SECTION_GOAL",
     "SECTION_CENTRAL_WORKBENCH",
     "SECTION_HISTORY",
@@ -751,6 +765,7 @@ __all__ = [
     "SECTION_SELECTION",
     "SECTION_RECALL",
     "SECTION_PERSONAL_FACTS",
+    "SECTION_RECENT_OBSERVATIONS",
     "SECTION_TEACHING_DECISION",
     "SECTION_THREAD",
     "THREAD_NOTICE",
@@ -767,5 +782,7 @@ __all__ = [
     "render_procedure_directory",
     "render_prompt",
     "render_personal_facts_section",
+    "render_recent_observations_section",
     "render_recall_section",
+    "recent_observations_fingerprint",
 ]

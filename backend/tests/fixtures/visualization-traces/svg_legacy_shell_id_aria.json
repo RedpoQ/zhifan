@@ -1,0 +1,15 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "svg-legacy-shell-id-aria",
+  "capability": "svg",
+  "provenance": "desensitized #1138 SVG id/ARIA isolation regression trace; synthetic diagram, no user data",
+  "payload": {
+    "title": "树的层级",
+    "summary": "根节点与左右子树。",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" role=\"img\" aria-labelledby=\"title summary\" aria-describedby=\"explainer-data\"><title id=\"title\">树的层级</title><g id=\"summary\"><rect width=\"1\" height=\"1\"/></g><desc id=\"explainer-data\">根节点与左右子树</desc></svg>"
+  },
+  "expect": {
+    "outcome": "accept",
+    "classification": "svg_shell_id_isolated"
+  }
+}

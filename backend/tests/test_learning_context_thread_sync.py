@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services import note_service
+from app.services import activity_service, note_service
 from app.services.agent import learning_context, prompt, study_thread_source
 from app.storage.database import init_database
 
@@ -64,6 +64,7 @@ def _bundle(
     checkpoints: tuple[dict, ...] = (),
     document_id: str = "doc-1",
     unit_id: str = "unit-1",
+    objective_version_id: str | None = None,
 ) -> dict:
     source = {
         "documentId": document_id,
@@ -85,6 +86,7 @@ def _bundle(
             "noteId": note_id,
             "conversationId": CONVERSATION_ID,
             "reviewSessionId": None,
+            "objectiveVersionId": objective_version_id,
         },
         "artifactNoteState": {"status": "ready", "note": None},
         "sourceState": {"status": "ready", "source": source},
@@ -484,3 +486,182 @@ def test_preview_and_send_are_identical_without_drift(
 
     learning_context.require_same_context(preview.stamp(), run)
     assert preview.to_wire() == run.to_wire()
+
+
+def _record_observation(
+    db_path: Path,
+    *,
+    activity_id: str,
+    resource_id: str,
+    body: str,
+    occurred_at: str,
+    key: str,
+    observed_revision: str | None = None,
+    details: dict | None = None,
+    supersedes_id: str | None = None,
+) -> dict:
+    resource = {"kind": "practice", "id": resource_id}
+    try:
+        activity_service.get_activity(activity_id, db_path=db_path)
+    except activity_service.ActivityError:
+        activity_service.start_activity(
+            activity_kind="practice",
+            resources=[resource],
+            activity_id=activity_id,
+            started_at=occurred_at,
+            db_path=db_path,
+        )
+    write = activity_service.record_observation(
+        activity_id=activity_id,
+        resource=resource,
+        source_type="app_observed",
+        method="practice_pack_submission",
+        dedupe_key=key,
+        occurred_at=occurred_at,
+        observed_revision=observed_revision,
+        body=body,
+        details=details or {},
+        supersedes_id=supersedes_id,
+        db_path=db_path,
+    )
+    return write.observation
+
+
+def test_recent_observations_stay_inside_thread_objective_and_revision(
+    tmp_path: Path, owner: _ThreadOwner
+) -> None:
+    owner.bundle = _bundle(objective_version_id="ov-1")
+    db_path = _db(tmp_path)
+    current = _record_observation(
+        db_path,
+        activity_id=f"activity-pack-{THREAD_ID}",
+        resource_id="q-current",
+        body="当前修订的观察",
+        occurred_at="2026-11-18T10:00:00+00:00",
+        observed_revision="rev-1",
+        details={"objectiveVersionId": "ov-1"},
+        key="obs-current",
+    )
+    correction = _record_observation(
+        db_path,
+        activity_id=f"activity-pack-{THREAD_ID}",
+        resource_id="q-current",
+        body="修正后的观察",
+        occurred_at="2026-11-18T10:05:00+00:00",
+        observed_revision="rev-1",
+        details={"objectiveVersionId": "ov-1"},
+        supersedes_id=current["id"],
+        key="obs-correction",
+    )
+    _record_observation(
+        db_path,
+        activity_id=f"activity-pack-{THREAD_ID}",
+        resource_id="q-old-revision",
+        body="旧修订的观察",
+        occurred_at="2026-11-18T10:06:00+00:00",
+        observed_revision="rev-0",
+        details={"objectiveVersionId": "ov-1"},
+        key="obs-old-revision",
+    )
+    _record_observation(
+        db_path,
+        activity_id=f"activity-pack-{THREAD_ID}",
+        resource_id="q-other-objective",
+        body="另一个目标版本的观察",
+        occurred_at="2026-11-18T10:07:00+00:00",
+        observed_revision="rev-1",
+        details={"objectiveVersionId": "ov-2"},
+        key="obs-other-objective",
+    )
+    _record_observation(
+        db_path,
+        activity_id="activity-pack-thr-other",
+        resource_id="q-other-thread",
+        body="另一个线程的观察",
+        occurred_at="2026-11-18T10:08:00+00:00",
+        observed_revision="rev-1",
+        details={"objectiveVersionId": "ov-1"},
+        key="obs-other-thread",
+    )
+
+    context = _resolve(db_path)
+    recent = context.to_wire()["recentObservations"]
+
+    assert recent["state"] == "records"
+    ids = [item["id"] for item in recent["items"]]
+    assert ids == [correction["id"], current["id"]]
+    newest = recent["items"][0]
+    assert newest["sourceType"] == "app_observed"
+    assert newest["method"] == "practice_pack_submission"
+    assert newest["occurredAt"] == "2026-11-18T10:05:00+00:00"
+    assert newest["supersedesId"] == current["id"]
+    assert len(newest["stamp"]) == 64
+    assert recent["scope"] == {
+        "studyThreadId": THREAD_ID,
+        "objectiveVersionId": "ov-1",
+        "contentRevisionId": "rev-1",
+        "learningUnitId": "unit-1",
+        "documentId": "doc-1",
+    }
+    assert recent["missingDimensions"] == []
+    assert context.stamp()["contextFingerprint"] == prompt.context_fingerprint(
+        context._model_view()
+    )
+    rendered = prompt.render_context_sections(context._model_view())
+    assert prompt.SECTION_RECENT_OBSERVATIONS in rendered
+    assert "修正后的观察" in rendered
+    assert correction["id"] in rendered
+    assert "不是证据" in rendered
+
+
+def test_recent_observations_are_bounded_and_report_omitted(
+    tmp_path: Path, owner: _ThreadOwner
+) -> None:
+    owner.bundle = _bundle(objective_version_id="ov-1")
+    db_path = _db(tmp_path)
+    for index in range(7):
+        _record_observation(
+            db_path,
+            activity_id=f"activity-pack-{THREAD_ID}",
+            resource_id=f"q-{index}",
+            body=f"观察 {index}",
+            occurred_at=f"2026-11-18T10:0{index}:00+00:00",
+            observed_revision="rev-1",
+            details={"objectiveVersionId": "ov-1"},
+            key=f"obs-bounded-{index}",
+        )
+
+    recent = _resolve(db_path).recent_observations
+
+    assert recent["state"] == "records"
+    assert len(recent["items"]) == learning_context.MAX_RECENT_OBSERVATIONS
+    assert recent["omitted"] == 2
+    assert recent["count"] == 7
+    assert recent["items"][0]["body"] == "观察 6"
+
+
+def test_a_new_observation_changes_the_context_fingerprint_and_stamp(
+    tmp_path: Path, owner: _ThreadOwner
+) -> None:
+    owner.bundle = _bundle(objective_version_id="ov-1")
+    db_path = _db(tmp_path)
+    first = _resolve(db_path)
+
+    assert first.recent_observations["state"] == "no_records"
+
+    _record_observation(
+        db_path,
+        activity_id=f"activity-pack-{THREAD_ID}",
+        resource_id="q-new",
+        body="新提交的观察",
+        occurred_at="2026-11-18T11:00:00+00:00",
+        observed_revision="rev-1",
+        details={"objectiveVersionId": "ov-1"},
+        key="obs-new",
+    )
+    second = _resolve(db_path, snapshot_at=str(first.stamp()["snapshotAt"]))
+
+    assert second.stamp()["contextFingerprint"] != first.stamp()["contextFingerprint"]
+    with pytest.raises(learning_context.ContextUnavailable) as raised:
+        learning_context.require_same_context(first.stamp(), second)
+    assert raised.value.detail["staleFields"] == ["contextFingerprint"]

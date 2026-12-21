@@ -240,3 +240,84 @@ def test_route_selects_controlled_chart_and_falls_back_explicitly() -> None:
     )
     assert no_available.capability_id is None
     assert "no_fallback_available" in no_available.unmet_requirements
+
+def test_tooltip_forms_are_supported_consistently() -> None:
+    tooltip_field = copy.deepcopy(BAR_SPEC)
+    tooltip_field["encoding"]["tooltip"] = {"field": "y", "type": "quantitative"}
+    assert (
+        validate_vega_lite_spec(tooltip_field)["encoding"]["tooltip"]["field"] == "y"
+    )
+
+    tooltip_flags = copy.deepcopy(BAR_SPEC)
+    tooltip_flags["mark"] = {"type": "bar", "tooltip": True}
+    tooltip_flags["encoding"]["y"]["tooltip"] = True
+    assert validate_vega_lite_spec(tooltip_flags)["mark"]["tooltip"] is True
+
+    tooltip_bool = copy.deepcopy(BAR_SPEC)
+    tooltip_bool["encoding"]["tooltip"] = True
+    assert validate_vega_lite_spec(tooltip_bool)["encoding"]["tooltip"] is True
+
+    tooltip_content = copy.deepcopy(BAR_SPEC)
+    tooltip_content["encoding"]["tooltip"] = {"content": "data"}
+    assert (
+        validate_vega_lite_spec(tooltip_content)["encoding"]["tooltip"]["content"]
+        == "data"
+    )
+
+    bad_content = copy.deepcopy(BAR_SPEC)
+    bad_content["encoding"]["tooltip"] = {"content": "expr"}
+    assert _reject(bad_content).code == "invalid_tooltip"
+
+    bad_flag = copy.deepcopy(BAR_SPEC)
+    bad_flag["encoding"]["y"]["tooltip"] = "yes"
+    assert _reject(bad_flag).code == "invalid_tooltip"
+
+    misplaced_content = copy.deepcopy(BAR_SPEC)
+    misplaced_content["encoding"]["y"]["content"] = "data"
+    assert _reject(misplaced_content).code == "unsupported_key"
+
+    unknown_key = copy.deepcopy(BAR_SPEC)
+    unknown_key["encoding"]["y"]["bogus"] = 1
+    assert _reject(unknown_key).code == "unsupported_key"
+
+
+def test_zero_pixel_combinations_are_rejected_but_valid_marks_remain() -> None:
+    bar_log = copy.deepcopy(BAR_SPEC)
+    bar_log["encoding"]["y"]["scale"] = {"type": "log"}
+    error = _reject(bar_log)
+    assert error.code == "zero_pixel_combination"
+    assert error.path == "$.encoding.y.scale.type"
+
+    area_log = copy.deepcopy(BAR_SPEC)
+    area_log["mark"] = "area"
+    area_log["data"]["values"] = [{"x": 1, "y": 1}, {"x": 10, "y": 2}]
+    area_log["encoding"]["x"] = {
+        "field": "x",
+        "type": "quantitative",
+        "scale": {"type": "log"},
+    }
+    assert _reject(area_log).code == "zero_pixel_combination"
+
+    layered = {
+        "data": BAR_SPEC["data"],
+        "encoding": {
+            "y": {
+                "field": "y",
+                "type": "quantitative",
+                "scale": {"type": "log"},
+            }
+        },
+        "layer": [
+            {"mark": "bar", "encoding": {"x": {"field": "x", "type": "nominal"}}}
+        ],
+    }
+    assert _reject(layered).code == "zero_pixel_combination"
+
+    line_log = copy.deepcopy(BAR_SPEC)
+    line_log["mark"] = "line"
+    line_log["encoding"]["y"]["scale"] = {"type": "log"}
+    assert (
+        validate_vega_lite_spec(line_log)["encoding"]["y"]["scale"]["type"] == "log"
+    )
+    assert validate_vega_lite_spec(BAR_SPEC)["mark"] == "bar"
+

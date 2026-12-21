@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services.activity_service import start_activity
+from app.services.teaching_activity_service import abandon_teaching_activity
 from app.storage import database, init_database
 from app.storage.activity_repository import insert_external_learning_record
 from app.storage.repositories import insert_document
@@ -85,6 +86,40 @@ def test_unknown_activity_returns_the_contract_error_code(api: tuple[TestClient,
 
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+
+def test_teaching_activity_round_trip_uses_the_existing_status_set(
+    api: tuple[TestClient, Path],
+) -> None:
+    client, db_path = api
+    activity = start_activity(
+        activity_kind="teaching",
+        title="读懂 DNS",
+        activity_id="activity-teaching-run-1",
+        resources=[{"kind": "document", "id": "doc-1"}],
+        db_path=db_path,
+    )
+
+    fetched = client.get(f"/api/activities/{activity['id']}")
+
+    assert fetched.status_code == 200
+    assert fetched.json() == activity
+    assert fetched.json()["activityKind"] == "teaching"
+    assert fetched.json()["status"] == "active"
+
+    abandoned = abandon_teaching_activity(run_id="run-1", db_path=db_path)
+
+    assert abandoned is not None
+    assert abandoned["status"] == "abandoned"
+    closed = client.get(f"/api/activities/{activity['id']}")
+    assert closed.status_code == 200
+    assert closed.json()["status"] == "abandoned"
+    assert closed.json()["endedAt"] is not None
+    with closing(database.get_connection(db_path)) as conn:
+        observations = conn.execute(
+            "SELECT COUNT(*) FROM learning_observations"
+        ).fetchone()[0]
+    assert observations == 0
 
 
 def test_observation_applies_replays_and_conflicts(api: tuple[TestClient, Path]) -> None:

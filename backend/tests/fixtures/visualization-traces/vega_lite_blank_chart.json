@@ -1,0 +1,48 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "vega-lite-blank-chart",
+  "capability": "vega_lite",
+  "provenance": "desensitized #1139 Vega-Lite empty-chart trace; synthetic two-row dataset, no user data",
+  "payload": {
+    "spec": {
+      "width": 240,
+      "height": 120,
+      "data": {
+        "values": [
+          {
+            "x": "甲",
+            "y": 1
+          },
+          {
+            "x": "乙",
+            "y": 2
+          }
+        ]
+      },
+      "mark": "bar",
+      "encoding": {
+        "x": {
+          "field": "x",
+          "type": "nominal"
+        },
+        "y": {
+          "field": "y",
+          "type": "quantitative",
+          "scale": {
+            "type": "log"
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "outcome": "reject",
+    "classification": "zero_pixel_combination"
+  },
+  "frontendPin": {
+    "path": "frontend/src/lib/visual/vega-lite-renderer.ts",
+    "tokens": [
+      "empty_chart"
+    ]
+  }
+}

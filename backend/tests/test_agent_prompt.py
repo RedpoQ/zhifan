@@ -26,6 +26,7 @@ from app.services.agent.prompt import (
     render_prompt,
 )
 from app.services.agent.runtime_assembly import persona_patch_text
+from app.services.explainer_visualization_plan import VISUALIZATION_PROMPT
 
 
 def test_persona_keeps_the_material_boundary_rules_intact() -> None:
@@ -148,3 +149,46 @@ def test_the_stable_prefix_carries_no_per_run_skill_directory() -> None:
     assert "`openui-card-catalog`" not in prefix
     assert render_openui_catalog_v2_guidance() not in prefix
     assert "bindSliderId" not in prefix
+
+
+def test_recent_observations_render_as_read_only_data() -> None:
+    rendered = render_prompt(
+        user_input="继续",
+        learning_context={
+            "goal": {"name": "目标"},
+            "recentObservations": {
+                "state": "records",
+                "notice": "观察是系统记录的事实，不是证据、不是掌握结论。",
+                "items": [
+                    {
+                        "id": "obs-2",
+                        "sourceType": "app_observed",
+                        "method": "practice_pack_submission",
+                        "occurredAt": "2026-11-18T10:05:00+00:00",
+                        "resourceRef": {"kind": "practice", "id": "q-1"},
+                        "body": "修正后的观察",
+                        "supersedesId": "obs-1",
+                    }
+                ],
+                "omitted": 1,
+            }
+        },
+    )
+
+    assert "【数据·近期观察（只读投影，不是证据或掌握结论）】" in rendered
+    assert "不是证据" in rendered
+    assert "修正后的观察" in rendered
+    assert "obs-1" in rendered
+    assert "另有 1 条更早的观察" in rendered
+
+
+def test_markdown_prompts_do_not_carry_the_json_visualization_contract() -> None:
+    system = build_system_prompt()
+    user = render_prompt(user_input="解释一下闭包")
+    for text in (system, user):
+        assert VISUALIZATION_PROMPT not in text
+        assert "顶层 visualization 字段" not in text
+        assert '"visualization":' not in text
+        assert '"svg":' not in text
+        assert "needed=true" not in text
+        assert "viewBox" not in text

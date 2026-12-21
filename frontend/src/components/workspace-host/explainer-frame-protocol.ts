@@ -216,6 +216,22 @@ export function describeExplainerDegradedReason(reason: string): DegradedReasonC
       detail: '已保留安全可读文本；可以重新生成再试。',
     }
   }
+  if (normalized === 'svg:rejected' || normalized.startsWith('svg:')) {
+    return {
+      headline: 'SVG 图示未通过校验，已降级为可读内容。',
+      detail: '当前不包含矢量图示；已保留文字讲解，可以重新生成再试。',
+    }
+  }
+  if (
+    normalized === 'fallback:incomplete' ||
+    normalized.startsWith('text_alternative:') ||
+    normalized === 'fallback:text_missing'
+  ) {
+    return {
+      headline: '文字替代覆盖不完整，已降级为可读讲解。',
+      detail: '已保留现有文字内容作为学习依据；可以重新生成再试。',
+    }
+  }
   if (normalized.startsWith('retry:')) {
     return {
       headline: '交互演示重试生成未成功，已降级为可读内容。',

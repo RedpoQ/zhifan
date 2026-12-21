@@ -29,6 +29,7 @@ The order is load-bearing and mirrors the run's own contract:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 
 from app.services.agent.adaptive_teaching import (
@@ -63,6 +64,8 @@ from app.services.agent.teaching import (
 from app.services.agent.teaching_decision_signals import detect_learner_control
 from app.services.agent.usage_service import ProfileNotConfigured
 from app.services.agent.wiring import AgentServices
+
+logger = logging.getLogger(__name__)
 
 
 def start_conversation_run(
@@ -128,6 +131,8 @@ def start_conversation_run(
             read_only=not learner_control.practice_allowed,
         )
     )
+    runs: RunService = services.runs
+    identifier = runs.new_run_id()
     if resolve_teaching_harness(teaching_harness) is TeachingHarness.ADAPTIVE:
         adaptive_turn = build_adaptive_turn(
             requested_mode=requested_mode,
@@ -147,9 +152,12 @@ def start_conversation_run(
                 and not (runtime_kind == "dsh" and not supports_native_skills)
             ),
             extra_context=extra_context,
+            run_id=identifier,
         )
         run_context = adaptive_turn.run_context
+        adaptive = True
     else:
+        adaptive = False
         effective_mode = effective_teaching_mode(requested_mode, user_input)
         skill_route = route_skill(
             mode=effective_mode,
@@ -174,10 +182,6 @@ def start_conversation_run(
     for key, value in (extra_context or {}).items():
         run_context[key] = value
 
-    runs: RunService = services.runs
-    # The turn names its run, so the id exists before either row is written. Both
-    # then commit together inside ``create_run``'s exclusive insert.
-    identifier = runs.new_run_id()
     user_message = services.conversations.message(
         conversation.id,
         role="user",
@@ -214,11 +218,51 @@ def start_conversation_run(
         user_message=user_message,
         unique_ref=unique_ref,
     )
+    if adaptive:
+        _record_teaching_activity(
+            services, record.id, user_input=user_input, learning=learning
+        )
     return runs.start_run(
         record.id,
         adapter=adapter,
         conversation=history.messages,
     )
+
+
+def _record_teaching_activity(
+    services: AgentServices,
+    run_id: str,
+    *,
+    user_input: str,
+    learning: LearningContext | None,
+) -> None:
+    """Record the Adaptive run's teaching Activity before the runtime starts.
+
+    The run is already committed, so a refused link is logged instead of
+    blocking the learner's turn; the activity owner validates every ref.
+    """
+
+    ledger = services.teaching_activities
+    material = None if learning is None else learning.material
+    resources: list[dict[str, object]] = []
+    if material is not None:
+        revision = material.content_revision_id or None
+        resources.append(
+            {"kind": "document", "id": material.document_id, "revision": revision}
+        )
+        resources.append(
+            {"kind": "reading", "id": material.learning_unit_id, "revision": revision}
+        )
+    goal_ids = [] if learning is None or learning.goal is None else [learning.goal.id]
+    try:
+        ledger.ensure(
+            run_id=run_id,
+            title=user_input.strip()[:60] or None,
+            resources=resources,
+            goal_ids=goal_ids,
+        )
+    except Exception:
+        logger.exception("teaching activity was not recorded for run %s", run_id)
 
 
 def _selected_provider(services: AgentServices) -> str:

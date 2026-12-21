@@ -1,0 +1,18 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "fallback-partial-incomplete",
+  "capability": "fallback",
+  "provenance": "desensitized #1141 fallback true-gap control trace; synthetic tree explanation, no user data",
+  "payload": {
+    "fallbackText": "根结点 8 分出左子树 3。",
+    "textAlternative": "二叉搜索树，根结点 8，左子树 3，右子树 10"
+  },
+  "expect": {
+    "outcome": "reject",
+    "classification": "fallback:incomplete",
+    "missingConceptsContains": [
+      "二叉搜索树",
+      "右子树 10"
+    ]
+  }
+}

@@ -480,6 +480,41 @@ describe('讲解标签页：动态高度、降级前置与容器自适应（#884
     expect(paneContentStore.read('th_workspace_1').explain.phase).toBe('ready')
   })
 
+  it('结构化降级字段驱动统一提示、文字替代、继续阅读与重新生成入口（#1144）', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      revision: 1,
+      sources: [{ kind: 'study_thread', id: 'th_1144' }],
+      document: {
+        ...ARTIFACT.document,
+        complexity: 'static_card',
+        html: '',
+        summaryMarkdown: '区间每次折半。',
+        fallbackBlocks: [],
+        degraded: true,
+        reason: 'fallback:incomplete',
+        textAlternative: '区间折半后长度减半，可继续阅读。',
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 })
+
+    const view = await screen.findByTestId('explainer-view')
+    expect(view).toHaveAttribute('data-degraded', 'true')
+    const notice = screen.getByTestId('explainer-view-degraded')
+    expect(notice).toHaveAttribute('data-degraded-reason', 'fallback:incomplete')
+    expect(notice).toHaveTextContent('文字替代覆盖不完整')
+    expect(notice).not.toHaveTextContent('fallback:incomplete')
+    expect(
+      screen.getByTestId('explainer-view-degraded-text-alternative'),
+    ).toHaveTextContent('区间折半后长度减半，可继续阅读。')
+
+    const summary = screen.getByTestId('explainer-view-summary')
+    fireEvent.click(screen.getByTestId('explainer-view-degraded-continue'))
+    expect(document.activeElement).toBe(summary)
+    expect(screen.getByTestId('explainer-view-degraded-regenerate')).toBeInTheDocument()
+  })
+
   it('工作区降级重新生成失败时保留已有内容并展示清晰告警', async () => {
     getArtifact.mockResolvedValue({
       ...ARTIFACT,

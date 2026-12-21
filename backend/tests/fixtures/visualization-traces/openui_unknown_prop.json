@@ -1,0 +1,23 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "openui-unknown-prop",
+  "capability": "openui",
+  "provenance": "desensitized #1137 OpenUI catalog v2 regression trace; synthetic card, no user data",
+  "payload": {
+    "kind": "openui",
+    "blocks": [
+      {
+        "id": "m1",
+        "component": "markdown",
+        "props": {
+          "text": "正文",
+          "extra": 1
+        }
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "reject",
+    "classification": "openui_unknown_prop"
+  }
+}

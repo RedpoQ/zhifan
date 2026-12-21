@@ -407,6 +407,12 @@ def test_record_external_stores_the_words_and_the_parsed_duration(
     activity = activity_service.get_activity(activity_id, db_path=db_path)
     assert activity["activityKind"] == "external"
     assert activity["status"] == "completed"
+    assert activity["resources"] == []
+    assert activity["goalIds"] == []
+    assert _table(db_path, "SELECT * FROM learning_observations") == []
+    assert _table(
+        db_path, "SELECT * FROM learning_activities WHERE activity_kind = 'teaching'"
+    ) == []
     # An activity has no revision counter, so none is reported.
     assert dict(result.revisions) == {}
 

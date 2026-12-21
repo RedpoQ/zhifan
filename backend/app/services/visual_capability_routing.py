@@ -532,6 +532,7 @@ class VisualRequest:
     requires_submission: bool = False
     requires_deterministic_compute: bool = False
     subject_pack: str | None = None
+    learner_output_kind: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.need, str) or not NEED_RE.match(self.need):
@@ -558,6 +559,11 @@ class VisualRequest:
             not isinstance(self.subject_pack, str) or not self.subject_pack.strip()
         ):
             raise VisualCapabilityError("subject_pack must be non-empty or None")
+        if self.learner_output_kind is not None and (
+            not isinstance(self.learner_output_kind, str)
+            or not NEED_RE.match(self.learner_output_kind)
+        ):
+            raise VisualCapabilityError("invalid learner_output_kind")
 
 
 @dataclass(frozen=True, slots=True)

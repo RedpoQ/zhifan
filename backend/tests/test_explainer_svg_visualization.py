@@ -399,6 +399,21 @@ def test_inline_svg_accepts_a_static_tree_and_normalizes_the_root() -> None:
     assert svg_viz.validate_inline_svg(canonical) == canonical
 
 
+def test_inline_svg_accepts_aria_labelledby_and_describedby() -> None:
+    payload = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" role="img"'
+        ' aria-labelledby="chart-title chart-subtitle" aria-describedby="chart-desc">'
+        '<title id="chart-title">标题</title>'
+        '<desc id="chart-desc">说明</desc>'
+        '<g id="chart-subtitle"><rect width="1" height="1"/></g></svg>'
+    )
+    canonical = svg_viz.validate_inline_svg(payload)
+    assert 'aria-labelledby="chart-title chart-subtitle"' in canonical
+    assert 'aria-describedby="chart-desc"' in canonical
+    assert 'id="chart-title"' in canonical
+    assert svg_viz.validate_inline_svg(canonical) == canonical
+
+
 @pytest.mark.parametrize(
     ("payload", "match"),
     [
@@ -421,6 +436,8 @@ def test_inline_svg_accepts_a_static_tree_and_normalizes_the_root() -> None:
         ('<svg><rect width="1" height="1"/></svg>', "viewBox"),
         ('<svg xmlns="https://evil.example/ns" viewBox="0 0 10 10"/>', "命名空间"),
         ('<svg viewBox="0 0 10 10"><rect id="bad id" width="1" height="1"/></svg>', "id"),
+        ('<svg viewBox="0 0 10 10" aria-labelledby="bad!"><rect width="1" height="1"/></svg>', "aria-labelledby"),
+        ('<svg viewBox="0 0 10 10" aria-describedby="javascript:alert(1)"><rect width="1" height="1"/></svg>', "禁用内容"),
     ],
 )
 def test_inline_svg_rejects_dangerous_or_external_markup(payload: str, match: str) -> None:
@@ -428,14 +445,25 @@ def test_inline_svg_rejects_dangerous_or_external_markup(payload: str, match: st
         svg_viz.validate_inline_svg(payload)
 
 
-@pytest.mark.parametrize("reserved_id", ("title", "summary", "snapshot", "explainer-data"))
-def test_inline_svg_rejects_ids_that_shadow_trusted_shell_nodes(reserved_id: str) -> None:
+@pytest.mark.parametrize("legacy_shell_id", ("title", "summary", "snapshot", "explainer-data"))
+def test_inline_svg_accepts_ids_that_used_to_shadow_shell_nodes(legacy_shell_id: str) -> None:
     payload = (
-        '<svg viewBox="0 0 10 10">'
-        f'<g id="{reserved_id}"><rect width="1" height="1"/></g></svg>'
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" role="img"'
+        f' aria-labelledby="{legacy_shell_id}">'
+        f'<g id="{legacy_shell_id}"><rect width="1" height="1"/></g></svg>'
     )
-    with pytest.raises(ValueError, match="受信外壳"):
-        svg_viz.validate_inline_svg(payload)
+    canonical = svg_viz.validate_inline_svg(payload)
+    assert f'id="{legacy_shell_id}"' in canonical
+    assert f'aria-labelledby="{legacy_shell_id}"' in canonical
+    html = svg_viz.render_svg_visualization_html(
+        title="标题", summary="摘要。", svg=payload
+    )
+    shell_id = f"zhifan-shell:{legacy_shell_id}"
+    assert f'id="{shell_id}"' in html
+    assert f'getElementById("{shell_id}")' in html
+    assert html.count(f'id="{legacy_shell_id}"') == 1
+    assert f'id="{shell_id}"' not in canonical
+    explainer_document.validate_interactive_html(html)
 
 
 def test_svg_shell_carries_fixed_csp_style_script_and_snapshot_bridge() -> None:
@@ -626,6 +654,7 @@ def test_invalid_plan_answers_are_rejected_without_writing(
         '<svg viewBox="0 0 10 10"><!-- comment --><rect width="1" height="1"/></svg>',
         '<?xml version="1.0"?><svg viewBox="0 0 10 10"><rect width="1" height="1"/></svg>',
         '<svg viewBox="0 0 10 10"><rect width="1" height="1"/></svg><svg viewBox="0 0 10 10"/>',
+        '<svg viewBox="0 0 10 10" aria-labelledby="bad!"><rect width="1" height="1"/></svg>',
     ],
 )
 def test_unsafe_or_malformed_svg_degrades_to_text_explanation(

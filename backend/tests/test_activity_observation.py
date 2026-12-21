@@ -24,6 +24,12 @@ from app.services.activity_service import (
     record_observation,
     start_activity,
 )
+from app.services.teaching_activity_service import (
+    TeachingActivityLedger,
+    abandon_teaching_activity,
+    ensure_teaching_activity,
+    teaching_activity_id,
+)
 from app.storage import database, init_database
 from app.storage.repositories import (
     insert_answer_attempt,
@@ -183,6 +189,111 @@ def test_complete_activity_is_a_single_transition(db_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Teaching Activity lifecycle (one Adaptive teaching run)
+# ---------------------------------------------------------------------------
+
+
+def test_teaching_activity_identity_is_deterministic_for_one_run() -> None:
+    assert teaching_activity_id("run-1") == "activity-teaching-run-1"
+    assert teaching_activity_id("run-1") == teaching_activity_id("run-1")
+    assert teaching_activity_id("run-2") != teaching_activity_id("run-1")
+
+    with pytest.raises(ActivityError) as raised:
+        teaching_activity_id("   ")
+
+    assert raised.value.code == "INVALID_RUN_REF"
+
+
+def test_ensure_teaching_activity_links_resources_and_goals_once(db_path: Path) -> None:
+    goal_id = _seed_goal(db_path)
+    resources = [{"kind": "document", "id": "doc-1", "revision": "rev-1"}]
+
+    first = ensure_teaching_activity(
+        run_id="run-1",
+        title="读懂 DNS",
+        resources=resources,
+        goal_ids=[goal_id],
+        db_path=db_path,
+    )
+    replay = ensure_teaching_activity(
+        run_id="run-1",
+        title="读懂 DNS",
+        resources=resources,
+        goal_ids=[goal_id],
+        db_path=db_path,
+    )
+
+    assert first["id"] == "activity-teaching-run-1"
+    assert first["activityKind"] == "teaching"
+    assert first["status"] == "active"
+    assert first["endedAt"] is None
+    assert first["resources"] == [
+        {"kind": "document", "id": "doc-1", "revision": "rev-1"}
+    ]
+    assert first["goalIds"] == [goal_id]
+    assert replay == first
+    with closing(database.get_connection(db_path)) as conn:
+        counts = {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("learning_activities", "activity_resources", "activity_goals")
+        }
+    assert counts == {
+        "learning_activities": 1,
+        "activity_resources": 1,
+        "activity_goals": 1,
+    }
+    with closing(database.get_connection(db_path)) as conn:
+        assert (
+            conn.execute("SELECT COUNT(*) FROM learning_observations").fetchone()[0]
+            == 0
+        )
+
+
+def test_ensure_teaching_activity_refuses_illegal_refs_atomically(
+    db_path: Path,
+) -> None:
+    with pytest.raises(ActivityError) as raised:
+        ensure_teaching_activity(
+            run_id="run-1",
+            resources=[{"kind": "document", "id": "doc-1"}],
+            goal_ids=["missing-goal"],
+            db_path=db_path,
+        )
+
+    assert (raised.value.code, raised.value.status) == ("RESOURCE_NOT_FOUND", 404)
+    with closing(database.get_connection(db_path)) as conn:
+        rows = {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("learning_activities", "activity_resources")
+        }
+    assert rows == {"learning_activities": 0, "activity_resources": 0}
+
+
+def test_abandon_teaching_activity_uses_the_existing_abandoned_state(
+    db_path: Path,
+) -> None:
+    ensure_teaching_activity(run_id="run-1", db_path=db_path)
+
+    abandoned = abandon_teaching_activity(run_id="run-1", db_path=db_path)
+
+    assert abandoned is not None
+    assert abandoned["status"] == "abandoned"
+    assert abandoned["endedAt"] is not None
+    assert abandon_teaching_activity(run_id="run-1", db_path=db_path) == abandoned
+    assert abandon_teaching_activity(run_id="run-missing", db_path=db_path) is None
+
+
+def test_teaching_activity_ledger_reuses_and_abandons_one_run(db_path: Path) -> None:
+    ledger = TeachingActivityLedger(db_path)
+
+    created = ledger.ensure(run_id="run-7")
+
+    assert ledger.ensure(run_id="run-7") == created
+    assert created["activityKind"] == "teaching"
+    assert ledger.abandon(run_id="run-7")["status"] == "abandoned"
+
+
+# ---------------------------------------------------------------------------
 # Observations
 # ---------------------------------------------------------------------------
 
@@ -199,6 +310,41 @@ def test_observation_requires_an_existing_activity(db_path: Path) -> None:
         )
 
     assert (raised.value.code, raised.value.status) == ("RESOURCE_NOT_FOUND", 404)
+
+
+def test_degraded_activity_still_records_observation(db_path: Path) -> None:
+    activity = start_activity(
+        activity_kind="teaching",
+        title="降级后的图示讲解",
+        resources=[{"kind": "lesson", "id": "art_degraded_1", "revision": "1"}],
+        db_path=db_path,
+    )
+
+    write = record_observation(
+        activity_id=activity["id"],
+        resource={"kind": "lesson", "id": "art_degraded_1", "revision": "1"},
+        source_type="user_report",
+        method="manual_note",
+        dedupe_key="degraded-reading-1",
+        body="我读完了文字替代内容",
+        details={
+            "degraded": True,
+            "reason": "scene:relation:plot",
+            "textAlternative": "区间每次折半。",
+        },
+        db_path=db_path,
+    )
+
+    assert write.status == "applied"
+    assert write.observation["details"] == {
+        "degraded": True,
+        "reason": "scene:relation:plot",
+        "textAlternative": "区间每次折半。",
+    }
+    assert write.observation["capabilityConclusion"] is None
+    listed = list_observations(activity["id"], db_path=db_path)["observations"]
+    assert [row["id"] for row in listed] == [write.observation["id"]]
+    assert _observation_count(db_path) == 1
 
 
 def test_invalid_source_type_and_method_are_rejected(db_path: Path) -> None:

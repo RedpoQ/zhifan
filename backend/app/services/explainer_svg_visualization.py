@@ -32,12 +32,12 @@ MAX_SVG_ATTR_VALUE_CHARS = 4000
 
 SVG_VISUALIZATION_SCRIPT = """(function () {
   "use strict";
-  var node = document.getElementById("explainer-data");
+  var node = document.getElementById("zhifan-shell:explainer-data");
   if (!node) { return; }
   var data = JSON.parse(node.textContent);
-  var titleNode = document.getElementById("title");
+  var titleNode = document.getElementById("zhifan-shell:title");
   if (titleNode) { titleNode.textContent = data.title; }
-  var summaryNode = document.getElementById("summary");
+  var summaryNode = document.getElementById("zhifan-shell:summary");
   if (summaryNode) { summaryNode.textContent = data.summary; }
 
   function fill(template, values) {
@@ -115,7 +115,7 @@ SVG_VISUALIZATION_SCRIPT = """(function () {
     );
   }
 
-  var snapshotButton = document.getElementById("snapshot");
+  var snapshotButton = document.getElementById("zhifan-shell:snapshot");
   if (snapshotButton) {
     snapshotButton.addEventListener("click", function () { emitSnapshot(); });
   }
@@ -141,6 +141,7 @@ SVG_VISUALIZATION_SCRIPT_SHA256 = hashlib.sha256(
 SVG_VISUALIZATION_SCRIPT_LEGACY_SHA256 = frozenset(
     {
         "79007aa2fd4d31a7199e2fec6c5b11e93b335f43428521d0adc96a8425fce1eb",
+        "add42b73a13c8a8b5aa0797875518ae0d00a1757038b5bdd4a5af7ea31633b9a",
     }
 )
 
@@ -154,16 +155,16 @@ SVG_SHELL = """<!DOCTYPE html>
 </head>
 <body>
 <div class="explainer">
-<h1 id="title"></h1>
-<p class="summary" id="summary"></p>
+<h1 id="zhifan-shell:title"></h1>
+<p class="summary" id="zhifan-shell:summary"></p>
 <div class="panel" role="img" aria-label="__ARIA__">
 __SVG__
 </div>
 <div class="actions">
-<button type="button" id="snapshot">记录图解到笔记</button>
+<button type="button" id="zhifan-shell:snapshot">记录图解到笔记</button>
 </div>
 </div>
-<script type="application/json" id="explainer-data">__DATA__</script>
+<script type="application/json" id="zhifan-shell:explainer-data">__DATA__</script>
 <script>__EXECUTABLE_SCRIPT__</script>
 </body>
 </html>
@@ -194,6 +195,8 @@ _ALLOWED_SVG_ATTRS = frozenset(
         "role",
         "aria-label",
         "aria-hidden",
+        "aria-labelledby",
+        "aria-describedby",
         "viewBox",
         "width",
         "height",
@@ -247,7 +250,7 @@ _FORBIDDEN_VALUE_TOKENS = (
     "@",
 )
 _EXPLICIT_REJECTED_ATTRS = frozenset({"style", "href", "xlink:href", "src"})
-_RESERVED_SVG_IDS = frozenset({"title", "summary", "snapshot", "explainer-data"})
+_ARIA_IDREF_ATTRS = frozenset({"aria-labelledby", "aria-describedby"})
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _CLASS_RE = re.compile(r"^[A-Za-z0-9 _-]{0,120}$")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
@@ -285,11 +288,12 @@ def _check_attribute_value(name: str, value: str) -> None:
     for token in _FORBIDDEN_VALUE_TOKENS:
         if token in lowered:
             raise ValueError(f"SVG 属性 {name} 含禁用内容：{token}")
-    if name == "id":
-        if not _ID_RE.match(value.strip()):
-            raise ValueError("SVG id 只允许字母、数字、下划线与连字符。")
-        if value.strip().lower() in _RESERVED_SVG_IDS:
-            raise ValueError("SVG id 不能占用受信外壳节点。")
+    if name == "id" and not _ID_RE.match(value.strip()):
+        raise ValueError("SVG id 只允许字母、数字、下划线与连字符。")
+    if name in _ARIA_IDREF_ATTRS:
+        tokens = value.split()
+        if not tokens or any(not _ID_RE.match(token) for token in tokens):
+            raise ValueError(f"SVG 属性 {name} 只能引用合法的 SVG id。")
     if name == "class" and not _CLASS_RE.match(value.strip()):
         raise ValueError("SVG class 只允许字母、数字、空格、下划线与连字符。")
 

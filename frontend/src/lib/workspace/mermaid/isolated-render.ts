@@ -9,6 +9,7 @@ import {
   MERMAID_LIMITS,
   assertSafeMermaidSvg,
   failValidation,
+  isMermaidDiagnosticCode,
   validateMermaidSource,
   type MermaidDiagnostic,
 } from './contract'
@@ -91,12 +92,14 @@ function parseWorkerResult(value: unknown): IsolatedMermaidResult | null {
   }
   if (!isRecord(value.diagnostic)) return null
   const diagnostic = value.diagnostic
-  if (typeof diagnostic.code !== 'string' || typeof diagnostic.message !== 'string') return null
+  if (!isMermaidDiagnosticCode(diagnostic.code) || typeof diagnostic.message !== 'string') {
+    return null
+  }
   if (typeof diagnostic.textAlternative !== 'string') return null
   return {
     ok: false,
     diagnostic: {
-      code: diagnostic.code as MermaidDiagnostic['code'],
+      code: diagnostic.code,
       message: diagnostic.message,
       textAlternative: diagnostic.textAlternative,
     },

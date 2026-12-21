@@ -88,6 +88,46 @@ describe('ExplainerDegradedNotice（#884）', () => {
   })
 })
 
+describe('ExplainerDegradedNotice 结构化降级字段（#1144）', () => {
+  it('degraded 为真时即使没有原因码也展示统一提示，并渲染文字替代与两个下一步入口', () => {
+    const onContinue = vi.fn()
+    const onRegenerate = vi.fn()
+    render(
+      <ExplainerDegradedNotice
+        degraded
+        reason={null}
+        textAlternative="区间每次折半，可继续阅读。"
+        testId="structured"
+        onContinueReading={onContinue}
+        onRegenerate={onRegenerate}
+      />,
+    )
+    const notice = screen.getByTestId('structured')
+    expect(notice).toHaveAttribute('data-degraded', 'true')
+    expect(notice).toHaveTextContent('已降级为可读内容')
+    expect(screen.getByTestId('structured-text-alternative')).toHaveTextContent(
+      '区间每次折半，可继续阅读。',
+    )
+    const status = screen.getByRole('status')
+    expect(notice.contains(status)).toBe(true)
+    const continueButton = screen.getByTestId('structured-continue')
+    expect(continueButton.closest('[role="status"]')).toBeNull()
+    fireEvent.click(continueButton)
+    expect(onContinue).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('structured-regenerate'))
+    expect(onRegenerate).toHaveBeenCalledTimes(1)
+  })
+
+  it('新增降级原因码映射为面向学习者的中文文案，不泄露原始原因码', () => {
+    for (const reason of ['svg:rejected', 'fallback:incomplete', 'text_alternative:missing']) {
+      const copy = describeExplainerDegradedReason(reason)
+      expect(copy.headline).toMatch(/已降级为可读(内容|讲解)/)
+      expect(copy.headline + copy.detail).not.toContain(reason)
+      expect(copy.detail.length).toBeGreaterThan(0)
+    }
+  })
+})
+
 describe('parseExplainerSnapshotMessage 与同实例 srcDoc 复位（#884）', () => {
   it('忽略非对象、错误 type、非字符串/空白 summary 等畸形快照 payload，并支持 snapshot.markdown 回退', () => {
     for (const bad of [

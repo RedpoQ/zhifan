@@ -29,8 +29,10 @@ import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/c
 import { WORKSPACE_PATH } from '@/lib/routes'
 import {
   decodeExplainerArtifact,
+  decodeExplainerDegradation,
   dropSummaryDuplicates,
   isDeterministicFallback,
+  isExplainerTextCovered,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
 } from '@/lib/workspace/explainer-artifact'
@@ -119,7 +121,9 @@ function ExplainerArticle({
   fallbackBlocks,
   provenance,
   noMaterial,
-  demoFallbackReason = null,
+  degraded = false,
+  degradationReason = null,
+  textAlternative = null,
   visualization = null,
   onAppendToNote,
   onRegenerate,
@@ -134,7 +138,9 @@ function ExplainerArticle({
   /** 服务端记录的生成来源；只有认得出的占位来源会被标出来。 */
   provenance: string
   noMaterial: boolean
-  demoFallbackReason?: string | null
+  degraded?: boolean
+  degradationReason?: string | null
+  textAlternative?: string | null
   visualization?: ExplainerArtifact['visualization']
   onAppendToNote: (text: string) => void
   onRegenerate?: () => void
@@ -143,6 +149,18 @@ function ExplainerArticle({
 }) {
   const isInteractive = complexity === 'interactive' && Boolean(html.trim())
   const blocks = dropSummaryDuplicates(summaryMarkdown, fallbackBlocks)
+  const readingRef = useRef<HTMLDivElement | null>(null)
+  const degradedAlternative =
+    textAlternative && !isExplainerTextCovered(textAlternative, summaryMarkdown, blocks)
+      ? textAlternative
+      : null
+
+  function focusDegradedReading() {
+    const node = readingRef.current
+    if (!node) return
+    node.focus()
+    if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' })
+  }
 
   return (
     <article
@@ -151,6 +169,7 @@ function ExplainerArticle({
           ? 'mx-auto w-full min-w-0 max-w-[56rem] space-y-4'
           : 'mx-auto w-full max-w-[68ch] space-y-4'
       }
+      data-degraded={degraded ? 'true' : 'false'}
       data-visualization-needed={
         visualization ? String(visualization.needed) : undefined
       }
@@ -169,8 +188,11 @@ function ExplainerArticle({
       )}
 
       <ExplainerDegradedNotice
-        reason={demoFallbackReason}
+        reason={degradationReason}
+        degraded={degraded}
+        textAlternative={degradedAlternative}
         testId="explainer-degraded"
+        onContinueReading={degraded ? focusDegradedReading : undefined}
         onRegenerate={onRegenerate}
         regenerating={generating}
       />
@@ -184,7 +206,12 @@ function ExplainerArticle({
         />
       )}
 
-      <div className="group relative mx-auto w-full max-w-[68ch] rounded-card py-1">
+      <div
+        ref={readingRef}
+        tabIndex={-1}
+        data-testid="explainer-reading-body"
+        className="group relative mx-auto w-full max-w-[68ch] rounded-card py-1 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+      >
         <div className="flex items-start justify-between gap-2">
           <h3 className="text-base font-semibold text-[var(--ink)]">{title}</h3>
           {!isInteractive && (
@@ -214,7 +241,8 @@ function ExplainerArticle({
           </p>
         )}
         <ExplainerSummaryDegradedHint
-          reason={demoFallbackReason}
+          reason={degradationReason}
+          degraded={degraded}
           testId="explainer-summary-degraded-hint"
         />
         <MarkdownText
@@ -378,6 +406,7 @@ export function ThreadExplainPane({
   }, [onAppendToNote])
 
   const doc = explainer?.artifact.document
+  const mainDegradation = decodeExplainerDegradation(doc)
   const currentModelId = explainer?.artifact.artifactId ?? null
   const models: ExplainerModelRef[] = explainerModels(
     conversationRefs,
@@ -1054,7 +1083,9 @@ export function ThreadExplainPane({
               summaryMarkdown={doc.summaryMarkdown}
               fallbackBlocks={doc.fallbackBlocks}
               provenance={doc.provenance}
-              demoFallbackReason={doc.demoFallbackReason ?? null}
+              degraded={mainDegradation.degraded}
+              degradationReason={mainDegradation.reason}
+              textAlternative={mainDegradation.textAlternative}
               visualization={doc.visualization ?? null}
               noMaterial={noMaterial}
               iframeRef={mainIframeRef}
@@ -1133,7 +1164,9 @@ export function ThreadExplainPane({
                 summaryMarkdown={selectedState.artifact.summaryMarkdown}
                 fallbackBlocks={selectedState.artifact.fallbackBlocks}
                 provenance={selectedState.artifact.provenance}
-                demoFallbackReason={selectedState.artifact.demoFallbackReason}
+                degraded={selectedState.artifact.degraded}
+                degradationReason={selectedState.artifact.degradationReason}
+                textAlternative={selectedState.artifact.textAlternative}
                 visualization={selectedState.artifact.visualization}
                 noMaterial={false}
                 iframeRef={selectedIframeRef}

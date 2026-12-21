@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -154,3 +155,84 @@ describe('Vega-Lite 受控离线渲染', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
+
+describe('Vega-Lite 合同一致性与空白图拦截', () => {
+  it('合法柱状图与曲线图渲染并输出可审计 artifact digest', async () => {
+    const bar = await renderVegaLiteOffline(BAR_SPEC)
+    expect(bar.status).toBe('rendered')
+    if (bar.status !== 'rendered') return
+    expect(bar.artifactDigest).toMatch(/^[0-9a-f]{64}$/)
+    expect(bar.artifactDigest).toBe(
+      createHash('sha256').update(bar.svg, 'utf8').digest('hex'),
+    )
+
+    const lineSpec = {
+      description: '趋势',
+      data: { values: [{ x: 1, y: 1 }, { x: 2, y: 2 }] },
+      mark: 'line',
+      encoding: {
+        x: { field: 'x', type: 'quantitative' },
+        y: { field: 'y', type: 'quantitative' },
+      },
+    }
+    const line = await renderVegaLiteOffline(lineSpec)
+    expect(line.status).toBe('rendered')
+    if (line.status !== 'rendered') return
+    expect(line.svg).toContain('mark-line')
+    expect(line.artifactDigest).toBe(
+      createHash('sha256').update(line.svg, 'utf8').digest('hex'),
+    )
+  })
+
+  it('空图形标记与零面积柱状图返回结构化空白图降级', async () => {
+    const empty = await renderVegaLiteOffline({
+      ...BAR_SPEC,
+      data: { values: [] },
+    })
+    expect(empty.status).toBe('fallback')
+    if (empty.status !== 'fallback') return
+    expect(empty.reason).toBe('empty_chart')
+    expect(empty.message.length).toBeGreaterThan(0)
+    expect(empty.markDiagnostics?.visibleMarks).toBe(0)
+    expect(empty.artifactDigest).toMatch(/^[0-9a-f]{64}$/)
+
+    const zeroBars = await renderVegaLiteOffline({
+      ...BAR_SPEC,
+      data: { values: [{ x: '甲', y: 0 }, { x: '乙', y: 0 }] },
+    })
+    expect(zeroBars.status).toBe('fallback')
+    if (zeroBars.status !== 'fallback') return
+    expect(zeroBars.reason).toBe('empty_chart')
+    expect(zeroBars.markDiagnostics?.marks).toBeGreaterThan(0)
+    expect(zeroBars.markDiagnostics?.visibleMarks).toBe(0)
+  })
+
+  it('tooltip 支持范围与后端一致，未知字段与零像素组合被拒绝', async () => {
+    const tooltip = {
+      ...BAR_SPEC,
+      mark: { type: 'bar', tooltip: true },
+      encoding: { ...BAR_SPEC.encoding, tooltip: { content: 'data' } },
+    }
+    const rendered = await renderVegaLiteOffline(tooltip)
+    expect(rendered.status).toBe('rendered')
+
+    const badTooltip = {
+      ...BAR_SPEC,
+      encoding: { ...BAR_SPEC.encoding, tooltip: { content: 'expr' } },
+    }
+    await expectFallback(badTooltip, 'invalid_tooltip')
+
+    const unknownKey = {
+      ...BAR_SPEC,
+      encoding: { ...BAR_SPEC.encoding, y: { ...BAR_SPEC.encoding.y, bogus: 1 } },
+    }
+    await expectFallback(unknownKey, 'unsupported_key')
+
+    const barLog = {
+      ...BAR_SPEC,
+      encoding: { ...BAR_SPEC.encoding, y: { ...BAR_SPEC.encoding.y, scale: { type: 'log' } } },
+    }
+    await expectFallback(barLog, 'zero_pixel_combination')
+  })
+})
+

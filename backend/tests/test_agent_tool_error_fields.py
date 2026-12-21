@@ -49,7 +49,7 @@ TITLE = "教我二分查找"
 
 CARD_BLOCKS: tuple[dict[str, object], ...] = (
     {"component": "markdown", "props": {"text": "先看正文"}},
-    {"component": "choice", "props": {"title": "选一个"}},
+    {"component": "choice", "props": {"prompt": "占位", "options": ["占位一", "占位二"]}},
 )
 
 REJECTED_STEM = "下面哪一项是二分查找的结论？"
@@ -301,7 +301,7 @@ def test_a_missing_reference_answer_names_that_argument(db_path: Path) -> None:
         "title": TITLE,
         "blocks": [
             {"component": "markdown", "props": {"text": "先看正文"}},
-            {"component": "shortAnswer", "props": {"title": "写下你的想法"}},
+            {"component": "shortAnswer", "props": {"prompt": "（占位）"}},
         ],
         "practiceQuestion": {
             "type": "open_discussion",

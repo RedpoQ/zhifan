@@ -52,7 +52,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -66,84 +66,71 @@ from app.services import (
     review_session_service,
     study_thread_coach_review,
 )
-from app.services.agent import prompt as prompt_builder
-from app.services.agent import selection_context
+from app.services.agent import (
+    prompt as prompt_builder,
+    selection_context,
+    study_thread_source,
+)
 from app.services.agent.context_stamp import note_binding_from_context
-from app.services.agent import study_thread_source
-from app.services.agent.material_context import (
-    MATERIAL_STATUSES as MATERIAL_STATUSES,
-)
-from app.services.agent.material_context import (
-    MATERIAL_TRUNCATION_MARK as MATERIAL_TRUNCATION_MARK,
-)
-from app.services.agent.material_context import (
-    MAX_MATERIAL_CHARS as MAX_MATERIAL_CHARS,
-)
-from app.services.agent.material_context import (
-    MaterialContext,
-    MaterialOutlineSegment,
-    fingerprint,
-)
-from app.services.agent.learning_state_projection import (
-    DUE_NOT_PROVIDED_REASON as DUE_NOT_PROVIDED_REASON,
-)
-from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_GOAL_CHARS as MAX_SNAPSHOT_GOAL_CHARS,
-)
-from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_ITEMS as MAX_SNAPSHOT_ITEMS,
-)
-from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_JUDGMENT_CHARS as MAX_SNAPSHOT_JUDGMENT_CHARS,
-)
-from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_NOTES_CHARS as MAX_SNAPSHOT_NOTES_CHARS,
-)
-from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_REVIEW_CHARS as MAX_SNAPSHOT_REVIEW_CHARS,
-)
-from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_WEAKNESS_CHARS as MAX_SNAPSHOT_WEAKNESS_CHARS,
-)
-from app.services.agent.learning_state_projection import (
-    NOT_PROVIDED as NOT_PROVIDED,
-)
-from app.services.agent.learning_state_projection import (
-    SNAPSHOT_READ_WINDOW as SNAPSHOT_READ_WINDOW,
-)
-from app.services.agent.learning_state_projection import (
-    WEAKNESS_SOURCE as WEAKNESS_SOURCE,
-)
-from app.services.agent.learning_state_projection import (
-    bounded_mapping as bounded_mapping,
-)
-from app.services.agent.learning_state_projection import (
-    bounded_records as bounded_records,
-)
-from app.services.agent.learning_state_projection import (
-    resolve_learning_state as _resolve_learning_state,
-)
 from app.services.agent.global_learning_state import (
     resolve_global_learning_state as _resolve_global_learning_state,
 )
 from app.services.agent.learning_state_projection import (
+    DUE_NOT_PROVIDED_REASON as DUE_NOT_PROVIDED_REASON,
+    MAX_SNAPSHOT_GOAL_CHARS as MAX_SNAPSHOT_GOAL_CHARS,
+    MAX_SNAPSHOT_ITEMS as MAX_SNAPSHOT_ITEMS,
+    MAX_SNAPSHOT_JUDGMENT_CHARS as MAX_SNAPSHOT_JUDGMENT_CHARS,
+    MAX_SNAPSHOT_NOTES_CHARS as MAX_SNAPSHOT_NOTES_CHARS,
+    MAX_SNAPSHOT_REVIEW_CHARS as MAX_SNAPSHOT_REVIEW_CHARS,
+    MAX_SNAPSHOT_WEAKNESS_CHARS as MAX_SNAPSHOT_WEAKNESS_CHARS,
+    NOT_PROVIDED as NOT_PROVIDED,
+    SNAPSHOT_READ_WINDOW as SNAPSHOT_READ_WINDOW,
+    WEAKNESS_SOURCE as WEAKNESS_SOURCE,
+    bounded_mapping as bounded_mapping,
+    bounded_records as bounded_records,
+    resolve_learning_state as _resolve_learning_state,
     unit_weaknesses as unit_weaknesses,
 )
+from app.services.agent.material_context import (
+    MATERIAL_STATUSES as MATERIAL_STATUSES,
+    MATERIAL_TRUNCATION_MARK as MATERIAL_TRUNCATION_MARK,
+    MAX_MATERIAL_CHARS as MAX_MATERIAL_CHARS,
+    MaterialContext,
+    MaterialOutlineSegment,
+    fingerprint,
+)
 from app.services.agent.thread_context_projection import (
+    MAX_RECENT_OBSERVATIONS as MAX_RECENT_OBSERVATIONS,
+    MAX_RECENT_OBSERVATIONS_CHARS as MAX_RECENT_OBSERVATIONS_CHARS,
     MAX_THREAD_QUOTE_CHARS as MAX_THREAD_QUOTE_CHARS,
+    RECENT_OBSERVATIONS_SOURCE as RECENT_OBSERVATIONS_SOURCE,
+    THREAD_NOTE_STATES as THREAD_NOTE_STATES,
     THREAD_QUOTE_TRUNCATION_MARK as THREAD_QUOTE_TRUNCATION_MARK,
+    THREAD_SOURCE_STATES as THREAD_SOURCE_STATES,
+    as_mapping as _as_mapping,
+    binding_state as _binding_state,
+    bound_quote as _bounded_quote,
+    int_or_none as _int_or_none,
+    note_state_hint as _note_state_hint,
     project_continuity_state,
     project_due_review,
+    project_recent_observations,
+    recent_observation_scope,
+    text as _text,
+    thread_source as _thread_source,
+    thread_source_state as _thread_source_state,
 )
 from app.services.agent.thread_submission import (
     ThreadSubmission,
     project_thread_submission,
 )
+
 _bounded_mapping = bounded_mapping
 _bounded_records = bounded_records
 _read_unit_weaknesses = unit_weaknesses
 from app.services.agent.run_service import AgentError
 from app.services.study_thread_common import StudyThreadError
+from app.storage import activity_repository, get_readonly_connection
 
 if TYPE_CHECKING:  # pragma: no cover - typing only; the import is local at runtime
     from app.services.agent.recall_projection import RecallProjection
@@ -168,10 +155,6 @@ MAX_THREAD_CHECKPOINTS = 4
 #: the same reason it exists: it is text quoted into the prompt.
 MAX_RECALL_ITEMS = 3
 MAX_RECALL_CHARS = 600
-#: The thread's binding may be absent or unusable; the states are the owner's
-#: vocabulary (bundle ``artifactNoteState`` / ``sourceState``) plus ``none``.
-THREAD_NOTE_STATES = frozenset({"ready", "missing", "deleted"})
-THREAD_SOURCE_STATES = frozenset({"none", "ready", "missing", "unlocatable"})
 GOAL_DESCRIPTION_TRUNCATION_MARK = "…（目标说明已截断）"
 #: The middle of a truncated artifact note: ``{omitted}`` is the exact character
 #: count the model cannot see, so "there is more" is never a vague claim.
@@ -350,6 +333,7 @@ class ThreadContext:
     checkpoints: tuple[ThreadCheckpoint, ...]
     omitted_checkpoints: int
     objective_version_id: str | None = None
+    explainer_revision_id: str | None = None
     #: The thread's most recent saved answer, projected from the bundle's
     #: ``latestSubmission`` (#355). ``None`` is "this thread has no saved answer";
     #: a row that cannot be sent safely is carried as ``unavailable`` instead, so
@@ -412,6 +396,7 @@ class LearningContext:
     recall: RecallProjection | None = None
     personal_facts: dict[str, object] | None = None
     selection: selection_context.VerifiedSelection | None = None
+    recent_observations: dict[str, object] | None = None
 
     def __bool__(self) -> bool:
         return any(
@@ -426,6 +411,7 @@ class LearningContext:
             "selection": None if self.selection is None else self.selection.to_wire(),
             "thread": None if self.thread is None else self.thread.to_wire(),
             "learningState": self.learning_state,
+            "recentObservations": self.recent_observations,
             "recall": None if self.recall is None else self.recall.to_wire(),
             "personalFacts": self.personal_facts,
             "stamp": {**self.stamp(), "snapshotAt": self.snapshot_at},
@@ -517,6 +503,7 @@ class LearningContext:
             "selection": None if self.selection is None else self.selection.to_wire(),
             "thread": None if self.thread is None else self.thread.to_wire(),
             "learningState": self.learning_state,
+            "recentObservations": self.recent_observations,
             "recall": None if self.recall is None else self.recall.to_wire(),
             "personalFacts": self.personal_facts,
         }
@@ -626,6 +613,11 @@ def resolve_learning_context(
                 thread=thread,
                 as_of=as_of,
             )
+        recent_observations = _resolve_recent_observations(
+            recent_observation_scope(thread=thread, material=material),
+            db_path=db_path,
+            as_of=as_of,
+        )
     resolved = LearningContext(
         goal=goal,
         material=material,
@@ -633,6 +625,7 @@ def resolve_learning_context(
         learning_state=learning_state,
         snapshot_at=as_of if learning_state is not None else None,
         selection=verified,
+        recent_observations=recent_observations,
     )
     if verified is not None and goal is None and material is None and thread is None:
         return resolved
@@ -649,6 +642,38 @@ def resolve_learning_context(
         resolved, recall=recall, db_path=db_path
     )
     return replace(resolved, learning_state=state, recall=recall, personal_facts=facts)
+
+def _resolve_recent_observations(
+    scope: Mapping[str, object], *, db_path: Path | str, as_of: str
+) -> dict[str, object]:
+    """Read the bounded recent Observations inside the resolved scope.
+
+    Pure read: an empty scope touches no database, and every supplied dimension
+    is enforced by the storage query. Revoked rows are filtered before bounding.
+    """
+
+    if not any(scope.values()):
+        return project_recent_observations((), as_of=as_of, scope=scope)
+    from app.services.agent import memory_control
+    revoked = memory_control.read_global_revoked_refs(db_path=db_path)
+    with closing(get_readonly_connection(db_path)) as conn:
+        rows = activity_repository.list_recent_observations(
+            conn,
+            study_thread_id=scope.get("studyThreadId"),
+            objective_version_id=scope.get("objectiveVersionId"),
+            content_revision_id=scope.get("contentRevisionId"),
+            learning_unit_id=scope.get("learningUnitId"),
+            document_id=scope.get("documentId"),
+            limit=SNAPSHOT_READ_WINDOW,
+        )
+    return project_recent_observations(
+        [dict(row) for row in rows],
+        as_of=as_of,
+        scope=scope,
+        revoked_refs=revoked,
+        window_full=len(rows) >= SNAPSHOT_READ_WINDOW,
+    )
+
 
 def _resolve_thread(
     thread_id: str, *, db_path: Path | str, include_submission: bool = True,
@@ -724,10 +749,23 @@ def _resolve_thread(
         )
     revision = raw_thread.get("revision")
     accepted = {} if gone or not include_submission else bundle
+    explainer_state = _as_mapping(bundle.get("explainerState"))
+    explainer_artifact = (
+        None if explainer_state is None else _text(explainer_state.get("artifactId"))
+    )
+    explainer_revision = (
+        None if explainer_state is None else _int_or_none(explainer_state.get("revision"))
+    )
+    explainer_revision_id = (
+        None
+        if gone or explainer_artifact is None or not explainer_revision
+        else f"explainer:{explainer_artifact}:r{explainer_revision}"
+    )
     return ThreadContext(
         id=owner_thread_id,
         revision=_int_or_none(revision) or 0,
         objective_version_id=None if gone else _text(fields.get("objectiveVersionId")),
+        explainer_revision_id=explainer_revision_id,
         updated_at=None if gone else _text(fields.get("updatedAt")),
         conversation_id=None if gone else _text(fields.get("conversationId")),
         title=None if gone else _text(fields.get("title")),
@@ -928,70 +966,6 @@ def _thread_checkpoints(raw: object) -> tuple[tuple[ThreadCheckpoint, ...], int]
             )
         )
     return tuple(built), max(len(ordered) - len(built), 0)
-
-
-def _int_or_none(value: object) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    return None
-
-
-def _bounded_quote(value: object) -> str | None:
-    text = _text(value)
-    if text is None:
-        return None
-    if len(text) > MAX_THREAD_QUOTE_CHARS:
-        return text[:MAX_THREAD_QUOTE_CHARS] + THREAD_QUOTE_TRUNCATION_MARK
-    return text
-
-
-def _thread_source(source: Mapping[str, object] | None) -> dict[str, object] | None:
-    """The versioned bindings a source ref may carry (nothing else is copied)."""
-
-    if not source:
-        return None
-    kept = {
-        key: _text(source.get(key))
-        for key in ("documentId", "learningUnitId", "chunkId", "contentRevisionId")
-        if _text(source.get(key)) is not None
-    }
-    return kept or None
-
-
-def _binding_state(value: object) -> tuple[str | None, object]:
-    """Read one ``{status, <object>}`` binding state, tolerating a bare status."""
-
-    if isinstance(value, Mapping):
-        status = _text(value.get("status"))
-        payload = next(
-            (value[key] for key in ("note", "source") if key in value), None
-        )
-        return status, payload
-    return _text(value), None
-
-
-def _thread_source_state(value: object, source: Mapping[str, object] | None) -> str:
-    state = _text(value)
-    if state in THREAD_SOURCE_STATES:
-        return state
-    # An unknown label is never upgraded to "ready": what is unsure about the
-    # location must not be sent as if it were exact text.
-    return "none" if source is None else "unlocatable"
-
-
-def _note_state_hint(state: str | None) -> str:
-    return state if state in THREAD_NOTE_STATES else "missing"
-
-
-def _as_mapping(value: object) -> Mapping[str, object] | None:
-    return value if isinstance(value, Mapping) else None
-
-
-def _text(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    stripped = value.strip()
-    return stripped or None
 
 
 @contextmanager
@@ -1289,10 +1263,13 @@ __all__ = [
     "MAX_MATERIAL_CHARS",
     "MAX_RECALL_CHARS",
     "MAX_RECALL_ITEMS",
+    "MAX_RECENT_OBSERVATIONS",
+    "MAX_RECENT_OBSERVATIONS_CHARS",
     "MAX_THREAD_CHECKPOINTS",
     "MAX_THREAD_NOTE_CHARS",
     "MAX_THREAD_PROBLEM_CHARS",
     "MAX_THREAD_QUOTE_CHARS",
+    "RECENT_OBSERVATIONS_SOURCE",
     "THREAD_NOTE_HEAD_CHARS",
     "THREAD_NOTE_STATES",
     "THREAD_NOTE_TAIL_CHARS",

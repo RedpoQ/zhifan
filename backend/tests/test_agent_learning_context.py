@@ -204,6 +204,7 @@ def test_context_wire_state_is_json_serializable_and_additive() -> None:
         "selection",
         "thread",
         "learningState",
+        "recentObservations",
         "recall",
         "personalFacts",
         "stamp",
@@ -674,3 +675,59 @@ def test_prompt_state_field_paths_match_the_committed_panel_contract(
     # Every explicit "not provided" shape the panel must label is part of the contract.
     assert "observed.review.due.state" in paths
     assert "observed.review.due.reason" in paths
+
+
+def test_recent_observations_are_not_provided_without_a_scope_dimension(
+    tmp_path: Path,
+) -> None:
+    db_path = _goal_db(tmp_path)
+
+    context = learning_context.resolve_learning_context(
+        db_path=db_path,
+        goal_id="goal-context-test",
+        snapshot_at="2026-01-02T00:00:00+00:00",
+    )
+
+    recent = context.to_wire()["recentObservations"]
+    assert recent["state"] == "not_provided"
+    assert recent["source"] == "storage.activity_repository.list_recent_observations"
+    assert recent["reason"] == "requires_study_thread_objective_or_revision"
+    assert recent["missingDimensions"] == [
+        "studyThreadId",
+        "objectiveVersionId",
+        "contentRevisionId",
+        "learningUnitId",
+        "documentId",
+    ]
+    rendered = prompt.render_context_sections(context._model_view())
+    assert prompt.SECTION_RECENT_OBSERVATIONS not in rendered
+
+
+def test_unscoped_recent_observations_still_produce_wait_turn_guidance(
+    tmp_path: Path,
+) -> None:
+    from app.services.agent.teaching_decision_types import HelpLevel
+    from app.services.agent.teaching_turn_guidance import (
+        build_teaching_turn_guidance,
+    )
+    from app.services.assistance_policy import MediaForm
+
+    db_path = _goal_db(tmp_path)
+    context = learning_context.resolve_learning_context(
+        db_path=db_path,
+        goal_id="goal-context-test",
+        snapshot_at="2026-01-02T00:00:00+00:00",
+    )
+    guidance = build_teaching_turn_guidance(context.to_wire())
+    wire = guidance.to_wire()
+
+    assert guidance.help_level is HelpLevel.WAIT
+    assert guidance.media_form is MediaForm.NONE
+    assert guidance.require_output_before_reveal is False
+    assert wire["visualRoute"] is None
+    assert "no_attempt_evidence" in guidance.reason_codes
+    assert guidance.basis_references is not None
+    assert guidance.basis_references.attempt_ids == ()
+    assert guidance.basis_references.observation_ids == ()
+    assert guidance.basis_references.prior_activity_id is None
+    assert guidance.basis_references.source == "none"
