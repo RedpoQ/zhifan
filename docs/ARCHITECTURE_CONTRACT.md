@@ -82,7 +82,7 @@
 | Storage：Goal/Objective | 密封版本集的事务内原语 | 版本集不可变性与 `BEGIN IMMEDIATE` 所有权 | `version_set_transaction`、`get_*_version`、`insert_*` | `app/storage/goal_objective_repository.py` |
 | 数据模型与纯契约 | Pydantic API 模型、题型归一、学习者文本契约 | 无持久状态；纯函数/常量 | `app.models.schemas`、`normalize_question_type`、`require_learner_text_contract` | `app/models/`（`schemas.py`、`question_types.py`、`question_delivery.py`、`desktop_config.py`） |
 
-`app/services/` 共 138 个业务模块 + `__init__.py`（另 `agent/` 子包 89 个模块 + `__init__.py`；2026-12-21 本候选按计数命令核对，含 3 个未接入产品的实验模块：辅助策略 2 个、可视化能力路由 1 个）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l` 与 `ls app/services/agent/*.py | grep -v __init__ | wc -l`。
+`app/services/` 共 143 个业务模块 + `__init__.py`（另 `agent/` 子包 89 个模块 + `__init__.py`；2026-12-21 本候选按计数命令核对，含 3 个未接入产品的实验模块：辅助策略 2 个、可视化能力路由 1 个）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l` 与 `ls app/services/agent/*.py | grep -v __init__ | wc -l`。
 
 ### 2.2 前端
 
