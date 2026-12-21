@@ -338,3 +338,20 @@ fc "%SMOKE%\before.txt" "%SMOKE%\after.txt"
 - 不打开 `https://` 外链、不打开用户文件、不做「用指定浏览器打开」。
 - 不清理历史缓存之外的东西：预览目录里非本模块命名的文件永远不动。
 - 缓存目录里的旧预览在应用退出后**不会**主动删除（下次写入时按保留上限回收）；用户可随时手删。
+
+### 6.4 离线真机验证基线与视觉评审（#1114，L1/L2）
+
+模板产物的离线真机基线由 Playwright 驱动本机已安装 Chromium 运行（不下载浏览器、不访问外网）：
+
+```bash
+bash scripts/frontend-node.sh node scripts/explainer-export-baseline.mjs
+```
+
+脚本默认打开模板夹具 `desktop/internal/preview/testdata/study-thread-explainer.html`，在离线上下文
+与请求拦截下断言：零外部请求/失败请求、零脚本与资源元素、关键结构与转义内容在场、两个固定视口
+无溢出/无重叠、可见文本 WCAG AA 对比度达标、截图尺寸与绘制稳定。产物只写
+`.logs/explainer-export-baseline/<run-id>/`（`evidence.json`、`report.md`、截图与失败快照）。
+纯逻辑回归在 `frontend/src/lib/study-thread/explainer-export-baseline.test.ts`。
+反模板、层级、对比、可读性与文字替代的人工/自动复核项见
+[EXPLAINER_HTML_VISUAL_REVIEW.md](EXPLAINER_HTML_VISUAL_REVIEW.md)。截图哈希只作本次运行内的
+可重复证据，不承诺跨平台像素一致；L3 真实模型质量与 L4 真人学习成效为 `NOT RUN`。
