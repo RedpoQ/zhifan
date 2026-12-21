@@ -26,7 +26,7 @@ export function BrandMark({ className = "w-7 h-7" }: { className?: string }) {
       <path
         d="M13.2 4.9L10.1 7.9C9.72 8.28 9.5 8.8 9.5 9.35V36.8C9.5 38.46 10.84 39.8 12.5 39.8H35.2C35.75 39.8 36.28 39.58 36.66 39.2L38.1 37.75V35.2H12.5V6.6L13.2 4.9Z"
         fill={`url(#${uid}-spine)`}
-        stroke="#17202A"
+        stroke="var(--ink-secondary)"
         strokeWidth="1.35"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -38,14 +38,14 @@ export function BrandMark({ className = "w-7 h-7" }: { className?: string }) {
       <path
         d="M12.5 6.8C12.5 5.25 13.75 4 15.3 4H29.8L38.5 12.7V34C38.5 35.55 37.25 36.8 35.7 36.8H15.3C13.75 36.8 12.5 35.55 12.5 34V6.8Z"
         fill={`url(#${uid}-glaze)`}
-        stroke="#17202A"
+        stroke="var(--ink-secondary)"
         strokeWidth="1.35"
         strokeLinejoin="round"
       />
       <path
         d="M29.8 4V10.8C29.8 11.85 30.65 12.7 31.7 12.7H38.5L29.8 4Z"
         fill={`url(#${uid}-fold)`}
-        stroke="#17202A"
+        stroke="var(--ink-secondary)"
         strokeWidth="1.35"
         strokeLinejoin="round"
       />
