@@ -199,7 +199,7 @@ def test_a_bound_practice_choice_is_judged_from_the_frozen_standard(
                 "component": "choice",
                 "props": {
                     "prompt": "/26 掩码下，两个主机的网络地址分别是？",
-                    "options": [],
+                    "options": ["占位一", "占位二"],
                 },
             }
         ],
@@ -266,7 +266,7 @@ def test_a_bound_practice_choice_is_judged_from_the_frozen_standard(
                 "component": "choice",
                 "props": {
                     "prompt": "/26 掩码下，两个主机的网络地址分别是？",
-                    "options": [],
+                    "options": ["占位一", "占位二"],
                 },
             }
         ],

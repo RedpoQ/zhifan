@@ -13,7 +13,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from app.services.agent.openui_catalog import OPENUI_CATALOG_V2_COMPONENTS
+from app.services.agent.openui_catalog import (
+    OPENUI_CATALOG_V2_COMPONENTS,
+    OPENUI_MAX_COMPONENTS,
+    validate_openui_component_props,
+    validate_openui_slider_references,
+)
 from app.services.explainer_document import validate_explainer_document
 
 SUBMITTABLE_COMPONENT_KINDS = {
@@ -34,6 +39,40 @@ def openui_components(document: Any) -> list[Mapping[str, Any]] | None:
     return [item for item in document if isinstance(item, Mapping)]
 
 
+def _component_props(block: Mapping[str, Any]) -> Any:
+    if "props" in block:
+        return block["props"]
+    return {
+        key: value for key, value in block.items() if key not in ("id", "component")
+    }
+
+
+def _document_props_entries(
+    components: Sequence[Mapping[str, Any]],
+) -> list[tuple[str, str, Mapping[str, Any]]]:
+    entries: list[tuple[str, str, Mapping[str, Any]]] = []
+    for index, block in enumerate(components, start=1):
+        component = block.get("component")
+        if (
+            not isinstance(component, str)
+            or component not in OPENUI_CATALOG_V2_COMPONENTS
+        ):
+            continue
+        component_id = block.get("id")
+        label = (
+            component_id
+            if isinstance(component_id, str) and component_id.strip()
+            else f"#{index}"
+        )
+        props = _component_props(block)
+        if not isinstance(props, Mapping):
+            raise ValueError(f"组件 {label} 的 props 必须是对象。")
+        validate_openui_component_props(component, props, component_id=label)
+        entries.append((label, component, props))
+    validate_openui_slider_references(entries)
+    return entries
+
+
 def validate_revision_document(kind: str, document: Any) -> None:
     if kind == "interactive_html":
         validate_explainer_document(document)
@@ -43,7 +82,10 @@ def validate_revision_document(kind: str, document: Any) -> None:
     components = openui_components(document)
     if components is None or not components:
         raise ValueError("交互内容必须是非空的组件数组。")
+    if len(components) > OPENUI_MAX_COMPONENTS:
+        raise ValueError(f"交互内容组件数量超过上限 {OPENUI_MAX_COMPONENTS}。")
     seen: set[str] = set()
+    entries: list[tuple[str, str, Mapping[str, Any]]] = []
     for index, block in enumerate(components, start=1):
         component_id = block.get("id")
         if not isinstance(component_id, str) or not component_id.strip():
@@ -57,9 +99,12 @@ def validate_revision_document(kind: str, document: Any) -> None:
             or component not in OPENUI_CATALOG_V2_COMPONENTS
         ):
             raise ValueError(f"组件不在 OpenUI v2 白名单内：{component!r}")
-        props = block.get("props")
-        if props is not None and not isinstance(props, Mapping):
+        props = _component_props(block)
+        if not isinstance(props, Mapping):
             raise ValueError(f"组件 {component_id} 的 props 必须是对象。")
+        validate_openui_component_props(component, props, component_id=component_id)
+        entries.append((component_id, component, props))
+    validate_openui_slider_references(entries)
 
 
 def submission_component_issue(
@@ -92,4 +137,8 @@ def submission_component_issue(
         return "该交互组件不是正式作答控件，拖动或调参不会记为作答。"
     if answer_kind is not None and answer_kind != expected_kind:
         return "回答类型与组件类型不匹配。"
+    try:
+        _document_props_entries(components)
+    except ValueError as exc:
+        return f"交互内容结构不合法：{exc}"
     return None

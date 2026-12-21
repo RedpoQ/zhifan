@@ -9,6 +9,7 @@ exist; they do not add a renderer, script, schema or product route.
 
 from __future__ import annotations
 
+import importlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -28,6 +29,142 @@ DEFAULT_FALLBACK_IDS = (
 
 class VisualCapabilityError(ValueError):
     """A request or registry outside the closed capability contract."""
+
+
+@dataclass(frozen=True, slots=True)
+class SchemaRefValidator:
+    module: str
+    attribute: str
+
+
+@dataclass(frozen=True, slots=True)
+class SchemaRefTarget:
+    schema_ref: str
+    validators: tuple[SchemaRefValidator, ...]
+    variant: str | None = None
+
+
+_OPENUI_SCHEMA_PREFIX = "openui:catalog_v2:"
+_OPENUI_VALIDATOR = SchemaRefValidator(
+    "app.services.agent.openui_catalog", "validate_openui_component_props"
+)
+_SCHEMA_REF_VALIDATORS: Mapping[str, SchemaRefTarget] = {
+    "explainer_visualization_plan+svg_allowlist": SchemaRefTarget(
+        "explainer_visualization_plan+svg_allowlist",
+        (
+            SchemaRefValidator(
+                "app.services.explainer_visualization_plan",
+                "validate_visualization_plan",
+            ),
+            SchemaRefValidator(
+                "app.services.explainer_svg_visualization", "validate_inline_svg"
+            ),
+        ),
+    ),
+    "explainer_document": SchemaRefTarget(
+        "explainer_document",
+        (
+            SchemaRefValidator(
+                "app.services.explainer_document", "validate_explainer_document"
+            ),
+        ),
+    ),
+    "explainer_demo_contract": SchemaRefTarget(
+        "explainer_demo_contract",
+        (
+            SchemaRefValidator(
+                "app.services.explainer_demo_contract", "validate_data_demo"
+            ),
+        ),
+    ),
+    "explainer_demo_contract:param:quadratic": SchemaRefTarget(
+        "explainer_demo_contract:param:quadratic",
+        (
+            SchemaRefValidator(
+                "app.services.explainer_demo_contract", "parse_param_demo"
+            ),
+        ),
+        variant="quadratic",
+    ),
+    "explainer_generic_contract:process": SchemaRefTarget(
+        "explainer_generic_contract:process",
+        (
+            SchemaRefValidator(
+                "app.services.explainer_generic_contract", "parse_generic_scene"
+            ),
+        ),
+        variant="process",
+    ),
+    "explainer_generic_contract:trace": SchemaRefTarget(
+        "explainer_generic_contract:trace",
+        (
+            SchemaRefValidator(
+                "app.services.explainer_generic_contract", "parse_generic_scene"
+            ),
+        ),
+        variant="trace",
+    ),
+    "explainer_generic_plot_contract:relation": SchemaRefTarget(
+        "explainer_generic_plot_contract:relation",
+        (
+            SchemaRefValidator(
+                "app.services.explainer_generic_plot_contract", "parse_relation_scene"
+            ),
+        ),
+        variant="relation",
+    ),
+    "explainer_generic_plot_contract:vector": SchemaRefTarget(
+        "explainer_generic_plot_contract:vector",
+        (
+            SchemaRefValidator(
+                "app.services.explainer_generic_plot_contract", "parse_vector_scene"
+            ),
+        ),
+        variant="vector",
+    ),
+    "markdown_text_only_no_html_links": SchemaRefTarget(
+        "markdown_text_only_no_html_links", (_OPENUI_VALIDATOR,), variant="markdown"
+    ),
+}
+
+
+def resolve_schema_ref(schema_ref: str) -> SchemaRefTarget:
+    """Resolve a capability's ``schema_ref`` to its real backend validators."""
+
+    if not isinstance(schema_ref, str) or not schema_ref.strip():
+        raise VisualCapabilityError("schema_ref must be a non-empty string")
+    from app.services.agent.openui_catalog import OPENUI_CATALOG_V2_SPEC
+
+    if schema_ref.startswith(_OPENUI_SCHEMA_PREFIX):
+        component = schema_ref.removeprefix(_OPENUI_SCHEMA_PREFIX)
+        if component not in OPENUI_CATALOG_V2_SPEC:
+            raise VisualCapabilityError(
+                f"unknown openui catalog component in schema_ref: {component}"
+            )
+        target = SchemaRefTarget(schema_ref, (_OPENUI_VALIDATOR,), variant=component)
+    else:
+        target = _SCHEMA_REF_VALIDATORS.get(schema_ref)
+        if target is None:
+            raise VisualCapabilityError(f"unmapped schema_ref: {schema_ref}")
+    if (
+        any(
+            validator.attribute == _OPENUI_VALIDATOR.attribute
+            for validator in target.validators
+        )
+        and target.variant not in OPENUI_CATALOG_V2_SPEC
+    ):
+        raise VisualCapabilityError(
+            f"schema_ref {schema_ref} names unknown openui component: "
+            f"{target.variant}"
+        )
+    for validator in target.validators:
+        module = importlib.import_module(validator.module)
+        if not callable(getattr(module, validator.attribute, None)):
+            raise VisualCapabilityError(
+                f"schema_ref {schema_ref} validator is missing: "
+                f"{validator.module}.{validator.attribute}"
+            )
+    return target
 
 
 @dataclass(frozen=True, slots=True)
@@ -560,10 +697,13 @@ __all__ = [
     "INTERACTIONS",
     "REGISTRY_VERSION",
     "RouteDecision",
+    "SchemaRefTarget",
+    "SchemaRefValidator",
     "VisualCapability",
     "VisualCapabilityError",
     "VisualRequest",
     "capability_by_id",
+    "resolve_schema_ref",
     "route_visual",
     "validate_registry",
 ]

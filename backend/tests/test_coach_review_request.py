@@ -534,7 +534,11 @@ def _artifact(
         kind="openui",
         title="因果链判断",
         document=document if document is not None else [
-            {"id": "q1", "component": "choice", "props": {"prompt": "因果方向"}}
+            {
+                "id": "q1",
+                "component": "choice",
+                "props": {"prompt": "因果方向", "options": ["甲导致乙", "乙导致甲"]},
+            }
         ],
         raw="[]",
         sources=[],
