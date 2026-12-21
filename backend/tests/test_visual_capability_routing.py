@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 
 import pytest
 
+from app.services.agent.openui_catalog import OPENUI_CATALOG_V2_SPEC
+from app.services.explainer_demo_contract import FAMILY_PARAM_IDS
+from app.services.explainer_generic_contract_base import GENERIC_KINDS
 from app.services.visual_capability_routing import (
     DEFAULT_REGISTRY,
     REGISTRY_VERSION,
@@ -13,9 +17,13 @@ from app.services.visual_capability_routing import (
     VisualCapabilityError,
     VisualRequest,
     capability_by_id,
+    resolve_schema_ref,
     route_visual,
     validate_registry,
 )
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MARKDOWN_RENDERER = REPO_ROOT / "frontend" / "src" / "components" / "ui" / "markdown-text.tsx"
 
 
 def test_default_registry_is_closed_and_contains_existing_renderers() -> None:
@@ -166,3 +174,51 @@ def test_offline_runner_audits_current_layers_and_zero_budget() -> None:
     assert report["budget"]["networkCalls"] == 0
     assert report["evidenceLevels"]["L3"].startswith("NOT RUN")
     assert report["evidenceLevels"]["L4"].startswith("NOT RUN")
+
+
+def test_every_registry_schema_ref_resolves_to_a_real_validator() -> None:
+    for capability in DEFAULT_REGISTRY:
+        target = resolve_schema_ref(capability.schema_ref)
+        assert target.schema_ref == capability.schema_ref
+        assert target.validators
+        for validator in target.validators:
+            module = importlib.import_module(validator.module)
+            assert callable(getattr(module, validator.attribute)), (
+                f"{capability.id} -> {validator.module}.{validator.attribute}"
+            )
+        if capability.family == "openui_component":
+            assert capability.schema_ref.startswith("openui:catalog_v2:")
+            assert target.variant == capability.id.removeprefix("openui.")
+            assert target.variant in OPENUI_CATALOG_V2_SPEC
+        if capability.schema_ref.startswith("explainer_generic_contract:"):
+            assert target.variant in GENERIC_KINDS
+        if capability.schema_ref.startswith("explainer_demo_contract:param:"):
+            assert target.variant in FAMILY_PARAM_IDS
+
+
+def test_unknown_or_missing_schema_ref_fails_resolution() -> None:
+    for bad_ref in ("", "   ", "missing_schema_ref", "openui:catalog_v2:unknown"):
+        with pytest.raises(VisualCapabilityError):
+            resolve_schema_ref(bad_ref)
+    unmapped = VisualCapability(
+        id="test.unmapped-schema",
+        version=1,
+        family="text",
+        renderer="x",
+        needs=("rich_text",),
+        interaction="none",
+        compute_owner=None,
+        safety_surface="text",
+        schema_ref="learn_missing_validator",
+    )
+    with pytest.raises(VisualCapabilityError):
+        resolve_schema_ref(unmapped.schema_ref)
+
+
+def test_markdown_text_schema_ref_matches_the_safe_renderer_contract() -> None:
+    target = resolve_schema_ref("markdown_text_only_no_html_links")
+    assert target.variant == "markdown"
+    assert target.variant in OPENUI_CATALOG_V2_SPEC
+    source = MARKDOWN_RENDERER.read_text(encoding="utf-8")
+    assert "dangerouslySetInnerHTML=" not in source
+    assert "不解析 HTML、链接" in source

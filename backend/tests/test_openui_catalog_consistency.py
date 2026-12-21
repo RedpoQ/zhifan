@@ -27,7 +27,12 @@ from app.services.agent import openui_catalog, prompt as prompt_module
 from app.services.agent.openui_catalog import (
     OPENUI_CATALOG_V2_COMPONENTS,
     OPENUI_CATALOG_V2_RULES,
+    OPENUI_CATALOG_V2_SPEC,
+    OPENUI_MAX_COMPONENTS,
+    OPENUI_MAX_TEXT_LENGTH,
+    OPENUI_RESULT_STATUSES,
     SKILL_ID,
+    OpenUIPropSpec,
     publish,
     render_openui_catalog_v2_guidance,
 )
@@ -238,3 +243,416 @@ def test_backend_does_not_generate_or_parse_svg() -> None:
         assert "<svg" not in text, f"{module.name} must not build SVG markup"
         assert "xml.etree" not in text, f"{module.name} must not parse XML/SVG"
         assert "svgwrite" not in text
+
+def _strip_ts_comments(text: str) -> str:
+    out: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char in "'\"`":
+            quote = char
+            out.append(char)
+            index += 1
+            while index < len(text):
+                out.append(text[index])
+                if text[index] == "\\":
+                    index += 1
+                    if index < len(text):
+                        out.append(text[index])
+                    index += 1
+                    continue
+                if text[index] == quote:
+                    index += 1
+                    break
+                index += 1
+            continue
+        if text.startswith("/*", index):
+            end = text.find("*/", index + 2)
+            assert end != -1, "unterminated block comment"
+            index = end + 2
+            continue
+        if text.startswith("//", index):
+            end = text.find("\n", index)
+            index = len(text) if end == -1 else end
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def _split_top_level(body: str, separator: str = ",") -> list[str]:
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char in "'\"`":
+            quote = char
+            index += 1
+            while index < len(body):
+                if body[index] == "\\":
+                    index += 2
+                    continue
+                if body[index] == quote:
+                    index += 1
+                    break
+                index += 1
+            continue
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == separator and depth == 0:
+            parts.append(body[start:index])
+            start = index + 1
+        index += 1
+    parts.append(body[start:])
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _top_level_colon(entry: str) -> int:
+    depth = 0
+    index = 0
+    while index < len(entry):
+        char = entry[index]
+        if char in "'\"`":
+            quote = char
+            index += 1
+            while index < len(entry):
+                if entry[index] == "\\":
+                    index += 2
+                    continue
+                if entry[index] == quote:
+                    index += 1
+                    break
+                index += 1
+            continue
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == ":" and depth == 0:
+            return index
+        index += 1
+    raise AssertionError(f"no top-level colon in {entry!r}")
+
+
+def _frontend_constants(source: str) -> dict[str, int]:
+    constants: dict[str, int] = {}
+    for name in ("OPENUI_MAX_TEXT_LENGTH", "OPENUI_MAX_COMPONENTS"):
+        match = re.search(rf"export const {name} = (\d+)", source)
+        assert match, f"{name} not found in catalog.ts"
+        constants[name] = int(match.group(1))
+    return constants
+
+
+def _frontend_result_statuses(source: str) -> tuple[str, ...]:
+    match = re.search(
+        r"export const OPENUI_RESULT_STATUSES = \[(.*?)\] as const", source, re.S
+    )
+    assert match, "OPENUI_RESULT_STATUSES not found in catalog.ts"
+    return tuple(re.findall(r"'([A-Za-z]+)'", match.group(1)))
+
+
+def _resolve_ts_number(token: str, constants: dict[str, int]) -> int | float:
+    raw = token.strip()
+    assert raw, "empty number token"
+    sign = -1 if raw.startswith("-") else 1
+    unsigned = raw[1:].strip() if sign < 0 else raw
+    if unsigned in constants:
+        return sign * constants[unsigned]
+    cleaned = raw.replace("_", "")
+    return float(cleaned) if "." in cleaned else int(cleaned)
+
+
+def _parse_ts_bool(token: str) -> bool:
+    value = token.strip()
+    assert value in ("true", "false"), value
+    return value == "true"
+
+
+def _call_args(expr: str, name: str) -> list[str]:
+    prefix = f"{name}("
+    assert expr.startswith(prefix) and expr.endswith(")"), expr
+    return _split_top_level(expr[len(prefix) : -1])
+
+
+def _string_values(expr: str) -> tuple[str, ...]:
+    pairs = re.findall(r"'([^']*)'|\"([^\"]*)\"", expr)
+    return tuple(first or second for first, second in pairs)
+
+
+def _parse_ts_record_fields(
+    expr: str, constants: dict[str, int]
+) -> dict[str, dict[str, object]]:
+    body = expr.strip()
+    assert body.startswith("{") and body.endswith("}"), body
+    fields: dict[str, dict[str, object]] = {}
+    for entry in _split_top_level(body[1:-1]):
+        colon = _top_level_colon(entry)
+        name = entry[:colon].strip()
+        raw = entry[colon + 1 :].strip()
+        if raw.startswith("recordText("):
+            args = _call_args(raw, "recordText")
+            required = True if len(args) < 2 else _parse_ts_bool(args[1])
+            fields[name] = {
+                "kind": "text",
+                "required": required,
+                "max_length": _resolve_ts_number(args[0], constants),
+                "minimum": None,
+                "maximum": None,
+                "integer": False,
+            }
+        elif raw.startswith("recordNumber("):
+            args = _call_args(raw, "recordNumber")
+            required = True if len(args) < 3 else _parse_ts_bool(args[2])
+            integer = False if len(args) < 4 else _parse_ts_bool(args[3])
+            fields[name] = {
+                "kind": "number",
+                "required": required,
+                "max_length": None,
+                "minimum": _resolve_ts_number(args[0], constants),
+                "maximum": _resolve_ts_number(args[1], constants),
+                "integer": integer,
+            }
+        else:
+            raise AssertionError(f"unknown record field spec: {raw}")
+    return fields
+
+
+def _parse_ts_inline_object(
+    expr: str, constants: dict[str, int]
+) -> dict[str, object]:
+    body = expr.strip()
+    assert body.startswith("{") and body.endswith("}"), body
+    result: dict[str, object] = {}
+    for entry in _split_top_level(body[1:-1]):
+        colon = _top_level_colon(entry)
+        key = entry[:colon].strip()
+        raw = entry[colon + 1 :].strip()
+        if raw.startswith("'") or raw.startswith('"'):
+            result[key] = raw.strip("'\"")
+        elif raw in ("true", "false"):
+            result[key] = raw == "true"
+        elif raw.startswith("["):
+            result[key] = _string_values(raw)
+        else:
+            result[key] = _resolve_ts_number(raw, constants)
+    return result
+
+
+def _canonical_frontend_prop(
+    expr: str,
+    constants: dict[str, int],
+    statuses: tuple[str, ...],
+) -> dict[str, object]:
+    canonical: dict[str, object] = {
+        "kind": None,
+        "required": True,
+        "max_length": None,
+        "minimum": None,
+        "maximum": None,
+        "integer": False,
+        "values": None,
+        "min_items": None,
+        "max_items": None,
+        "fields": None,
+    }
+    if expr.startswith("text("):
+        args = _call_args(expr, "text")
+        canonical.update(
+            kind="text",
+            required=True if len(args) < 2 else _parse_ts_bool(args[1]),
+            max_length=_resolve_ts_number(args[0], constants),
+        )
+    elif expr.startswith("number("):
+        args = _call_args(expr, "number")
+        canonical.update(
+            kind="number",
+            minimum=_resolve_ts_number(args[0], constants),
+            maximum=_resolve_ts_number(args[1], constants),
+            required=True if len(args) < 3 else _parse_ts_bool(args[2]),
+            integer=False if len(args) < 4 else _parse_ts_bool(args[3]),
+        )
+    elif expr.startswith("textList("):
+        args = _call_args(expr, "textList")
+        canonical.update(
+            kind="text_list",
+            min_items=_resolve_ts_number(args[0], constants),
+            max_items=_resolve_ts_number(args[1], constants),
+            max_length=_resolve_ts_number(args[2], constants),
+        )
+    elif expr.startswith("enumProp("):
+        args = _call_args(expr, "enumProp")
+        canonical.update(
+            kind="enum", required=False, values=_string_values(args[0])
+        )
+    elif expr.startswith("records("):
+        args = _call_args(expr, "records")
+        canonical.update(
+            kind="records",
+            min_items=_resolve_ts_number(args[0], constants),
+            max_items=_resolve_ts_number(args[1], constants),
+            fields=_parse_ts_record_fields(args[2], constants),
+            required=True if len(args) < 4 else _parse_ts_bool(args[3]),
+        )
+    elif expr.startswith("{"):
+        parsed = _parse_ts_inline_object(expr, constants)
+        kind = parsed["kind"]
+        canonical.update(
+            kind=kind,
+            required=bool(parsed["required"]),
+            min_items=parsed.get("minItems"),
+            max_items=parsed.get("maxItems"),
+            max_length=parsed.get("maxLength"),
+            values=statuses if kind == "status" else None,
+        )
+    else:
+        raise AssertionError(f"unknown frontend prop spec: {expr}")
+    return canonical
+
+
+def _canonical_backend_prop(spec: OpenUIPropSpec) -> dict[str, object]:
+    fields: dict[str, dict[str, object]] | None = None
+    if spec.kind == "records":
+        fields = {
+            name: {
+                "kind": field.kind,
+                "required": field.required,
+                "max_length": field.max_length,
+                "minimum": field.minimum,
+                "maximum": field.maximum,
+                "integer": field.integer,
+            }
+            for name, field in spec.fields
+        }
+    return {
+        "kind": spec.kind,
+        "required": spec.required,
+        "max_length": spec.max_length,
+        "minimum": spec.minimum,
+        "maximum": spec.maximum,
+        "integer": spec.integer,
+        "values": tuple(spec.values)
+        if spec.kind in ("enum", "status")
+        else None,
+        "min_items": spec.min_items,
+        "max_items": spec.max_items,
+        "fields": fields,
+    }
+
+
+def _frontend_props_body(block: str) -> str:
+    stripped = _strip_ts_comments(block)
+    match = re.search(r"props: \{", stripped)
+    assert match, "props block not found"
+    start = match.end()
+    depth = 1
+    index = start
+    while index < len(stripped) and depth > 0:
+        if stripped[index] == "{":
+            depth += 1
+        elif stripped[index] == "}":
+            depth -= 1
+        index += 1
+    assert depth == 0, "unbalanced props block"
+    return stripped[start : index - 1]
+
+
+def test_structured_prop_specs_match_the_frontend_whitelist() -> None:
+    source = _catalog_source()
+    constants = _frontend_constants(source)
+    statuses = _frontend_result_statuses(source)
+    assert OPENUI_MAX_TEXT_LENGTH == constants["OPENUI_MAX_TEXT_LENGTH"]
+    assert OPENUI_MAX_COMPONENTS == constants["OPENUI_MAX_COMPONENTS"]
+    assert tuple(OPENUI_RESULT_STATUSES) == statuses
+
+    for name in _frontend_component_names(source):
+        body = _frontend_props_body(_component_block(source, name))
+        frontend_props = {}
+        for entry in _split_top_level(body):
+            colon = _top_level_colon(entry)
+            key = entry[:colon].strip()
+            expr = entry[colon + 1 :].strip()
+            frontend_props[key] = _canonical_frontend_prop(expr, constants, statuses)
+        backend_spec = OPENUI_CATALOG_V2_SPEC[name]
+        backend_props = {
+            key: _canonical_backend_prop(spec)
+            for key, spec in backend_spec.props.items()
+        }
+        assert set(backend_props) == set(frontend_props), name
+        for key in frontend_props:
+            assert backend_props[key] == frontend_props[key], (
+                f"{name}.{key} 的结构化规格与 catalog.ts 不一致："
+                f"backend={backend_props[key]} frontend={frontend_props[key]}"
+            )
+
+
+def test_guidance_component_table_is_byte_identical_to_the_frozen_table() -> None:
+    expected = {
+        "markdown": {"text": "string<=4000"},
+        "steps": {"title?": "string<=200", "steps": "string[] 1..12 <=800"},
+        "comparison": {
+            "title?": "string<=200",
+            "leftLabel": "string<=120",
+            "rightLabel": "string<=120",
+            "rows": "{label?,left,right}[] 1..12 <=300",
+        },
+        "slider": {
+            "label": "string<=120",
+            "min": "number",
+            "max": "number>min",
+            "step": "number>0",
+            "value?": "number min..max",
+            "unit?": "string<=16",
+            "examples?": "{label,value}[] <=6",
+        },
+        "hint": {"summary": "string<=200", "body": "string<=4000"},
+        "shortAnswer": {
+            "prompt": "string<=1000",
+            "placeholder?": "string<=200",
+            "maxLength?": "int 1..4000",
+            "submitLabel?": "string<=60",
+            "hint?": "string<=500",
+        },
+        "choice": {
+            "prompt": "string<=1000",
+            "options": "string[] 2..8 <=200 (unique)",
+            "submitLabel?": "string<=60",
+            "hint?": "string<=500",
+        },
+        "result": {
+            "status": "correct|partial|wrong|unknown",
+            "title": "string<=200",
+            "detail?": "string<=2000",
+        },
+        "diagram": {
+            "title?": "string<=200",
+            "layout?": "flow|tree",
+            "nodes": "records 2..12 {id:string32,label:string80,group?:string24}",
+            "edges?": "records 0..24 {from:node-id,to:node-id,label?:string40}",
+        },
+        "codeTrace": {
+            "title?": "string<=200",
+            "language?": "string<=24",
+            "code": "string<=2000",
+            "steps": "records 1..12 {line:int 1..400 代码行号,note:string300}",
+            "bindSliderId?": "同卡片 slider 的 id",
+        },
+        "plot": {
+            "title?": "string<=200",
+            "xLabel?": "string<=60",
+            "yLabel?": "string<=60",
+            "xMin": "number",
+            "xMax": "number>xMin",
+            "yMin": "number",
+            "yMax": "number>yMin",
+            "seriesLabel?": "string<=60",
+            "points": "records 1..120 {x:number,y:number 在坐标范围内}",
+            "bindSliderId?": "同卡片 slider 的 id（波形就是 x 为时间的退化情形）",
+        },
+    }
+    for name, expected_props in expected.items():
+        spec = OPENUI_CATALOG_V2_COMPONENTS[name]
+        assert spec["props"] == expected_props, name

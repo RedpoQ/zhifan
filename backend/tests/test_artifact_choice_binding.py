@@ -142,7 +142,7 @@ def _card(db_path: Path, *, question_id: str | None, options: list[str] | None =
             {
                 "id": "q1",
                 "component": "choice",
-                "props": {"prompt": "选出原文包含的内容", "options": options or []},
+                "props": {"prompt": "选出原文包含的内容", "options": options or ["选项一", "选项二"]},
             }
         ],
         raw="[]",
