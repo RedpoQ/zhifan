@@ -18,7 +18,7 @@ REGISTRY_VERSION = "visual_capability_registry_v1"
 MAX_ID_LENGTH = 80
 INTERACTIONS = frozenset({"none", "local", "submit"})
 FAMILIES = frozenset(
-    {"explainer_template", "mermaid_diagram", "openui_component", "static_svg", "text"}
+    {"explainer_template", "mermaid_diagram", "openui_component", "static_svg", "text", "computed_result"}
 )
 IDENTIFIER_RE = re.compile(r"^[a-z][A-Za-z0-9_.-]{1,79}$")
 NEED_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,79}$")
@@ -50,6 +50,14 @@ _OPENUI_SCHEMA_PREFIX = "openui:catalog_v2:"
 _OPENUI_VALIDATOR = SchemaRefValidator(
     "app.services.agent.openui_catalog", "validate_openui_component_props"
 )
+def _compute_schema_target(suffix: str, validator: str) -> SchemaRefTarget:
+    schema_ref = f"compute_kernel:{suffix}"
+    return SchemaRefTarget(
+        schema_ref,
+        (SchemaRefValidator("app.services.compute_kernel_registry", validator),),
+    )
+
+
 _SCHEMA_REF_VALIDATORS: Mapping[str, SchemaRefTarget] = {
     "explainer_visualization_plan+svg_allowlist": SchemaRefTarget(
         "explainer_visualization_plan+svg_allowlist",
@@ -135,6 +143,29 @@ _SCHEMA_REF_VALIDATORS: Mapping[str, SchemaRefTarget] = {
                 "validate_mermaid_diagram",
             ),
         ),
+    ),
+    "vega_lite_controlled_subset": SchemaRefTarget(
+        "vega_lite_controlled_subset",
+        (
+            SchemaRefValidator(
+                "app.services.vega_lite_contract", "validate_vega_lite_spec"
+            ),
+        ),
+    ),
+    "compute_kernel:symbolic.differentiate": _compute_schema_target(
+        "symbolic.differentiate", "validate_differentiate_payload"
+    ),
+    "compute_kernel:symbolic.simplify": _compute_schema_target(
+        "symbolic.simplify", "validate_simplify_payload"
+    ),
+    "compute_kernel:symbolic.solve": _compute_schema_target(
+        "symbolic.solve", "validate_solve_payload"
+    ),
+    "compute_kernel:numeric.integrate": _compute_schema_target(
+        "numeric.integrate", "validate_integrate_payload"
+    ),
+    "compute_kernel:numeric.linear_solve": _compute_schema_target(
+        "numeric.linear_solve", "validate_linear_solve_payload"
     ),
 }
 
@@ -228,6 +259,23 @@ class VisualCapability:
             for item in self.fallback_ids
         ):
             raise VisualCapabilityError("fallback_ids must be bounded identifiers")
+
+
+def _compute_capability(
+    suffix: str, need: str, safety_surface: str
+) -> VisualCapability:
+    return VisualCapability(
+        id=f"compute.{suffix}",
+        version=1,
+        family="computed_result",
+        renderer="app.services.compute_kernel_registry.invoke_kernel",
+        needs=(need,),
+        interaction="none",
+        compute_owner="app.services.compute_kernel_registry",
+        safety_surface=safety_surface,
+        schema_ref=f"compute_kernel:{suffix}",
+        fallback_ids=("explainer.steps", "text.markdown"),
+    )
 
 
 DEFAULT_CAPABILITIES: tuple[VisualCapability, ...] = (
@@ -345,6 +393,20 @@ DEFAULT_CAPABILITIES: tuple[VisualCapability, ...] = (
         ),
     ),
     VisualCapability(
+        id="vega_lite.chart",
+        version=1,
+        family="static_svg",
+        renderer=(
+            "frontend/src/lib/visual/vega-lite-renderer.ts:renderVegaLiteOffline"
+        ),
+        needs=("declarative_chart", "vega_lite_chart"),
+        interaction="none",
+        compute_owner="frontend/src/lib/visual/vega-lite-renderer.ts",
+        safety_surface="vega_lite_controlled_subset_offline_svg",
+        schema_ref="vega_lite_controlled_subset",
+        fallback_ids=("explainer.static_svg", "explainer.steps", "text.markdown"),
+    ),
+    VisualCapability(
         id="openui.diagram",
         version=2,
         family="openui_component",
@@ -451,6 +513,31 @@ DEFAULT_CAPABILITIES: tuple[VisualCapability, ...] = (
         safety_surface="openui_catalog_v2",
         schema_ref="openui:catalog_v2:slider",
         fallback_ids=("openui.markdown",),
+    ),
+    _compute_capability(
+        "symbolic.differentiate",
+        "symbolic_derivation",
+        "restricted_expression_ast_subprocess_timeout",
+    ),
+    _compute_capability(
+        "symbolic.simplify",
+        "symbolic_simplification",
+        "restricted_expression_ast_subprocess_timeout",
+    ),
+    _compute_capability(
+        "symbolic.solve",
+        "symbolic_equation_solving",
+        "restricted_expression_ast_subprocess_timeout",
+    ),
+    _compute_capability(
+        "numeric.integrate",
+        "numeric_integration",
+        "restricted_expression_bound_scalar_subprocess_timeout",
+    ),
+    _compute_capability(
+        "numeric.linear_solve",
+        "numeric_linear_algebra",
+        "bounded_matrix_subprocess_timeout",
     ),
     VisualCapability(
         id="text.markdown",
