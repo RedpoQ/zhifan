@@ -35,6 +35,7 @@
 | 可视化能力分级 L1/L2 调查、降级策略与原型比较（#1065–#1068，L3/L4 `NOT RUN`） | [experiments/visualization-capability/REPORT.md](../experiments/visualization-capability/REPORT.md) | ACTIVE |
 | 单回路 DC 电路静态离线原型（#1089，L1/L2 确定性夹具，L3/L4 `NOT RUN`） | [experiments/circuit-static/REPORT.md](../experiments/circuit-static/REPORT.md) | ACTIVE |
 | 多支路 DC 电路与节点电势静态离线原型（#1090，L1/L2 确定性夹具，L3/L4 `NOT RUN`） | [experiments/circuit-multibranch/REPORT.md](../experiments/circuit-multibranch/REPORT.md) | ACTIVE |
+| 电路边界状态与安全降级静态离线原型（#1091，L1/L2 确定性夹具，L3/L4 `NOT RUN`） | [experiments/circuit-boundary/REPORT.md](../experiments/circuit-boundary/REPORT.md) | ACTIVE |
 | Adaptive Harness 事实分层与执行权限边界（#1024） | [ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md](architecture/ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md) | ACTIVE |
 | Legacy / Adaptive 离线输入差异检查（#1025，L1/L2 合成输入，L3/L4 `NOT RUN`） | [backend/evals/README.md](../backend/evals/README.md)（`harness_input_diff.py`） | ACTIVE |
 | Adaptive 教学回合入口、Legacy 回退与可审计轨迹（#1027） | [ADAPTIVE_TEACHING_TURN.md](architecture/ADAPTIVE_TEACHING_TURN.md) | ACTIVE |
