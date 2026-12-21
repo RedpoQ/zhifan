@@ -20,6 +20,7 @@ import {
   type DueReviewTarget,
 } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks } from '@/lib/clients/review'
+import { listStudyThreads } from '@/lib/clients/study-threads'
 import { hasPublishedOtherReviewCount, publishReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { REVIEW_FEEDBACK_VERDICT_LABELS } from '@/lib/review/review-labels'
 import {
@@ -30,7 +31,7 @@ import {
   buildTodayReviewQueue,
   type TodayReviewQueue,
 } from '@/lib/review/today-queue'
-import { dueReviewPath, pageTitleForPath } from '@/lib/routes'
+import { dueReviewPath, pageTitleForPath, studyThreadPath } from '@/lib/routes'
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 
 const TODAY_REVIEW_LIMIT = TODAY_REVIEW_PREVIEW_LIMIT
@@ -333,9 +334,17 @@ export function DueReviewPage() {
 function DueReviewCard({ cardId }: { cardId: string }) {
   const navigate = useNavigate()
   const topNav = useTopNavSlot()
-  const progress: ReviewProgress | undefined = useLocation().state?.reviewProgress
+  const locationState = useLocation().state as
+    | { reviewProgress?: ReviewProgress; threadId?: string }
+    | null
+  const progress: ReviewProgress | undefined = locationState?.reviewProgress
+  const stateThreadId =
+    typeof locationState?.threadId === 'string' && locationState.threadId.trim()
+      ? locationState.threadId.trim()
+      : null
   const current = progress?.current ?? 1
   const [phase, setPhase] = useState<Phase>({ status: 'loading' })
+  const [matchedThreadId, setMatchedThreadId] = useState<string | null>(null)
   const [loadNonce, setLoadNonce] = useState(0)
   const [preparation, setPreparation] = useState<Preparation | null>(null)
   const [preparationError, setPreparationError] = useState<string | null>(null)
@@ -371,6 +380,34 @@ function DueReviewCard({ cardId }: { cardId: string }) {
       preparationInFlight.current = null
     }
   }, [cardId, loadNonce])
+
+  const targetUnitId =
+    phase.status === 'answering' ||
+    phase.status === 'submitting' ||
+    phase.status === 'feedback' ||
+    phase.status === 'view_only' ||
+    phase.status === 'no_question'
+      ? phase.target.learningUnitId
+      : null
+
+  useEffect(() => {
+    if (stateThreadId || !targetUnitId) return
+    const controller = new AbortController()
+    listStudyThreads({ limit: 50, signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted) return
+        const found = res.threads.find(
+          (thread) => thread.sourceRef?.learningUnitId === targetUnitId,
+        )
+        setMatchedThreadId(found?.id ?? null)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setMatchedThreadId(null)
+      })
+    return () => controller.abort()
+  }, [stateThreadId, targetUnitId])
+
+  const backlinkThreadId = stateThreadId ?? matchedThreadId
 
   async function prepare(kind: Preparation) {
     if (phase.status !== 'answering' && phase.status !== 'no_question') return
@@ -467,6 +504,12 @@ function DueReviewCard({ cardId }: { cardId: string }) {
           {progress && <div className="h-full bg-[var(--primary)]"
             style={{ width: `${(current - (phase.status === 'feedback' ? 0 : 1)) / progress.total * 100}%` }} />}
         </div>
+        {backlinkThreadId && (
+          <Link to={studyThreadPath(backlinkThreadId)} data-testid="due-review-back-to-thread"
+            className="inline-flex min-h-8 items-center rounded-control px-3 font-medium hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]">
+            回到学习线程
+          </Link>
+        )}
         <Link to="/" data-testid="due-review-exit"
           className="inline-flex min-h-8 items-center rounded-control px-3 font-medium hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]">
           返回今天

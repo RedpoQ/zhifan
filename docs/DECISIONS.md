@@ -1759,3 +1759,17 @@ Question 绑到目标版本；换境题/闭卷自查对无资料目标的 409 �
 - 非法 SVG 载荷安全降级：不支持的标签/属性、事件属性、外链/网络资源、`foreignObject`、
   `style`、注释/XML 声明等被白名单拒绝后，不写入危险 HTML，而是降级为文字讲解并记录
   `demoFallbackReason: "svg:rejected"`；计划 schema/字段长度/载荷一致性错误仍拒绝且不写库。
+
+## 2026-12-21：可视化能力分级与降级策略（调查后裁决）
+
+背景：在 `6b1fbd5c` 上完成无真实模型调用的 L1/L2 能力探针与三个原型比较，用户确认采纳调查建议。
+
+决定：
+
+- **模板优先、SVG 兜底**：流程/机制、结构/层级、参数关系、算法追踪、几何/向量优先用受约束声明式模板，保留自由内联 SVG 作为受控兜底并补充几何断言；纯定义默认 `needed=false`，其余类别由模型按理由决定，继续禁止主题关键词硬路由。
+- **文本替代始终随行**：讲解始终携带轻量文本替代/降级要点（模型顶层 `textAlternative`，投影到 `fallbackBlocks`），完整性按语义概念召回 >=0.9 门槛检查并输出缺失概念诊断；不在降级后再发起第二次模型调用。
+- **降级不重试，协议错误至多重试一次**：安全拒绝（`svg:rejected`、`scene:<code>`、`mechanism:<code>`、`param:<code>`）直接接受降级结果且永不重试；仅协议错误（`INVALID_MODEL_RESPONSE`）、Provider 拒绝或健康视觉载荷缺少文本替代时最多重试一次，重试原因持久化到 `fallbackRetryReason` / `demoFallbackReason`。
+- **#1018 交互式 HTML/CSS/JS 暂缓**：当前只做声明式模板与静态 SVG，不放宽沙箱/CSP。
+- **L3 真实模型评测需授权**：首轮计划 20 条样本 × 2 臂 = 40 次调用，含 20% 重试预留最多 48 次；真实 Provider 调用仍需 provider profile、USD 预算、statement 与 sender，当前 `NOT RUN`。
+
+证据：`experiments/visualization-capability/REPORT.md` 与 `capability_tiers.json`。实现跟踪见 #1065–#1068。

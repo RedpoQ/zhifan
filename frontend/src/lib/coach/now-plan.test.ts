@@ -100,7 +100,7 @@ describe('buildNowPlan', () => {
     expect(blank.actions[0].title).toBe('继续「学习线程」')
   })
 
-  it('只有没写下一步的线程时，不把线程排成「继续」动作', () => {
+  it('线程没写下一步时仍排成「继续」动作并直达该线程', () => {
     const plan = buildNowPlan(
       facts({
         threads: [
@@ -114,9 +114,10 @@ describe('buildNowPlan', () => {
       }),
     )
 
-    expect(plan.actions.map((action) => action.kind)).not.toContain('continue-thread')
-    expect(plan.actions).toHaveLength(1)
-    expect(plan.actions[0].kind).toBe('onboarding')
+    expect(plan.actions[0].kind).toBe('continue-thread')
+    expect(plan.actions[0].to).toBe('/threads/thread-1')
+    expect(plan.actions[0].detail).toBe('从上次停留位置继续下一步。')
+    expect(plan.actions).toHaveLength(2)
   })
 
   it('到期卡再多也不超过 2 个动作，计划仍是一次坐下的量', () => {

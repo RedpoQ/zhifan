@@ -151,7 +151,7 @@ const EMPTY_TODAY_REVIEWS: TodayReviews = {
   items: [],
   remainingToday: 0,
   deferredReason: null,
-  recoverableItems: [],
+  recoverableItems: [], needsReviewItems: [],
 }
 
 type PracticeDueReviewsData = {

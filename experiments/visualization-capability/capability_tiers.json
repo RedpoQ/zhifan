@@ -1,0 +1,530 @@
+{
+  "schema": "visualization-capability-tiers-draft/v1",
+  "status": "DRAFT — derived from 20 frozen samples and 3 deterministic prototypes; L1/L2 only",
+  "evidenceLevels": [
+    "L1",
+    "L2"
+  ],
+  "notRun": [
+    "L3 real-model calls",
+    "L4 human learning effect",
+    "real provider latency",
+    "real provider token counts"
+  ],
+  "sampleSha256": "2ff5d222e136a34384c974576b49eda68b927fa6f497deda6bfae350950cf915",
+  "tiers": [
+    {
+      "id": "T0_text_steps",
+      "level": "T0",
+      "shapes": [
+        "steps"
+      ],
+      "whoValidates": [
+        "interactive_explainer_service._parse_legacy_answer",
+        "explainer_document.validate_explainer_document",
+        "frontend OpenUI validateOpenUIDocument (fallbackBlocks)"
+      ],
+      "admission": [
+        "visualization.needed=false with no svg/scene/demo",
+        "or a degraded visual payload with usable summary/steps",
+        "summaryMarkdown non-empty; steps bounded; complexity static_card"
+      ],
+      "degradeLanding": "none — terminal text landing",
+      "reasonCodes": [
+        "none"
+      ],
+      "textAlternativeRequirement": "the text itself (summaryMarkdown + steps / fallbackBlocks) is the alternative; must retain learning intent",
+      "observedProbe": {
+        "denominator": 3,
+        "planValid": 3,
+        "payloadValid": 3,
+        "renderPassed": 3,
+        "geometryCorrect": 3,
+        "openuiFallbackOk": 3
+      }
+    },
+    {
+      "id": "T1_constrained_scene_templates",
+      "level": "T1",
+      "shapes": [
+        "process",
+        "trace",
+        "relation",
+        "vector"
+      ],
+      "whoValidates": [
+        "explainer_generic_contract.parse_generic_scene",
+        "explainer_generic_generation.parse_generic_response",
+        "explainer_generic_templates.render_generic_html",
+        "explainer_document.validate_explainer_document"
+      ],
+      "admission": [
+        "visualization.needed=true and scene contract passes",
+        "process: 2..5 entities, 2..8 steps, bounded states/modes",
+        "trace: bounded elements/pointers/steps; pointer indices in range",
+        "relation: restricted formula DSL (sin/cos/sqrt/abs only), ordered domains, bounded variables/series/readouts",
+        "vector: two component variables, ordered domain, deg/rad angle unit"
+      ],
+      "degradeLanding": "T0 text steps with demoFallbackReason=scene:<contract-code>",
+      "reasonCodes": [
+        "scene:process:entities",
+        "scene:process:steps",
+        "scene:process:states",
+        "scene:process:modes",
+        "scene:trace:elements",
+        "scene:trace:pointers",
+        "scene:trace:steps",
+        "scene:relation:variables",
+        "scene:relation:plot",
+        "scene:relation:series",
+        "scene:relation:keypoints",
+        "scene:relation:readouts",
+        "scene:vector:variables",
+        "scene:vector:vector"
+      ],
+      "textAlternativeRequirement": "fallback points derived from scene steps/readouts must be preserved; prototype2 extracted recall 0.8392 vs explicit 1.0",
+      "observedProbe": {
+        "denominator": 12,
+        "planValid": 12,
+        "payloadValid": 12,
+        "renderPassed": 12,
+        "geometryCorrect": 12,
+        "openuiFallbackOk": 12
+      }
+    },
+    {
+      "id": "T1b_constrained_demo_templates",
+      "level": "T1",
+      "shapes": [
+        "mechanism",
+        "param"
+      ],
+      "whoValidates": [
+        "explainer_demo_contract.parse_demo",
+        "explainer_demo_templates.render_mechanism_html",
+        "explainer_demo_templates.render_param_html",
+        "explainer_param_demo.quadratic_readings",
+        "explainer_document.validate_explainer_document"
+      ],
+      "admission": [
+        "mechanism: 2..5 participants, 2..8 messages, states after 1..N, bounded verdicts",
+        "param: family=quadratic, exactly a/h/k, finite ordered ranges, step 0.01..100, representative start a!=0",
+        "plan consistency: needed=true requires a renderable demo/svg/scene"
+      ],
+      "degradeLanding": "T0 text steps with mechanism:<code> or param:<code> when plan permits; malformed demo with needed=true currently becomes INVALID_MODEL_RESPONSE",
+      "reasonCodes": [
+        "mechanism:participants",
+        "mechanism:messages",
+        "mechanism:states",
+        "mechanism:verdicts",
+        "param:family",
+        "param:params",
+        "param:readouts",
+        "param:domain",
+        "demo:unknown-shape",
+        "INVALID_MODEL_RESPONSE"
+      ],
+      "textAlternativeRequirement": "must retain summary/steps when degrading; malformed needed=true demo currently has no fallback text path",
+      "observedProbe": {
+        "denominator": 2,
+        "planValid": 2,
+        "payloadValid": 2,
+        "renderPassed": 2,
+        "geometryCorrect": 2,
+        "openuiFallbackOk": 2
+      }
+    },
+    {
+      "id": "T2_static_inline_svg",
+      "level": "T2",
+      "shapes": [
+        "svg"
+      ],
+      "whoValidates": [
+        "explainer_svg_visualization.validate_inline_svg",
+        "explainer_svg_visualization.parse_svg_answer",
+        "explainer_svg_visualization.render_svg_visualization_html",
+        "explainer_document.validate_explainer_document (second gate)"
+      ],
+      "admission": [
+        "visualization.needed=true and exactly one payload (svg XOR scene/demo)",
+        "root <svg> with viewBox or numeric width/height",
+        "allowlist tags (13) and attributes (41); static presentation only",
+        "refuse script/foreignObject/on*/href/style/url()/javascript:/data:/http(s)/comment/DOCTYPE/XML declaration",
+        "bounded chars/elements/text; no external resources; trusted shell + frozen script/style"
+      ],
+      "degradeLanding": "T0 text steps with demoFallbackReason=svg:rejected",
+      "reasonCodes": [
+        "svg:rejected",
+        "INVALID_MODEL_RESPONSE"
+      ],
+      "textAlternativeRequirement": "summaryMarkdown/steps must survive svg:rejected; product has no semantic geometry check (prototype caught straight-line-as-parabola separately)",
+      "observedProbe": {
+        "denominator": 3,
+        "planValid": 3,
+        "payloadValid": 3,
+        "renderPassed": 3,
+        "geometryCorrect": 3,
+        "openuiFallbackOk": 3,
+        "negativeAllowlistCasesPassed": 8,
+        "negativeAllowlistCasesTotal": 8
+      }
+    },
+    {
+      "id": "T3_openui_structured_graphics",
+      "level": "T3",
+      "shapes": [
+        "diagram",
+        "plot",
+        "codeTrace"
+      ],
+      "whoValidates": [
+        "frontend OpenUI validateOpenUIDocument",
+        "frontend visuals.ts layoutDiagram / plotGeometry / activeTraceStep",
+        "backend OpenUI catalog consistency test"
+      ],
+      "admission": [
+        "structured records only: diagram nodes/edges, plot points/domain, codeTrace code/lines",
+        "component and prop allowlist; record-level recovery drops bad records with diagnostics",
+        "graphic renderer uses JSX SVG; no model SVG/html/script string"
+      ],
+      "degradeLanding": "component-level drop/placeholder (unknown-component / invalid-prop) while markdown summary remains; no iframe shell",
+      "reasonCodes": [
+        "unknown-component",
+        "invalid-prop",
+        "invalid-document",
+        "invalid-bind",
+        "too-many-components"
+      ],
+      "textAlternativeRequirement": "fallbackBlocks markdown/steps already present; prototype3 shows vector geometry gap (3/3 vector samples missing primitive)",
+      "observedProbe": {
+        "denominator": 20,
+        "validationPassed": 20,
+        "geometryCorrect": 17,
+        "missingPrimitive": 3,
+        "negativeRecoveryCasesPassed": 5,
+        "negativeRecoveryCasesTotal": 5
+      }
+    },
+    {
+      "id": "T4_interactive_html_css_js",
+      "level": "T4",
+      "shapes": [
+        "interactive_html"
+      ],
+      "whoValidates": [
+        "NOT IMPLEMENTED — #1018 decision pending"
+      ],
+      "admission": [
+        "not admitted; current SVG/document validators refuse ordinary HTML/CSS/JS payloads",
+        "any future admission requires explicit sandbox/CSP review and product decision"
+      ],
+      "degradeLanding": "not applicable (not admitted)",
+      "reasonCodes": [
+        "NOT IMPLEMENTED"
+      ],
+      "textAlternativeRequirement": "not applicable until admitted",
+      "observedProbe": {
+        "status": "NOT RUN",
+        "decisionOwner": "user"
+      }
+    }
+  ],
+  "gaps": [
+    {
+      "id": "gap-plan-protocol",
+      "description": "Plan field/length/consistency errors are protocol failures, not degradations",
+      "negativeTests": [
+        {
+          "name": "plan_missing_genre",
+          "expected": "INVALID_MODEL_RESPONSE, no write, no degrade"
+        },
+        {
+          "name": "plan_unknown_field",
+          "expected": "INVALID_MODEL_RESPONSE"
+        },
+        {
+          "name": "plan_needed_true_only_steps",
+          "expected": "INVALID_MODEL_RESPONSE"
+        },
+        {
+          "name": "plan_needed_false_with_svg",
+          "expected": "INVALID_MODEL_RESPONSE"
+        },
+        {
+          "name": "svg_and_scene_both",
+          "expected": "INVALID_MODEL_RESPONSE"
+        }
+      ],
+      "probeObserved": "5/5 passed"
+    },
+    {
+      "id": "gap-svg-allowlist",
+      "description": "Unsafe or malformed SVG must degrade to text with svg:rejected",
+      "negativeTests": [
+        {
+          "name": "svg_script_tag",
+          "expected": "svg:rejected -> steps"
+        },
+        {
+          "name": "svg_event_attr",
+          "expected": "svg:rejected -> steps"
+        },
+        {
+          "name": "svg_style_attr",
+          "expected": "svg:rejected -> steps"
+        },
+        {
+          "name": "svg_href_attr",
+          "expected": "svg:rejected -> steps"
+        },
+        {
+          "name": "svg_url_token",
+          "expected": "svg:rejected -> steps"
+        },
+        {
+          "name": "svg_comment",
+          "expected": "svg:rejected -> steps"
+        },
+        {
+          "name": "svg_missing_viewbox",
+          "expected": "svg:rejected -> steps"
+        },
+        {
+          "name": "svg_foreign_object",
+          "expected": "svg:rejected -> steps"
+        }
+      ],
+      "probeObserved": "8/8 passed"
+    },
+    {
+      "id": "gap-svg-semantic-geometry",
+      "description": "SVG allowlist proves safety, not that the drawing is geometrically correct; straight line labeled as parabola passes validation",
+      "negativeTests": [
+        {
+          "name": "straight_line_not_parabola",
+          "expected": "geometry check rejects or flags non-curve path for quadratic topic"
+        },
+        {
+          "name": "svg_missing_required_label",
+          "expected": "geometry/concept assertion fails when required node label absent"
+        },
+        {
+          "name": "svg_invalid_viewbox",
+          "expected": "svg:rejected (viewBox width/height must be >0)"
+        }
+      ],
+      "probeObserved": "prototype1 geometry check caught straight line and missing labels; product has no semantic geometry gate"
+    },
+    {
+      "id": "gap-generic-scene-contract",
+      "description": "Generic scene contract errors degrade to text with scene:<code>",
+      "negativeTests": [
+        {
+          "name": "process_unknown_participant",
+          "expected": "scene:process:steps -> steps"
+        },
+        {
+          "name": "process_state_after_out_of_range",
+          "expected": "scene:process:states -> steps"
+        },
+        {
+          "name": "process_too_few_entities",
+          "expected": "scene:process:entities -> steps"
+        },
+        {
+          "name": "relation_reversed_domain",
+          "expected": "scene:relation:variables -> steps"
+        },
+        {
+          "name": "relation_unsupported_formula_exp",
+          "expected": "scene:relation:plot -> steps"
+        },
+        {
+          "name": "trace_pointer_out_of_range",
+          "expected": "scene:trace:steps or scene:trace:pointers -> steps"
+        }
+      ],
+      "probeObserved": "process 3/3 negative mutations degraded with expected codes; other rows are proposed negative tests"
+    },
+    {
+      "id": "gap-demo-contract-policy",
+      "description": "Malformed mechanism/param demo with needed=true becomes INVALID_MODEL_RESPONSE, while needed=false degrades to mechanism/param code; inconsistent fallback availability",
+      "negativeTests": [
+        {
+          "name": "mechanism_too_few_participants",
+          "expected": "mechanism:participants -> steps"
+        },
+        {
+          "name": "param_missing_family",
+          "expected": "param:family -> steps"
+        },
+        {
+          "name": "param_missing_k",
+          "expected": "param:params (currently protocol error when needed=true)"
+        },
+        {
+          "name": "param_degenerate_a_zero_start",
+          "expected": "param:params (currently protocol error when needed=true)"
+        },
+        {
+          "name": "param_reversed_domain",
+          "expected": "param:domain (currently protocol error when needed=true)"
+        }
+      ],
+      "probeObserved": "needed=false 2/2 degraded; prototype1 observed 3/3 malformed param needed=true as protocol errors"
+    },
+    {
+      "id": "gap-hierarchy-template",
+      "description": "Generic templates have no tree/graph topology; structure/hierarchy samples only express via SVG or OpenUI diagram",
+      "negativeTests": [
+        {
+          "name": "tree_topic_forced_into_relation",
+          "expected": "no silent wrong-shape acceptance; degrade/reject with explicit reason"
+        },
+        {
+          "name": "bplus_tree_svg_with_unsafe_child",
+          "expected": "svg:rejected"
+        },
+        {
+          "name": "openui_diagram_dangling_edge",
+          "expected": "edge dropped with invalid-prop warning"
+        }
+      ],
+      "probeObserved": "SVG 3/3 structure samples passed; OpenUI diagram passed; negative dangling edge passed"
+    },
+    {
+      "id": "gap-vector-catalog",
+      "description": "OpenUI catalog lacks a vector/arrow primitive; plot can only approximate an endpoint segment",
+      "negativeTests": [
+        {
+          "name": "vector_as_plot_without_arrow",
+          "expected": "geometry correctness fails or missingPrimitive flag"
+        },
+        {
+          "name": "vector_svg_arrow_valid",
+          "expected": "generic vector template passes arrow/readout assertions"
+        }
+      ],
+      "probeObserved": "prototype3 3/3 vector samples flagged catalog:no-vector-primitive; SVG/generic vector 3/3 passed"
+    },
+    {
+      "id": "gap-text-alternative",
+      "description": "On-degrade text alternative extracted from existing summary/steps misses semantic concepts compared with explicit always-on text",
+      "negativeTests": [
+        {
+          "name": "forced_degrade_retains_semantic_concepts",
+          "expected": "fallback text recall >= explicit threshold for every visual sample"
+        },
+        {
+          "name": "no_degrade_always_required_coverage",
+          "expected": "always policy coverage 1.0; on-degrade coverage 0.0 without degradation"
+        },
+        {
+          "name": "second_call_budget_guard",
+          "expected": "no extra model call without authorization; extraCalls counted"
+        }
+      ],
+      "probeObserved": "forced-degrade all-samples coverage 1.0 vs 0.85; extracted recall 0.8392 vs explicit 1.0; second call 17 extra calls"
+    },
+    {
+      "id": "gap-openui-recovery",
+      "description": "OpenUI catalog degrades per component/record rather than failing whole document",
+      "negativeTests": [
+        {
+          "name": "openui_unknown_component",
+          "expected": "degraded placeholder + unknown-component warning"
+        },
+        {
+          "name": "openui_dangling_edge",
+          "expected": "invalid-prop warning, edge dropped"
+        },
+        {
+          "name": "openui_plot_out_of_domain",
+          "expected": "invalid-prop warning, point dropped"
+        },
+        {
+          "name": "openui_duplicate_diagram_node",
+          "expected": "invalid-prop error, diagram component dropped"
+        },
+        {
+          "name": "openui_empty_document",
+          "expected": "invalid-document failure"
+        }
+      ],
+      "probeObserved": "5/5 passed"
+    },
+    {
+      "id": "gap-geometry-determinism",
+      "description": "Same input must produce identical geometry hash and rendered bytes",
+      "negativeTests": [
+        {
+          "name": "same_input_same_geometry_hash",
+          "expected": "20/20 deterministic in probe"
+        },
+        {
+          "name": "changed_coordinate_changes_hash",
+          "expected": "hash differs when geometry input changes"
+        }
+      ],
+      "probeObserved": "20/20 geometryDeterministic; 20/20 render rerun equality"
+    },
+    {
+      "id": "gap-interactive-html-1018",
+      "description": "Interactive HTML/CSS/JS is not admitted; #1018 decision pending",
+      "negativeTests": [
+        {
+          "name": "ordinary_html_script_payload",
+          "expected": "refused by SVG/document validators; sandbox unchanged"
+        },
+        {
+          "name": "sandbox_without_allow_same_origin",
+          "expected": "iframe sandbox remains allow-scripts only"
+        }
+      ],
+      "probeObserved": "NOT RUN / NOT IMPLEMENTED"
+    }
+  ],
+  "decisions": {
+    "decidedAt": "2026-12-21",
+    "interactiveHtml1018": {
+      "status": "deferred",
+      "decision": "暂缓，之后再添加 HTML/CSS/JS；当前不开放任意 HTML/CSS/JS，不改 sandbox。"
+    },
+    "defaultVisualCategories": {
+      "status": "confirmed",
+      "defaultAllowVisual": [
+        "流程/机制",
+        "结构/层级",
+        "参数关系",
+        "算法追踪",
+        "几何/向量"
+      ],
+      "defaultNoVisual": [
+        "纯定义"
+      ],
+      "modelDecidesWithRationale": [
+        "人文",
+        "语言",
+        "经济",
+        "其他未列类别"
+      ],
+      "note": "VPN 流量/协议流程属于流程/机制类默认允许配图的典型；仍由模型显性 needed/rationale/learningIntent 决定，不按主题关键词硬路由。"
+    },
+    "realModelAuthorization": {
+      "status": "NOT RUN",
+      "decision": "采纳首轮小预算方案：20 条 × 2 臂（自由 SVG vs 约束模板）= 40 calls，预留 20% 重试上限 48 calls；OpenUI 第三臂仅在需要时追加。",
+      "stillRequired": [
+        "--provider-profile",
+        "--budget-usd",
+        "--statement",
+        "--sender"
+      ]
+    },
+    "degradeVsRetry": {
+      "status": "accepted-recommendation",
+      "rule": "svg:rejected 与 scene:<code> 在 fallback 语义概念召回 >=0.9 且 summary/steps 非空时直接接受降级、不重试；安全拒绝永不重试；仅 INVALID_MODEL_RESPONSE 或文本替代缺失允许一次重试。",
+      "followUpProductChange": "needed=true 的畸形 mechanism/param demo 由 INVALID_MODEL_RESPONSE 改为可降级 mechanism:<code>/param:<code>（本轮未改产品代码）。"
+    }
+  }
+}

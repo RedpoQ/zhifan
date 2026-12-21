@@ -23,10 +23,15 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
+from app.models.hint_state import HINT_STATE_SHOWN
 from app.services import activity_service, fsrs_card_service, release_projection_service
 from app.services.hint_state_projection import practice_pack_hint_state
-from app.services.study_thread_common import APPLIED, StudyThreadError
+from app.services.study_thread_common import APPLIED, StudyThreadError, load_json
+from app.services.study_thread_pack_exposure import hint_exposed_for_pack
 from app.services.study_thread_pack_items import PACK_KIND_SHORT_ANSWER
+from app.storage.study_thread_repository import (
+    list_practice_pack_submission_receipts,
+)
 
 
 def correct_pack_options(item: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -83,19 +88,38 @@ def record_observation_in_tx(
     conn: sqlite3.Connection,
     *,
     thread_id: str,
-    item: Mapping[str, Any],
+    item: Mapping[str, Any] | None = None,
+    pack_id: str | None = None,
     selected_label: str,
     hint_used: bool | None,
     idempotency_key: str,
     timestamp: str,
+    method: str = "practice_pack_submission",
+    extra_details: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Write one learning observation in the caller's transaction.
 
     Reuses the activity owner's in-connection entries so the observation, the
     Attempt/weakness and the FSRS schedule commit atomically with the receipt.
+    A pack-level observation names the pack as its practice resource; an
+    item-level observation names the item's Question and carries its details.
     """
     activity_id = f"activity-pack-{thread_id}"
-    resource = {"kind": "practice", "id": str(item["questionId"])}
+    if item is None:
+        if not pack_id:
+            raise StudyThreadError("RESOURCE_NOT_FOUND", "题包缺少标识。", 404)
+        resource: dict[str, Any] = {"kind": "practice", "id": str(pack_id)}
+        details: dict[str, Any] = {"packId": str(pack_id)}
+    else:
+        resource = {"kind": "practice", "id": str(item["questionId"])}
+        details = {
+            "itemId": str(item["itemId"]),
+            "questionId": str(item["questionId"]),
+            "kind": str(item["kind"]),
+            "prompt": str(item["prompt"])[:400],
+        }
+        if pack_id is not None:
+            details["packId"] = pack_id
     if activity_service.get_activity_in_tx(conn, activity_id) is None:
         activity_service.start_activity_in_connection(
             conn,
@@ -105,25 +129,76 @@ def record_observation_in_tx(
             activity_id=activity_id,
             timestamp=timestamp,
         )
+    if isinstance(extra_details, Mapping):
+        for key, value in extra_details.items():
+            if key not in details:
+                details[str(key)] = value
     write = activity_service.record_observation_in_connection(
         conn,
         activity_id=activity_id,
         resource=resource,
         source_type="app_observed",
-        method="practice_pack_submission",
+        method=method,
         dedupe_key=f"pack:{idempotency_key}",
         occurred_at=timestamp,
         hint_used=hint_used,
         body=selected_label,
-        details={
-            "itemId": str(item["itemId"]),
-            "questionId": str(item["questionId"]),
-            "kind": str(item["kind"]),
-            "prompt": str(item["prompt"])[:400],
-        },
+        details=details,
         timestamp=timestamp,
     )
     return str(write.observation.get("id") or "")
+
+
+def pack_group_hint_shown(
+    conn: sqlite3.Connection, thread_id: str, pack: Mapping[str, Any]
+) -> bool:
+    """Whether this pack already exposed its hint, by observation or receipt."""
+    pack_id = str(pack.get("packId") or "") or None
+    if hint_exposed_for_pack(conn, thread_id, pack_id):
+        return True
+    item_ids = [str(item["itemId"]) for item in pack.get("items") or []]
+    for row in list_practice_pack_submission_receipts(
+        conn, thread_id=thread_id, item_ids=item_ids
+    ):
+        result = load_json(row["result_json"], None)
+        if not isinstance(result, dict):
+            continue
+        state = practice_pack_hint_state(
+            result,
+            thread_id=thread_id,
+            item_id=str(result.get("itemId") or ""),
+            pack_id=pack_id,
+        )
+        if state["state"] == HINT_STATE_SHOWN:
+            return True
+    return False
+
+
+def submission_observation_details(
+    *,
+    pack: Mapping[str, Any],
+    unit_id: str | None,
+    objective_version_id: str | None,
+    result: str,
+    hint_used: bool | None,
+    judged: bool,
+) -> dict[str, Any]:
+    """The facts a full pack-submission observation states beside its item."""
+    return {
+        "packId": str(pack.get("packId") or "") or None,
+        "result": result,
+        "judged": judged,
+        "independentMastery": bool(
+            judged
+            and result == "correct"
+            and hint_used is not True
+            and _practice_card_id(
+                unit_id=unit_id,
+                objective_version_id=objective_version_id,
+            )
+            is not None
+        ),
+    }
 
 
 def _practice_card_id(

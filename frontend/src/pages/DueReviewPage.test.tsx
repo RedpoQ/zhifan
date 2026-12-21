@@ -7,6 +7,7 @@ import { publishReviewCount, resetPaletteRecentCache, useReviewCount } from '@/l
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 import { generateDueReviewVariant, getDueReviewTarget, getTodayReviews, type DueReviewTarget } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
+import { listStudyThreads, type StudyThreadSummary } from '@/lib/clients/study-threads'
 import { DueReviewPage } from './DueReviewPage'
 
 vi.mock('@/lib/api', () => ({ createDueRecall: vi.fn(), submitAnswer: vi.fn() }))
@@ -20,11 +21,15 @@ vi.mock('@/lib/clients/review', () => ({
   listTodayChecks: vi.fn(),
   listReviewSessions: vi.fn(),
 }))
+vi.mock('@/lib/clients/study-threads', () => ({
+  listStudyThreads: vi.fn(),
+}))
 
 const getTargetMock = vi.mocked(getDueReviewTarget)
 const getQueueMock = vi.mocked(getTodayReviews)
 const listTodayChecksMock = vi.mocked(listTodayChecks)
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
+const listStudyThreadsMock = vi.mocked(listStudyThreads)
 const submitMock = vi.mocked(submitAnswer)
 const notifyUnitReleaseChangedMock = vi.mocked(notifyUnitReleaseChanged)
 
@@ -85,9 +90,31 @@ function RecallLocation() {
   return <p>{window.decodeURIComponent(useLocation().search)}</p>
 }
 
-function renderPage() {
+function threadSummary(overrides: Partial<StudyThreadSummary> = {}): StudyThreadSummary {
+  return {
+    id: 'thread-1',
+    title: '学习线程',
+    problemStatement: '问题',
+    checkpointSummary: null,
+    nextAction: null,
+    revision: 1,
+    sourceRef: { documentId: 'doc-1', learningUnitId: 'u1' },
+    noteId: null,
+    conversationId: null,
+    reviewSessionId: null,
+    objectiveVersionId: null,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+    schedule: null,
+    ...overrides,
+  }
+}
+
+type InitialEntry = string | { pathname: string; state?: Record<string, unknown> }
+
+function renderPage(initialEntry: InitialEntry = '/review/due/card-1') {
   return render(
-    <MemoryRouter initialEntries={['/review/due/card-1']}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <NavigateProbe />
       <Routes>
         <Route path="/review/due/:cardId" element={<DueReviewPage />} />
@@ -105,14 +132,69 @@ beforeEach(() => {
     target({ cardId, unitTitle: cardId === 'card-2' ? '第二张卡' : '水的沸点' }),
   ))
   getQueueMock.mockResolvedValue({
-    items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+    items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
   })
   listTodayChecksMock.mockResolvedValue([])
   listReviewSessionsMock.mockResolvedValue([])
+  listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
   submitMock.mockResolvedValue(answerResult())
 })
 
 describe('DueReviewPage', () => {
+  describe('回到学习线程回链', () => {
+    beforeEach(() => {
+      window.localStorage.clear()
+    })
+
+    it('默认显示路由 state.threadId 指向的学习线程回链', async () => {
+      renderPage({ pathname: '/review/due/card-1', state: { threadId: 'thread-route' } })
+      await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+
+      const link = screen.getByTestId('due-review-back-to-thread')
+      expect(link).toHaveTextContent('回到学习线程')
+      expect(link).toHaveAttribute('href', '/threads/thread-route')
+      expect(listStudyThreadsMock).not.toHaveBeenCalled()
+    })
+
+    it('默认按 learningUnitId 匹配活跃学习线程并显示回链', async () => {
+      listStudyThreadsMock.mockResolvedValue({
+        threads: [
+          threadSummary({ id: 'thread-other', sourceRef: { documentId: 'doc-2', learningUnitId: 'u2' } }),
+          threadSummary({ id: 'thread-match', sourceRef: { documentId: 'doc-1', learningUnitId: 'u1' } }),
+        ],
+        nextCursor: null,
+      })
+      renderPage()
+      await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+
+      const link = await screen.findByTestId('due-review-back-to-thread')
+      expect(link).toHaveAttribute('href', '/threads/thread-match')
+      expect(listStudyThreadsMock).toHaveBeenCalledWith(expect.objectContaining({ limit: 50 }))
+    })
+
+    it('无匹配学习线程时不渲染回链', async () => {
+      listStudyThreadsMock.mockResolvedValue({
+        threads: [threadSummary({ id: 'thread-other', sourceRef: { documentId: 'doc-2', learningUnitId: 'u2' } })],
+        nextCursor: null,
+      })
+      renderPage()
+      await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+      await waitFor(() => expect(listStudyThreadsMock).toHaveBeenCalled())
+
+      expect(screen.queryByTestId('due-review-back-to-thread')).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: '回到学习线程' })).not.toBeInTheDocument()
+    })
+
+    it('匹配请求失败时不渲染回链', async () => {
+      listStudyThreadsMock.mockRejectedValue(new Error('线程读取失败'))
+      renderPage()
+      await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+      await waitFor(() => expect(listStudyThreadsMock).toHaveBeenCalled())
+
+      expect(screen.queryByTestId('due-review-back-to-thread')).not.toBeInTheDocument()
+    })
+  })
+
 
   it('announces only the card round finished and points to the 2 remaining mixed review items', async () => {
     const checkS: TodayCheckItem = {
@@ -235,7 +317,7 @@ describe('DueReviewPage', () => {
     expect(result.current).toBe(3)
     getQueueMock.mockRejectedValueOnce(new Error('队列不可达')).mockResolvedValueOnce({
       items: [{ ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     listTodayChecksMock.mockResolvedValue([{
       scheduleId: 'sch-other', sessionId: 'session-other', dueAt: '2026-12-18T00:00:00Z',
@@ -258,9 +340,9 @@ describe('DueReviewPage', () => {
   it('uses the refreshed queue, resets the answer, then distinguishes the daily limit from all work being done', async () => {
     getQueueMock.mockResolvedValueOnce({
       items: [{ ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     }).mockResolvedValueOnce({
-      items: [], remainingToday: 0, deferredReason: 'daily_limit', recoverableItems: [],
+      items: [], remainingToday: 0, deferredReason: 'daily_limit', recoverableItems: [], needsReviewItems: [],
     })
     const { result } = renderHook(useReviewCount)
     renderPage()
@@ -292,7 +374,7 @@ describe('DueReviewPage', () => {
   it('does not link back to the just answered card when it is still due', async () => {
     getQueueMock.mockResolvedValue({
       items: [{ ...target(), coverage: null }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     renderPage()
     fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
@@ -372,7 +454,7 @@ describe('DueReviewPage', () => {
     }))
     submitMock.mockResolvedValue(answerResult())
     getQueueMock.mockResolvedValue({
-      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     renderPage()
 
@@ -610,7 +692,7 @@ describe('DueReviewPage', () => {
     const { result } = renderHook(useReviewCount)
     expect(result.current).toBe(5)
     getQueueMock.mockResolvedValue({
-      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     const checkS: TodayCheckItem = {
       scheduleId: 'sch-s',
@@ -712,7 +794,7 @@ describe('DueReviewPage', () => {
       items: [{
         ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null,
       }],
-      remainingToday: 1, deferredReason: null, recoverableItems: [],
+      remainingToday: 1, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
     listTodayChecksMock.mockResolvedValue([])
     listReviewSessionsMock

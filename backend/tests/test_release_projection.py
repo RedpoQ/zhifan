@@ -519,8 +519,11 @@ def test_today_reviews_rank_blind_hint_and_near_release_before_ordinary_due_card
     response = api.get("/api/review/today")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == {"items", "remaining_today", "deferred_reason", "recoverable"}
+    assert set(body) == {
+        "items", "remaining_today", "deferred_reason", "recoverable", "needs_review",
+    }
     assert body["recoverable"] == []
+    assert body["needs_review"] == []
     assert [item["card_id"] for item in body["items"]] == [
         "release:u2",
         "release:u1",

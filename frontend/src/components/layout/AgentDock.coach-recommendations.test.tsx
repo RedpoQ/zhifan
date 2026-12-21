@@ -398,11 +398,12 @@ describe('AgentDock coach recommendations (#351)', () => {
     fireEvent.click(await screen.findByTestId('coach-recommendation-accept-rec_explain'))
 
     await waitFor(() => {
-      expect(startCoachExplain).toHaveBeenCalledWith(
-        'thread_1',
-        'rec_explain',
-        expect.any(AbortSignal),
-      )
+      expect(startCoachExplain).toHaveBeenCalledWith('thread_1', 'rec_explain', {
+        signal: expect.any(AbortSignal),
+        context: {
+          centralWorkbench: { threadId: 'thread_1', tab: 'source', artifact: null },
+        },
+      })
     })
     expect(callOrder).toEqual(['accept', 'explain'])
     expect(createRun).not.toHaveBeenCalled()

@@ -1,0 +1,1950 @@
+{
+  "schema": "circuit-multibranch-golden/v1",
+  "issue": 1090,
+  "conventions": {
+    "nodePotential": "volts relative to referenceNodeId at 0 V",
+    "resistorCurrent": "positive from resistor.fromNodeId to resistor.toNodeId",
+    "resistorVoltageDrop": "positive from resistor.fromNodeId to resistor.toNodeId",
+    "sourceCurrent": "positive out of source.positiveNodeId into the external network; negative when absorbing",
+    "sourcePower": "positive when delivering power, negative when absorbing"
+  },
+  "cases": [
+    {
+      "id": "voltage-divider-12v-4ohm-8ohm-ground-n0",
+      "description": "12 V source drives a series divider 4 ohm / 8 ohm with N0 as reference.",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          },
+          {
+            "id": "N2"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 12
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N2",
+            "resistanceOhms": 4
+          },
+          {
+            "id": "R2",
+            "fromNodeId": "N2",
+            "toNodeId": "N0",
+            "resistanceOhms": 8
+          }
+        ]
+      },
+      "expected": {
+        "nodePotentialsVolts": {
+          "N0": 0.0,
+          "N1": 12.0,
+          "N2": 8.0
+        },
+        "sources": {
+          "V1": {
+            "currentOutOfPositiveTerminalAmps": 1.0,
+            "deliveredPowerWatts": 12.0
+          }
+        },
+        "resistors": {
+          "R1": {
+            "currentAmps": 1.0,
+            "voltageDropVolts": 4.0,
+            "powerAbsorbedWatts": 4.0,
+            "actualCurrentFromNodeId": "N1",
+            "actualCurrentToNodeId": "N2"
+          },
+          "R2": {
+            "currentAmps": 1.0,
+            "voltageDropVolts": 8.0,
+            "powerAbsorbedWatts": 8.0,
+            "actualCurrentFromNodeId": "N2",
+            "actualCurrentToNodeId": "N0"
+          }
+        },
+        "readings": {
+          "nodePotentials": {
+            "N0": "0 V（参考地）",
+            "N1": "12 V",
+            "N2": "8 V"
+          },
+          "sources": {
+            "V1": {
+              "voltage": "12 V",
+              "currentOutOfPositiveTerminal": "+1 A",
+              "deliveredPower": "12 W"
+            }
+          },
+          "resistors": {
+            "R1": {
+              "resistance": "4 Ω",
+              "current": "+1 A",
+              "voltageDrop": "+4 V",
+              "powerAbsorbed": "4 W",
+              "currentConvention": "N1 → N2",
+              "actualDirection": "N1 → N2",
+              "arrowDirection": "forward"
+            },
+            "R2": {
+              "resistance": "8 Ω",
+              "current": "+1 A",
+              "voltageDrop": "+8 V",
+              "powerAbsorbed": "8 W",
+              "currentConvention": "N2 → N0",
+              "actualDirection": "N2 → N0",
+              "arrowDirection": "forward"
+            }
+          },
+          "kclResidual": "0 A",
+          "kvlResidual": "0 V",
+          "powerResidual": "0 W"
+        },
+        "textMustContain": [
+          "节点电势（参考节点 N0 = 0 V）：N0 = 0 V（参考地）；N1 = 12 V；N2 = 8 V",
+          "电压源 V1：电压 12 V，正极 N1，负极 N0，输出电流 +1 A，输出功率 12 W",
+          "电阻 R1：阻值 4 Ω，电流 +1 A（约定 N1 → N2），压降 +4 V，吸收功率 4 W；实际电流方向：N1 → N2",
+          "电阻 R2：阻值 8 Ω，电流 +1 A（约定 N2 → N0），压降 +8 V，吸收功率 8 W；实际电流方向：N2 → N0",
+          "校验：KCL 残差 0 A；KVL 残差 0 V；功率残差 0 W"
+        ]
+      }
+    },
+    {
+      "id": "parallel-10v-5ohm-10ohm-reversed-second",
+      "description": "10 V source feeds 5 ohm and 10 ohm parallel branches; R2 is declared N0 to N1 so its signed current is negative.",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          },
+          {
+            "id": "R2",
+            "fromNodeId": "N0",
+            "toNodeId": "N1",
+            "resistanceOhms": 10
+          }
+        ]
+      },
+      "expected": {
+        "nodePotentialsVolts": {
+          "N0": 0.0,
+          "N1": 10.0
+        },
+        "sources": {
+          "V1": {
+            "currentOutOfPositiveTerminalAmps": 3.0,
+            "deliveredPowerWatts": 30.0
+          }
+        },
+        "resistors": {
+          "R1": {
+            "currentAmps": 2.0,
+            "voltageDropVolts": 10.0,
+            "powerAbsorbedWatts": 20.0,
+            "actualCurrentFromNodeId": "N1",
+            "actualCurrentToNodeId": "N0"
+          },
+          "R2": {
+            "currentAmps": -1.0,
+            "voltageDropVolts": -10.0,
+            "powerAbsorbedWatts": 10.0,
+            "actualCurrentFromNodeId": "N1",
+            "actualCurrentToNodeId": "N0"
+          }
+        },
+        "readings": {
+          "nodePotentials": {
+            "N0": "0 V（参考地）",
+            "N1": "10 V"
+          },
+          "sources": {
+            "V1": {
+              "voltage": "10 V",
+              "currentOutOfPositiveTerminal": "+3 A",
+              "deliveredPower": "30 W"
+            }
+          },
+          "resistors": {
+            "R1": {
+              "resistance": "5 Ω",
+              "current": "+2 A",
+              "voltageDrop": "+10 V",
+              "powerAbsorbed": "20 W",
+              "currentConvention": "N1 → N0",
+              "actualDirection": "N1 → N0",
+              "arrowDirection": "forward"
+            },
+            "R2": {
+              "resistance": "10 Ω",
+              "current": "-1 A",
+              "voltageDrop": "-10 V",
+              "powerAbsorbed": "10 W",
+              "currentConvention": "N0 → N1",
+              "actualDirection": "N1 → N0",
+              "arrowDirection": "reverse"
+            }
+          },
+          "kclResidual": "0 A",
+          "kvlResidual": "0 V",
+          "powerResidual": "0 W"
+        },
+        "textMustContain": [
+          "节点电势（参考节点 N0 = 0 V）：N0 = 0 V（参考地）；N1 = 10 V",
+          "电阻 R1：阻值 5 Ω，电流 +2 A（约定 N1 → N0），压降 +10 V，吸收功率 20 W；实际电流方向：N1 → N0",
+          "电阻 R2：阻值 10 Ω，电流 -1 A（约定 N0 → N1），压降 -10 V，吸收功率 10 W；实际电流方向：N1 → N0",
+          "输出电流 +3 A，输出功率 30 W"
+        ]
+      }
+    },
+    {
+      "id": "series-parallel-12v-2ohm-6ohm-3ohm",
+      "description": "12 V source with 2 ohm series resistor and 6 ohm || 3 ohm parallel pair.",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          },
+          {
+            "id": "N2"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 12
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N2",
+            "resistanceOhms": 2
+          },
+          {
+            "id": "R2",
+            "fromNodeId": "N2",
+            "toNodeId": "N0",
+            "resistanceOhms": 6
+          },
+          {
+            "id": "R3",
+            "fromNodeId": "N2",
+            "toNodeId": "N0",
+            "resistanceOhms": 3
+          }
+        ]
+      },
+      "expected": {
+        "nodePotentialsVolts": {
+          "N0": 0.0,
+          "N1": 12.0,
+          "N2": 6.0
+        },
+        "sources": {
+          "V1": {
+            "currentOutOfPositiveTerminalAmps": 3.0,
+            "deliveredPowerWatts": 36.0
+          }
+        },
+        "resistors": {
+          "R1": {
+            "currentAmps": 3.0,
+            "voltageDropVolts": 6.0,
+            "powerAbsorbedWatts": 18.0,
+            "actualCurrentFromNodeId": "N1",
+            "actualCurrentToNodeId": "N2"
+          },
+          "R2": {
+            "currentAmps": 1.0,
+            "voltageDropVolts": 6.0,
+            "powerAbsorbedWatts": 6.0,
+            "actualCurrentFromNodeId": "N2",
+            "actualCurrentToNodeId": "N0"
+          },
+          "R3": {
+            "currentAmps": 2.0,
+            "voltageDropVolts": 6.0,
+            "powerAbsorbedWatts": 12.0,
+            "actualCurrentFromNodeId": "N2",
+            "actualCurrentToNodeId": "N0"
+          }
+        },
+        "readings": {
+          "nodePotentials": {
+            "N0": "0 V（参考地）",
+            "N1": "12 V",
+            "N2": "6 V"
+          },
+          "sources": {
+            "V1": {
+              "voltage": "12 V",
+              "currentOutOfPositiveTerminal": "+3 A",
+              "deliveredPower": "36 W"
+            }
+          },
+          "resistors": {
+            "R1": {
+              "resistance": "2 Ω",
+              "current": "+3 A",
+              "voltageDrop": "+6 V",
+              "powerAbsorbed": "18 W",
+              "currentConvention": "N1 → N2",
+              "actualDirection": "N1 → N2",
+              "arrowDirection": "forward"
+            },
+            "R2": {
+              "resistance": "6 Ω",
+              "current": "+1 A",
+              "voltageDrop": "+6 V",
+              "powerAbsorbed": "6 W",
+              "currentConvention": "N2 → N0",
+              "actualDirection": "N2 → N0",
+              "arrowDirection": "forward"
+            },
+            "R3": {
+              "resistance": "3 Ω",
+              "current": "+2 A",
+              "voltageDrop": "+6 V",
+              "powerAbsorbed": "12 W",
+              "currentConvention": "N2 → N0",
+              "actualDirection": "N2 → N0",
+              "arrowDirection": "forward"
+            }
+          },
+          "kclResidual": "0 A",
+          "kvlResidual": "0 V",
+          "powerResidual": "0 W"
+        },
+        "textMustContain": [
+          "节点电势（参考节点 N0 = 0 V）：N0 = 0 V（参考地）；N1 = 12 V；N2 = 6 V",
+          "电阻 R1：阻值 2 Ω，电流 +3 A（约定 N1 → N2），压降 +6 V，吸收功率 18 W；实际电流方向：N1 → N2",
+          "电阻 R2：阻值 6 Ω，电流 +1 A（约定 N2 → N0），压降 +6 V，吸收功率 6 W；实际电流方向：N2 → N0",
+          "电阻 R3：阻值 3 Ω，电流 +2 A（约定 N2 → N0），压降 +6 V，吸收功率 12 W；实际电流方向：N2 → N0",
+          "功率残差 0 W"
+        ]
+      }
+    },
+    {
+      "id": "two-source-12v-5v-7ohm-10ohm-absorbing-source",
+      "description": "12 V and 5 V sources share a node through 7 ohm and 10 ohm branches; the 5 V source absorbs power with negative current.",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "A"
+          },
+          {
+            "id": "B"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "A",
+            "negativeNodeId": "N0",
+            "voltageVolts": 12
+          },
+          {
+            "id": "V2",
+            "positiveNodeId": "B",
+            "negativeNodeId": "N0",
+            "voltageVolts": 5
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "A",
+            "toNodeId": "B",
+            "resistanceOhms": 7
+          },
+          {
+            "id": "R2",
+            "fromNodeId": "B",
+            "toNodeId": "N0",
+            "resistanceOhms": 10
+          }
+        ]
+      },
+      "expected": {
+        "nodePotentialsVolts": {
+          "N0": 0.0,
+          "A": 12.0,
+          "B": 5.0
+        },
+        "sources": {
+          "V1": {
+            "currentOutOfPositiveTerminalAmps": 1.0,
+            "deliveredPowerWatts": 12.0
+          },
+          "V2": {
+            "currentOutOfPositiveTerminalAmps": -0.5,
+            "deliveredPowerWatts": -2.5
+          }
+        },
+        "resistors": {
+          "R1": {
+            "currentAmps": 1.0,
+            "voltageDropVolts": 7.0,
+            "powerAbsorbedWatts": 7.0,
+            "actualCurrentFromNodeId": "A",
+            "actualCurrentToNodeId": "B"
+          },
+          "R2": {
+            "currentAmps": 0.5,
+            "voltageDropVolts": 5.0,
+            "powerAbsorbedWatts": 2.5,
+            "actualCurrentFromNodeId": "B",
+            "actualCurrentToNodeId": "N0"
+          }
+        },
+        "readings": {
+          "nodePotentials": {
+            "N0": "0 V（参考地）",
+            "A": "12 V",
+            "B": "5 V"
+          },
+          "sources": {
+            "V1": {
+              "voltage": "12 V",
+              "currentOutOfPositiveTerminal": "+1 A",
+              "deliveredPower": "12 W"
+            },
+            "V2": {
+              "voltage": "5 V",
+              "currentOutOfPositiveTerminal": "-0.5 A",
+              "deliveredPower": "-2.5 W"
+            }
+          },
+          "resistors": {
+            "R1": {
+              "resistance": "7 Ω",
+              "current": "+1 A",
+              "voltageDrop": "+7 V",
+              "powerAbsorbed": "7 W",
+              "currentConvention": "A → B",
+              "actualDirection": "A → B",
+              "arrowDirection": "forward"
+            },
+            "R2": {
+              "resistance": "10 Ω",
+              "current": "+0.5 A",
+              "voltageDrop": "+5 V",
+              "powerAbsorbed": "2.5 W",
+              "currentConvention": "B → N0",
+              "actualDirection": "B → N0",
+              "arrowDirection": "forward"
+            }
+          },
+          "kclResidual": "0 A",
+          "kvlResidual": "0 V",
+          "powerResidual": "0 W"
+        },
+        "textMustContain": [
+          "节点电势（参考节点 N0 = 0 V）：N0 = 0 V（参考地）；A = 12 V；B = 5 V",
+          "电压源 V1：电压 12 V，正极 A，负极 N0，输出电流 +1 A，输出功率 12 W",
+          "电压源 V2：电压 5 V，正极 B，负极 N0，输出电流 -0.5 A，输出功率 -2.5 W",
+          "电阻 R1：阻值 7 Ω，电流 +1 A（约定 A → B），压降 +7 V，吸收功率 7 W；实际电流方向：A → B",
+          "电阻 R2：阻值 10 Ω，电流 +0.5 A（约定 B → N0），压降 +5 V，吸收功率 2.5 W；实际电流方向：B → N0"
+        ]
+      }
+    },
+    {
+      "id": "balanced-bridge-zero-bridge-current-reference-b",
+      "description": "Balanced bridge with an internal reference node B; bridge resistor R5 carries exactly zero current and N0 sits at -8 V.",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "A"
+          },
+          {
+            "id": "B"
+          },
+          {
+            "id": "C"
+          }
+        ],
+        "referenceNodeId": "B",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "A",
+            "negativeNodeId": "N0",
+            "voltageVolts": 12
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "A",
+            "toNodeId": "B",
+            "resistanceOhms": 2
+          },
+          {
+            "id": "R2",
+            "fromNodeId": "B",
+            "toNodeId": "N0",
+            "resistanceOhms": 4
+          },
+          {
+            "id": "R3",
+            "fromNodeId": "A",
+            "toNodeId": "C",
+            "resistanceOhms": 2
+          },
+          {
+            "id": "R4",
+            "fromNodeId": "C",
+            "toNodeId": "N0",
+            "resistanceOhms": 4
+          },
+          {
+            "id": "R5",
+            "fromNodeId": "B",
+            "toNodeId": "C",
+            "resistanceOhms": 6
+          }
+        ]
+      },
+      "expected": {
+        "nodePotentialsVolts": {
+          "N0": -8.0,
+          "A": 4.0,
+          "B": 0.0,
+          "C": 0.0
+        },
+        "sources": {
+          "V1": {
+            "currentOutOfPositiveTerminalAmps": 4.0,
+            "deliveredPowerWatts": 48.0
+          }
+        },
+        "resistors": {
+          "R1": {
+            "currentAmps": 2.0,
+            "voltageDropVolts": 4.0,
+            "powerAbsorbedWatts": 8.0,
+            "actualCurrentFromNodeId": "A",
+            "actualCurrentToNodeId": "B"
+          },
+          "R2": {
+            "currentAmps": 2.0,
+            "voltageDropVolts": 8.0,
+            "powerAbsorbedWatts": 16.0,
+            "actualCurrentFromNodeId": "B",
+            "actualCurrentToNodeId": "N0"
+          },
+          "R3": {
+            "currentAmps": 2.0,
+            "voltageDropVolts": 4.0,
+            "powerAbsorbedWatts": 8.0,
+            "actualCurrentFromNodeId": "A",
+            "actualCurrentToNodeId": "C"
+          },
+          "R4": {
+            "currentAmps": 2.0,
+            "voltageDropVolts": 8.0,
+            "powerAbsorbedWatts": 16.0,
+            "actualCurrentFromNodeId": "C",
+            "actualCurrentToNodeId": "N0"
+          },
+          "R5": {
+            "currentAmps": 0.0,
+            "voltageDropVolts": 0.0,
+            "powerAbsorbedWatts": 0.0,
+            "actualCurrentFromNodeId": "B",
+            "actualCurrentToNodeId": "C"
+          }
+        },
+        "readings": {
+          "nodePotentials": {
+            "N0": "-8 V",
+            "A": "4 V",
+            "B": "0 V（参考地）",
+            "C": "0 V"
+          },
+          "sources": {
+            "V1": {
+              "voltage": "12 V",
+              "currentOutOfPositiveTerminal": "+4 A",
+              "deliveredPower": "48 W"
+            }
+          },
+          "resistors": {
+            "R1": {
+              "resistance": "2 Ω",
+              "current": "+2 A",
+              "voltageDrop": "+4 V",
+              "powerAbsorbed": "8 W",
+              "currentConvention": "A → B",
+              "actualDirection": "A → B",
+              "arrowDirection": "forward"
+            },
+            "R2": {
+              "resistance": "4 Ω",
+              "current": "+2 A",
+              "voltageDrop": "+8 V",
+              "powerAbsorbed": "16 W",
+              "currentConvention": "B → N0",
+              "actualDirection": "B → N0",
+              "arrowDirection": "forward"
+            },
+            "R3": {
+              "resistance": "2 Ω",
+              "current": "+2 A",
+              "voltageDrop": "+4 V",
+              "powerAbsorbed": "8 W",
+              "currentConvention": "A → C",
+              "actualDirection": "A → C",
+              "arrowDirection": "forward"
+            },
+            "R4": {
+              "resistance": "4 Ω",
+              "current": "+2 A",
+              "voltageDrop": "+8 V",
+              "powerAbsorbed": "16 W",
+              "currentConvention": "C → N0",
+              "actualDirection": "C → N0",
+              "arrowDirection": "forward"
+            },
+            "R5": {
+              "resistance": "6 Ω",
+              "current": "0 A",
+              "voltageDrop": "0 V",
+              "powerAbsorbed": "0 W",
+              "currentConvention": "B → C",
+              "actualDirection": "B 与 C 等电势（零电流）",
+              "arrowDirection": "zero"
+            }
+          },
+          "kclResidual": "0 A",
+          "kvlResidual": "0 V",
+          "powerResidual": "0 W"
+        },
+        "textMustContain": [
+          "节点电势（参考节点 B = 0 V）：N0 = -8 V；A = 4 V；B = 0 V（参考地）；C = 0 V",
+          "电阻 R5：阻值 6 Ω，电流 0 A（约定 B → C），压降 0 V，吸收功率 0 W；实际电流方向：B 与 C 等电势（零电流）",
+          "输出电流 +4 A，输出功率 48 W"
+        ]
+      }
+    }
+  ],
+  "invalidCases": [
+    {
+      "id": "payload-not-object",
+      "payload": [],
+      "expectedCode": "PAYLOAD_TYPE"
+    },
+    {
+      "id": "missing-schema",
+      "payload": {
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "MISSING_FIELD"
+    },
+    {
+      "id": "missing-reference-node",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "MISSING_FIELD"
+    },
+    {
+      "id": "missing-sources",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "MISSING_FIELD"
+    },
+    {
+      "id": "missing-resistors",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ]
+      },
+      "expectedCode": "MISSING_FIELD"
+    },
+    {
+      "id": "unknown-top-level-field",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ],
+        "extra": 1
+      },
+      "expectedCode": "UNKNOWN_FIELD"
+    },
+    {
+      "id": "schema-mismatch",
+      "payload": {
+        "schema": "circuit-static/v1",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "SCHEMA_MISMATCH"
+    },
+    {
+      "id": "nodes-not-list",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": "N0,N1",
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_NODES"
+    },
+    {
+      "id": "nodes-too-few",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_NODES"
+    },
+    {
+      "id": "nodes-too-many",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          },
+          {
+            "id": "N2"
+          },
+          {
+            "id": "N3"
+          },
+          {
+            "id": "N4"
+          },
+          {
+            "id": "N5"
+          },
+          {
+            "id": "N6"
+          },
+          {
+            "id": "N7"
+          },
+          {
+            "id": "N8"
+          },
+          {
+            "id": "N9"
+          },
+          {
+            "id": "N10"
+          },
+          {
+            "id": "N11"
+          },
+          {
+            "id": "N12"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_NODES"
+    },
+    {
+      "id": "node-not-object",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          "N1"
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_NODES"
+    },
+    {
+      "id": "node-unknown-field",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0",
+            "label": "ground"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "UNKNOWN_FIELD"
+    },
+    {
+      "id": "duplicate-node-id",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N0"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "DUPLICATE_NODE_ID"
+    },
+    {
+      "id": "invalid-node-id",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "1N"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_NODE_ID"
+    },
+    {
+      "id": "reference-null",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": null,
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_REFERENCE_NODE"
+    },
+    {
+      "id": "reference-unknown",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "NX",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_REFERENCE_NODE"
+    },
+    {
+      "id": "sources-not-list",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": {
+          "id": "V1"
+        },
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_SOURCES"
+    },
+    {
+      "id": "sources-empty",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_SOURCES"
+    },
+    {
+      "id": "source-not-object",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          "V1"
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_SOURCE"
+    },
+    {
+      "id": "source-unknown-field",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10,
+            "frequencyHz": 50
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "UNKNOWN_FIELD"
+    },
+    {
+      "id": "invalid-source-id",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "1V",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_SOURCE_ID"
+    },
+    {
+      "id": "source-unknown-node",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "NX",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "SOURCE_NODE_UNKNOWN"
+    },
+    {
+      "id": "source-same-endpoints",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N0",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "SOURCE_ENDPOINTS_SAME"
+    },
+    {
+      "id": "source-voltage-zero",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 0
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_VOLTAGE"
+    },
+    {
+      "id": "source-voltage-over-max",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 1000.0001
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_VOLTAGE"
+    },
+    {
+      "id": "resistors-not-list",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": {
+          "id": "R1"
+        }
+      },
+      "expectedCode": "INVALID_RESISTORS"
+    },
+    {
+      "id": "resistors-empty",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": []
+      },
+      "expectedCode": "INVALID_RESISTORS"
+    },
+    {
+      "id": "resistor-not-object",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          "R1"
+        ]
+      },
+      "expectedCode": "INVALID_RESISTOR"
+    },
+    {
+      "id": "resistor-unknown-field",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5,
+            "powerWatts": 50
+          }
+        ]
+      },
+      "expectedCode": "UNKNOWN_FIELD"
+    },
+    {
+      "id": "invalid-resistor-id",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "1R",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "INVALID_RESISTOR_ID"
+    },
+    {
+      "id": "resistor-unknown-node",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "NX",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "RESISTOR_NODE_UNKNOWN"
+    },
+    {
+      "id": "resistor-same-endpoints",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N1",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "RESISTOR_ENDPOINTS_SAME"
+    },
+    {
+      "id": "resistor-zero",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 0
+          }
+        ]
+      },
+      "expectedCode": "INVALID_RESISTANCE"
+    },
+    {
+      "id": "resistor-too-large",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 1000000.0001
+          }
+        ]
+      },
+      "expectedCode": "INVALID_RESISTANCE"
+    },
+    {
+      "id": "id-collision-node-source",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "N1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "ID_COLLISION"
+    },
+    {
+      "id": "id-collision-source-resistor",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "V1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "ID_COLLISION"
+    },
+    {
+      "id": "floating-node-singular",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          },
+          {
+            "id": "N2"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "SINGULAR_NETWORK"
+    },
+    {
+      "id": "conflicting-parallel-sources-singular",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          },
+          {
+            "id": "V2",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 5
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          },
+          {
+            "id": "R2",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 2
+          }
+        ]
+      },
+      "expectedCode": "SINGULAR_NETWORK"
+    },
+    {
+      "id": "floating-island-singular",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          },
+          {
+            "id": "A"
+          },
+          {
+            "id": "B"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          },
+          {
+            "id": "V2",
+            "positiveNodeId": "A",
+            "negativeNodeId": "B",
+            "voltageVolts": 5
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          },
+          {
+            "id": "R2",
+            "fromNodeId": "A",
+            "toNodeId": "B",
+            "resistanceOhms": 2
+          }
+        ]
+      },
+      "expectedCode": "SINGULAR_NETWORK"
+    },
+    {
+      "id": "equal-parallel-sources-non-unique",
+      "payload": {
+        "schema": "circuit-static/v2",
+        "nodes": [
+          {
+            "id": "N0"
+          },
+          {
+            "id": "N1"
+          }
+        ],
+        "referenceNodeId": "N0",
+        "sources": [
+          {
+            "id": "V1",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          },
+          {
+            "id": "V2",
+            "positiveNodeId": "N1",
+            "negativeNodeId": "N0",
+            "voltageVolts": 10
+          }
+        ],
+        "resistors": [
+          {
+            "id": "R1",
+            "fromNodeId": "N1",
+            "toNodeId": "N0",
+            "resistanceOhms": 5
+          }
+        ]
+      },
+      "expectedCode": "SINGULAR_NETWORK"
+    }
+  ]
+}

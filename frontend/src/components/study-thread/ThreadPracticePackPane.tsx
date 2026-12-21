@@ -27,14 +27,21 @@ import {
   generatePracticePack,
   getPracticePack,
   correctKeysOf,
+  recordPracticePackCoachReveal,
+  recordPracticePackHintExposure,
+  requestPracticePackRetestVariant,
   selectedKeysOf,
+  StudyThreadApiError,
   submitPracticePackItem,
+  submitPracticePackRetestVariant,
   type PracticePack,
   type PracticePackItem,
   type PracticePackItemKind,
+  type PracticePackRetestVariantResult,
   type SourceState,
   type StudyThreadCheckpoint,
   type SubmitPracticePackItemResult,
+  type SubmitPracticePackRetestVariantResult,
 } from '@/lib/clients/study-threads'
 import {
   paneContentStore,
@@ -46,7 +53,10 @@ import { packResponseMatchesThread } from '@/lib/study-thread/practice-pack-prog
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
 import { THREAD_SOURCE_COPY, threadSourceMode } from '@/lib/study-thread/thread-source-state'
-import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import {
+  threadWorkbenchBridge,
+  useThreadWorkbenchBridge,
+} from '@/lib/study-thread/thread-workbench-bridge'
 import { agentSession } from '@/lib/agent/session-store'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 
@@ -118,6 +128,56 @@ function findNextUnansweredItem(
   return items.slice(currentIndex + 1).find(unanswered)
     ?? items.slice(0, currentIndex).find(unanswered)
     ?? null
+}
+
+/**
+ * 题目是否已暴露为需回看（#1075）：服务端派生的 `coachRevealed` 是事实源，
+ * sessionStorage 的本地记录只是同页点击后的即时反馈；切换题组时按当前题包的
+ * 服务端状态重新判定。
+ */
+function isCoachRevealed(
+  item: PracticePackItem,
+  packKey: string | null,
+  localReveals: Record<string, boolean>,
+): boolean {
+  if (item.needsReview === true || item.coachRevealed === true) return true
+  if (
+    typeof item.needsReview === 'boolean' ||
+    typeof item.coachRevealed === 'boolean'
+  ) {
+    return false
+  }
+  return Boolean(localReveals[`${packKey ?? 'pack'}:${item.itemId}`])
+}
+
+function coachRevealIdempotencyKey(
+  threadId: string,
+  item: PracticePackItem,
+): string {
+  const cleared =
+    item.needsReview === false &&
+    item.coachRevealed === false &&
+    Boolean(item.lastRevealedAt)
+  const epoch = cleared
+    ? `cleared-${item.lastRevealedAt}`
+    : (item.lastRevealedAt ?? 'initial')
+  return `coach-reveal-${threadId}-${item.itemId}-${epoch}`
+}
+
+function retestVariantFailureMessage(error: unknown): string {
+  if (error instanceof StudyThreadApiError) {
+    const message = error.message.trim()
+    if (message) return message
+  }
+  return '独立复测题生成失败，请稍后重试。'
+}
+
+function retestSubmitFailureMessage(error: unknown): string {
+  if (error instanceof StudyThreadApiError) {
+    const message = error.message.trim()
+    if (message) return message
+  }
+  return '提交复测答案失败，请稍后重试。'
 }
 
 function verdictHintStatusText(verdict: SubmitPracticePackItemResult): string | null {
@@ -328,10 +388,27 @@ export function ThreadPracticePackPane({
     itemId: null,
   })
   const [regenerateConfirm, setRegenerateConfirm] = useState<RegenerateConfirmState | null>(null)
+  const [retestVariant, setRetestVariant] = useState<{
+    packKey: string | null
+    sourceItemId: string
+    result: PracticePackRetestVariantResult
+  } | null>(null)
+  const [retestLoadingItemId, setRetestLoadingItemId] = useState<string | null>(null)
+  const [retestFailures, setRetestFailures] = useState<Record<string, string>>({})
+  const [retestPicks, setRetestPicks] = useState<string[]>([])
+  const [retestText, setRetestText] = useState('')
+  const [retestVerdictState, setRetestVerdictState] = useState<{
+    packKey: string | null
+    variantId: string
+    result: SubmitPracticePackRetestVariantResult
+  } | null>(null)
+  const [retestSubmitting, setRetestSubmitting] = useState(false)
+  const [retestSubmitFailures, setRetestSubmitFailures] = useState<Record<string, string>>({})
   const pickedKeys = pane.draftPicks
   const answerTexts = pane.draftTexts
   // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
   const activeItemRef = useRef<HTMLLIElement | null>(null)
+  const retestVariantRef = useRef<HTMLLIElement | null>(null)
   const summarySectionRef = useRef<HTMLElement | null>(null)
   const handledFocusRequestRef = useRef<number | null>(null)
   // 本轮读取的 token：内存旧缓存先渲染出题包时，服务端最新数据还没回来，
@@ -344,6 +421,16 @@ export function ThreadPracticePackPane({
   // 组合期间 Enter 不能绕过提交守卫。
   const composingRef = useRef(false)
   const packKey = practicePackKey(pack)
+  const activeRetestVariant =
+    retestVariant !== null && retestVariant.packKey === packKey ? retestVariant : null
+  const activeRetestVariantId = activeRetestVariant?.result.variantId ?? null
+  const activeRetestVerdict =
+    retestVerdictState !== null &&
+    activeRetestVariant !== null &&
+    retestVerdictState.packKey === packKey &&
+    retestVerdictState.variantId === activeRetestVariant.result.variantId
+      ? retestVerdictState.result
+      : null
   const pendingSubmission = pane.pendingSubmission
   const submitInFlight = pendingSubmission !== null
   const submittingItemId =
@@ -354,11 +441,229 @@ export function ThreadPracticePackPane({
   const resultShowsHint = Object.values(results).some((result) =>
     result.hintState ? result.hintState.state === 'shown' : result.hintUsed,
   )
+  const [revealedItems, setRevealedItems] = useState<Record<string, boolean>>(() => {
+    if (typeof window === 'undefined') return {}
+    try {
+      const raw = window.sessionStorage.getItem('zhifan.practice-coach-reveals')
+      if (!raw) return {}
+      const parsed = JSON.parse(raw) as unknown
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, boolean>)
+        : {}
+    } catch {
+      return {}
+    }
+  })
+
   const hintUsed = packKey !== null && (
     pane.hintExposedPackKey === packKey || resultShowsHint
   )
 
+  useEffect(() => {
+    if (!pack || pack.items.length === 0) return
+    if (activeRetestVariant) {
+      const variant = activeRetestVariant.result.variant
+      threadWorkbenchBridge.setCentralWorkbench(threadId, {
+        tab: 'challenge',
+        artifact: null,
+        practiceItem: {
+          itemId: variant.itemId,
+          kind: variant.kind,
+          prompt: null,
+          visibleOptions: [],
+          attemptCount: 0,
+          hintViewed: false,
+          revealRequested: false,
+        },
+      })
+      return
+    }
+    const currentItem =
+      (activeView.packKey === packKey && activeView.itemId
+        ? pack.items.find((entry) => entry.itemId === activeView.itemId)
+        : null) ??
+      pack.items.find((entry) => !results[entry.itemId]) ??
+      pack.items[0]
+    if (!currentItem) return
+    const validKind =
+      currentItem.kind === 'true_false' ||
+      currentItem.kind === 'single_choice' ||
+      currentItem.kind === 'multiple_choice' ||
+      currentItem.kind === 'short_answer'
+    if (!validKind) return
+    const attemptCount = results[currentItem.itemId] ? 1 : 0
+    const revealRequested = isCoachRevealed(currentItem, packKey, revealedItems)
+    const allowStem = attemptCount >= 1 || revealRequested
+    threadWorkbenchBridge.setCentralWorkbench(threadId, {
+      tab: 'challenge',
+      artifact: null,
+      practiceItem: {
+        itemId: currentItem.itemId,
+        kind: currentItem.kind,
+        prompt: allowStem ? currentItem.prompt : null,
+        visibleOptions: allowStem
+          ? displayedOptions(currentItem).map(({ key, label }) => ({
+              key,
+              label,
+            }))
+          : [],
+        attemptCount,
+        hintViewed: hintUsed || revealRequested,
+        revealRequested,
+      },
+    })
+  }, [activeRetestVariant, activeView.itemId, activeView.packKey, hintUsed, pack, packKey, results, revealedItems, threadId])
+
+  function handleAskCoachDirectReveal(item: PracticePackItem) {
+    if (generating) return
+    const revealKey = `${packKey ?? 'pack'}:${item.itemId}`
+    const nextRevealed = { ...revealedItems, [revealKey]: true }
+    setRevealedItems(nextRevealed)
+    try {
+      window.sessionStorage.setItem(
+        'zhifan.practice-coach-reveals',
+        JSON.stringify(nextRevealed),
+      )
+    } catch {
+      // 忽略受限存储环境。
+    }
+    paneContentStore.markPracticeHintExposed(threadId)
+    const validKind =
+      item.kind === 'true_false' ||
+      item.kind === 'single_choice' ||
+      item.kind === 'multiple_choice' ||
+      item.kind === 'short_answer'
+    if (validKind) {
+      threadWorkbenchBridge.setCentralWorkbench(threadId, {
+        tab: 'challenge',
+        artifact: null,
+        practiceItem: {
+          itemId: item.itemId,
+          kind: item.kind,
+          prompt: item.prompt,
+          visibleOptions: displayedOptions(item).map(({ key, label }) => ({
+            key,
+            label,
+          })),
+          attemptCount: results[item.itemId] ? 1 : 0,
+          hintViewed: true,
+          revealRequested: true,
+        },
+      })
+    }
+    void recordPracticePackCoachReveal(
+      threadId,
+      item.itemId,
+      coachRevealIdempotencyKey(threadId, item),
+    )
+      .then(() => {
+        paneContentStore.markPracticeItemRevealed(threadId, item.itemId, packKey)
+      })
+      .catch(() => {})
+    agentSession.setDraft(
+      '这道题我不太会，请直接给我讲清正确答案、核心原理和容易错的地方。',
+    )
+    openAgentAndFocus()
+  }
+
+  async function handleRequestRetestVariant(item: PracticePackItem) {
+    if (generating || retestLoadingItemId !== null) return
+    const itemId = item.itemId
+    setRetestFailures((prev) => {
+      const next = { ...prev }
+      delete next[itemId]
+      return next
+    })
+    setRetestLoadingItemId(itemId)
+    const key = `retest-variant-${threadId}-${packKey ?? 'pack'}-${itemId}`
+    try {
+      const result = await requestPracticePackRetestVariant(threadId, itemId, key)
+      setRetestVariant({ packKey, sourceItemId: itemId, result })
+      setRetestPicks([])
+      setRetestText('')
+      setRetestVerdictState(null)
+      setRetestSubmitFailures((prev) => {
+        const next = { ...prev }
+        delete next[result.variantId]
+        return next
+      })
+    } catch (error) {
+      setRetestFailures((prev) => ({
+        ...prev,
+        [itemId]: retestVariantFailureMessage(error),
+      }))
+    } finally {
+      setRetestLoadingItemId(null)
+    }
+  }
+
+  async function handleSubmitRetestVariant(answer: {
+    selectedKeys?: string[]
+    text?: string
+  }) {
+    const active = activeRetestVariant
+    if (!active || generating || retestSubmitting) return
+    const variantId = active.result.variantId
+    const sourceItemId = active.result.sourceItemId
+    const submittedPackKey = packKey
+    const intent = JSON.stringify([
+      threadId,
+      submittedPackKey,
+      variantId,
+      answer,
+      hintUsed,
+    ])
+    return operations.run(
+      'practice-retest-variant-answer',
+      intent,
+      async (idempotencyKey) => {
+        if (
+          paneContentStore.read(threadId).practice.phase === 'generating' ||
+          paneContentStore.read(threadId).practice.pendingSubmission
+        ) {
+          return
+        }
+        setRetestSubmitting(true)
+        setRetestSubmitFailures((prev) => {
+          const next = { ...prev }
+          delete next[variantId]
+          return next
+        })
+        try {
+          const res = await submitPracticePackRetestVariant(
+            threadId,
+            sourceItemId,
+            variantId,
+            {
+              idempotencyKey,
+              ...answer,
+              hintUsed,
+            },
+          )
+          setRetestVerdictState({ packKey: submittedPackKey, variantId, result: res })
+          paneContentStore.applyPracticeRetestVariantResult(
+            threadId,
+            sourceItemId,
+            res,
+            submittedPackKey,
+          )
+        } catch (error) {
+          setRetestSubmitFailures((prev) => ({
+            ...prev,
+            [variantId]: retestSubmitFailureMessage(error),
+          }))
+        } finally {
+          setRetestSubmitting(false)
+        }
+      },
+    )
+  }
+
   const handleFocusItem = useCallback((itemId: string) => {
+    setRetestVariant(null)
+    setRetestVerdictState(null)
+    setRetestPicks([])
+    setRetestText('')
     setActiveView({ packKey, itemId })
     const element = activeItemRef.current
     if (!element) return
@@ -367,6 +672,16 @@ export function ThreadPracticePackPane({
       element.scrollIntoView({ block: 'nearest' })
     }
   }, [packKey])
+
+  useEffect(() => {
+    if (!activeRetestVariantId) return
+    const element = retestVariantRef.current
+    if (!element) return
+    element.focus({ preventScroll: true })
+    if (typeof element.scrollIntoView === 'function') {
+      element.scrollIntoView({ block: 'nearest' })
+    }
+  }, [activeRetestVariantId])
 
   const handleManualFocusItem = useCallback((itemId: string) => {
     manualNavigationSeqRef.current += 1
@@ -438,7 +753,14 @@ export function ThreadPracticePackPane({
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
     const next = !hintShown
     setHintView({ packKey, shown: next })
-    if (next) paneContentStore.markPracticeHintExposed(threadId)
+    if (next) {
+      paneContentStore.markPracticeHintExposed(threadId)
+      const packIdentity = pack?.packId?.trim() || packKey || 'current'
+      void recordPracticePackHintExposure(
+        threadId,
+        `practice-pack-hint-exposure:${threadId}:${packIdentity}`,
+      ).catch(() => {})
+    }
   }
 
   const resolveCached = useCallback(
@@ -1027,7 +1349,54 @@ export function ThreadPracticePackPane({
                           未知题型
                         </span>
                       )}
+                      {isCoachRevealed(activeItem, packKey, revealedItems) && (
+                        <span
+                          data-testid="practice-needs-review-tag"
+                          className="shrink-0 whitespace-nowrap rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2 py-1 text-xs font-medium text-[var(--warning-text)]"
+                        >
+                          教练已讲 · 需回看
+                        </span>
+                      )}
                     </div>
+                    {isCoachRevealed(activeItem, packKey, revealedItems) && kindLabel !== null && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          data-testid="practice-retest-variant-button"
+                          disabled={generating || retestLoadingItemId === activeItem.itemId}
+                          className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2 text-xs"
+                          onClick={() => void handleRequestRetestVariant(activeItem)}
+                        >
+                          {retestLoadingItemId === activeItem.itemId
+                            ? '正在生成复测题…'
+                            : '重新独立测一次'}
+                        </Button>
+                      </div>
+                    )}
+                    {retestFailures[activeItem.itemId] && (
+                      <p
+                        role="alert"
+                        data-testid="practice-retest-error"
+                        className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--warning-text)]"
+                      >
+                        {retestFailures[activeItem.itemId]}
+                      </p>
+                    )}
+                    {!verdict && kindLabel !== null && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          data-testid="practice-ask-coach-reveal"
+                          disabled={generating}
+                          className="h-7 min-h-0 px-2 text-xs text-[var(--secondary)]"
+                          onClick={() => handleAskCoachDirectReveal(activeItem)}
+                        >
+                          不会，请教练直接讲（记为需回看）
+                        </Button>
+                      </div>
+                    )}
 
                     {kindLabel === null ? (
                       <p
@@ -1414,6 +1783,235 @@ export function ThreadPracticePackPane({
                       </div>
                     )}
                   </li>
+                  {activeRetestVariant && (() => {
+                    const variant = activeRetestVariant.result.variant
+                    const variantVerdict = activeRetestVerdict
+                    const variantFailure =
+                      retestSubmitFailures[activeRetestVariant.result.variantId]
+                    const variantSubmitting = retestSubmitting
+                    const isShortVariant = variant.kind === 'short_answer'
+                    const variantCorrect = variantVerdict?.result === 'correct'
+                    const variantUnjudged = variantVerdict?.judged === false
+                    const variantAnswerText = variantVerdict?.answerText ?? retestText
+                    const variantTone = variantCorrect
+                      ? 'correct'
+                      : variantUnjudged
+                        ? 'unjudged'
+                        : 'wrong'
+                    return (
+                      <li
+                        ref={retestVariantRef}
+                        tabIndex={-1}
+                        data-testid="practice-retest-variant"
+                        className="mt-3 flex flex-col gap-3 rounded-card border border-[var(--primary)] bg-[var(--paper)] p-4 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[var(--primary)]">
+                            独立复测 · 同概念变体
+                          </span>
+                          <span className="text-xs text-[var(--secondary)]">
+                            来自第{' '}
+                            {(pack.items.findIndex(
+                              (entry) => entry.itemId === activeRetestVariant.sourceItemId,
+                            ) + 1) || activeIdx + 1}{' '}
+                            题
+                          </span>
+                        </div>
+                        <p
+                          data-testid="practice-retest-variant-prompt"
+                          className="text-sm font-medium leading-relaxed text-[var(--ink)]"
+                        >
+                          {variant.prompt}
+                        </p>
+                        {isShortVariant ? (
+                          <div className="flex flex-col gap-2">
+                            <textarea
+                              aria-label="复测题作答"
+                              data-testid="practice-retest-text-input"
+                              value={variantAnswerText}
+                              readOnly={Boolean(variantVerdict) || variantSubmitting || generating}
+                              placeholder="用自己的话写出关键要点…"
+                              onChange={(event) => {
+                                if (generating || variantSubmitting) return
+                                setRetestText(event.target.value)
+                              }}
+                              rows={3}
+                              className="min-h-20 w-full rounded-control border border-[var(--field-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                            />
+                            {!variantVerdict && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                                  disabled={
+                                    generating ||
+                                    variantSubmitting ||
+                                    retestText.trim().length === 0
+                                  }
+                                  onClick={() =>
+                                    void handleSubmitRetestVariant({
+                                      text: retestText.trim(),
+                                    })
+                                  }
+                                >
+                                  {variantSubmitting ? '正在提交…' : '提交答案'}
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {displayedOptions(variant).map((opt) => {
+                                const chosen = variantVerdict
+                                  ? selectedKeysOf(variantVerdict).includes(opt.key)
+                                  : retestPicks.includes(opt.key)
+                                const correctOpt = variantVerdict
+                                  ? correctKeysOf(variantVerdict).includes(opt.key)
+                                  : false
+                                let pillClass =
+                                  'border-[var(--field-border)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--state-hover)]'
+                                if (variantVerdict) {
+                                  if (correctOpt) {
+                                    pillClass =
+                                      'border-[var(--success-border)] bg-[var(--success-bg)] font-semibold text-[var(--success-text)]'
+                                  } else if (variantVerdict.result !== 'correct' && chosen) {
+                                    pillClass =
+                                      'border-[var(--error-border)] bg-[var(--error-bg)] text-[var(--error-text)]'
+                                  } else {
+                                    pillClass =
+                                      'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] opacity-75'
+                                  }
+                                } else if (chosen) {
+                                  pillClass =
+                                    'border-[var(--primary)] bg-[var(--surface-soft)] text-[var(--ink)]'
+                                }
+                                return (
+                                  <button
+                                    key={opt.key}
+                                    type="button"
+                                    data-testid={`practice-retest-option-${opt.key}`}
+                                    disabled={
+                                      Boolean(variantVerdict) ||
+                                      variantSubmitting ||
+                                      generating
+                                    }
+                                    onClick={() => {
+                                      if (generating || variantSubmitting || variantVerdict) {
+                                        return
+                                      }
+                                      if (variant.kind === 'multiple_choice') {
+                                        setRetestPicks((prev) =>
+                                          prev.includes(opt.key)
+                                            ? prev.filter((key) => key !== opt.key)
+                                            : [...prev, opt.key],
+                                        )
+                                      } else {
+                                        void handleSubmitRetestVariant({
+                                          selectedKeys: [opt.key],
+                                        })
+                                      }
+                                    }}
+                                    className={`flex min-h-10 items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${pillClass}`}
+                                  >
+                                    <span>
+                                      {variant.kind !== 'true_false' && (
+                                        <span className="mr-2 font-semibold">{opt.letter}.</span>
+                                      )}
+                                      {opt.label}
+                                    </span>
+                                    {variantVerdict && correctOpt && (
+                                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium">
+                                        <Icon
+                                          icon={CheckCircle2}
+                                          className="size-3.5"
+                                          iconClassName="size-3.5"
+                                        />
+                                        正确
+                                      </span>
+                                    )}
+                                    {variantVerdict && !correctOpt && chosen && (
+                                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium">
+                                        <Icon
+                                          icon={XCircle}
+                                          className="size-3.5"
+                                          iconClassName="size-3.5"
+                                        />
+                                        已选
+                                      </span>
+                                    )}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                            {variant.kind === 'multiple_choice' && !variantVerdict && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                                  disabled={
+                                    generating ||
+                                    variantSubmitting ||
+                                    retestPicks.length === 0
+                                  }
+                                  onClick={() =>
+                                    void handleSubmitRetestVariant({
+                                      selectedKeys: retestPicks,
+                                    })
+                                  }
+                                >
+                                  {variantSubmitting ? '正在提交…' : '提交答案'}
+                                </Button>
+                              </div>
+                            )}
+                          </>
+                        )}
+                        {variantFailure && (
+                          <p
+                            role="alert"
+                            data-testid="practice-retest-submit-error"
+                            className="border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--error-text)]"
+                          >
+                            {variantFailure}
+                          </p>
+                        )}
+                        {variantVerdict && (
+                          <div
+                            data-testid="practice-retest-verdict"
+                            data-tone={variantTone}
+                            className={`space-y-1 border-l-2 p-3 text-xs ${
+                              variantCorrect
+                                ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
+                                : variantUnjudged
+                                  ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]'
+                                  : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                            }`}
+                          >
+                            <p className="font-semibold">
+                              {variantCorrect
+                                ? '回答正确'
+                                : variantUnjudged
+                                  ? '参考要点'
+                                  : `参考答案：${variantVerdict.correctLabel}`}
+                            </p>
+                            <p className="leading-relaxed">{variantVerdict.correctExplanation}</p>
+                            <p
+                              data-testid="practice-retest-clear-state"
+                              className="leading-relaxed"
+                            >
+                              {variantVerdict.reviewState === 'cleared_independently'
+                                ? '已独立答对，需回看已核销。'
+                                : variantVerdict.hintUsed
+                                  ? '本次使用了提示，需回看保留。'
+                                  : '本次未满足独立核销条件，需回看保留。'}
+                            </p>
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })()}
                 </ol>
               </>
             )

@@ -216,4 +216,34 @@ describe('Issue #351 client contracts', () => {
     expect(apiError.status).toBe(503)
     expect(apiError.reason).toBe('no_active_provider')
   })
+
+  it('startCoachExplain 把中央工作台作为可选请求体发送（#1073）', async () => {
+    sendMock.mockResolvedValueOnce({
+      status: 200,
+      contentType: 'application/json',
+      text: JSON.stringify({
+        status: 'applied',
+        threadId: 'thread_1',
+        recommendationId: 'rec_1',
+        conversationId: 'conv_1',
+        runId: 'run_explain_2',
+      }),
+    })
+
+    await startCoachExplain('thread_1', 'rec_1', {
+      context: {
+        centralWorkbench: { threadId: 'thread_1', tab: 'challenge', artifact: null },
+      },
+    })
+
+    expect(sendMock).toHaveBeenLastCalledWith({
+      method: 'POST',
+      path: '/api/study-threads/thread_1/coach-recommendations/rec_1/explain-run',
+      json: {
+        context: {
+          centralWorkbench: { threadId: 'thread_1', tab: 'challenge', artifact: null },
+        },
+      },
+    })
+  })
 })

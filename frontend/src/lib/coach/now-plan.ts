@@ -109,14 +109,25 @@ function todayCheckAction(facts: NowPlanFacts): NowPlanAction | null {
 
 function continueThreadAction(facts: NowPlanFacts): NowPlanAction | null {
   const thread = facts.threads.find((candidate) => Boolean(candidate.nextAction?.trim()))
-  if (!thread?.nextAction) return null
+  if (thread?.nextAction) {
+    return {
+      id: `thread:${thread.id}`,
+      kind: 'continue-thread',
+      title: `继续「${threadTitle(thread)}」`,
+      detail: thread.nextAction.trim(),
+      minutes: CONTINUE_THREAD_MINUTES,
+      to: studyThreadPath(thread.id),
+    }
+  }
+  const fallback = facts.threads[0]
+  if (!fallback) return null
   return {
-    id: `thread:${thread.id}`,
+    id: `thread:${fallback.id}`,
     kind: 'continue-thread',
-    title: `继续「${threadTitle(thread)}」`,
-    detail: thread.nextAction.trim(),
+    title: `继续「${threadTitle(fallback)}」`,
+    detail: '从上次停留位置继续下一步。',
     minutes: CONTINUE_THREAD_MINUTES,
-    to: studyThreadPath(thread.id),
+    to: studyThreadPath(fallback.id),
   }
 }
 

@@ -20,6 +20,7 @@ from app.services import (
     note_service,
     study_thread_challenge as challenge_service,
     study_thread_challenge_feedback as challenge_feedback_service,
+    study_thread_continuity as continuity_service,
     study_thread_practice_pack as practice_pack,
     thread_record_summary as record_summary,
 )
@@ -122,8 +123,7 @@ def default_db_path() -> Path:
 def _encode_cursor(thread: sqlite3.Row) -> str:
     raw = json.dumps(
         {"updatedAt": thread["updated_at"], "id": thread["id"]},
-        ensure_ascii=False,
-        separators=(",", ":"),
+        ensure_ascii=False, separators=(",", ":"),
     ).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii")
 
@@ -165,7 +165,7 @@ def list_threads(
         threads = []
         now = _now()
         for row in visible:
-            summary = thread_dict(row)
+            summary = continuity_service.recovery_projection(thread_dict(row), row)
             summary["schedule"] = schedule_projection(conn, row)
             due = due_review_for_thread(conn, row, now=now)
             summary["dueReviewCount"] = due["dueReviewCount"]

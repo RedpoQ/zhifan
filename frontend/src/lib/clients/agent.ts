@@ -1,5 +1,6 @@
 import { AGENT_ERROR_CODES, createApiError } from '@/lib/api-errors'
 import type { ReadingSelectionRequest } from '@/lib/workspace/reading-selection'
+import type { CentralWorkbenchState } from '@/lib/study-thread/thread-workbench-bridge'
 import type { AgentCapability } from '@/lib/api-types'
 import { AGENT_RUN_START_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
@@ -124,6 +125,7 @@ export type RequestCoachReviewInput = {
   threadId: string
   threadRevision: number
   submissionRef: CoachReviewSubmissionRef
+  context?: { centralWorkbench?: CentralWorkbenchState }
 }
 
 /**

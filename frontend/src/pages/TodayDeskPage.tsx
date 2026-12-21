@@ -478,7 +478,7 @@ export function TodayDeskPage() {
     dueReviews:
       dueState.status === 'ready'
         ? dueState.reviews
-        : { items: [], remainingToday: 0, deferredReason: null, recoverableItems: [] },
+        : { items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [] },
     dueSource: { succeeded: dueState.status === 'ready', fetchLimit: MAX_TODAY_REVIEW_ITEMS },
     checks: checkState.status === 'ready' ? checkState.items : [],
     checkSource: { succeeded: checkState.status === 'ready', fetchLimit: TODAY_CHECK_LIMIT },
@@ -488,6 +488,7 @@ export function TodayDeskPage() {
   })
   const due = queue.dueCards
   const recoverable = queue.recoverableCards
+  const needsReview = queue.needsReviewItems
   const dueChecks = queue.dueChecks
   const sessions = queue.unscheduledSessions
   const otherChecks = queue.otherChecks
@@ -520,7 +521,7 @@ export function TodayDeskPage() {
   const loading = [dueState, reviewState, checkState, threadState].some((state) => state.status === 'loading')
   const deferred = dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit'
   const firstUse = reviewsReady && threadState.status === 'ready' && !threads.length &&
-    reviewCount === 0 && !recoverable.length && !otherChecks.length && !deferred
+    reviewCount === 0 && !recoverable.length && !needsReview.length && !otherChecks.length && !deferred
 
   // 与「现在」共用优先级。工作区会话必须经 openContent 打开。
   const plan = buildNowPlan({
@@ -909,6 +910,26 @@ export function TodayDeskPage() {
               </ul>
             </div>
           )}
+          {needsReview.length > 0 && (
+            <div className="space-y-1 pt-2">
+              <h3 className={META}>需回看</h3>
+              <ul data-testid="today-needs-review-list" className={LIST}>
+                {needsReview.map((item) => (
+                  <li key={`${item.threadId}:${item.itemId}`} data-testid="today-needs-review-item">
+                    <Link to={studyThreadPracticeItemPath(item.threadId, item.itemId)} className={ROW}
+                      title="回到原线程巩固这道题">
+                      <span className="min-w-0 flex-1 space-y-1">
+                        <span className="block font-medium">{item.threadTitle}</span>
+                        <span className={`block ${META}`}>{item.promptSummary}</span>
+                      </span>
+                      <span data-testid="today-needs-review-badge" className={META}>需回看</span>
+                      <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {sessions.length > 0 && (
             <ul data-testid="today-review-list" className={LIST}>
               {sessions.map((session) => (
@@ -932,7 +953,7 @@ export function TodayDeskPage() {
               本轮仅显示 {due.length} 张到期卡，其余延后到之后的复习安排。
             </p>
           )}
-          {reviewsReady && reviewCount === 0 && !recoverable.length && !deferred && (
+          {reviewsReady && reviewCount === 0 && !recoverable.length && !needsReview.length && !deferred && (
             <p data-testid="today-review-empty" className={META}>今天暂时没有待复习项目。</p>
           )}
         </section>

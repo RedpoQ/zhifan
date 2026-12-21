@@ -60,6 +60,17 @@ def test_persona_answers_the_current_question_first() -> None:
     )
 
 
+def test_persona_keeps_changed_mind_explanations_from_leaking_the_pending_answer() -> None:
+    """#1074：改口要求讲清通用原理时直接讲清，但不顺带算出受保护练习题的具体答案。"""
+
+    system = build_system_prompt()
+    assert "用户改口、撤回或引述此前要求时，以最新明确请求为准" in system
+    assert "作答前用户改口要求讲清通用原理或公式时" in system
+    assert "直接讲清原理、公式或另举一个不同数据的新例子" in system
+    assert "不顺带算出或透露当前这道练习题的具体数值答案" in system
+    assert "也不追加追问" in system
+
+
 def test_persona_patch_carries_the_persona_as_the_system_prompt_prefix() -> None:
     patch = persona_patch_text()
     assert "personaPrefix: |-" in patch

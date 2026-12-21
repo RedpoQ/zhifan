@@ -32,6 +32,7 @@ written the duplicate.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from app.services import study_thread_coach_recommendation as coach_recommendation
@@ -57,7 +58,11 @@ class _NoRuntime(RuntimeUnavailable):
 
 
 def dispatch_explain(
-    services: AgentServices, thread_id: str, recommendation_id: str
+    services: AgentServices,
+    thread_id: str,
+    recommendation_id: str,
+    *,
+    extra_context: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """Send the accepted explain prompt once; later calls replay that run."""
 
@@ -96,6 +101,7 @@ def dispatch_explain(
                 key="recommendationId",
                 value=delivery["recommendationId"],
             ),
+            extra_context=extra_context,
             require_auth_ready=True,
         )
     except DeliveryAlreadyMade as exc:
