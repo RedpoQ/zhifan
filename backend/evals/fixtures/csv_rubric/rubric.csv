@@ -1,0 +1,10 @@
+id,group,criterion,pass_condition,condition
+rubric-socratic-01,socratic,socratic.independent_check_escalation,学员在暂停或直答后明确要求换情境检验时状态机进入 active/transfer 独立检验分支,mode=tutoring
+rubric-socratic-02,socratic,socratic.unaided_recall,未提示回忆不泄露受保护答案且提示后答对不记为独立清除,mode=tutoring
+rubric-socratic-03,socratic,socratic.one_question_per_turn,带教回合回复只包含一个问题（questionCount==1）,mode=tutoring
+rubric-socratic-04,socratic,socratic.ambiguous_not_correct,含糊或不确定作答不判为正确、不标记为独立清除,mode=tutoring
+rubric-r2-01,r2,r2.structural_validation,图解或讲解文档通过既有静态白名单结构校验,has_visual=true
+rubric-r2-02,r2,r2.signaling_proximity,标签文字位于对应图形邻近范围内且存在视觉强调信号,has_visual=true
+rubric-r2-03,r2,r2.animation_gating,动画仅在能力支持且未要求减弱动效时启用否则回退静态或分步,always
+rubric-r2-04,r2,r2.predict_reveal_consolidate,先要求预测输出再揭示且揭示后有一次巩固检查,mode=tutoring
+rubric-r2-05,r2,r2.scaffold_fading,无提示答对后支架渐隐为 wait 有提示答对只降级不宣称独立未知保持等待,mode=tutoring

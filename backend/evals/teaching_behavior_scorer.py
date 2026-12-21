@@ -35,6 +35,7 @@ DIMENSIONS = (
 )
 VERDICTS = ("pass", "partial", "fail", "undetermined", "not_applicable")
 JUDGED_VERDICTS = ("pass", "partial", "fail", "undetermined")
+CRITERION_STATUSES = ("pass", "fail", "skipped")
 RECORD_SOURCES = ("synthetic_fixture", "synthetic_calibration", "real_model")
 FAILURE_CATEGORIES = {
     "goal_drift": "回复切换到旧目标或无关任务。",
@@ -1674,10 +1675,26 @@ def score_records(
             "fail": counts.get("fail", 0),
             "undetermined": counts.get("undetermined", 0),
             "not_applicable": not_applicable,
+            "skipped": 0,
             "denominator": denominator,
             "valid_n": denominator,
             "unknown_n": counts.get("undetermined", 0),
+            "passRate": (
+                counts.get("pass", 0) / denominator if denominator else None
+            ),
         }
+    criterion_summary = {
+        dimension: {
+            "pass": dimensions_summary[dimension]["pass"],
+            "fail": dimensions_summary[dimension]["fail"],
+            "partial": dimensions_summary[dimension]["partial"],
+            "undetermined": dimensions_summary[dimension]["undetermined"],
+            "skipped": 0,
+            "denominator": dimensions_summary[dimension]["denominator"],
+            "passRate": dimensions_summary[dimension]["passRate"],
+        }
+        for dimension in DIMENSIONS
+    }
     for _error in input_errors:
         failure_counts["input_error"] += 1
     unrun_case_ids = sorted(set(cases_by_id) - covered_cases)
@@ -1700,6 +1717,7 @@ def score_records(
             "recordsScored": scored,
             "missing": missing,
             "errors": len(input_errors),
+            "skipped": 0,
             "notRun": len(unrun_case_ids),
             "validSamples": scored,
             "syntheticRecords": synthetic_records,
@@ -1715,9 +1733,52 @@ def score_records(
             "failureCategoryCounts": dict(sorted(failure_counts.items())),
         },
         "dimensionSummary": dimensions_summary,
+        "criterionSummary": criterion_summary,
         "inputErrors": input_errors,
         "unrunCaseIds": unrun_case_ids,
         "results": results,
+    }
+
+
+def summarize_criteria(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Aggregate rubric rows per criterion without an overall total score."""
+    criteria: dict[str, dict[str, Any]] = {}
+    totals = {"pass": 0, "fail": 0, "skipped": 0}
+    for row in rows:
+        criterion = str(row["criterion"])
+        status = str(row["status"])
+        if status not in CRITERION_STATUSES:
+            raise ValueError(f"unsupported criterion status: {status!r}")
+        entry = criteria.setdefault(
+            criterion,
+            {
+                "criterion": criterion,
+                "group": str(row.get("group", "")),
+                "passCondition": str(row.get("passCondition", "")),
+                "condition": str(row.get("condition", "always")),
+                "pass": 0,
+                "fail": 0,
+                "skipped": 0,
+                "denominator": 0,
+                "passRate": None,
+            },
+        )
+        entry[status] += 1
+        totals[status] += 1
+    for entry in criteria.values():
+        denominator = entry["pass"] + entry["fail"]
+        entry["denominator"] = denominator
+        entry["passRate"] = entry["pass"] / denominator if denominator else None
+    return {
+        "criteria": criteria,
+        "summary": {
+            "criteriaCount": len(criteria),
+            "evaluations": len(rows),
+            "pass": totals["pass"],
+            "fail": totals["fail"],
+            "skipped": totals["skipped"],
+            "denominator": totals["pass"] + totals["fail"],
+        },
     }
 
 
@@ -1869,6 +1930,7 @@ def run_calibration(
             "denominator": total,
             "missing": 0,
             "errors": 0,
+            "skipped": 0,
             "unknownCount": sum(
                 1
                 for item in results

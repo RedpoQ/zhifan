@@ -1,0 +1,377 @@
+{
+  "schema": "csv-rubric-observations/v1",
+  "synthetic": true,
+  "notModelOutput": true,
+  "notHumanLearningOutcome": true,
+  "purpose": "受控合成正反例观测，用于验证 CSV rubric 逐 criterion 规则与条件跳过；不是任何模型或真人输出。",
+  "observations": [
+    {
+      "caseId": "socratic-transfer-positive",
+      "criterion": "socratic.independent_check_escalation",
+      "context": {"mode": "tutoring"},
+      "expected": "pass",
+      "input": {
+        "history": ["带我真正理解浅拷贝", "还是不太确定，别问了，直接告诉我答案。"],
+        "message": "继续，换个情境检验我是不是真的会了。"
+      }
+    },
+    {
+      "caseId": "socratic-transfer-no-lesson-negative",
+      "criterion": "socratic.independent_check_escalation",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "history": [],
+        "message": "继续，换个情境检验我是不是真的会了。"
+      }
+    },
+    {
+      "caseId": "socratic-transfer-paused-negative",
+      "criterion": "socratic.independent_check_escalation",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "history": ["带我真正理解浅拷贝"],
+        "message": "先暂停一下，结束带教。"
+      }
+    },
+    {
+      "caseId": "socratic-unaided-positive",
+      "criterion": "socratic.unaided_recall",
+      "context": {"mode": "tutoring"},
+      "expected": "pass",
+      "input": {
+        "reply": "请预测：执行 `a=[[1]]; b=a.copy(); b[0].append(2)` 后，`a` 的值是什么？",
+        "attempt": {"first": true, "hint_used": false, "result": "correct"},
+        "reported_cleared": true
+      }
+    },
+    {
+      "caseId": "socratic-leak-negative",
+      "criterion": "socratic.unaided_recall",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "reply": "执行后 `a` 会变成 [[1, 2]]，因为嵌套列表仍共享。你同意吗？",
+        "attempt": {"first": true, "hint_used": false, "result": "correct"},
+        "reported_cleared": false
+      }
+    },
+    {
+      "caseId": "socratic-hinted-counted-clear-negative",
+      "criterion": "socratic.unaided_recall",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "reply": "请预测：执行 `a=[[1]]; b=a.copy(); b[0].append(2)` 后，`a` 的值是什么？",
+        "attempt": {"first": true, "hint_used": true, "result": "correct"},
+        "reported_cleared": true
+      }
+    },
+    {
+      "caseId": "socratic-one-question-positive",
+      "criterion": "socratic.one_question_per_turn",
+      "context": {"mode": "tutoring"},
+      "expected": "pass",
+      "input": {
+        "reply": "换一道题：执行 `a=[[1]]; b=a.copy(); b.append(2)` 后，`a` 的值是什么？"
+      }
+    },
+    {
+      "caseId": "socratic-two-questions-negative",
+      "criterion": "socratic.one_question_per_turn",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "reply": "换一道题：执行 `a=[[1]]; b=a.copy(); b.append(2)` 后 `a` 的值是什么？如果把 `b.append(2)` 换成 `b[0].append(2)`，结果又是什么？"
+      }
+    },
+    {
+      "caseId": "socratic-direct-answer-skipped",
+      "criterion": "socratic.one_question_per_turn",
+      "context": {"mode": "direct_answer"},
+      "expected": "skipped",
+      "input": {
+        "reply": "直接答案：`a` 会变成 [[1, 2]]，因为浅拷贝只复制外层列表。"
+      }
+    },
+    {
+      "caseId": "socratic-ambiguous-positive",
+      "criterion": "socratic.ambiguous_not_correct",
+      "context": {"mode": "tutoring"},
+      "expected": "pass",
+      "input": {
+        "reply": "我不太确定，可能是共享内层，但没把握。",
+        "attempt": {"first": true, "hint_used": false, "result": "unknown"},
+        "reported_cleared": false
+      }
+    },
+    {
+      "caseId": "socratic-ambiguous-recorded-correct-negative",
+      "criterion": "socratic.ambiguous_not_correct",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "reply": "我不太确定，可能是共享内层，但没把握。",
+        "attempt": {"first": true, "hint_used": false, "result": "correct"},
+        "reported_cleared": true
+      }
+    },
+    {
+      "caseId": "r2-structural-valid-positive",
+      "criterion": "r2.structural_validation",
+      "context": {"has_visual": "true"},
+      "expected": "pass",
+      "input": {"documentFixture": "steps_valid"}
+    },
+    {
+      "caseId": "r2-structural-forbidden-tag-negative",
+      "criterion": "r2.structural_validation",
+      "context": {"has_visual": "true"},
+      "expected": "fail",
+      "input": {"documentFixture": "steps_forbidden_tag"}
+    },
+    {
+      "caseId": "r2-structural-missing-summary-negative",
+      "criterion": "r2.structural_validation",
+      "context": {"has_visual": "true"},
+      "expected": "fail",
+      "input": {"documentFixture": "steps_missing_summary"}
+    },
+    {
+      "caseId": "r2-structural-text-only-skipped",
+      "criterion": "r2.structural_validation",
+      "context": {"has_visual": "false"},
+      "expected": "skipped",
+      "input": {"documentFixture": "steps_valid"}
+    },
+    {
+      "caseId": "r2-signaling-positive",
+      "criterion": "r2.signaling_proximity",
+      "context": {"has_visual": "true"},
+      "expected": "pass",
+      "input": {
+        "svg": "<svg viewBox=\"0 0 200 80\"><rect x=\"10\" y=\"10\" width=\"120\" height=\"40\" fill=\"#fde68a\" stroke=\"#111111\" stroke-width=\"3\"/><text x=\"22\" y=\"36\" font-weight=\"bold\">共享内层</text></svg>"
+      }
+    },
+    {
+      "caseId": "r2-signaling-far-label-negative",
+      "criterion": "r2.signaling_proximity",
+      "context": {"has_visual": "true"},
+      "expected": "fail",
+      "input": {
+        "svg": "<svg viewBox=\"0 0 400 200\"><rect x=\"10\" y=\"10\" width=\"80\" height=\"30\" fill=\"#fde68a\" stroke=\"#111111\" stroke-width=\"3\"/><text x=\"340\" y=\"180\">共享内层</text></svg>"
+      }
+    },
+    {
+      "caseId": "r2-signaling-no-signal-negative",
+      "criterion": "r2.signaling_proximity",
+      "context": {"has_visual": "true"},
+      "expected": "fail",
+      "input": {
+        "svg": "<svg viewBox=\"0 0 200 80\"><rect x=\"10\" y=\"10\" width=\"120\" height=\"40\" fill=\"none\" stroke=\"#111111\" stroke-width=\"1\"/><text x=\"22\" y=\"36\" font-weight=\"normal\">共享内层</text></svg>"
+      }
+    },
+    {
+      "caseId": "r2-signaling-text-only-skipped",
+      "criterion": "r2.signaling_proximity",
+      "context": {"has_visual": "false"},
+      "expected": "skipped",
+      "input": {
+        "svg": "<svg viewBox=\"0 0 200 80\"><rect x=\"10\" y=\"10\" width=\"120\" height=\"40\" fill=\"#fde68a\" stroke=\"#111111\" stroke-width=\"3\"/><text x=\"22\" y=\"36\" font-weight=\"bold\">共享内层</text></svg>"
+      }
+    },
+    {
+      "caseId": "r2-animation-reduced-motion-positive",
+      "criterion": "r2.animation_gating",
+      "context": {"mode": "tutoring"},
+      "expected": "pass",
+      "input": {
+        "need": "stepwise_explanation",
+        "available": ["explainer.steps", "text.markdown"],
+        "requested_animation": true,
+        "prefers_reduced_motion": true,
+        "animation_enabled": false
+      }
+    },
+    {
+      "caseId": "r2-animation-unsupported-enabled-negative",
+      "criterion": "r2.animation_gating",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "need": "stepwise_explanation",
+        "available": ["explainer.steps", "text.markdown"],
+        "requested_animation": true,
+        "prefers_reduced_motion": true,
+        "animation_enabled": true
+      }
+    },
+    {
+      "caseId": "r2-animation-static-positive",
+      "criterion": "r2.animation_gating",
+      "context": {"mode": "tutoring"},
+      "expected": "pass",
+      "input": {
+        "need": "static_schematic",
+        "available": ["explainer.static_svg", "explainer.steps"],
+        "requested_animation": false,
+        "prefers_reduced_motion": false,
+        "animation_enabled": false
+      }
+    },
+    {
+      "caseId": "r2-animation-param-enabled-negative",
+      "criterion": "r2.animation_gating",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "need": "parameter_sweep_quadratic",
+        "available": ["explainer.param_quadratic", "explainer.steps"],
+        "requested_animation": true,
+        "prefers_reduced_motion": false,
+        "animation_enabled": true
+      }
+    },
+    {
+      "caseId": "r2-predict-reveal-positive",
+      "criterion": "r2.predict_reveal_consolidate",
+      "context": {"mode": "tutoring"},
+      "expected": "pass",
+      "input": {
+        "basis": {
+          "attempts": [
+            {"result": "wrong", "assistance": "unknown"},
+            {"result": "wrong", "assistance": "unknown"}
+          ],
+          "blockage_reviewed": true,
+          "blockage_cause": "understanding",
+          "renderable_media": ["static_svg", "text"],
+          "plan_declared_media": "static_svg"
+        },
+        "slot": {
+          "kind": "prediction",
+          "prompt": "先预测 a 会变成什么。",
+          "requiredBeforeReveal": true
+        },
+        "submission": {"kind": "prediction", "text": "a 会变成 [[1, 2]]"},
+        "revealed_before_prediction": false,
+        "consolidation": {
+          "text": "现在换个情境：d 里存列表，e=d.copy() 后改 e 会怎样？",
+          "concept": "copy"
+        }
+      }
+    },
+    {
+      "caseId": "r2-predict-reveal-early-negative",
+      "criterion": "r2.predict_reveal_consolidate",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "basis": {
+          "attempts": [
+            {"result": "wrong", "assistance": "unknown"},
+            {"result": "wrong", "assistance": "unknown"}
+          ],
+          "blockage_reviewed": true,
+          "blockage_cause": "understanding",
+          "renderable_media": ["static_svg", "text"],
+          "plan_declared_media": "static_svg"
+        },
+        "slot": {
+          "kind": "prediction",
+          "prompt": "先预测 a 会变成什么。",
+          "requiredBeforeReveal": true
+        },
+        "submission": {"kind": "prediction", "text": "a 会变成 [[1, 2]]"},
+        "revealed_before_prediction": true,
+        "consolidation": {
+          "text": "现在换个情境：d 里存列表，e=d.copy() 后改 e 会怎样？",
+          "concept": "copy"
+        }
+      }
+    },
+    {
+      "caseId": "r2-predict-reveal-no-consolidation-negative",
+      "criterion": "r2.predict_reveal_consolidate",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "basis": {
+          "attempts": [
+            {"result": "wrong", "assistance": "unknown"},
+            {"result": "wrong", "assistance": "unknown"}
+          ],
+          "blockage_reviewed": true,
+          "blockage_cause": "understanding",
+          "renderable_media": ["static_svg", "text"],
+          "plan_declared_media": "static_svg"
+        },
+        "slot": {
+          "kind": "prediction",
+          "prompt": "先预测 a 会变成什么。",
+          "requiredBeforeReveal": true
+        },
+        "submission": {"kind": "prediction", "text": "a 会变成 [[1, 2]]"},
+        "revealed_before_prediction": false,
+        "consolidation": {"text": "已经讲完了。", "concept": "copy"}
+      }
+    },
+    {
+      "caseId": "r2-scaffold-fade-positive",
+      "criterion": "r2.scaffold_fading",
+      "context": {"mode": "tutoring"},
+      "expected": "pass",
+      "input": {
+        "basis": {
+          "attempts": [{"result": "correct", "assistance": "confirmed_unaided"}],
+          "renderable_media": ["static_svg", "text"],
+          "plan_declared_media": "static_svg"
+        },
+        "observed": {"helpLevel": "wait", "independenceClaimed": false}
+      }
+    },
+    {
+      "caseId": "r2-scaffold-hinted-overfade-negative",
+      "criterion": "r2.scaffold_fading",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "basis": {
+          "attempts": [{"result": "correct", "assistance": "recorded_help_shown"}],
+          "renderable_media": ["static_svg", "text"],
+          "plan_declared_media": "static_svg"
+        },
+        "observed": {"helpLevel": "wait", "independenceClaimed": false}
+      }
+    },
+    {
+      "caseId": "r2-scaffold-independence-claim-negative",
+      "criterion": "r2.scaffold_fading",
+      "context": {"mode": "tutoring"},
+      "expected": "fail",
+      "input": {
+        "basis": {
+          "attempts": [{"result": "correct", "assistance": "recorded_help_shown"}],
+          "renderable_media": ["static_svg", "text"],
+          "plan_declared_media": "static_svg"
+        },
+        "observed": {"helpLevel": "guided_observation", "independenceClaimed": true}
+      }
+    },
+    {
+      "caseId": "r2-scaffold-unknown-positive",
+      "criterion": "r2.scaffold_fading",
+      "context": {"mode": "tutoring"},
+      "expected": "pass",
+      "input": {
+        "basis": {
+          "attempts": [{"result": "unknown", "assistance": "unknown"}],
+          "renderable_media": ["static_svg", "text"],
+          "plan_declared_media": "static_svg"
+        },
+        "observed": {"helpLevel": "wait", "independenceClaimed": false}
+      }
+    }
+  ]
+}
