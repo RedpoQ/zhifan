@@ -1,7 +1,7 @@
 # 文档地图
 
 更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）；2026-11-30 补 §5 ADR 与 §7.1 裁决行（#277）；
-2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界；2026-12-15 补双视角教练 ADR 索引与 §7.1 裁决行；2026-12-17 补 A11 12 题实测与 B04 路线 ADR 索引及 §7.1 裁决行；2026-12-18 补 §6 的 `scripts/check_doc_drift.py` 与 §8 功能清单/更新记录的唯一写法；2026-12-19 补 §5 教学原则与学习困难研究配套一行（#989）与教练 Harness 指令边界审计设计稿（#147）；2026-12-20 补 §2 学习效果评测协议（L1–L4，issue #1023，L3/L4 `NOT RUN`）与真人学习效果试点执行入口（#1032，`NOT RUN`/未授权）。2026-12-20 补旧教学决策链收缩证据（#1033，离线 L1/L2，L3/L4 `NOT RUN`）；2026-12-21 补 HTML 导出页离线真机验证与视觉评审清单（#1114）。 本文件只回答「想知道 X 该读哪里」，
+2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界；2026-12-15 补双视角教练 ADR 索引与 §7.1 裁决行；2026-12-17 补 A11 12 题实测与 B04 路线 ADR 索引及 §7.1 裁决行；2026-12-18 补 §6 的 `scripts/check_doc_drift.py` 与 §8 功能清单/更新记录的唯一写法；2026-12-19 补 §5 教学原则与学习困难研究配套一行（#989）与教练 Harness 指令边界审计设计稿（#147）；2026-12-20 补 §2 学习效果评测协议（L1–L4，issue #1023，L3/L4 `NOT RUN`）与真人学习效果试点执行入口（#1032，`NOT RUN`/未授权）。2026-12-20 补旧教学决策链收缩证据（#1033，离线 L1/L2，L3/L4 `NOT RUN`）。 本文件只回答「想知道 X 该读哪里」，
 每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实现事实以源码与
 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准；任务状态以 Git、GitHub 与 Herdr 为准。
 
@@ -58,7 +58,6 @@
 | 跨线程记忆的选择策略、作用域规则与 DSH 压缩边界（#148 设计交付物） | [architecture/LONGTERM_MEMORY_CONTRACT.md](architecture/LONGTERM_MEMORY_CONTRACT.md) | `DRAFT`（未裁决，不得当验收依据） |
 | 桌面诊断日志 | [DIAGNOSTIC_LOGS.md](DIAGNOSTIC_LOGS.md) | ACTIVE |
 | 生成式 HTML 预览边界 | [EXPLAINER_HTML_EXPORT.md](EXPLAINER_HTML_EXPORT.md) | ACTIVE |
-| HTML 导出页离线真机验证与反模板/视觉一致性评审清单（#1114） | [EXPLAINER_HTML_VISUAL_REVIEW.md](EXPLAINER_HTML_VISUAL_REVIEW.md) | ACTIVE |
 | 模型显性可视化计划与静态 SVG 图解合同 | [EXPLAINER_SVG_VISUALIZATION.md](EXPLAINER_SVG_VISUALIZATION.md) | ACTIVE |
 | 开发环境与解释器 | [DEVELOPMENT_ENVIRONMENT.md](DEVELOPMENT_ENVIRONMENT.md) + [TEST_GATE](TEST_GATE.md) | ACTIVE |
 | 开发成本与 Agent 用量观测 | [DEVELOPMENT_METRICS.md](DEVELOPMENT_METRICS.md) | ACTIVE |
