@@ -213,6 +213,15 @@ def list_threads(
     )
 
 
+def list_live_threads(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every non-deleted thread, stable by id, for read-only projections."""
+    return list(
+        conn.execute(
+            "SELECT * FROM study_threads WHERE deleted_at IS NULL ORDER BY id ASC;"
+        )
+    )
+
+
 def get_current_unit_thread(
     conn: sqlite3.Connection, *, document_id: str, learning_unit_id: str
 ) -> sqlite3.Row | None:
@@ -657,6 +666,21 @@ def list_practice_pack_submission_receipts(
             f" AND json_extract(result_json, '$.itemId') IN ({placeholders})"
             " ORDER BY rowid ASC;",
             (thread_id, *item_ids),
+        )
+    )
+
+
+def list_pack_retest_variant_receipts(
+    conn: sqlite3.Connection, *, thread_id: str, item_id: str
+) -> list[sqlite3.Row]:
+    """Committed retest variants for one pack item, in append order."""
+    return list(
+        conn.execute(
+            "SELECT result_json FROM study_thread_receipts"
+            " WHERE thread_id = ? AND command = 'generate_practice_pack_retest_variant'"
+            " AND json_extract(result_json, '$.sourceItemId') = ?"
+            " ORDER BY rowid ASC;",
+            (thread_id, item_id),
         )
     )
 

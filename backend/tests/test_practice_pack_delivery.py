@@ -151,7 +151,16 @@ def _options(body: dict) -> list[dict]:
 
 #: The frozen pack's own shape. Delivered items must match this exactly, so a
 #: field added to ``normalize_pack`` fails here until someone decides it.
-DELIVERED_ITEM_FIELDS = {"itemId", "questionId", "kind", "prompt", "options"}
+DELIVERED_ITEM_FIELDS = {
+    "itemId",
+    "questionId",
+    "kind",
+    "prompt",
+    "options",
+    "needsReview",
+    "coachRevealed",
+    "lastRevealedAt",
+}
 DELIVERED_OPTION_FIELDS = {"key", "label"}
 
 

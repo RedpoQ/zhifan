@@ -6,9 +6,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from app.models.hint_state import HINT_STATE_SHOWN
 from app.models.question_delivery import LearnerTextContractError
-from app.services import evidence_recovery_flag, question_service
+from app.services import question_service
 from app.services.hint_state_projection import (
     hint_fingerprint_fields,
     practice_pack_hint_state,
@@ -31,6 +30,7 @@ from app.services.study_thread_common import (
 # The model call itself (attempt + feedback retry) lives in its own module; the
 # names are re-exported here because this service owns the pack command that
 # ``study_thread_service`` imports them for.
+from app.services.study_thread_pack_exposure import pack_exposure_index
 from app.services.study_thread_pack_generation import (
     generate_compliant_pack,
     generate_pack_from_model,
@@ -44,9 +44,11 @@ from app.services.study_thread_pack_items import (
 )
 from app.services.study_thread_pack_submission import (
     answered_text,
+    pack_group_hint_shown,
     record_observation_in_tx,
     schedule_answer_in_tx,
     submission_facts,
+    submission_observation_details,
     submission_receipt,
 )
 from app.services.study_thread_pack_target import (
@@ -493,9 +495,8 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
     """Pure read of the committed pack. Never generates, writes or calls a model.
 
     The delivered pack is the pre-submit projection
-    (:func:`pack_learner_delivery`): a read never answers the items it lists. The
-    committed receipt keeps the frozen options, which submission reads through
-    :func:`load_current_pack`.
+    (:func:`pack_learner_delivery`): a read never answers the items it lists and
+    derives each item's persisted exposure state without writing anything.
     """
     identifier = require_id(thread_id, what="学习线程标识")
     with readable_thread_connection(db_path) as conn:
@@ -552,10 +553,8 @@ def _pack_read(
     """The read answer for a resolved target: a delivered pack or "not generated".
 
     A sealed Objective target has no document revision to go stale and no chapter
-    text to lose, so its only unusable state is a version that is no longer a
-    sealed row; :func:`get_practice_pack` answers that before reading a pack. The
-    explainer target's liveness is its own artifact revision (#782), which the
-    active-pack lookup compares.
+    text to lose, so its only unusable state is a sealed row that is gone; the
+    explainer target's own liveness is checked by :func:`get_practice_pack`.
     """
     pack = _find_active_pack(conn, thread_id, target)
     identity = {
@@ -575,7 +574,9 @@ def _pack_read(
     return {
         **identity,
         "status": "ready",
-        "pack": pack_learner_delivery(pack),
+        "pack": pack_learner_delivery(
+            pack, exposure=pack_exposure_index(conn, thread_id)
+        ),
         "submissions": _pack_submissions(conn, thread_id, pack),
     }
 
@@ -610,28 +611,6 @@ def find_pack_item(pack: Mapping[str, Any], item_id: str) -> dict[str, Any]:
         if item.get("itemId") == item_id:
             return item
     raise StudyThreadError("RESOURCE_NOT_FOUND", "题包中没有这道题。", 404)
-
-
-def _pack_group_hint_shown(
-    conn: sqlite3.Connection, thread_id: str, pack: Mapping[str, Any]
-) -> bool:
-    item_ids = [str(item["itemId"]) for item in pack.get("items") or []]
-    pack_id = str(pack.get("packId") or "") or None
-    for row in list_practice_pack_submission_receipts(
-        conn, thread_id=thread_id, item_ids=item_ids
-    ):
-        result = load_json(row["result_json"], None)
-        if not isinstance(result, dict):
-            continue
-        state = practice_pack_hint_state(
-            result,
-            thread_id=thread_id,
-            item_id=str(result.get("itemId") or ""),
-            pack_id=pack_id,
-        )
-        if state["state"] == HINT_STATE_SHOWN:
-            return True
-    return False
 
 
 def submit_practice_pack_item(
@@ -728,7 +707,7 @@ def submit_practice_pack_item(
                 )
             selected, correct = submission_facts(item, selected_keys=keys)
         effective_hint_used: bool | None = (
-            True if _pack_group_hint_shown(conn, identifier, pack) else hint_used
+            True if pack_group_hint_shown(conn, identifier, pack) else hint_used
         )
         hint = effective_hint_used is True
         answer_result = submit_pack_answer_in_tx(
@@ -748,18 +727,25 @@ def submit_practice_pack_item(
 
         result = answer_result.result
         wrong_or_hint = (result == "wrong" or hint) and not is_short_answer
-        observation_id = None
-        review = None
-        if wrong_or_hint or evidence_recovery_flag.is_enabled():
-            observation_id = record_observation_in_tx(
-                conn,
-                thread_id=identifier,
-                item=item,
-                selected_label=answered_text(item, selected=selected, text=answer_text),
+        observation_id = record_observation_in_tx(
+            conn,
+            thread_id=identifier,
+            item=item,
+            pack_id=str(pack.get("packId") or "") or None,
+            selected_label=answered_text(item, selected=selected, text=answer_text),
+            hint_used=effective_hint_used,
+            idempotency_key=key,
+            timestamp=timestamp,
+            extra_details=submission_observation_details(
+                pack=pack,
+                unit_id=target.unit_id,
+                objective_version_id=target.objective_version_id,
+                result=result,
                 hint_used=effective_hint_used,
-                idempotency_key=key,
-                timestamp=timestamp,
-            )
+                judged=not is_short_answer,
+            ),
+        )
+        review = None
         if wrong_or_hint:
             review = schedule_answer_in_tx(
                 conn,
