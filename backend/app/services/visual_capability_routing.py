@@ -18,7 +18,14 @@ REGISTRY_VERSION = "visual_capability_registry_v1"
 MAX_ID_LENGTH = 80
 INTERACTIONS = frozenset({"none", "local", "submit"})
 FAMILIES = frozenset(
-    {"explainer_template", "mermaid_diagram", "openui_component", "static_svg", "text", "computed_result"}
+    {
+        "explainer_template",
+        "mermaid_diagram",
+        "openui_component",
+        "static_svg",
+        "text",
+        "computed_result",
+    }
 )
 IDENTIFIER_RE = re.compile(r"^[a-z][A-Za-z0-9_.-]{1,79}$")
 NEED_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,79}$")
