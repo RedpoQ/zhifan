@@ -293,6 +293,134 @@ def list_activity_observations(
     )
 
 
+def list_recent_observations(
+    conn: sqlite3.Connection,
+    *,
+    study_thread_id: str | None = None,
+    objective_version_id: str | None = None,
+    content_revision_id: str | None = None,
+    learning_unit_id: str | None = None,
+    document_id: str | None = None,
+    limit: int = 200,
+) -> list[sqlite3.Row]:
+    """Newest-first read-only observations inside the stated scope dimensions.
+
+    Every supplied dimension is a hard filter: a row that cannot prove it belongs
+    to that thread, Objective version, content revision or learning unit is
+    excluded rather than guessed into scope. Thread identity comes from the
+    deterministic practice-pack activity id or an explicit thread field in the
+    observation details; the frozen pack receipt supplies the Objective version,
+    revision and unit of a pack observation, and a question-bound observation
+    falls back to the question's own Objective version and unit. No row is
+    written, updated or migrated here.
+    """
+
+    clauses: list[str] = []
+    params: list[object] = []
+    pack_activity = (
+        None if study_thread_id is None else f"activity-pack-{study_thread_id}"
+    )
+    if study_thread_id is not None:
+        clauses.append(
+            "(activity_id = ? OR json_extract(details_json, '$.threadId') = ?"
+            " OR json_extract(details_json, '$.studyThreadId') = ?)"
+        )
+        params.extend((pack_activity, study_thread_id, study_thread_id))
+    if objective_version_id is not None:
+        clauses.append(
+            "(json_extract(details_json, '$.objectiveVersionId') = ?"
+            " OR question_objective_version_id = ?"
+            " OR pack_objective_version_id = ?)"
+        )
+        params.extend(
+            (objective_version_id, objective_version_id, objective_version_id)
+        )
+    if content_revision_id is not None:
+        clauses.append(
+            "COALESCE(NULLIF(observed_revision, ''),"
+            " NULLIF(resource_revision, ''),"
+            " NULLIF(json_extract(details_json, '$.contentRevisionId'), ''),"
+            " NULLIF(pack_content_revision_id, '')) = ?"
+        )
+        params.append(content_revision_id)
+    if learning_unit_id is not None:
+        unit_clause = (
+            "(json_extract(details_json, '$.unitId') = ?"
+            " OR question_learning_unit_id = ?"
+            " OR pack_unit_id = ?"
+            " OR (resource_kind IN ('reading', 'lesson') AND resource_id = ?)"
+        )
+        unit_params: list[object] = [
+            learning_unit_id,
+            learning_unit_id,
+            learning_unit_id,
+            learning_unit_id,
+        ]
+        if pack_activity is not None:
+            unit_clause += " OR activity_id = ?"
+            unit_params.append(pack_activity)
+        clauses.append(unit_clause + ")")
+        params.extend(unit_params)
+    if document_id is not None:
+        doc_clause = (
+            "((resource_kind = 'document' AND resource_id = ?)"
+            " OR (resource_kind IN ('reading', 'lesson') AND resource_id IN"
+            " (SELECT id FROM learning_units WHERE document_id = ?))"
+            " OR question_document_id = ?"
+        )
+        doc_params: list[object] = [document_id, document_id, document_id]
+        if pack_activity is not None:
+            doc_clause += " OR activity_id = ?"
+            doc_params.append(pack_activity)
+        clauses.append(doc_clause + ")")
+        params.extend(doc_params)
+    if not clauses or limit <= 0:
+        return []
+    question_id = (
+        "COALESCE(json_extract(o.details_json, '$.questionId'),"
+        " CASE WHEN o.resource_kind = 'practice' THEN o.resource_id ELSE NULL END)"
+    )
+    pack_receipt = (
+        "FROM study_thread_receipts sr"
+        " WHERE sr.command = 'generate_structured_practice_pack'"
+        " AND json_extract(o.details_json, '$.packId') IS NOT NULL"
+        " AND json_extract(sr.result_json, '$.pack.packId')"
+        " = json_extract(o.details_json, '$.packId')"
+        " ORDER BY sr.rowid DESC LIMIT 1"
+    )
+    where = " AND ".join(clauses)
+    rows = conn.execute(
+        f"""
+        SELECT * FROM (
+          SELECT o.*, o.rowid AS rowid,
+            (SELECT json_extract(sr.result_json, '$.objectiveVersionId')
+               {pack_receipt}) AS pack_objective_version_id,
+            (SELECT json_extract(sr.result_json, '$.contentRevisionId')
+               {pack_receipt}) AS pack_content_revision_id,
+            (SELECT json_extract(sr.result_json, '$.unitId')
+               {pack_receipt}) AS pack_unit_id,
+            (SELECT q.objective_version_id FROM questions q
+              WHERE q.id = {question_id}) AS question_objective_version_id,
+            (SELECT q.learning_unit_id FROM questions q
+              WHERE q.id = {question_id}) AS question_learning_unit_id,
+            (SELECT lu.document_id FROM questions q
+               JOIN learning_units lu ON lu.id = q.learning_unit_id
+              WHERE q.id = {question_id}) AS question_document_id,
+            (SELECT ar.resource_revision FROM activity_resources ar
+              WHERE ar.activity_id = o.activity_id
+                AND ar.resource_kind = o.resource_kind
+                AND ar.resource_id = o.resource_id) AS resource_revision
+          FROM learning_observations o
+        ) scoped
+        WHERE {where}
+        ORDER BY occurred_at DESC, rowid DESC
+        LIMIT ?;
+        """,
+        (*params, limit),
+    ).fetchall()
+    return list(rows)
+
+
 def get_document_current_revision(conn: sqlite3.Connection, document_id: str) -> str | None:
     """Current content revision, or ``None`` when the document does not exist."""
     row = conn.execute(

@@ -27,6 +27,13 @@ export type ExplainerVisualizationPlan = {
   learningIntent: string
 }
 
+/** 服务端统一的降级字段：降级与否、原因码与可读文字替代。 */
+export type ExplainerDegradation = {
+  degraded: boolean
+  reason: string | null
+  textAlternative: string | null
+}
+
 /** 解码后可用于渲染的讲解。 */
 export type ExplainerArtifact = {
   artifactId: string
@@ -41,6 +48,10 @@ export type ExplainerArtifact = {
   provenance: string
   /** 请求的演示形态没能渲染时服务端记录的原因；没有降级则为 `null`。 */
   demoFallbackReason: string | null
+  /** 结构化降级字段（#1144）：`degraded` / `reason` / `textAlternative`。 */
+  degraded: boolean
+  degradationReason: string | null
+  textAlternative: string | null
   /** 模型显性给出的可视化计划；旧工件或字段不完整时为 `null`。 */
   visualization: ExplainerVisualizationPlan | null
   /** 服务端 `sources` 记录的线程或章节身份；存在时工作区标签也可直接重新生成。 */
@@ -58,6 +69,35 @@ export const DETERMINISTIC_FALLBACK_PROVENANCE = 'deterministic_fallback'
 /** 这份讲解是不是旧版本在无模型时写入的占位（来源未知时为 `false`）。 */
 export function isDeterministicFallback(provenance: string): boolean {
   return provenance.trim() === DETERMINISTIC_FALLBACK_PROVENANCE
+}
+
+/** 从任意 document 形状里读出统一降级字段；缺字段或类型不对只当未降级/无值。 */
+export function decodeExplainerDegradation(document: unknown): ExplainerDegradation {
+  if (!isRecord(document)) {
+    return { degraded: false, reason: null, textAlternative: null }
+  }
+  const demoFallbackReason = text(document.demoFallbackReason).trim() || null
+  const explicitReason = text(document.reason).trim() || null
+  const reason = explicitReason ?? demoFallbackReason
+  const textAlternative = text(document.textAlternative).trim() || null
+  return {
+    degraded: document.degraded === true || reason !== null,
+    reason,
+    textAlternative,
+  }
+}
+
+/** 判断文字替代是否已经出现在摘要或降级块里，避免同一段话显示两次。 */
+export function isExplainerTextCovered(
+  text: string | null,
+  summaryMarkdown: string,
+  blocks: ReadonlyArray<{ kind?: string; text: string }>,
+): boolean {
+  if (!text) return true
+  const key = comparableBlockText(text)
+  if (!key) return true
+  if (comparableBlockText(summaryMarkdown) === key) return true
+  return blocks.some((block) => comparableBlockText(block.text) === key)
 }
 
 /** 占位讲解的唯一提示文案：说清来源，并给出下一步。 */
@@ -172,7 +212,8 @@ export function dropSummaryDuplicates<T extends { kind: string; text: string }>(
 const FRAME_HIDE_HEAD_STYLE =
   '<style data-zhifan-frame-hide-head>' +
   '.explainer > h1,.explainer > .summary{display:none}' +
-  '#snapshot{display:none}' +
+  'button#snapshot{display:none}' +
+  '.explainer > .actions > button{display:none}' +
   'body{background:transparent;padding:0}' +
   '.explainer{max-width:none;border:0;border-radius:0;padding:16px}' +
   '@media (max-width:520px){.explainer{padding:12px}}' +
@@ -227,6 +268,7 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
   const html = text(document.html)
   const summaryMarkdown = text(document.summaryMarkdown)
   const demoFallbackReason = text(document.demoFallbackReason).trim() || null
+  const degradation = decodeExplainerDegradation(document)
   // 服务端把 summary 也写进第一个 block，好让 fallbackBlocks 脱离 iframe 也能独立读；
   // 两个视图都先渲染 summary 再渲染 blocks，原样收下就会同一段话出现两次。
   const fallbackBlocks = dropSummaryDuplicates(
@@ -257,6 +299,9 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
       fallbackBlocks,
       provenance: text(document.provenance),
       demoFallbackReason,
+      degraded: degradation.degraded,
+      degradationReason: degradation.reason,
+      textAlternative: degradation.textAlternative,
       visualization: decodeVisualizationPlan(document.visualization),
       regenerateTarget: decodeRegenerateTarget(raw.sources),
     },

@@ -30,15 +30,11 @@ from uuid import uuid4
 
 from app.services.agent.agent_store import (
     AgentStore,
+    ConversationBusy as StoreConversationBusy,
+    DeliveryAlreadyMade as StoreDeliveryAlreadyMade,
     MessageRecord,
     MessageRefKey,
     RunRecord,
-)
-from app.services.agent.agent_store import (
-    ConversationBusy as StoreConversationBusy,
-)
-from app.services.agent.agent_store import (
-    DeliveryAlreadyMade as StoreDeliveryAlreadyMade,
 )
 from app.services.agent.policy_snapshot import (
     ToolPolicySnapshot,
@@ -76,6 +72,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeStartRequest,
     RuntimeUnavailable,
 )
+from app.services.teaching_activity_service import TeachingActivityLedger
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +91,8 @@ if TYPE_CHECKING:
 def _inactive_run_error(record: RunRecord) -> AgentError:
     """Pick the code that matches how the run actually ended.
 
-    One owner for the mapping: ``interrupted`` is not a cancellation. Everything
-    else that can no longer accept work (completed / failed / cancelled) keeps
-    ``RUN_CANCELLED`` so existing clients do not change behaviour.
+    One owner for the mapping: ``interrupted`` is not a cancellation; every other
+    state keeps ``RUN_CANCELLED`` so existing clients do not change behaviour.
     """
     detail = {"state": record.state}
     if record.state == RunState.INTERRUPTED:
@@ -182,6 +178,7 @@ class RunService:
         usage_recorder: UsageRecorder | None = None,
         message_recorder: MessageRecorder | None = None,
         tool_catalog: ToolCatalog | None = None,
+        teaching_activities: TeachingActivityLedger | None = None,
     ) -> None:
         self._store = store
         self._clock = clock or (lambda: datetime.now(UTC))
@@ -190,6 +187,7 @@ class RunService:
         self._usage = usage_recorder
         self._messages = message_recorder
         self._tool_catalog = tool_catalog
+        self._teaching = teaching_activities
         self._tool_policies: dict[str, ToolPolicySnapshot] = {}
         self._writer = RunEventWriter(store, clock=self._clock)
         # Process-local: a restart loses handles, which is exactly why the
@@ -430,11 +428,9 @@ class RunService:
     def expire_confirmation_wait(self, run_id: str) -> RunRecord:
         """End a run whose confirmation window closed with nobody deciding.
 
-        The waiting side (``confirmation_wait``) owns the deadline; the transition
-        stays here because this class owns every legal one. ``interrupted`` is the
-        honest state: nobody cancelled and nothing was executed. Like :meth:`cancel`
-        the state change comes first, so a decision that lands afterwards is refused
-        instead of writing on a run the user already saw end.
+        ``interrupted`` is the honest state: nobody cancelled and nothing was
+        executed. The state change comes first, so a decision that lands
+        afterwards is refused instead of writing on a run the user saw end.
         """
 
         updated = self._finish(
@@ -658,6 +654,12 @@ class RunService:
         self._snapshots.pop(run_id, None)
         self._tool_policies.pop(run_id, None)
         self._record_usage(updated, snapshot, events=events)
+        if self._teaching is not None and state != RunState.COMPLETED:
+            ended = now.isoformat(timespec="seconds")
+            try:
+                self._teaching.abandon(run_id=updated.id, ended_at=ended)
+            except Exception:
+                logger.exception("teaching activity abandon failed: run %s", updated.id)
         return updated
 
     def _events_for_settlement(self, run_id: str) -> Sequence[object]:
@@ -734,11 +736,9 @@ class _RunCallbacks(RuntimeCallbacks):
             self._service.assert_within_budget(self._run_id)
         except RunBudgetExceeded as exc:
             self._service._finish(
-                self._run_id,
-                RunState.INTERRUPTED,
+                self._run_id, RunState.INTERRUPTED,
                 finish_reason=FinishReason.INTERRUPTED,
-                error_code=exc.code,
-                error_message=str(exc),
+                error_code=exc.code, error_message=str(exc),
             )
             self._service._terminate(self._run_id, reason="budget")
             return

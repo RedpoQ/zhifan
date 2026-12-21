@@ -1,3 +1,4 @@
+import mermaid from 'mermaid'
 import { describe, expect, it, vi } from 'vitest'
 
 import { renderMermaidDeterministic } from './renderer'
@@ -55,5 +56,57 @@ describe('Mermaid 确定性离线渲染', () => {
         textAlternative: '%%{init: {"securityLevel":"loose"}}%%\nflowchart TD\nA-->B',
       },
     })
+  })
+
+  it('不受支持的语句在进入 Mermaid 前返回稳定错误码', async () => {
+    const renderSpy = vi.spyOn(mermaid, 'render')
+    try {
+      for (const source of [
+        'flowchart TD\nA--B\n',
+        'flowchart TD\nA[a|b] --> B\n',
+        'sequenceDiagram\nparticipant A\nloop L\nelse X\nA->>A: x\nend\n',
+      ]) {
+        const result = await renderMermaidDeterministic(source)
+        expect(result).toMatchObject({ ok: false, diagnostic: { code: 'unsupported_statement' } })
+      }
+      expect(renderSpy).not.toHaveBeenCalled()
+    } finally {
+      renderSpy.mockRestore()
+    }
+  })
+
+  it('受控语句子集都能被 renderer 渲染', async () => {
+    for (const source of [
+      'flowchart TD\nA<-->B\n',
+      'flowchart TD\nA---B\n',
+      'flowchart TD\nA--oB\n',
+      'flowchart TD\nA~~~B\n',
+      'flowchart TD\nA["a|b(c)"] --> B\n',
+      'sequenceDiagram\nparticipant A\nalt X\nA->>A: x\nelse Y\nA->>A: y\nend\n',
+      'sequenceDiagram\nparticipant A\npar X\nA->>A: x\nand Y\nA->>A: y\nend\n',
+      'sequenceDiagram\nparticipant A\ncritical X\nA->>A: x\noption Y\nA->>A: y\nend\n',
+    ]) {
+      const result = await renderMermaidDeterministic(source)
+      expect(result.ok).toBe(true)
+    }
+  })
+
+  it('renderer 异常不向诊断消息泄露原始底层异常', async () => {
+    const renderSpy = vi.spyOn(mermaid, 'render').mockRejectedValueOnce(new Error('SECRET_STACK_TRACE'))
+    try {
+      const result = await renderMermaidDeterministic('flowchart TD\nA --> B\n')
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostic: {
+          code: 'render_failed',
+          textAlternative: 'flowchart TD\nA --> B',
+        },
+      })
+      if (result.ok) return
+      expect(result.diagnostic.message).not.toContain('SECRET_STACK_TRACE')
+      expect(result.diagnostic.message).not.toContain('Error:')
+    } finally {
+      renderSpy.mockRestore()
+    }
   })
 })

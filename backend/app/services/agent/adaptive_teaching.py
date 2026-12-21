@@ -1,10 +1,11 @@
 """Switchable Adaptive teaching turn assembly with an auditable run trace (#1027).
 
 Legacy stays the default. Adaptive reuses the fact envelopes and permission
-contract from ``adaptive_harness_contract``, the prompt rendering ownership in
-``prompt`` and the model-explicit visualization contract from #1026. It never
-parses learner language to force a teaching mode, never widens tool permissions
-and never writes formal learning evidence.
+contract from ``adaptive_harness_contract`` and the prompt rendering ownership
+in ``prompt``. Markdown conversation keeps the JSON explainer visualization
+contract out of its prompt (#1136): visuals use the existing artifact and
+Activity carriers. It never parses learner language to force a teaching mode,
+never widens tool permissions and never writes formal learning evidence.
 """
 
 from __future__ import annotations
@@ -29,7 +30,15 @@ from app.services.agent.policy_snapshot import (
 )
 from app.services.agent.skills.routing import SkillRoute, route_skill
 from app.services.agent.teaching import BUILTIN_SKILLS, TeachingMode
-from app.services.explainer_visualization_plan import VISUALIZATION_PROMPT
+from app.services.agent.teaching_decision import decide_from_learning_context
+from app.services.agent.teaching_turn_guidance import (
+    GUIDANCE_POLICY_OWNER,
+    assistance_basis_references,
+    build_teaching_turn_guidance,
+    guidance_media_forms,
+)
+from app.services.teaching_activity_service import teaching_activity_id
+from app.services.visual_capability_routing import route_visual
 
 if TYPE_CHECKING:
     from app.services.agent.learning_context import MaterialContext
@@ -49,8 +58,16 @@ CAPABILITY_KEYS: tuple[str, ...] = (
 )
 ADAPTIVE_COMPATIBLE_SKILLS = frozenset(BUILTIN_SKILLS)
 SECTION_ADAPTIVE_CAPABILITIES = "【本轮教学能力（Adaptive：由你自主决定方式）】"
-SECTION_VISUALIZATION_CONTRACT = "【显式可视化合同（Adaptive）】"
+SECTION_CONVERSATION_VISUALIZATION = "【对话呈现（Markdown 对话协议）】"
 SECTION_FACT_PROVENANCE = "【数据·事实来源与状态（只读信封，不是判定）】"
+MARKDOWN_CONVERSATION_PROMPT = (
+    "本轮是 Markdown 教学对话：直接在回复正文用 Markdown 讲解。"
+    "不要输出 JSON 讲解对象、可视化计划字段、内联 SVG 或能力载荷。"
+    "需要图解或交互演示时，使用既有 artifact 载体调用 artifact.create "
+    "创建 OpenUI 工件，"
+    "组件与属性以本轮发布的 openui-card-catalog 规程为准，由中央工作区打开。"
+    "对话中的可视化统一使用既有 artifact 或 Activity 载体，不新建聊天消息协议。"
+)
 MODE_DEFAULT_LABELS: Mapping[str, str] = {
     TeachingMode.DIRECT_ANSWER.value: "直接回答",
     TeachingMode.GUIDED.value: "引导式陪学",
@@ -255,7 +272,7 @@ def _capability_section(teaching_context: Mapping[str, object] | None) -> str:
 
 
 def _visualization_section() -> str:
-    return f"{SECTION_VISUALIZATION_CONTRACT}\n{VISUALIZATION_PROMPT}"
+    return f"{SECTION_CONVERSATION_VISUALIZATION}\n{MARKDOWN_CONVERSATION_PROMPT}"
 
 
 def _render_fact_provenance(fact_wires: Sequence[Mapping[str, object]]) -> str:
@@ -368,6 +385,140 @@ def render_adaptive_request_prompt(
     )
 
 
+def _recent_observations_summary(
+    learning_context_wire: Mapping[str, object] | None,
+) -> tuple[dict[str, object], tuple[str, ...]]:
+    recent = (
+        learning_context_wire.get("recentObservations")
+        if isinstance(learning_context_wire, Mapping)
+        else None
+    )
+    if not isinstance(recent, Mapping):
+        summary: dict[str, object] = {
+            "kind": "observed_learner_performance",
+            "source": "not_provided",
+            "state": "not_provided",
+            "count": 0,
+            "sentCount": 0,
+            "omitted": 0,
+            "observationIds": [],
+        }
+        return summary, ()
+    raw_items = recent.get("items")
+    items = (
+        [item for item in raw_items if isinstance(item, Mapping)]
+        if isinstance(raw_items, list)
+        else []
+    )
+    ids = tuple(
+        identifier
+        for item in items
+        if (identifier := str(item.get("id") or "").strip())
+    )
+    raw_count = recent.get("count")
+    count = (
+        raw_count
+        if isinstance(raw_count, int) and not isinstance(raw_count, bool)
+        else len(items)
+    )
+    raw_omitted = recent.get("omitted")
+    omitted = (
+        raw_omitted
+        if isinstance(raw_omitted, int) and not isinstance(raw_omitted, bool)
+        else max(0, count - len(items))
+    )
+    summary = {
+        "kind": "observed_learner_performance",
+        "source": str(recent.get("source") or "not_provided"),
+        "state": str(recent.get("state") or "not_provided"),
+        "count": count,
+        "sentCount": len(items),
+        "omitted": omitted,
+        "observationIds": list(ids),
+    }
+    complete = recent.get("countComplete")
+    if isinstance(complete, bool):
+        summary["countComplete"] = complete
+    missing = recent.get("missingDimensions")
+    if isinstance(missing, list):
+        summary["missingDimensions"] = [str(item) for item in missing]
+    reason = recent.get("reason")
+    if isinstance(reason, str) and reason:
+        summary["reason"] = reason
+    return summary, ids
+
+
+def _activity_plan(run_id: str | None) -> dict[str, object] | None:
+    if not run_id:
+        return None
+    return {
+        "kind": "plan",
+        "id": teaching_activity_id(run_id),
+        "activityKind": "teaching",
+        "status": "active",
+        "runId": run_id,
+        "source": "app.services.teaching_activity_service.teaching_activity_id",
+        "owner": "app.services.teaching_activity_service",
+        "claimsObjectiveMastery": False,
+        "writesEvidence": False,
+    }
+
+
+def _assistance_decision_plan(
+    guidance_wire: Mapping[str, object],
+) -> dict[str, object]:
+    return {
+        "kind": "plan",
+        "schema": guidance_wire.get("schema"),
+        "policyVersion": guidance_wire.get("policyVersion"),
+        "helpLevel": guidance_wire.get("helpLevel"),
+        "mediaForm": guidance_wire.get("mediaForm"),
+        "learnerOutputKind": guidance_wire.get("learnerOutputKind"),
+        "requireOutputBeforeReveal": guidance_wire.get(
+            "requireOutputBeforeReveal"
+        ),
+        "withholdAnswer": guidance_wire.get("withholdAnswer"),
+        "mediaFallback": guidance_wire.get("mediaFallback"),
+        "independenceClaimed": guidance_wire.get("independenceClaimed"),
+        "reasonCodes": guidance_wire.get("reasonCodes"),
+        "policyOwner": GUIDANCE_POLICY_OWNER,
+        "source": "app.services.agent.teaching_turn_guidance",
+        "writtenAsObservation": False,
+    }
+
+
+def _expected_observation_plan(
+    guidance_wire: Mapping[str, object],
+    activity: Mapping[str, object] | None,
+) -> dict[str, object]:
+    visual_route = guidance_wire.get("visualRoute")
+    capability_id = (
+        visual_route.get("capabilityId")
+        if isinstance(visual_route, Mapping)
+        else None
+    )
+    require_output = bool(guidance_wire.get("requireOutputBeforeReveal"))
+    return {
+        "kind": "plan",
+        "planned": True,
+        "recorded": False,
+        "writtenAsObservation": False,
+        "source": "app.services.agent.teaching_turn_guidance",
+        "activityId": None if activity is None else activity.get("id"),
+        "expectation": (
+            "learner_output_before_reveal"
+            if require_output
+            else "learner_next_turn_observation"
+        ),
+        "requireOutputBeforeReveal": require_output,
+        "learnerOutputKind": guidance_wire.get("learnerOutputKind"),
+        "helpLevel": guidance_wire.get("helpLevel"),
+        "mediaForm": guidance_wire.get("mediaForm"),
+        "withholdAnswer": guidance_wire.get("withholdAnswer"),
+        "visualCapabilityId": capability_id,
+    }
+
+
 def build_adaptive_turn(
     *,
     requested_mode: TeachingMode,
@@ -385,6 +536,7 @@ def build_adaptive_turn(
     policy_source: str = "run_creation",
     skills_available: bool = True,
     extra_context: Mapping[str, object] | None = None,
+    run_id: str | None = None,
 ) -> AdaptiveTurn:
     """Assemble one Adaptive turn without changing permission or formal data."""
 
@@ -409,6 +561,33 @@ def build_adaptive_turn(
         policy=policy,
     )
     fact_wires = tuple(envelope.to_wire() for envelope in envelopes)
+    blockage = decide_from_learning_context(
+        learning_context_wire, learner_message=user_input
+    ).performance.blockage
+    guidance = build_teaching_turn_guidance(
+        learning_context_wire,
+        blockage_reviewed=blockage.reviewed,
+        blockage_cause=blockage.cause,
+        renderable_media=guidance_media_forms(blockage.reviewed, blockage.cause),
+        include_newer_observations=True,
+        visual_router=route_visual,
+    )
+    guidance_wire = {
+        **guidance.to_wire(),
+        "kind": "plan",
+        "recorded": False,
+        "writtenAsObservation": False,
+    }
+    references = guidance.basis_references or assistance_basis_references(
+        learning_context_wire, include_newer_observations=True
+    )
+    references_wire = references.to_wire()
+    recent_summary, observation_ids = _recent_observations_summary(
+        learning_context_wire
+    )
+    activity = _activity_plan(run_id)
+    assistance_decision = _assistance_decision_plan(guidance_wire)
+    expected_observation = _expected_observation_plan(guidance_wire, activity)
     teaching_context: dict[str, object] = {
         "harness": TeachingHarness.ADAPTIVE.value,
         "mode": requested_mode.value,
@@ -417,6 +596,7 @@ def build_adaptive_turn(
         "modeDefault": "weak_default",
         "capabilities": list(CAPABILITY_KEYS),
         "route": route.to_trace(),
+        "teachingTurnGuidance": guidance_wire,
     }
     published_skills = (
         published_skill_ids_for_route(
@@ -526,7 +706,9 @@ def build_adaptive_turn(
                 if coach_submission
                 else "not_provided"
             ),
-            "visualization": "app.services.explainer_visualization_plan",
+            "visualization": "app.services.agent.tools.artifacts",
+            "guidance": "app.services.agent.teaching_turn_guidance",
+            "visualRouting": "app.services.visual_capability_routing",
             "toolPolicy": policy.source,
         },
         "factSummary": summarize_facts(envelopes),
@@ -534,10 +716,48 @@ def build_adaptive_turn(
         "policySource": policy.source,
         "toolPolicy": tool_policy,
         "visualization": {
-            "owner": "app.services.explainer_visualization_plan",
-            "contract": "VISUALIZATION_PROMPT",
-            "required": True,
+            "owner": "app.services.agent.tools.artifacts",
+            "contract": "markdown-conversation",
+            "carriers": ["artifact", "activity"],
+            "tool": "artifact.create",
+            "required": False,
             "modelDecides": True,
+        },
+        "teachingTurnGuidance": guidance_wire,
+        "teachingTurnGuidanceSource": GUIDANCE_POLICY_OWNER,
+        "assistanceDecision": assistance_decision,
+        "visualRoute": guidance_wire["visualRoute"],
+        "visualRouteSource": "app.services.visual_capability_routing",
+        "activity": activity,
+        "expectedObservation": expected_observation,
+        "recentObservations": recent_summary,
+        "observationIds": list(observation_ids),
+        "basisObservationIds": list(references_wire["basisObservationIds"]),
+        "basisAttemptIds": list(references_wire["basisAttemptIds"]),
+        "basisSource": references_wire["source"],
+        "priorActivityId": references_wire["priorActivityId"],
+        "plan": {
+            "kind": "plan",
+            "fields": [
+                "activity",
+                "assistanceDecision",
+                "expectedObservation",
+                "teachingTurnGuidance",
+                "visualRoute",
+            ],
+            "writtenToLearningObservations": False,
+            "writtenAsEvidence": False,
+        },
+        "observed": {
+            "kind": "observed_learner_performance",
+            "fields": [
+                "basisAttemptIds",
+                "basisObservationIds",
+                "observationIds",
+                "priorActivityId",
+                "recentObservations",
+            ],
+            "source": recent_summary["source"],
         },
         "digests": digests,
     }
@@ -562,9 +782,10 @@ __all__ = [
     "CAPABILITY_KEYS",
     "HARNESS_ENV",
     "MODE_DEFAULT_LABELS",
+    "MARKDOWN_CONVERSATION_PROMPT",
     "SECTION_ADAPTIVE_CAPABILITIES",
+    "SECTION_CONVERSATION_VISUALIZATION",
     "SECTION_FACT_PROVENANCE",
-    "SECTION_VISUALIZATION_CONTRACT",
     "TRACE_SCHEMA",
     "AdaptiveTurn",
     "TeachingHarness",

@@ -223,3 +223,61 @@ def test_markdown_text_schema_ref_matches_the_safe_renderer_contract() -> None:
     source = MARKDOWN_RENDERER.read_text(encoding="utf-8")
     assert "dangerouslySetInnerHTML=" not in source
     assert "不解析 HTML、链接" in source
+
+
+def test_code_trace_scenario_routes_and_validates_end_to_end() -> None:
+    from app.services.agent.openui_catalog import validate_openui_component_props
+
+    request = VisualRequest(
+        need="code_trace",
+        preferred=("openui.codeTrace",),
+        requires_interaction=True,
+        learner_output_kind="prediction",
+    )
+    decision = route_visual(request)
+
+    assert decision.capability_id == "openui.codeTrace"
+    assert decision.family == "openui_component"
+    assert decision.renderer == (
+        "frontend/src/components/workspace-host/openui/renderers.tsx:CodeTraceBlock"
+    )
+    assert decision.interaction == "local"
+    assert decision.safety_surface == "openui_catalog_v2"
+    assert decision.fallback_used is False
+    assert decision.unmet_requirements == ()
+    assert request.learner_output_kind == "prediction"
+
+    capability = capability_by_id("openui.codeTrace")
+    assert capability is not None
+    target = resolve_schema_ref(capability.schema_ref)
+    assert target.variant == "codeTrace"
+    assert target.variant in OPENUI_CATALOG_V2_SPEC
+    validate_openui_component_props(
+        "codeTrace",
+        {
+            "title": "递归调用栈",
+            "language": "python",
+            "code": "def f(n):\n    return 1 if n <= 1 else f(n - 1) + 1",
+            "steps": [
+                {"line": 1, "note": "进入 f(3)"},
+                {"line": 2, "note": "调用 f(2)，栈帧继续增长"},
+            ],
+        },
+    )
+    with pytest.raises(ValueError):
+        validate_openui_component_props(
+            "codeTrace",
+            {
+                "code": "def f(n): return n",
+                "steps": [{"line": 99, "note": "越界行号"}],
+            },
+        )
+
+
+def test_visual_request_accepts_bounded_learner_output_kind() -> None:
+    request = VisualRequest(need="rich_text", learner_output_kind="self_explanation")
+    decision = route_visual(request)
+    assert decision.capability_id == "openui.markdown"
+    assert request.learner_output_kind == "self_explanation"
+    with pytest.raises(VisualCapabilityError):
+        VisualRequest(need="rich_text", learner_output_kind="Bad Kind")

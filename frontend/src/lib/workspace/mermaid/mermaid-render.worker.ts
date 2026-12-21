@@ -26,13 +26,16 @@ scope.onmessage = (event: MessageEvent<MermaidWorkerRequest>) => {
   const { id, source } = event.data
   renderMermaidDeterministic(source)
     .then((result) => scope.postMessage({ id, result }))
-    .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error)
+    .catch(() => {
       scope.postMessage({
         id,
         result: {
           ok: false,
-          diagnostic: { code: 'render_failed', message, textAlternative: source },
+          diagnostic: {
+            code: 'render_failed',
+            message: 'Mermaid renderer failed in worker',
+            textAlternative: source,
+          },
         },
       })
     })

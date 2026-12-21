@@ -4,7 +4,11 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { decodeExplainerArtifact, interactiveFrameSrcDoc } from './explainer-artifact'
+import {
+  decodeExplainerArtifact,
+  interactiveFrameSrcDoc,
+  isExplainerTextCovered,
+} from './explainer-artifact'
 
 const INTERACTIVE = {
   artifactId: 'art_html_1',
@@ -121,6 +125,51 @@ describe('可渲染的讲解', () => {
 
     const none = decodeExplainerArtifact({ ...STATIC, sources: [] })
     expect(none.ok && none.artifact.regenerateTarget).toBeNull()
+  })
+})
+
+describe('结构化降级字段（#1144）', () => {
+  it('读取 degraded、reason 与 textAlternative，缺失 demoFallbackReason 时仍判为降级', () => {
+    const decoded = decodeExplainerArtifact({
+      ...STATIC,
+      document: {
+        ...STATIC.document,
+        degraded: true,
+        reason: 'fallback:incomplete',
+        textAlternative: '区间每次折半。',
+      },
+    })
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.degraded).toBe(true)
+    expect(decoded.artifact.degradationReason).toBe('fallback:incomplete')
+    expect(decoded.artifact.textAlternative).toBe('区间每次折半。')
+    expect(decoded.artifact.demoFallbackReason).toBeNull()
+  })
+
+  it('只有旧 demoFallbackReason 时也派生出统一降级字段', () => {
+    const decoded = decodeExplainerArtifact({
+      ...STATIC,
+      document: { ...STATIC.document, demoFallbackReason: 'param:family' },
+    })
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.degraded).toBe(true)
+    expect(decoded.artifact.degradationReason).toBe('param:family')
+    expect(decoded.artifact.textAlternative).toBeNull()
+  })
+
+  it('文字替代已出现在摘要或降级块中时视为已覆盖，避免重复展示', () => {
+    expect(isExplainerTextCovered('区间每次折半。', '区间每次折半。', [])).toBe(true)
+    expect(
+      isExplainerTextCovered('区间每次折半。', '摘要', [
+        { kind: 'markdown', text: '区间每次折半。' },
+      ]),
+    ).toBe(true)
+    expect(
+      isExplainerTextCovered('区间每次折半。', '摘要', [{ kind: 'markdown', text: '其他内容' }]),
+    ).toBe(false)
+    expect(isExplainerTextCovered(null, '摘要', [])).toBe(true)
   })
 })
 

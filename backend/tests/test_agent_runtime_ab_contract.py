@@ -976,6 +976,69 @@ def test_native_keyless_provider_sends_the_keyless_marker(tmp_path: Path) -> Non
         assert headers.get("authorization") == "none"
 
 
+def test_artifact_contract_error_enters_the_trace_and_tool_result(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    services, store, catalog, _clock = _services(db_path)
+    invalid_blocks = [
+        {"component": "markdown", "props": {"text": "正文", "extra": "未知"}}
+    ]
+    with ScriptedProvider(
+        [
+            {
+                "tool": "artifact_create",
+                "arguments": {"title": TITLE, "blocks": invalid_blocks},
+                "call_id": "call-card-contract",
+            },
+            {"text": "改用文字说明。"},
+        ]
+    ) as provider:
+        adapter = _native_runtime(services, catalog)
+        record = _start(
+            services,
+            run_id="run-card-contract",
+            adapter=adapter,
+            context=_teaching_context(),
+            selected_tools=("artifact.create",),
+            base_url=provider.base_url,
+            input_text="给我一张卡",
+        )
+        try:
+            settled = _wait_terminal(services, record.id)
+        finally:
+            _close(adapter, record.id)
+        tool_messages = [
+            message
+            for message in provider.requests[1]["body"].get("messages", [])
+            if message.get("role") == "tool"
+        ]
+        sent_tools = provider.requests[0]["body"].get("tools", [])
+
+    assert settled.state == "completed"
+    assert any(
+        tool["function"]["name"] == "artifact_create" for tool in sent_tools
+    )
+    results = [
+        event.payload
+        for event in _events(store, record.id)
+        if event.type == EventType.TOOL_RESULT
+    ]
+    assert len(results) == 1
+    assert results[0]["tool"] == "artifact.create"
+    assert results[0]["ok"] is False
+    trace_error = json.loads(str(results[0]["result"]))
+    assert "extra" in trace_error["error"]
+    assert trace_error["data"]["reason"] == "invalid_arguments"
+    assert trace_error["data"]["field"] == "blocks[0].props.extra"
+    assert trace_error["data"]["fix"].strip()
+    assert tool_messages
+    assert "extra" in str(tool_messages[-1].get("content"))
+    with sqlite3.connect(db_path) as connection:
+        rows = connection.execute("SELECT id FROM artifacts").fetchall()
+    assert rows == []
+
+
 def test_native_runtime_assembly_is_opt_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

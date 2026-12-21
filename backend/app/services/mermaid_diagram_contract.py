@@ -23,10 +23,33 @@ MAX_LABEL_LENGTH = 120
 MAX_OUTPUT_LENGTH = 120000
 MAX_LAYOUT_WORK = 200000
 
+VALIDATION_ERROR_CODES = frozenset(
+    {
+        "invalid_source_type",
+        "empty_source",
+        "source_too_long",
+        "control_character",
+        "directive_not_allowed",
+        "frontmatter_not_allowed",
+        "external_url_not_allowed",
+        "link_not_allowed",
+        "markup_not_allowed",
+        "external_resource_not_allowed",
+        "dangerous_config_not_allowed",
+        "unsupported_diagram_type",
+        "unsupported_statement",
+        "empty_diagram",
+        "node_limit_exceeded",
+        "edge_limit_exceeded",
+        "depth_limit_exceeded",
+        "label_too_long",
+    }
+)
+
 FLOW_DIRECTIONS = ("TD", "TB", "LR", "RL", "BT")
 FLOW_HEADER_RE = re.compile(r"^(?:flowchart|graph)\s+(TD|TB|LR|RL|BT)$")
 FLOW_EDGE_RE = re.compile(
-    r"<-->|<--|-->|---|-\.->|==>|--o|--x|~~~|--|=="
+    r"<-->|-->|---|-\.->|==>|--o|--x|~~~"
 )
 FLOW_LABEL_RE = re.compile(
     r"\[([^\[\]]*)\]|\(([^()]*)\)|\{([^{}]*)\}|\|([^|]*)\|"
@@ -47,6 +70,12 @@ SEQUENCE_NOTE_RE = re.compile(
 )
 SEQUENCE_OPEN_RE = re.compile(r"^(loop|alt|opt|par|critical|break|rect)\b.*$")
 SEQUENCE_BRANCH_RE = re.compile(r"^(else|and|option)\b.*$")
+SEQUENCE_BRANCH_OWNER = {
+    "else": "alt",
+    "and": "par",
+    "option": "critical",
+}
+FLOW_LABEL_UNQUOTED_FORBIDDEN_RE = re.compile(r'[|"(){}[\]]')
 DIRECTIVE_RE = re.compile(r"%%\s*\{|\}%%")
 FRONTMATTER_RE = re.compile(r"\A\s*---(?:\r?\n|$)")
 URL_RE = re.compile(
@@ -197,6 +226,31 @@ def _check_label(label: str) -> None:
         )
 
 
+def _check_flowchart_label(label: str) -> None:
+    _check_label(label)
+    if label == "":
+        raise _fail("unsupported_statement", "flowchart label must not be empty")
+    trimmed = label.strip()
+    if len(trimmed) >= 2 and trimmed.startswith('"') and trimmed.endswith('"'):
+        inner = trimmed[1:-1]
+        if inner == "" or '"' in inner:
+            raise _fail(
+                "unsupported_statement",
+                "quoted flowchart label is empty or contains a quote",
+            )
+        return
+    if '"' in trimmed:
+        raise _fail(
+            "unsupported_statement",
+            "flowchart label contains an unquoted quote",
+        )
+    if FLOW_LABEL_UNQUOTED_FORBIDDEN_RE.search(label) is not None:
+        raise _fail(
+            "unsupported_statement",
+            "flowchart label contains unquoted special characters",
+        )
+
+
 def _flowchart_labels(statement: str) -> list[str]:
     labels: list[str] = []
     for match in FLOW_LABEL_RE.finditer(statement):
@@ -244,7 +298,7 @@ def _validate_flowchart_lines(lines: list[str]) -> tuple[int, int]:
                     f"statement '{first_token}' is outside the controlled subset",
                 )
             for label in _flowchart_labels(stripped):
-                _check_label(label)
+                _check_flowchart_label(label)
             content = _strip_flowchart_labels(stripped)
             if not content.strip():
                 raise _fail("unsupported_statement", "empty flowchart statement")
@@ -285,7 +339,7 @@ def _validate_sequence_lines(lines: list[str]) -> tuple[int, int]:
         raise _fail("unsupported_statement", "sequence header must be sequenceDiagram")
     nodes: set[str] = set()
     edges = 0
-    depth = 0
+    blocks: list[str] = []
     for line in lines[1:]:
         stripped = line.strip()
         if not stripped or stripped.startswith("%%"):
@@ -310,28 +364,36 @@ def _validate_sequence_lines(lines: list[str]) -> tuple[int, int]:
                 nodes.add(note.group(2))
             _check_label(note.group(3))
             continue
-        if SEQUENCE_OPEN_RE.match(stripped) is not None:
-            depth += 1
-            if depth > MAX_DEPTH:
+        opening = SEQUENCE_OPEN_RE.match(stripped)
+        if opening is not None:
+            blocks.append(opening.group(1))
+            if len(blocks) > MAX_DEPTH:
                 raise _fail(
                     "depth_limit_exceeded",
                     f"diagram nesting exceeds limit {MAX_DEPTH}",
                 )
             continue
-        if SEQUENCE_BRANCH_RE.match(stripped) is not None:
-            if depth == 0:
+        branch = SEQUENCE_BRANCH_RE.match(stripped)
+        if branch is not None:
+            if not blocks:
                 raise _fail("unsupported_statement", "branch without opening block")
+            keyword = branch.group(1)
+            if blocks[-1] != SEQUENCE_BRANCH_OWNER[keyword]:
+                raise _fail(
+                    "unsupported_statement",
+                    f"'{keyword}' does not match opening block '{blocks[-1]}'",
+                )
             continue
         if stripped == "end":
-            if depth == 0:
+            if not blocks:
                 raise _fail("unsupported_statement", "end without opening block")
-            depth -= 1
+            blocks.pop()
             continue
         raise _fail(
             "unsupported_statement",
             f"sequence statement is outside the controlled subset: {stripped[:80]}",
         )
-    if depth != 0:
+    if blocks:
         raise _fail("unsupported_statement", "unclosed sequence block")
     if not nodes:
         raise _fail(
@@ -392,6 +454,7 @@ __all__ = [
     "MAX_OUTPUT_LENGTH",
     "MAX_SOURCE_LENGTH",
     "SCHEMA_REF",
+    "VALIDATION_ERROR_CODES",
     "MermaidDiagram",
     "MermaidDiagramError",
     "mermaid_text_alternative",

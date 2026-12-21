@@ -196,3 +196,115 @@ def test_degraded_answer_reports_missing_concepts_from_explicit_alternative() ->
     assert "叶结点链表" in parsed["fallbackMissingConcepts"]
     assert parsed["fallbackDiagnostic"] == "fallback:incomplete"
 
+def test_natural_paraphrase_is_not_a_false_negative_while_true_gaps_remain() -> None:
+    alternative = "二叉搜索树，根结点 8，左子树 3，右子树 10"
+    paraphrase = "这棵二叉查找树的根节点是 8，左孩子为 3，右孩子为 10。"
+    report = assess_fallback_completeness(paraphrase, text_alternative=alternative)
+    assert report["complete"] is True
+    assert report["recall"] == 1.0
+    assert report["missingConcepts"] == []
+    assert report["degraded"] is False
+    assert report["reason"] is None
+    assert report["textAlternative"] == alternative
+
+    partial = assess_fallback_completeness(
+        "根结点 8 分出左子树 3。", text_alternative=alternative
+    )
+    assert partial["complete"] is False
+    assert "右子树 10" in partial["missingConcepts"]
+    assert partial["degraded"] is True
+    assert partial["reason"] == "fallback:incomplete"
+
+
+def test_degraded_fallback_exposes_structured_fields_without_visual_claims() -> None:
+    answer = apply_fallback_fields(
+        {
+            "title": "二叉搜索树",
+            "summaryMarkdown": "## 二叉搜索树\n\n图中根结点 8 分出左右子树。拖动滑块查看曲线。",
+            "steps": [{"label": "要点", "text": "拖动滑块查看曲线变化。", "page": None}],
+            "demoShape": "steps",
+            "demoFallbackReason": "svg:rejected",
+        },
+        text_alternative="图中根结点 8 分出左子树 3。拖动滑块查看曲线。",
+        visualization=PLAN,
+    )
+    assert answer["degraded"] is True
+    assert answer["reason"] == "svg:rejected"
+    assert answer["textAlternative"] is not None
+    assert "根结点 8" in answer["textAlternative"]
+    assert "图中" not in answer["textAlternative"]
+    assert "拖动" not in answer["textAlternative"]
+    assert "图中" not in answer["summaryMarkdown"]
+    assert "拖动" not in answer["steps"][0]["text"]
+
+
+def test_healthy_visual_reports_not_degraded_and_projection_carries_fields() -> None:
+    response = {
+        "title": "二叉搜索树",
+        "summaryMarkdown": "## 二叉搜索树\n\n" + TEXT_ALTERNATIVE,
+        "textAlternative": TEXT_ALTERNATIVE,
+        "complexity": "interactive",
+        "steps": [],
+        "svg": SVG,
+        "visualization": PLAN,
+    }
+    parsed = explainer._parse_model_response(json.dumps(response, ensure_ascii=False))
+    assert parsed["degraded"] is False
+    assert parsed["reason"] is None
+    assert parsed["textAlternative"] == TEXT_ALTERNATIVE
+
+    from app.services import explainer_projection
+
+    degraded_view = {
+        "document": {
+            "complexity": "static_card",
+            "summaryMarkdown": "## 二叉搜索树\n\n根结点 8 分出左右子树。",
+            "html": "",
+            "fallbackBlocks": [],
+            "stateSnapshotTemplate": explainer.SNAPSHOT_TEMPLATE,
+            "provenance": "model",
+            "demoShape": "steps",
+            "demoFallbackReason": "svg:rejected",
+            "textAlternative": TEXT_ALTERNATIVE,
+        }
+    }
+    wired = explainer_projection.wire_document(degraded_view)
+    assert wired["degraded"] is True
+    assert wired["reason"] == "svg:rejected"
+    assert wired["textAlternative"] == TEXT_ALTERNATIVE
+
+    healthy = explainer_projection.wire_document(
+        {
+            "document": {
+                **degraded_view["document"],
+                "demoFallbackReason": None,
+            }
+        }
+    )
+    assert healthy["degraded"] is False
+    assert healthy["reason"] is None
+    assert healthy["textAlternative"] == TEXT_ALTERNATIVE
+
+
+
+def test_projection_reads_stored_structured_degradation_without_demo_reason() -> None:
+    from app.services import explainer_projection
+
+    wired = explainer_projection.wire_document(
+        {
+            "document": {
+                "complexity": "static_card",
+                "summaryMarkdown": "根结点 8 分出左右子树。",
+                "html": "",
+                "fallbackBlocks": [],
+                "provenance": "model",
+                "degraded": True,
+                "reason": "fallback:incomplete",
+                "textAlternative": "根结点 8，左右子树。",
+            }
+        }
+    )
+    assert wired["degraded"] is True
+    assert wired["reason"] == "fallback:incomplete"
+    assert wired["demoFallbackReason"] is None
+    assert wired["textAlternative"] == "根结点 8，左右子树。"

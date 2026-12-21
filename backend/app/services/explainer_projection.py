@@ -188,6 +188,9 @@ def wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
     summary_markdown = document.get("summaryMarkdown")
     if not isinstance(summary_markdown, str):
         summary_markdown = ""
+    text_alternative = document.get("textAlternative")
+    if not isinstance(text_alternative, str) or not text_alternative.strip():
+        text_alternative = None
     html = document.get("html")
     stored_html = html if isinstance(html, str) else ""
     html = project_known_script(stored_html)
@@ -201,6 +204,11 @@ def wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
         demo_family = None
         if stored_html.strip() and demo_fallback_reason is None:
             demo_fallback_reason = "html:untrusted"
+    stored_reason = document.get("reason")
+    if not isinstance(stored_reason, str) or not stored_reason.strip():
+        stored_reason = None
+    degradation_reason = demo_fallback_reason or stored_reason
+    degraded = bool(degradation_reason) or document.get("degraded") is True
     document.update(
         {
             "title": title, "kind": kind,
@@ -211,6 +219,9 @@ def wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
             "provenance": provenance, "demoShape": demo_shape,
             "demoFamily": demo_family,
             "demoFallbackReason": demo_fallback_reason,
+            "degraded": degraded,
+            "reason": degradation_reason,
+            "textAlternative": text_alternative,
             "visualization": read_visualization_plan(document),
         }
     )

@@ -33,188 +33,68 @@ ALLOWED_SCHEMAS = frozenset(
 
 FORBIDDEN_KEYS = frozenset(
     {
-        "url",
-        "href",
-        "src",
-        "xlink:href",
-        "image",
-        "images",
-        "loader",
-        "signal",
-        "signals",
-        "on",
-        "events",
-        "params",
-        "param",
-        "selection",
-        "expr",
-        "expression",
-        "calculate",
-        "lookup",
-        "sequence",
-        "geojson",
-        "projection",
-        "encode",
-        "update",
-        "condition",
+        "url", "href", "src", "xlink:href", "image", "images", "loader",
+        "signal", "signals", "on", "events", "params", "param", "selection",
+        "expr", "expression", "calculate", "lookup", "sequence", "geojson",
+        "projection", "encode", "update", "condition",
     }
 )
 
 MARK_TYPES = frozenset(
     {
-        "bar",
-        "line",
-        "area",
-        "point",
-        "circle",
-        "square",
-        "tick",
-        "rule",
-        "text",
-        "rect",
-        "arc",
+        "bar", "line", "area", "point", "circle", "square", "tick",
+        "rule", "text", "rect", "arc",
     }
 )
 
 MARK_KEYS = frozenset(
     {
-        "type",
-        "color",
-        "opacity",
-        "size",
-        "strokeWidth",
-        "filled",
-        "interpolate",
-        "point",
-        "innerRadius",
-        "outerRadius",
-        "cornerRadius",
-        "padAngle",
-        "fontSize",
-        "fontWeight",
-        "align",
-        "baseline",
-        "dx",
-        "dy",
-        "orient",
-        "clip",
+        "type", "color", "opacity", "size", "strokeWidth", "filled",
+        "interpolate", "point", "innerRadius", "outerRadius", "cornerRadius",
+        "padAngle", "fontSize", "fontWeight", "align", "baseline", "dx", "dy",
+        "orient", "clip", "tooltip",
     }
 )
 
 ENCODING_CHANNELS = frozenset(
     {
-        "x",
-        "y",
-        "x2",
-        "y2",
-        "color",
-        "fill",
-        "stroke",
-        "size",
-        "opacity",
-        "shape",
-        "theta",
-        "radius",
-        "text",
-        "tooltip",
-        "order",
-        "detail",
+        "x", "y", "x2", "y2", "color", "fill", "stroke", "size", "opacity",
+        "shape", "theta", "radius", "text", "tooltip", "order", "detail",
     }
 )
 
 ENCODING_DEF_KEYS = frozenset(
     {
-        "field",
-        "type",
-        "aggregate",
-        "title",
-        "bin",
-        "timeUnit",
-        "stack",
-        "scale",
-        "axis",
-        "legend",
-        "format",
-        "sort",
-        "value",
-        "datum",
+        "field", "type", "aggregate", "title", "bin", "timeUnit", "stack",
+        "scale", "axis", "legend", "format", "sort", "value", "datum",
+        "content", "tooltip",
     }
 )
 
 ENCODING_TYPES = frozenset({"quantitative", "nominal", "ordinal", "temporal"})
+
 AGGREGATES = frozenset(
     {
-        "count",
-        "valid",
-        "missing",
-        "distinct",
-        "sum",
-        "product",
-        "mean",
-        "average",
-        "variance",
-        "variancep",
-        "stdev",
-        "stdevp",
-        "stderr",
-        "median",
-        "q1",
-        "q3",
-        "ci0",
-        "ci1",
-        "min",
-        "max",
-        "argmin",
-        "argmax",
+        "count", "valid", "missing", "distinct", "sum", "product", "mean",
+        "average", "variance", "variancep", "stdev", "stdevp", "stderr",
+        "median", "q1", "q3", "ci0", "ci1", "min", "max", "argmin", "argmax",
     }
 )
 
 TOP_LEVEL_KEYS = frozenset(
     {
-        "$schema",
-        "description",
-        "title",
-        "name",
-        "width",
-        "height",
-        "padding",
-        "background",
-        "autosize",
-        "usermeta",
-        "data",
-        "datasets",
-        "mark",
-        "encoding",
-        "transform",
-        "layer",
-        "hconcat",
-        "vconcat",
-        "resolve",
-        "config",
-        "view",
-        "spacing",
-        "bounds",
-        "center",
-        "columns",
+        "$schema", "description", "title", "name", "width", "height",
+        "padding", "background", "autosize", "usermeta", "data", "datasets",
+        "mark", "encoding", "transform", "layer", "hconcat", "vconcat",
+        "resolve", "config", "view", "spacing", "bounds", "center", "columns",
         "align",
     }
 )
 
 UNIT_KEYS = frozenset(
     {
-        "title",
-        "description",
-        "name",
-        "width",
-        "height",
-        "background",
-        "data",
-        "datasets",
-        "mark",
-        "encoding",
-        "transform",
-        "view",
-        "usermeta",
+        "title", "description", "name", "width", "height", "background",
+        "data", "datasets", "mark", "encoding", "transform", "view", "usermeta",
     }
 )
 
@@ -224,85 +104,35 @@ FILTER_KEYS = frozenset(
 )
 SCALE_KEYS = frozenset(
     {
-        "domain",
-        "range",
-        "type",
-        "zero",
-        "nice",
-        "scheme",
-        "clamp",
-        "padding",
-        "round",
-        "reverse",
-        "extent",
-        "paddingInner",
-        "paddingOuter",
-        "align",
-        "base",
-        "exponent",
-        "constant",
+        "domain", "range", "type", "zero", "nice", "scheme", "clamp",
+        "padding", "round", "reverse", "extent", "paddingInner", "paddingOuter",
+        "align", "base", "exponent", "constant",
     }
 )
 AXIS_KEYS = frozenset(
     {
-        "title",
-        "format",
-        "labelAngle",
-        "labelLimit",
-        "labelOverlap",
-        "grid",
-        "orient",
-        "tickCount",
-        "values",
-        "domain",
-        "labelFontSize",
-        "titleFontSize",
-        "ticks",
-        "labels",
-        "direction",
-        "labelPadding",
-        "titlePadding",
-        "offset",
-        "tickSize",
+        "title", "format", "labelAngle", "labelLimit", "labelOverlap", "grid",
+        "orient", "tickCount", "values", "domain", "labelFontSize",
+        "titleFontSize", "ticks", "labels", "direction", "labelPadding",
+        "titlePadding", "offset", "tickSize",
     }
 )
 LEGEND_KEYS = frozenset(
     {
-        "title",
-        "orient",
-        "direction",
-        "columns",
-        "symbolType",
-        "format",
-        "labelLimit",
-        "gradientLength",
-        "gradientThickness",
+        "title", "orient", "direction", "columns", "symbolType", "format",
+        "labelLimit", "gradientLength", "gradientThickness",
     }
 )
 BIN_KEYS = frozenset(
     {
-        "maxbins",
-        "step",
-        "extent",
-        "anchor",
-        "base",
-        "divide",
-        "minstep",
-        "nice",
-        "binned",
+        "maxbins", "step", "extent", "anchor", "base", "divide", "minstep",
+        "nice", "binned",
     }
 )
 CONFIG_KEYS = frozenset(
     {
-        "axis",
-        "legend",
-        "mark",
-        "view",
-        "scale",
-        "font",
-        "background",
-        "padding",
-        "title",
+        "axis", "legend", "mark", "view", "scale", "font", "background",
+        "padding", "title",
     }
 )
 TITLE_KEYS = frozenset(
@@ -310,6 +140,9 @@ TITLE_KEYS = frozenset(
 )
 AUTOSIZE_KEYS = frozenset({"type", "contains", "resize", "align"})
 POINT_KEYS = frozenset({"filled", "opacity", "color", "size", "shape"})
+TOOLTIP_CONTENTS = frozenset({"encoding", "data"})
+ZERO_PIXEL_MARKS = frozenset({"bar", "area", "rect"})
+ZERO_PIXEL_CHANNELS = frozenset({"x", "y", "x2", "y2"})
 
 _EXTERNAL_SCHEME_RE = re.compile(
     r"(?i)(?:https?://|file://|data:|blob:|javascript:|vbscript:|url\s*\()"
@@ -489,6 +322,21 @@ def _check_data(spec: Mapping[str, Any], path: str, state: dict[str, Any]) -> No
             )
 
 
+def _check_tooltip_setting(value: Any, path: str) -> None:
+    if isinstance(value, bool):
+        return
+    if isinstance(value, Mapping):
+        _check_allowed_keys(value, frozenset({"content"}), path)
+        if value.get("content") not in TOOLTIP_CONTENTS:
+            _fail(
+                "invalid_tooltip",
+                f"{path}.content",
+                "tooltip content must be encoding or data",
+            )
+        return
+    _fail("invalid_tooltip", path, "tooltip must be a boolean or content object")
+
+
 def _check_mark(mark: Any, path: str) -> None:
     if isinstance(mark, str):
         if mark not in MARK_TYPES:
@@ -517,6 +365,8 @@ def _check_mark(mark: Any, path: str) -> None:
             f"{path}.point",
             "mark.point must be a boolean or object",
         )
+    if "tooltip" in mark:
+        _check_tooltip_setting(mark["tooltip"], f"{path}.tooltip")
 
 
 def _check_encoding(encoding: Any, path: str) -> None:
@@ -530,6 +380,8 @@ def _check_encoding(encoding: Any, path: str) -> None:
                 channel_path,
                 f"channel '{channel}' is not allowed",
             )
+        if channel == "tooltip" and isinstance(definition, bool):
+            continue
         if not isinstance(definition, Mapping):
             _fail(
                 "invalid_encoding_definition",
@@ -537,11 +389,32 @@ def _check_encoding(encoding: Any, path: str) -> None:
                 "channel definition must be an object",
             )
         _check_allowed_keys(definition, ENCODING_DEF_KEYS, channel_path)
-        if not any(key in definition for key in ("field", "value", "datum")):
+        if "content" in definition:
+            if channel != "tooltip":
+                _fail(
+                    "unsupported_key",
+                    f"{channel_path}.content",
+                    "content is only allowed on the tooltip channel",
+                )
+            if definition["content"] not in TOOLTIP_CONTENTS:
+                _fail(
+                    "invalid_tooltip",
+                    f"{channel_path}.content",
+                    "tooltip content must be encoding or data",
+                )
+        if not any(
+            key in definition for key in ("field", "value", "datum", "content")
+        ):
             _fail(
                 "encoding_source_missing",
                 channel_path,
-                "channel definition needs field, value or datum",
+                "channel definition needs field, value, datum or content",
+            )
+        if "tooltip" in definition and not isinstance(definition["tooltip"], bool):
+            _fail(
+                "invalid_tooltip",
+                f"{channel_path}.tooltip",
+                "tooltip flag must be boolean",
             )
         if "field" in definition and not isinstance(definition["field"], str):
             _fail("invalid_field", f"{channel_path}.field", "field must be a string")
@@ -767,6 +640,53 @@ def _validate_spec(
     state["unit_depth"] -= 1
 
 
+def _encoding_channels(
+    spec: Mapping[str, Any], inherited: Mapping[str, Any]
+) -> dict[str, Any]:
+    merged = dict(inherited)
+    encoding = spec.get("encoding")
+    if isinstance(encoding, Mapping):
+        merged.update(encoding)
+    return merged
+
+
+def _mark_type(spec: Mapping[str, Any]) -> str | None:
+    mark = spec.get("mark")
+    if isinstance(mark, str):
+        return mark
+    if isinstance(mark, Mapping) and isinstance(mark.get("type"), str):
+        return mark["type"]
+    return None
+
+
+def _check_zero_pixel(
+    spec: Mapping[str, Any], path: str, inherited: Mapping[str, Any]
+) -> None:
+    encoding = _encoding_channels(spec, inherited)
+    mark_type = _mark_type(spec)
+    if mark_type in ZERO_PIXEL_MARKS:
+        for channel in ZERO_PIXEL_CHANNELS:
+            definition = encoding.get(channel)
+            if not isinstance(definition, Mapping):
+                continue
+            scale = definition.get("scale")
+            if isinstance(scale, Mapping) and scale.get("type") == "log":
+                _fail(
+                    "zero_pixel_combination",
+                    f"{path}.encoding.{channel}.scale.type",
+                    f"mark '{mark_type}' with a log scale on {channel} "
+                    "renders zero-pixel marks",
+                )
+    for composition in ("layer", "hconcat", "vconcat"):
+        children = spec.get(composition)
+        if isinstance(children, list):
+            for index, child in enumerate(children):
+                if isinstance(child, Mapping):
+                    _check_zero_pixel(
+                        child, f"{path}.{composition}[{index}]", encoding
+                    )
+
+
 def validate_vega_lite_spec(raw: Any) -> dict[str, Any]:
     """Validate one controlled Vega-Lite spec and return its canonical dict.
 
@@ -790,6 +710,7 @@ def validate_vega_lite_spec(raw: Any) -> dict[str, Any]:
     state: dict[str, Any] = {"nodes": 0, "data_rows": 0, "unit_depth": 0}
     _walk(raw, "$", 1, state)
     _validate_spec(raw, "$", state, root=True)
+    _check_zero_pixel(raw, "$", {})
     return json.loads(serialized)
 
 

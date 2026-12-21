@@ -1,0 +1,32 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "openui-invalid-slider-reference",
+  "capability": "openui",
+  "provenance": "desensitized #1137 OpenUI catalog v2 regression trace; synthetic card, no user data",
+  "payload": {
+    "kind": "openui",
+    "blocks": [
+      {
+        "id": "p1",
+        "component": "plot",
+        "props": {
+          "xMin": 0,
+          "xMax": 10,
+          "yMin": 0,
+          "yMax": 10,
+          "points": [
+            {
+              "x": 1,
+              "y": 1
+            }
+          ],
+          "bindSliderId": "ghost"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "reject",
+    "classification": "openui_invalid_slider_reference"
+  }
+}

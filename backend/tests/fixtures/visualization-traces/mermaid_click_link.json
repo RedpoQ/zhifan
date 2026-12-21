@@ -1,0 +1,19 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "mermaid-click-link",
+  "capability": "mermaid",
+  "provenance": "desensitized #1140 Mermaid link statement trace; synthetic flowchart, no user data",
+  "payload": {
+    "source": "flowchart TD\nA-->B\nclick A callback\n"
+  },
+  "expect": {
+    "outcome": "reject",
+    "classification": "link_not_allowed"
+  },
+  "frontendPin": {
+    "path": "frontend/src/lib/workspace/mermaid/contract.ts",
+    "tokens": [
+      "link_not_allowed"
+    ]
+  }
+}

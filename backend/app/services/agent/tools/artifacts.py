@@ -6,10 +6,11 @@ declaration that tells the client which artifact to open. They live together
 because the event payload is built from the stored view — one owner, no second
 copy of the field list.
 
-Rule encoded here: this layer does not decompose the component tree. Validity,
-whitelisting and degradation belong to the frontend ``decodeOpenUIArtifact``,
-and claiming otherwise would be a false "verified" label on data nothing here
-checked.
+Rule encoded here: the create entry validates every block's component and props
+through the existing ``openui_catalog`` / ``artifact_revision_validation``
+owners before a row is written. Unknown props, wrong types and invalid
+references are refused with the field to fix; the frontend
+``decodeOpenUIArtifact`` still owns rendering and legacy-document degradation.
 
 The same boundary decides what a card may record as its **source** (#519, #531).
 It stores the identity this call was handed - the approved learning unit at its
@@ -26,6 +27,7 @@ declares it (#531, split out of #519).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 
 from app.models.choice_criterion import choice_instrument
@@ -48,6 +50,7 @@ from app.services.agent.tools.spec import (
     refuse_argument,
     require_argument,
 )
+from app.services.artifact_revision_validation import validate_revision_document
 
 #: The artifact envelope versions this slice writes (contracts §6.2). Exactly one
 #: value of each exists today, and the frontend decoder decides from these two
@@ -180,6 +183,95 @@ def normalize_artifact_arguments(arguments: Mapping[str, object]) -> dict[str, o
         blocks.append(item)
     normalized["blocks"] = blocks
     return normalized
+
+
+def _contract_prop_name(message: str) -> str | None:
+    """The prop the shared validator's message names, when it names one."""
+
+    for pattern in (r"缺少必填属性「([^」]+)」", r"属性「([^」]+)」"):
+        match = re.search(pattern, message)
+        if match is not None:
+            return match.group(1)
+    return None
+
+
+def _contract_block_index(blocks: list[object], message: str) -> int | None:
+    """Locate the block a shared-validator message is about."""
+
+    positional = re.search(r"第 (\d+) 个组件", message)
+    if positional is not None:
+        candidate = int(positional.group(1)) - 1
+        if 0 <= candidate < len(blocks):
+            return candidate
+    for position, block in enumerate(blocks, start=1):
+        if not isinstance(block, Mapping):
+            continue
+        identifier = block.get("id")
+        label = (
+            identifier
+            if isinstance(identifier, str) and identifier.strip()
+            else f"#{position}"
+        )
+        if f"组件 {label}" in message:
+            return position - 1
+    if "白名单" in message:
+        for position, block in enumerate(blocks, start=1):
+            if not isinstance(block, Mapping):
+                continue
+            component = block.get("component")
+            if isinstance(component, str) and repr(component) in message:
+                return position - 1
+    if "id 重复" in message:
+        duplicate = message.split("：", 1)[-1].strip()
+        seen = 0
+        for position, block in enumerate(blocks, start=1):
+            if isinstance(block, Mapping) and block.get("id") == duplicate:
+                seen += 1
+                if seen == 2:
+                    return position - 1
+    return None
+
+
+def _artifact_contract_field(blocks: list[object], message: str) -> str:
+    """The argument path the model has to edit for one contract violation."""
+
+    index = _contract_block_index(blocks, message)
+    base = f"blocks[{index}]" if index is not None else "blocks"
+    prop = _contract_prop_name(message)
+    if prop is not None:
+        return f"{base}.props.{prop}"
+    if "白名单" in message:
+        return f"{base}.component"
+    if "props 必须是对象" in message or "属性组合不合法" in message:
+        return f"{base}.props"
+    if "缺少 id" in message or "id 重复" in message:
+        return f"{base}.id"
+    return base
+
+
+def _validate_artifact_blocks(kind: str, blocks: list[object]) -> None:
+    """Refuse blocks the shared OpenUI contract cannot store.
+
+    The canonicalized view is what the frontend and the revision boundary both
+    check, so a legacy field name is still accepted here while an unknown prop or
+    wrong type is refused with the argument path to fix. The stored blocks are
+    not rewritten by this check.
+    """
+
+    normalized = normalize_artifact_arguments({"blocks": blocks})["blocks"]
+    normalized_blocks = list(normalized) if isinstance(normalized, list) else []
+    try:
+        validate_revision_document(kind, normalized_blocks)
+    except ValueError as exc:
+        message = str(exc)
+        field = _artifact_contract_field(normalized_blocks, message)
+        raise refuse_argument(
+            field,
+            f"artifact.create rejected the card contract in '{field}': {message}",
+            f"Fix '{field}' so every block uses an OpenUI catalog v2 component "
+            "with only its declared props, required values and valid references, "
+            "then retry: nothing was written.",
+        ) from exc
 
 
 def _artifact_practice_question(arguments: Mapping[str, object]) -> str | None:
@@ -446,6 +538,8 @@ def _artifact_create(
             stored_question,
         )
         practice_question_id = str(stored_question["id"])
+    if isinstance(kind, str) and kind in _TOOL_ARTIFACT_KINDS:
+        _validate_artifact_blocks(kind, blocks)
     ephemeral = bool(arguments.get("ephemeral", False))
     try:
         view = artifact_service.create_artifact(

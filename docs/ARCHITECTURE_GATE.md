@@ -1,6 +1,7 @@
 # ARCHITECTURE GATE
 
-静态门禁，用标准库 `ast` 解析源码，不导入、不执行、不连接应用。目标是让领域边界
+静态门禁，用标准库 `ast` 解析源码，不导入、不执行、不连接应用；唯一的例外是
+`VISUALIZATION-CONTRACT`，它回放纯合同校验函数，仍然不写库、不联网、不调用模型。目标是让领域边界
 在代码里可机检，而不是靠评审记忆。
 
 ## 规则
@@ -22,6 +23,7 @@
 | G16 | tool handler 不得复制 `input_schema` 已经声明的参数形状规则（`additionalProperties` / `enum` / `minLength` / `maxLength` / `minimum` / `maximum` / `pattern`）；schema 表达不了的检查进本模块的允许清单，逐条写明理由 | 已实现，允许清单 4 条（`backend/tests/test_architecture_gate_handler_params.py`） |
 | G17 | 「这次读没有写库」的断言不得比较数据库文件的原始字节，必须用 `tests.support.database_bytes.checkpointed_bytes`（先把 WAL 折进来） | 已实现，棘轮 25 条（`backend/tests/test_architecture_gate_database_bytes.py`，只许收缩） |
 | LEARNER-PROJECTION | 面向学习者的下发投影（函数名以 `learner_delivery` 结尾）必须以显式字段清单构造返回值，不得用 `{**row}` / `dict(**row)` 展开；展开会把该行的每个列都带下去 | 已实现，基线为空 |
+| VISUALIZATION-CONTRACT | 脱敏 trace 回放可视化合同：OpenUI props（#1137）、SVG 受信外壳 ID/ARIA 隔离（#1138）、Vega-Lite 空白图（#1139）、Mermaid 非法语句（#1140）、fallback 假阴性（#1141）；失败信息必须包含能力、payload 与错误分类 | 已实现，基线为空（`backend/tests/test_architecture_gate_visualization_contract.py`） |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
 | G5 | `app/api/**` 的 GET 处理器不得直接打开可写连接或初始化数据库 | 已实现，基线为空 |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
@@ -205,6 +207,38 @@ main 之后才红（#617 修）。失效的不是判据而是文件名——定�
   做棘轮，不是证明。
 - **可信度**：把检测器指回 #617 之前的树（`a8a3bbfb` 的 `test_interactive_explainer.py`），点名一处
   「compares raw database bytes 11 time(s)」，与 PR #615 带进来的 11 处一致；指回当前树为空。
+
+### VISUALIZATION-CONTRACT 检测语义
+
+规则的存在理由：可视化合同已经各自交付，但一条真实失败 trace 是否仍被正确分类，需要一条
+不依赖模型、数据库或浏览器的回放门禁把它钉住；否则合同回归只会在下一次模型输出时静默出现。
+
+- **夹具入口**：`backend/tests/fixtures/visualization-traces/*.json`，schema 为
+  `visualization_trace_v1`。每条包含 `id`、`capability`、声明脱敏来源的 `provenance`、`payload`
+  与期望的 `outcome`/`classification`；禁止放真实用户数据、凭据或未脱敏模型输出。
+- **回放映射**：
+  - `openui`：`payload.blocks` 经 `normalize_artifact_arguments` 后走
+    `validate_revision_document`（组件属性所有权仍在 `openui_catalog`）；分类包括
+    `openui_unknown_prop`、`openui_invalid_prop_value`、`openui_invalid_slider_reference` 等。
+  - `svg`：`validate_inline_svg` + `render_svg_visualization_html`；接受分支再核对受信外壳 id
+    唯一且全部使用 `zhifan-shell:` 命名空间、脚本目标全部带该前缀、SVG 根节点的
+    `aria-labelledby`/`aria-describedby` 未被改写。
+  - `vega_lite`：`validate_vega_lite_spec` 的稳定错误码；空白图（例如柱图使用 log 轴）分类为
+    `zero_pixel_combination`。
+  - `mermaid`：`validate_mermaid_diagram` 的稳定错误码，例如 `unsupported_statement`、
+    `link_not_allowed`。
+  - `fallback`：`assess_fallback_completeness` 的 `complete`/`diagnostic`/`missingConcepts`；
+    自然语义改写不得假阴性，真实概念缺口仍为 `fallback:incomplete`。
+- **比较与失败输出**：每次回放给出 `outcome`（`accept`/`reject`）与稳定 `classification`，与夹具
+  的 `expect` 比较；还可核对最低召回率与缺失概念。失败信息必须同时包含 `capability`、`payload`、
+  期望与实际 `errorClassification`，并指向夹具路径。格式错误的夹具、缺失夹具目录、重复 trace id
+  与 `frontendPin` 丢失同样失败。
+- **前端诊断码 pin**：`frontendPin` 只对前端源码做文本 pin，确保 `empty_chart`、
+  `unsupported_statement` 等稳定诊断码仍存在；它不能替代前端渲染行为测试。
+- **覆盖不可静默收缩**：`test_fixture_coverage_cannot_shrink_silently` 把夹具 id 集合与
+  `DECLARED_TRACE_IDS`、每个能力必需的分类集合比对，删除夹具或缩小覆盖会失败。
+- **边界**：回放的是提交的脱敏夹具与后端纯合同函数，不启动浏览器、不执行前端 TypeScript、不调用
+  模型；夹具不是实时模型样本。前端真实渲染结果仍由既有 Vitest 套件验证。
 
 ### G13 检测语义
 

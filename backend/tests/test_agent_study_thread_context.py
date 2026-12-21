@@ -721,6 +721,7 @@ def test_thread_wire_is_json_serializable(tmp_path: Path, owner: _ThreadOwner) -
         "selection",
         "thread",
         "learningState",
+        "recentObservations",
         "recall",
         "personalFacts",
         "stamp",

@@ -1,0 +1,22 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "openui-wrong-prop-type",
+  "capability": "openui",
+  "provenance": "desensitized #1137 OpenUI catalog v2 regression trace; synthetic card, no user data",
+  "payload": {
+    "kind": "openui",
+    "blocks": [
+      {
+        "id": "m1",
+        "component": "markdown",
+        "props": {
+          "text": 42
+        }
+      }
+    ]
+  },
+  "expect": {
+    "outcome": "reject",
+    "classification": "openui_invalid_prop_value"
+  }
+}

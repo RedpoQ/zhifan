@@ -1,0 +1,19 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "mermaid-invalid-statement",
+  "capability": "mermaid",
+  "provenance": "desensitized #1140 Mermaid invalid statement trace; synthetic flowchart, no user data",
+  "payload": {
+    "source": "flowchart TD\nA -->\n"
+  },
+  "expect": {
+    "outcome": "reject",
+    "classification": "unsupported_statement"
+  },
+  "frontendPin": {
+    "path": "frontend/src/lib/workspace/mermaid/contract.ts",
+    "tokens": [
+      "unsupported_statement"
+    ]
+  }
+}

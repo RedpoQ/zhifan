@@ -69,11 +69,6 @@ export function mermaidRenderId(normalizedSource: string): string {
   return `mermaid-${fnv1a(normalizedSource)}`
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
-  return String(error)
-}
-
 function warningMessages(warnings: unknown): string[] {
   if (!Array.isArray(warnings)) return []
   return warnings.flatMap((entry) => {
@@ -110,9 +105,9 @@ export async function renderMermaidDeterministic(source: unknown): Promise<Merma
       normalizedSource,
       textAlternative,
     }
-  } catch (error) {
+  } catch {
     return failValidation(
-      { code: 'render_failed', message: `Mermaid render failed: ${errorMessage(error)}` },
+      { code: 'render_failed', message: 'Mermaid renderer could not render this source' },
       normalizedSource,
     )
   }

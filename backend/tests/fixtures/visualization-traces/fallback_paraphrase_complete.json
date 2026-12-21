@@ -1,0 +1,15 @@
+{
+  "schema": "visualization_trace_v1",
+  "id": "fallback-paraphrase-complete",
+  "capability": "fallback",
+  "provenance": "desensitized #1141 fallback false-negative regression trace; synthetic tree explanation, no user data",
+  "payload": {
+    "fallbackText": "这棵二叉查找树的根节点是 8，左孩子为 3，右孩子为 10。",
+    "textAlternative": "二叉搜索树，根结点 8，左子树 3，右子树 10"
+  },
+  "expect": {
+    "outcome": "accept",
+    "classification": "fallback:complete",
+    "minimumRecall": 0.9
+  }
+}

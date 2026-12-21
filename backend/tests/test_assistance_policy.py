@@ -587,3 +587,54 @@ def test_offline_experiment_runner_is_deterministic_and_zero_provider(
     )
     serialized = json.dumps(report, ensure_ascii=False, sort_keys=True)
     assert "http://" not in serialized and "https://" not in serialized
+
+
+def test_agent_guidance_decision_is_the_policy_decision_for_the_assembled_basis() -> None:
+    from app.services.agent.teaching_turn_guidance import (
+        assistance_basis_from_learning_context,
+        build_teaching_turn_guidance,
+    )
+
+    context = {
+        "learningState": {
+            "observed": {
+                "recentAttempts": {
+                    "state": "records",
+                    "items": [
+                        {
+                            "attemptId": "a1",
+                            "result": "wrong",
+                            "occurredAt": "2026-01-01T00:00:00+00:00",
+                            "submissionKind": "answered",
+                            "hintState": {"state": "unknown"},
+                        }
+                    ],
+                }
+            }
+        }
+    }
+    media = frozenset({MediaForm.STEPS, MediaForm.TEXT})
+    basis = assistance_basis_from_learning_context(
+        context,
+        blockage_reviewed=True,
+        blockage_cause=BlockageCause.UNDERSTANDING,
+        renderable_media=media,
+    )
+    expected = evaluate_assistance_policy(basis)
+    guidance = build_teaching_turn_guidance(
+        context,
+        blockage_reviewed=True,
+        blockage_cause=BlockageCause.UNDERSTANDING,
+        renderable_media=media,
+    )
+
+    assert guidance.help_level is expected.help_level
+    assert guidance.media_form is expected.media_form
+    assert guidance.learner_output_kind is expected.learner_output_kind
+    assert (
+        guidance.require_output_before_reveal
+        is expected.require_output_before_reveal
+    )
+    assert guidance.withhold_answer is expected.withhold_answer
+    assert guidance.reason_codes == expected.reason_codes
+    assert guidance.independence_claimed is False

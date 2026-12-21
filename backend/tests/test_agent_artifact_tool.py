@@ -55,10 +55,10 @@ ARTIFACT_TOOL = "artifact.create"
 ARTIFACT_ID = re.compile(r"^art_[0-9a-f]{32}$")
 TITLE = "教我二分查找"
 
-#: A component tree the backend has no opinion about; it must round-trip exactly.
+#: A valid catalog v2 component tree; it must round-trip exactly.
 BLOCKS = [
     {"id": "intro", "component": "markdown", "props": {"text": "先看正文"}},
-    {"id": "split", "component": "code", "props": {"language": "python"}},
+    {"id": "split", "component": "steps", "props": {"steps": ["第一步"]}},
 ]
 
 READY_KEYS = {"artifactId", "kind", "rendererKind", "title", "revision"}
@@ -299,10 +299,25 @@ CARD_SHAPES = {
     ],
     "bind_slider_id": [
         {
+            "id": "param",
+            "component": "slider",
+            "props": {"label": "层数", "min": 1, "max": 5, "step": 1},
+        },
+        {
+            "id": SHOWN,
+            "component": "slider",
+            "props": {"label": SHOWN, "min": 1, "max": 5, "step": 1},
+        },
+        {
             "id": "trace",
             "component": "codeTrace",
-            "props": {"title": "代码轨迹", "code": "for layer in layers: pass", "bindSliderId": SHOWN},
-        }
+            "props": {
+                "title": "代码轨迹",
+                "code": "for layer in layers: pass",
+                "steps": [{"line": 1, "note": "遍历"}],
+                "bindSliderId": SHOWN,
+            },
+        },
     ],
     "diagram_edge_from": [
         {
@@ -311,7 +326,7 @@ CARD_SHAPES = {
             "props": {
                 "title": "分层结构",
                 "layout": "flow",
-                "nodes": [{"id": "n1", "label": "内层"}, {"id": "n2", "label": "外层"}],
+                "nodes": [{"id": SHOWN, "label": "内层"}, {"id": "n2", "label": "外层"}],
                 "edges": [{"from": SHOWN, "to": "n2", "label": "依赖"}],
             },
         }
@@ -402,7 +417,7 @@ def test_a_practice_question_without_material_is_bound_to_no_unit(db_path: Path)
         "title": "当场练一题",
         "blocks": [
             {"component": "markdown", "props": {"text": "先做这一题"}},
-            {"component": "choice", "props": {"title": "选一个"}},
+            {"component": "choice", "props": {"hint": "选一个"}},
         ],
         "practiceQuestion": {
             "type": "single_choice",
@@ -594,6 +609,124 @@ def test_a_missing_title_is_refused(db_path: Path) -> None:
 
     assert excinfo.value.detail["field"] == "title"
     assert _stored_rows(db_path) == []
+
+
+def test_an_unknown_component_is_refused_before_any_write(db_path: Path) -> None:
+    harness = Harness(db_path)
+    blocks = [{"id": "b1", "component": "spreadsheet", "props": {}}]
+    command = harness.command(payload={"title": TITLE, "blocks": blocks})
+
+    with pytest.raises(ToolNotAllowed) as excinfo:
+        harness.dispatch(harness.granted(command))
+
+    detail = excinfo.value.detail
+    assert detail["reason"] == "invalid_arguments"
+    assert detail["field"] == "blocks[0].component"
+    assert "spreadsheet" in detail["message"]
+    assert detail["fix"].strip()
+    assert _stored_rows(db_path) == []
+    assert harness.events(event_type=EventType.ARTIFACT_READY) == []
+
+
+def test_an_unknown_prop_is_refused_with_the_prop_path(db_path: Path) -> None:
+    harness = Harness(db_path)
+    blocks = [
+        {"id": "m1", "component": "markdown", "props": {"text": "正文", "extra": 1}}
+    ]
+    command = harness.command(payload={"title": TITLE, "blocks": blocks})
+
+    with pytest.raises(ToolNotAllowed) as excinfo:
+        harness.dispatch(harness.granted(command))
+
+    detail = excinfo.value.detail
+    assert detail["reason"] == "invalid_arguments"
+    assert detail["field"] == "blocks[0].props.extra"
+    assert "extra" in detail["message"]
+    assert detail["fix"].strip()
+    assert _stored_rows(db_path) == []
+
+
+def test_a_wrong_prop_type_is_refused_with_the_prop_path(db_path: Path) -> None:
+    harness = Harness(db_path)
+    blocks = [{"id": "m1", "component": "markdown", "props": {"text": 42}}]
+    command = harness.command(payload={"title": TITLE, "blocks": blocks})
+
+    with pytest.raises(ToolNotAllowed) as excinfo:
+        harness.dispatch(harness.granted(command))
+
+    detail = excinfo.value.detail
+    assert detail["reason"] == "invalid_arguments"
+    assert detail["field"] == "blocks[0].props.text"
+    assert detail["fix"].strip()
+    assert _stored_rows(db_path) == []
+
+
+def test_an_invalid_slider_reference_is_refused(db_path: Path) -> None:
+    harness = Harness(db_path)
+    blocks = [
+        {
+            "id": "p1",
+            "component": "plot",
+            "props": {
+                "xMin": 0,
+                "xMax": 10,
+                "yMin": 0,
+                "yMax": 10,
+                "points": [{"x": 1, "y": 1}],
+                "bindSliderId": "ghost",
+            },
+        }
+    ]
+    command = harness.command(payload={"title": TITLE, "blocks": blocks})
+
+    with pytest.raises(ToolNotAllowed) as excinfo:
+        harness.dispatch(harness.granted(command))
+
+    detail = excinfo.value.detail
+    assert detail["field"] == "blocks[0].props.bindSliderId"
+    assert "ghost" in detail["message"]
+    assert _stored_rows(db_path) == []
+
+
+def test_valid_diagram_plot_and_code_trace_cards_still_create(db_path: Path) -> None:
+    harness = Harness(db_path)
+    blocks = [
+        {
+            "id": "map",
+            "component": "diagram",
+            "props": {
+                "layout": "flow",
+                "nodes": [{"id": "a", "label": "甲"}, {"id": "b", "label": "乙"}],
+                "edges": [{"from": "a", "to": "b"}],
+            },
+        },
+        {
+            "id": "curve",
+            "component": "plot",
+            "props": {
+                "xMin": 0,
+                "xMax": 10,
+                "yMin": 0,
+                "yMax": 10,
+                "points": [{"x": 1, "y": 2}],
+            },
+        },
+        {
+            "id": "trace",
+            "component": "codeTrace",
+            "props": {
+                "code": "x = 1\ny = 2",
+                "steps": [{"line": 1, "note": "赋值"}],
+            },
+        },
+    ]
+    command = harness.command(payload={"title": TITLE, "blocks": blocks})
+
+    result = harness.dispatch(harness.granted(command))
+
+    assert result.status == "applied"
+    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
+    assert view["document"] == blocks
 
 
 # ---------------------------------------------------------------------------

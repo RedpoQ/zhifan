@@ -680,3 +680,17 @@ def test_contract_module_is_pure_and_only_adaptive_entry_imports_it() -> None:
         BACKEND / "app" / "services" / "agent" / "teaching_decision.py",
     ):
         assert "adaptive_harness_contract" not in _read(path), path
+
+
+def test_adaptive_entry_keeps_the_json_explainer_contract_out_of_markdown() -> None:
+    source = _read(ADAPTIVE_ENTRY_MODULE)
+    assert "explainer_visualization_plan" not in source
+    assert "VISUALIZATION_PROMPT" not in source
+    tree = ast.parse(source)
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module or "")
+    assert "app.services.explainer_visualization_plan" not in imported

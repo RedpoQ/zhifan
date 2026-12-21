@@ -40,6 +40,7 @@ from app.services.agent.usage_service import (
     ProviderProfileRegistry,
     UsageService,
 )
+from app.services.teaching_activity_service import TeachingActivityLedger
 
 _logger = logging.getLogger(__name__)
 
@@ -71,6 +72,7 @@ class AgentServices:
     #: The cached answer to "does the selected provider actually answer".
     connectivity: ProviderConnectivityProbe
     runtimes: ConfigurableRuntimeProvider
+    teaching_activities: TeachingActivityLedger
 
     @property
     def persistence(self) -> str:
@@ -90,6 +92,7 @@ def build_services(
     revision_reader: Callable[[ToolContext, str], int | None] | None = None,
     catalog: ToolCatalog | None = None,
     confirmation_window_seconds: float | None = None,
+    teaching_activities: TeachingActivityLedger | None = None,
 ) -> AgentServices:
     resolved_clock = clock or (lambda: datetime.now(UTC))
     # The registry the run service hands to a runtime is a projection of the
@@ -114,6 +117,11 @@ def build_services(
     # Built before the run service: every run freezes its tool selection against
     # this read-only catalog, and the dispatcher checks that same decision.
     resolved_catalog = catalog or build_default_catalog()
+    resolved_teaching = (
+        TeachingActivityLedger(db_path)
+        if teaching_activities is None
+        else teaching_activities
+    )
     # Built before the run service: the run service accounts every settled run
     # through it (one provider_call row per run, from that run's own events).
     # Prices come from the provider service, so a price saved in settings applies
@@ -131,6 +139,7 @@ def build_services(
         usage_recorder=usage,
         message_recorder=ConversationRunRecorder(),
         tool_catalog=resolved_catalog,
+        teaching_activities=resolved_teaching,
     )
     authorizations = AuthorizationService(store, clock=resolved_clock)
     context = ToolContext(db_path=db_path)
@@ -163,6 +172,7 @@ def build_services(
             providers=providers, settings=settings, clock=resolved_clock
         ),
         runtimes=runtimes or ConfigurableRuntimeProvider(),
+        teaching_activities=resolved_teaching,
     )
 
 

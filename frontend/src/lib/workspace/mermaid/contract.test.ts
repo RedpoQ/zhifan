@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  MERMAID_DIAGNOSTIC_CODES,
+  MERMAID_DIAGNOSTIC_COPY,
   MERMAID_LIMITS,
   MERMAID_SCHEMA_REF,
+  MERMAID_VALIDATION_CODES,
   assertSafeMermaidSvg,
+  isMermaidDiagnosticCode,
+  mermaidDiagnosticCopy,
   mermaidTextAlternative,
   validateMermaidSource,
 } from './contract'
@@ -51,11 +56,56 @@ describe('受控 Mermaid 文本 DSL 契约', () => {
     ['pie title X\n', 'unsupported_diagram_type'],
     ['flowchart TD\nA -->\n', 'unsupported_statement'],
     ['sequenceDiagram\nA->>B without colon\n', 'unsupported_statement'],
+    ['flowchart TD\nA--B\n', 'unsupported_statement'],
+    ['flowchart TD\nA==B\n', 'unsupported_statement'],
+    ['flowchart TD\nA<--B\n', 'unsupported_statement'],
+    ['flowchart TD\nA[] --> B\n', 'unsupported_statement'],
+    ['flowchart TD\nA[""] --> B\n', 'unsupported_statement'],
+    ['flowchart TD\nA[a|b] --> B\n', 'unsupported_statement'],
+    ['flowchart TD\nA[a"b] --> B\n', 'unsupported_statement'],
+    ['flowchart TD\nA[a(b] --> B\n', 'unsupported_statement'],
+    ['sequenceDiagram\nparticipant A\nloop L\nelse X\nA->>A: x\nend\n', 'unsupported_statement'],
+    ['sequenceDiagram\nparticipant A\nalt X\nand Y\nA->>A: x\nend\n', 'unsupported_statement'],
+    ['sequenceDiagram\nparticipant A\ncritical X\nelse Y\nA->>A: x\nend\n', 'unsupported_statement'],
   ] as const)('拒绝非法/危险源码：%s', (source, code) => {
     const result = validateMermaidSource(source)
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.diagnostic.code).toBe(code)
+  })
+
+  it('受控语句与 renderer 子集一致：支持箭头、引号标签与匹配的块分支', () => {
+    for (const source of [
+      'flowchart TD\nA<-->B\n',
+      'flowchart TD\nA---B\n',
+      'flowchart TD\nA-.->B\n',
+      'flowchart TD\nA==>B\n',
+      'flowchart TD\nA--oB\n',
+      'flowchart TD\nA--xB\n',
+      'flowchart TD\nA~~~B\n',
+      'flowchart TD\nA["a|b(c)"] --> B\n',
+      'sequenceDiagram\nparticipant A\nalt X\nA->>A: x\nelse Y\nA->>A: y\nend\n',
+      'sequenceDiagram\nparticipant A\npar X\nA->>A: x\nand Y\nA->>A: y\nend\n',
+      'sequenceDiagram\nparticipant A\ncritical X\nA->>A: x\noption Y\nA->>A: y\nend\n',
+    ]) {
+      const result = validateMermaidSource(source)
+      expect(result.ok).toBe(true)
+      if (result.ok) expect(result.source).toBe(source)
+    }
+  })
+
+  it('诊断码有稳定集合与面向学习者的降级文案', () => {
+    expect(MERMAID_VALIDATION_CODES).toHaveLength(18)
+    expect(new Set(MERMAID_DIAGNOSTIC_CODES).size).toBe(MERMAID_DIAGNOSTIC_CODES.length)
+    for (const code of MERMAID_DIAGNOSTIC_CODES) {
+      expect(isMermaidDiagnosticCode(code)).toBe(true)
+      const copy = mermaidDiagnosticCopy(code)
+      expect(copy).toBe(MERMAID_DIAGNOSTIC_COPY[code])
+      expect(copy.length).toBeGreaterThan(0)
+      expect(copy).toMatch(/[\u4e00-\u9fff]/)
+    }
+    expect(isMermaidDiagnosticCode('unknown_code')).toBe(false)
+    expect(isMermaidDiagnosticCode(42)).toBe(false)
   })
 
   it('限制源长度、节点、边、标签长度与时序嵌套', () => {
