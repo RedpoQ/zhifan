@@ -1,0 +1,41 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Mermaid 确定性离线渲染 > 本地渲染时序图并保持确定性 1`] = `
+{
+  "diagramType": "sequence",
+  "height": 300,
+  "normalizedSource": "sequenceDiagram
+  participant A as 用户
+  participant B as 系统
+  A->>B: 请求
+  B-->>A: 响应
+",
+  "ok": true,
+  "svg": "<svg xmlns="http://www.w3.org/2000/svg" id="mermaid-ed5f19e2" class="mermaid mermaid-sequence" viewBox="-50 -10 450 300" width="100%" role="img" aria-roledescription="sequence" data-mermaid-version="13.0.0" style="max-width:450px;--_ab:var(--mermaid-actorBkg,var(--_mb));--_mb:var(--mermaid-mainBkg,#f0f1fe);--_ar:var(--mermaid-actorBorder,var(--_nb));--_nb:var(--mermaid-nodeBorder,var(--_pb));--_pb:var(--mermaid-primaryBorderColor,#6a6fdc);--_sw:var(--mermaid-strokeWidth,2px);--_at:var(--mermaid-actorTextColor,var(--_pt));--_pt:var(--mermaid-primaryTextColor,#1f2240);--_alc:var(--mermaid-actorLineColor,var(--_sc));--_sc:var(--mermaid-signalColor,var(--_tx));--_tx:var(--mermaid-textColor,var(--_pt));--_stc:var(--mermaid-signalTextColor,var(--_tx));--_ds:var(--mermaid-dropShadow,drop-shadow(4px 4px 0 rgb(0 0 0 / 0.06)));--_ff:var(--mermaid-fontFamily,Arimo, Arial, &quot;Liberation Sans&quot;, Helvetica, sans-serif);--_fs:var(--mermaid-fontSize,14px)" font-family="var(--_ff)" font-size="var(--_fs)"><g class="participants"><g class="participant participant-participant" data-id="A" data-ast="p:A" data-color-id="color-0"><line class="actor-line" data-id="A" x1="75" y1="72.1" x2="75" y2="176.5" stroke="var(--_alc)" stroke-width="2"/><g class="actor-top" data-id="A"><rect class="actor" fill="#fdf4ff" stroke="#e879f9" stroke-width="var(--_sw)" x="0" y="0" width="150" height="72.1" rx="6" ry="6" filter="var(--_ds)"/><text class="actor actor-box" data-id="A" fill="var(--_at)" x="75" y="40.67" text-anchor="middle">用户</text></g><g class="actor-bottom" data-id="A"><rect class="actor" fill="#fdf4ff" stroke="#e879f9" stroke-width="var(--_sw)" x="0" y="176.5" width="150" height="72.1" rx="6" ry="6" filter="var(--_ds)"/><text class="actor actor-box" data-id="A" fill="var(--_at)" x="75" y="217.17" text-anchor="middle">用户</text></g></g><g class="participant participant-participant" data-id="B" data-ast="p:B" data-color-id="color-1"><line class="actor-line" data-id="B" x1="275" y1="72.1" x2="275" y2="176.5" stroke="var(--_alc)" stroke-width="2"/><g class="actor-top" data-id="B"><rect class="actor" fill="#f0fdfa" stroke="#2dd4bf" stroke-width="var(--_sw)" x="200" y="0" width="150" height="72.1" rx="6" ry="6" filter="var(--_ds)"/><text class="actor actor-box" data-id="B" fill="var(--_at)" x="275" y="40.67" text-anchor="middle">系统</text></g><g class="actor-bottom" data-id="B"><rect class="actor" fill="#f0fdfa" stroke="#2dd4bf" stroke-width="var(--_sw)" x="200" y="176.5" width="150" height="72.1" rx="6" ry="6" filter="var(--_ds)"/><text class="actor actor-box" data-id="B" fill="var(--_at)" x="275" y="217.17" text-anchor="middle">系统</text></g></g></g><g class="messages"><g class="message" data-id="m:A&gt;B" data-ast="m:A&gt;B"><text class="messageText" data-id="m:A&gt;B" fill="var(--_stc)" x="172" y="105.3" text-anchor="middle">请求</text><line class="messageLine0" fill="none" stroke="var(--_sc)" stroke-width="1.5" x1="76" y1="114.3" x2="268" y2="114.3"/><polygon class="arrowhead" points="260.1,109.3 270.1,114.3 260.1,119.3" fill="var(--_sc)" stroke="var(--_sc)" stroke-width="1"/></g><g class="message" data-id="m:B&gt;A" data-ast="m:B&gt;A"><text class="messageText" data-id="m:B&gt;A" fill="var(--_stc)" x="178" y="147.5" text-anchor="middle">响应</text><line class="messageLine1" fill="none" stroke="var(--_sc)" stroke-width="1.5" stroke-dasharray="3, 3" x1="274" y1="156.5" x2="82" y2="156.5"/><polygon class="arrowhead" points="89.9,161.5 79.9,156.5 89.9,151.5" fill="var(--_sc)" stroke="var(--_sc)" stroke-width="1"/></g></g></svg>",
+  "textAlternative": "sequenceDiagram
+  participant A as 用户
+  participant B as 系统
+  A->>B: 请求
+  B-->>A: 响应",
+  "warnings": [],
+  "width": 450,
+}
+`;
+
+exports[`Mermaid 确定性离线渲染 > 本地渲染流程图并生成稳定规范化 SVG 快照 1`] = `
+{
+  "diagramType": "flowchart-v2",
+  "height": 387,
+  "normalizedSource": "flowchart TD
+  A[开始] --> B{判断}
+  B -->|是| C[结束]
+",
+  "ok": true,
+  "svg": "<svg xmlns="http://www.w3.org/2000/svg" id="mermaid-fe1cf806" class="mermaid mermaid-flowchart" viewBox="0 0 183 387" width="100%" role="img" aria-roledescription="flowchart" data-mermaid-version="13.0.0" style="max-width:183px;--_ff:var(--mermaid-fontFamily,Arimo, Arial, &quot;Liberation Sans&quot;, Helvetica, sans-serif);--_fs:var(--mermaid-fontSize,14px);--_mb:var(--mermaid-mainBkg,#f0f1fe);--_nb:var(--mermaid-nodeBorder,var(--_pb));--_pb:var(--mermaid-primaryBorderColor,#6a6fdc);--_nt:var(--mermaid-nodeTextColor,color(from color(from var(--_mb) srgb-linear clamp(0,((0.2126*r + 0.7152*g + 0.0722*b) - 0.217316)*1e9,1) 0 0 / 1) srgb calc(1 + -0.878431*r) calc(1 + -0.866667*r) calc(1 + -0.74902*r)));--_sw:var(--mermaid-strokeWidth,2px);--_l:var(--mermaid-lineColor,#1f2240);--_ah:var(--mermaid-arrowheadColor,var(--_l));--_ds:var(--mermaid-dropShadow,drop-shadow(4px 4px 0 rgb(0 0 0 / 0.06)));--_feb:var(--mermaid-flowchartEdgeLabelBackground,var(--_el));--_el:var(--mermaid-edgeLabelBackground,var(--_bg));--_bg:var(--mermaid-background,#ffffff);--_fel:var(--mermaid-flowchartEdgeLabelColor,color(from color(from var(--_feb) srgb-linear clamp(0,((0.2126*r + 0.7152*g + 0.0722*b) - 0.175)*1e9,1) clamp(0,((0.2126*r + 0.7152*g + 0.0722*b) - 0.256249)*1e9,1) 0 / 1) srgb calc(1 + -1*r + 0.121569*g) calc(1 + -1*r + 0.133333*g) calc(1 + -1*r + 0.25098*g)))" font-family="var(--_ff)" font-size="var(--_fs)"><g class="edgePaths" fill="none" stroke="var(--_l)" stroke-width="var(--_sw)" stroke-linecap="round"><g class="edge flowchart-link edge-thickness-normal edge-pattern-solid" data-id="L_A_B_0" data-ast="e:A&gt;B"><path d="M91.05,48.1L91.05,86.01" fill="none"/><path class="marker" d="M91.05,95.51L84.66,85.01L97.44,85.01Z" fill="var(--_ah)" stroke="none"/></g><g class="edge flowchart-link edge-thickness-normal edge-pattern-solid" data-id="L_B_C_0" data-ast="e:B&gt;C"><path d="M91.05,262.79L91.05,324.8" fill="none"/><path class="marker" d="M91.05,334.3L84.66,323.8L97.44,323.8Z" fill="var(--_ah)" stroke="none"/></g></g><g class="edgeLabels"><g class="edgeLabel" data-id="L_B_C_0"><rect x="76.05" y="285.7" width="30" height="24.1" rx="6" fill="var(--_feb)" stroke="var(--_l)" stroke-width="1"/><text fill="var(--_fel)" x="91.05" y="302.37" text-anchor="middle">是</text></g></g><g class="nodes" fill="var(--_nt)"><g class="node default" data-id="A" data-ast="n:A" transform="translate(91.05,28.05)"><rect x="-76" y="-20.05" width="152" height="40.1" fill="var(--_mb)" stroke="var(--_nb)" stroke-width="var(--_sw)" filter="var(--_ds)"/><text x="0" y="4.62" text-anchor="middle">开始</text></g><g class="node default" data-id="B" data-ast="n:B" transform="translate(91.05,181.15)"><path d="M-2.83,-80.22Q0,-83.05 2.83,-80.22L80.22,-2.83Q83.05,0 80.22,2.83L2.83,80.22Q0,83.05 -2.83,80.22L-80.22,2.83Q-83.05,0 -80.22,-2.83Z" fill="var(--_mb)" stroke="var(--_nb)" stroke-width="var(--_sw)" filter="var(--_ds)"/><text x="0" y="4.62" text-anchor="middle">判断</text></g><g class="node default" data-id="C" data-ast="n:C" transform="translate(91.05,358.35)"><rect x="-76" y="-20.05" width="152" height="40.1" fill="var(--_mb)" stroke="var(--_nb)" stroke-width="var(--_sw)" filter="var(--_ds)"/><text x="0" y="4.62" text-anchor="middle">结束</text></g></g></svg>",
+  "textAlternative": "flowchart TD
+  A[开始] --> B{判断}
+  B -->|是| C[结束]",
+  "warnings": [],
+  "width": 183,
+}
+`;

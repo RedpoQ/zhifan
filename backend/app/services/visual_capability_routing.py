@@ -17,7 +17,9 @@ from dataclasses import dataclass
 REGISTRY_VERSION = "visual_capability_registry_v1"
 MAX_ID_LENGTH = 80
 INTERACTIONS = frozenset({"none", "local", "submit"})
-FAMILIES = frozenset({"explainer_template", "openui_component", "static_svg", "text"})
+FAMILIES = frozenset(
+    {"explainer_template", "mermaid_diagram", "openui_component", "static_svg", "text"}
+)
 IDENTIFIER_RE = re.compile(r"^[a-z][A-Za-z0-9_.-]{1,79}$")
 NEED_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,79}$")
 DEFAULT_FALLBACK_IDS = (
@@ -124,6 +126,15 @@ _SCHEMA_REF_VALIDATORS: Mapping[str, SchemaRefTarget] = {
     ),
     "markdown_text_only_no_html_links": SchemaRefTarget(
         "markdown_text_only_no_html_links", (_OPENUI_VALIDATOR,), variant="markdown"
+    ),
+    "mermaid_text_dsl_v1": SchemaRefTarget(
+        "mermaid_text_dsl_v1",
+        (
+            SchemaRefValidator(
+                "app.services.mermaid_diagram_contract",
+                "validate_mermaid_diagram",
+            ),
+        ),
     ),
 }
 
@@ -315,6 +326,23 @@ DEFAULT_CAPABILITIES: tuple[VisualCapability, ...] = (
         safety_surface="frozen_iframe_script_style_csp",
         schema_ref="explainer_generic_plot_contract:vector",
         fallback_ids=("explainer.static_svg",),
+    ),
+    VisualCapability(
+        id="mermaid.diagram",
+        version=1,
+        family="mermaid_diagram",
+        renderer="frontend/src/components/workspace-host/mermaid/MermaidDiagramBlock.tsx:MermaidDiagramBlock",
+        needs=("flowchart_diagram", "sequence_diagram", "relationship_diagram"),
+        interaction="none",
+        compute_owner=None,
+        safety_surface="isolated_stricter_worker_svg_allowlist",
+        schema_ref="mermaid_text_dsl_v1",
+        fallback_ids=(
+            "openui.diagram",
+            "explainer.static_svg",
+            "explainer.steps",
+            "openui.markdown",
+        ),
     ),
     VisualCapability(
         id="openui.diagram",
