@@ -598,10 +598,8 @@ def resolve_learning_context(
             and (thread is None or thread.source_state == "ready")
         ):
             material = _resolve_material(document_id, learning_unit_id, db_path=db_path)
-        verified = (
-            None
-            if selection is None
-            else selection_context.resolve_selection(selection, db_path=db_path)
+        verified = None if selection is None else selection_context.resolve_selection(
+            selection, db_path=db_path
         )
         if verified is not None:
             selection_context.check_selection_scope(verified, thread=thread, material=material)
@@ -1026,6 +1024,7 @@ _STRICT_STAMP_FIELDS = (
     "selectionLearningUnitId",
     "selectionRevisionId",
     "selectionBlockId",
+    "workspaceProjectionWorkspaceId",
 )
 #: The thread's own mutable content: the thread owner auto-saves the artifact
 #: note and bumps the thread revision on every checkpoint. Forward-only advances
@@ -1217,12 +1216,7 @@ def _resolve_material(
     segment_count = int(reading.get("segmentCount") or len(outline) or 1)
     segment_char_start = int(segment.get("charStart") or 0)
     segment_char_end = int(segment.get("charEnd") or segment_char_start + len(text))
-    next_segment_raw = reading.get("nextSegment")
-    next_segment = (
-        next_segment_raw
-        if isinstance(next_segment_raw, int) and not isinstance(next_segment_raw, bool)
-        else None
-    )
+    next_segment = _int_or_none(reading.get("nextSegment"))
     total_chars = outline[-1].char_end if outline else segment_char_end
     excerpt = text
     truncated = next_segment is not None

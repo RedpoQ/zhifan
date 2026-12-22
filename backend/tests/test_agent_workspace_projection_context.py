@@ -379,6 +379,7 @@ def test_a_fabricated_projection_revision_is_refused(
         ("workspaceProjectionRevision", -1),
         ("workspaceProjectionRevision", 1.0),
         ("workspaceProjectionStamp", "sha256:fabricated"),
+        ("workspaceProjectionWorkspaceId", "thread-elsewhere"),
     ):
         fabricated = stamp | {field: value}
         with pytest.raises(learning_context.ContextUnavailable) as raised:
@@ -582,6 +583,11 @@ def test_the_agent_copy_is_bounded_and_says_what_it_omitted(
         for index in range(workspace_projection_context.MAX_PROJECTION_CONCEPTS + 3)
     ]
     inflated["focusQuestion"]["text"] = "长" * 1_200
+    inflated["nextAction"] = "动" * 1_000
+    for overlay in inflated["evidenceOverlays"]:
+        overlay["nextActivity"] = dict(
+            overlay["nextActivity"], title="步" * 1_000
+        )
 
     def _inflated(thread_id: str, *, db_path: Path | str) -> dict:
         del thread_id, db_path
@@ -601,6 +607,18 @@ def test_the_agent_copy_is_bounded_and_says_what_it_omitted(
         + len(workspace_projection_context.TRUNCATION_MARK)
     )
     assert wire["focusQuestion"]["truncated"] is True
+    assert wire["nextAction"].endswith(workspace_projection_context.TRUNCATION_MARK)
+    assert len(wire["nextAction"]) <= (
+        workspace_projection_context.MAX_PROJECTION_TEXT_CHARS
+        + len(workspace_projection_context.TRUNCATION_MARK)
+    )
+    for overlay in wire["evidenceOverlays"]:
+        title = overlay["nextActivity"]["title"]
+        assert title.endswith(workspace_projection_context.TRUNCATION_MARK)
+        assert len(title) <= (
+            workspace_projection_context.MAX_PROJECTION_TEXT_CHARS
+            + len(workspace_projection_context.TRUNCATION_MARK)
+        )
     rendered = prompt.render_context_sections(
         _resolve(db_path, thread_id)._model_view()
     )
@@ -693,3 +711,63 @@ def test_a_revoked_thread_projection_is_not_consumed(
     assert "特征值" not in rendered
     assert "特征向量" not in rendered
     assert "本次没有读到统一工作区投影（原因：study_thread_revoked）" in rendered
+
+
+def test_a_projection_conflict_from_the_owner_is_a_refusal(
+    api: TestClient, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread_id, _note_id, _objective_id = _seed_workspace(api)
+
+    def _conflict(thread_id: str, *, db_path: Path | str) -> dict:
+        del thread_id, db_path
+        raise StudyThreadError(
+            "WORKSPACE_PROJECTION_CONFLICT", "工作区在读取过程中发生了变更。", 409
+        )
+
+    monkeypatch.setattr(
+        unified_projection, "read_learning_workspace_projection", _conflict
+    )
+    with pytest.raises(
+        workspace_projection_context.WorkspaceProjectionConflict
+    ) as raised:
+        _resolve(db_path, thread_id)
+    assert raised.value.code == "REVISION_CONFLICT"
+    assert raised.value.detail["reason"] == "WORKSPACE_PROJECTION_CONFLICT"
+    assert raised.value.detail["threadRevision"] == 1
+
+
+def test_a_revocation_during_the_read_is_not_leaked(
+    api: TestClient, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent import memory_control
+
+    thread_id, _note_id, _objective_id = _seed_workspace(api)
+    real = unified_projection.read_learning_workspace_projection
+
+    def _revoke_while_reading(thread_id: str, *, db_path: Path | str) -> dict:
+        payload = real(thread_id, db_path=db_path)
+        memory_control.revoke_source(
+            source_ref=f"study_threads:{thread_id}", db_path=db_path
+        )
+        return payload
+
+    monkeypatch.setattr(
+        unified_projection,
+        "read_learning_workspace_projection",
+        _revoke_while_reading,
+    )
+    context = _resolve(db_path, thread_id)
+    wire = _wire(context)
+    assert wire["state"] == "unavailable"
+    assert wire["stateBasis"] == workspace_projection_context.PROJECTION_REVOKED_REASON
+    assert "concepts" not in wire
+    assert context.stamp()["workspaceProjectionRevision"] is None
+    rendered = prompt.render_context_sections(context._model_view())
+    assert "study_thread_revoked" in rendered
+    assert "概念：" not in rendered
+
+    after = _resolve(db_path, thread_id)
+    assert _wire(after)["stateBasis"] == (
+        workspace_projection_context.PROJECTION_REVOKED_REASON
+    )
+    assert "特征值" not in prompt.render_context_sections(after._model_view())

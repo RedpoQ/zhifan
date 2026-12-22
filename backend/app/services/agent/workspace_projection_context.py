@@ -40,6 +40,7 @@ PROJECTION_STATE_NOT_PROVIDED = "not_provided"
 PROJECTION_STATE_UNAVAILABLE = "unavailable"
 PROJECTION_NOT_PROVIDED_REASON = "no_study_thread_selected"
 PROJECTION_REVOKED_REASON = "study_thread_revoked"
+PROJECTION_CONFLICT_CODES = ("WORKSPACE_PROJECTION_CONFLICT", "REVISION_CONFLICT")
 THREAD_REVOCATION_PREFIX = "study_threads:"
 PROJECTION_SOURCE = (
     "app.services.learning_workspace_projection.read_learning_workspace_projection"
@@ -270,7 +271,8 @@ def _next_activity(value: object) -> dict[str, object] | None:
     if next_activity is None:
         return None
     kept: dict[str, object] = {
-        key: text(next_activity.get(key)) for key in NEXT_ACTIVITY_KEYS
+        key: _clip(text(next_activity.get(key)), MAX_PROJECTION_TEXT_CHARS)
+        for key in NEXT_ACTIVITY_KEYS
     }
     kept["objectiveAligned"] = next_activity.get("objectiveAligned") is True
     kept["resource"] = _source_ref(next_activity.get("resource"))
@@ -417,7 +419,7 @@ def _bounded(raw: Mapping[str, object]) -> dict[str, object]:
         "checkpointSummary": _clip(
             text(raw.get("checkpointSummary")), MAX_PROJECTION_TEXT_CHARS
         ),
-        "nextAction": text(raw.get("nextAction")),
+        "nextAction": _clip(text(raw.get("nextAction")), MAX_PROJECTION_TEXT_CHARS),
         "overlayLimitations": _texts(
             raw.get("overlayLimitations"), limit=MAX_PROJECTION_LIMITATIONS
         ),
@@ -459,14 +461,27 @@ def resolve_for_thread(
     thread_id = None if thread is None else text(thread.id)
     if thread_id is None:
         return _state(PROJECTION_STATE_NOT_PROVIDED, PROJECTION_NOT_PROVIDED_REASON)
+    thread_revision = int_or_none(getattr(thread, "revision", None))
     try:
         if _thread_revoked(thread_id, db_path=db_path):
             return _state(PROJECTION_STATE_UNAVAILABLE, PROJECTION_REVOKED_REASON)
         raw = _read_projection(thread_id, db_path=db_path)
     except Exception as exc:
-        return _state(PROJECTION_STATE_UNAVAILABLE, _reason(exc))
+        reason = _reason(exc)
+        if reason in PROJECTION_CONFLICT_CODES:
+            raise WorkspaceProjectionConflict(
+                "学习工作区在读取过程中发生了变化，本次请求没有发送。"
+                "请重新读取该线程后再发送。",
+                detail={
+                    "reason": reason,
+                    "studyThreadId": thread_id,
+                    "threadRevision": thread_revision,
+                },
+            ) from exc
+        return _state(PROJECTION_STATE_UNAVAILABLE, reason)
+    if _thread_revoked(thread_id, db_path=db_path):
+        return _state(PROJECTION_STATE_UNAVAILABLE, PROJECTION_REVOKED_REASON)
     workspace_id, revision = _workspace_identity(raw)
-    thread_revision = int_or_none(getattr(thread, "revision", None))
     if workspace_id != thread_id or revision != thread_revision:
         raise WorkspaceProjectionConflict(
             "学习工作区投影与本次学习线程的版本不一致，本次请求没有发送。"
@@ -739,6 +754,7 @@ __all__ = [
     "MAX_PROJECTION_RELATIONS",
     "MAX_PROJECTION_SOURCES",
     "PROJECTION_NOT_PROVIDED_REASON",
+    "PROJECTION_CONFLICT_CODES",
     "PROJECTION_READ_BASIS",
     "PROJECTION_REVOKED_REASON",
     "PROJECTION_READ_FAILED_NOTE",

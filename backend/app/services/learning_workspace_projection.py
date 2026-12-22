@@ -411,12 +411,30 @@ def build_learning_workspace_projection(
     return result
 
 
+def _bundle_revision(bundle: Mapping[str, Any]) -> int | None:
+    workspace = bundle.get("workspace")
+    identity = workspace.get("identity") if isinstance(workspace, Mapping) else None
+    revision = identity.get("revision") if isinstance(identity, Mapping) else None
+    if isinstance(revision, bool) or not isinstance(revision, int):
+        return None
+    return revision
+
+
 def read_learning_workspace_projection(
     thread_id: str, *, db_path: Path | str
 ) -> dict[str, Any]:
-    """Read one workspace's unified projection without writing any row."""
+    """Read one workspace's unified projection without writing any row.
+
+    Every section comes from its own read, so one concurrent checkpoint between
+    them could return a projection whose workspace says revision N while its
+    record summary already describes N+1. The last read is therefore the thread
+    row itself, and it must still be the revision the bundle was read at: a
+    moved revision is ``WORKSPACE_PROJECTION_CONFLICT`` (409) instead of a
+    projection that mixes two revisions of one workspace.
+    """
     identifier = require_id(thread_id, what="学习空间标识")
     bundle = thread_service.get_thread_bundle(identifier, db_path=db_path)
+    bundle_revision = _bundle_revision(bundle)
     candidate_projection = workspace_service.read_workspace_concept_candidates(
         identifier, db_path=db_path
     )
@@ -426,6 +444,12 @@ def read_learning_workspace_projection(
     revoked_refs = record_summary.load_revoked_refs(db_path=db_path)
     with readable_thread_connection(db_path) as conn:
         row = require_thread(conn, identifier)
+        if bundle_revision is None or int(row["revision"]) != bundle_revision:
+            raise StudyThreadError(
+                "WORKSPACE_PROJECTION_CONFLICT",
+                "工作区在读取过程中发生了变更，请重新读取后再试。",
+                409,
+            )
         recovery = continuity_service.recovery_projection(thread_dict(row), row)
         summary = record_summary.build_thread_record_summary(
             conn, row, revoked_refs=revoked_refs

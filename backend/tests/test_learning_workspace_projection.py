@@ -427,3 +427,76 @@ def test_pure_builder_rolls_up_child_stamps_deterministically() -> None:
             overlay_projection=mismatched,
         )
     assert excinfo.value.code == "WORKSPACE_PROJECTION_CONFLICT"
+
+
+def test_a_checkpoint_between_reads_is_a_conflict_not_a_mixed_workspace(
+    api: TestClient,
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every section has its own read; the last one decides the revision.
+
+    A checkpoint recorded after the overlay read leaves section stamps from
+    revision 1 next to a record summary from revision 2. The projection must
+    refuse that interleaving instead of stamping the whole thing as revision 1.
+    """
+
+    from app.services import learning_workspace_service as workspace_service
+
+    thread_id, _note_id, _objective_id = _seed_workspace(api)
+    real_overlays = workspace_service.read_workspace_concept_overlays
+    counter = {"appended": 0}
+
+    def _append_checkpoint() -> None:
+        current = api.get(f"/api/study-threads/{thread_id}")
+        assert current.status_code == 200, current.text
+        revision = current.json()["workspace"]["identity"]["revision"]
+        counter["appended"] += 1
+        appended = api.post(
+            f"/api/study-threads/{thread_id}/checkpoints",
+            json={
+                "idempotencyKey": f"interleaved-checkpoint-{counter['appended']}",
+                "expectedThreadRevision": revision,
+                "entryKind": "learning_record",
+                "learnerQuote": "读到一半记一笔",
+            },
+        )
+        assert appended.status_code == 200, appended.text
+
+    def _overlays_then_checkpoint(
+        thread_id: str, *, db_path: Path | str
+    ) -> dict:
+        payload = real_overlays(thread_id, db_path=db_path)
+        _append_checkpoint()
+        return payload
+
+    monkeypatch.setattr(
+        workspace_service,
+        "read_workspace_concept_overlays",
+        _overlays_then_checkpoint,
+    )
+    with pytest.raises(StudyThreadError) as raised:
+        unified_projection.read_learning_workspace_projection(
+            thread_id, db_path=db_path
+        )
+    assert raised.value.code == "WORKSPACE_PROJECTION_CONFLICT"
+    assert raised.value.status == 409
+    assert counter["appended"] == 1
+
+    conflicting = api.get(f"/api/study-threads/{thread_id}/workspace-projection")
+    assert conflicting.status_code == 409, conflicting.text
+    assert counter["appended"] == 2
+
+    monkeypatch.setattr(
+        workspace_service,
+        "read_workspace_concept_overlays",
+        real_overlays,
+    )
+    consistent = api.get(f"/api/study-threads/{thread_id}/workspace-projection")
+    assert consistent.status_code == 200, consistent.text
+    revision = consistent.json()["workspace"]["identity"]["revision"]
+    assert revision == 3
+    assert consistent.json()["revision"] == revision
+    assert consistent.json()["subProjections"]["workspace"]["revision"] == revision
+    counts = consistent.json()["recordSummary"]["counts"]
+    assert counts["toVerify"] == 2
