@@ -204,7 +204,6 @@ class RunCreateRequest(BaseModel):
 
 class LearningContextPayload(BaseModel):
     """What a run will actually send about the selected goal, material and thread.
-
     The preview endpoint returns exactly this shape; the panel shows it before
     sending, so "what the user saw" and "what the model got" cannot drift.
     """
@@ -213,6 +212,7 @@ class LearningContextPayload(BaseModel):
     selection: dict[str, object] | None = None
     thread: dict[str, object] | None = None
     learningState: dict[str, object] | None = None
+    recentObservations: dict[str, object] | None = None
     recall: dict[str, object] | None = None
     personalFacts: dict[str, object] | None = None
     stamp: dict[str, object] = Field(default_factory=dict)

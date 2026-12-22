@@ -133,7 +133,11 @@ def start_conversation_run(
     )
     runs: RunService = services.runs
     identifier = runs.new_run_id()
-    if resolve_teaching_harness(teaching_harness) is TeachingHarness.ADAPTIVE:
+    adaptive = resolve_teaching_harness(teaching_harness) is TeachingHarness.ADAPTIVE
+    if adaptive:
+        activity_status = _record_teaching_activity(
+            services, identifier, user_input=user_input, learning=learning
+        )
         adaptive_turn = build_adaptive_turn(
             requested_mode=requested_mode,
             user_input=user_input,
@@ -153,11 +157,10 @@ def start_conversation_run(
             ),
             extra_context=extra_context,
             run_id=identifier,
+            activity_status=activity_status,
         )
         run_context = adaptive_turn.run_context
-        adaptive = True
     else:
-        adaptive = False
         effective_mode = effective_teaching_mode(requested_mode, user_input)
         skill_route = route_skill(
             mode=effective_mode,
@@ -203,25 +206,31 @@ def start_conversation_run(
             *user_refs,
         ),
     )
-    record = runs.create_run(
-        run_id=identifier,
-        conversation_id=conversation.id,
-        user_input=user_input,
-        runtime_kind=runtime_kind,
-        config=snapshot,
-        context=run_context,
-        selected_tools=selected_tools,
-        authorized_material=_authorized_material(learning),
-        authorized_thread_id=None if thread is None else thread.id,
-        authorized_thread_revision=None if thread is None else thread.revision,
-        authorized_global_scope=global_scope,
-        user_message=user_message,
-        unique_ref=unique_ref,
-    )
-    if adaptive:
-        _record_teaching_activity(
-            services, record.id, user_input=user_input, learning=learning
+    try:
+        record = runs.create_run(
+            run_id=identifier,
+            conversation_id=conversation.id,
+            user_input=user_input,
+            runtime_kind=runtime_kind,
+            config=snapshot,
+            context=run_context,
+            selected_tools=selected_tools,
+            authorized_material=_authorized_material(learning),
+            authorized_thread_id=None if thread is None else thread.id,
+            authorized_thread_revision=None if thread is None else thread.revision,
+            authorized_global_scope=global_scope,
+            user_message=user_message,
+            unique_ref=unique_ref,
         )
+    except Exception:
+        if adaptive:
+            try:
+                services.teaching_activities.abandon(run_id=identifier)
+            except Exception:
+                logger.exception(
+                    "teaching activity cleanup failed: run %s", identifier
+                )
+        raise
     return runs.start_run(
         record.id,
         adapter=adapter,
@@ -235,11 +244,12 @@ def _record_teaching_activity(
     *,
     user_input: str,
     learning: LearningContext | None,
-) -> None:
-    """Record the Adaptive run's teaching Activity before the runtime starts.
+) -> str:
+    """Record the Adaptive run's teaching Activity before its run is created.
 
-    The run is already committed, so a refused link is logged instead of
-    blocking the learner's turn; the activity owner validates every ref.
+    A refused link is logged instead of blocking the learner's turn, and the
+    returned status names what was actually recorded rather than assuming
+    ``active``.
     """
 
     ledger = services.teaching_activities
@@ -255,7 +265,7 @@ def _record_teaching_activity(
         )
     goal_ids = [] if learning is None or learning.goal is None else [learning.goal.id]
     try:
-        ledger.ensure(
+        activity = ledger.ensure(
             run_id=run_id,
             title=user_input.strip()[:60] or None,
             resources=resources,
@@ -263,6 +273,9 @@ def _record_teaching_activity(
         )
     except Exception:
         logger.exception("teaching activity was not recorded for run %s", run_id)
+        return "planned"
+    status = activity.get("status")
+    return status if isinstance(status, str) and status else "planned"
 
 
 def _selected_provider(services: AgentServices) -> str:

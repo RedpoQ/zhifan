@@ -74,9 +74,10 @@ Adaptive 的 run context 写入 `adaptiveTrace`（持久化在既有 `agent_runs
 - **同一事务关联**：`activity_kind = teaching`、`status = active` 与合法的资源/目标关联（当前 run 的
   学习上下文材料：document / reading + contentRevisionId；目标：`learning.goal`）在同一个
   `BEGIN IMMEDIATE` 事务内提交，非法引用整体回滚；
-- **入口**：`start_conversation_run` 在 `create_run` 已提交之后、交给 runtime 之前调用
-  `RunService` 注入的 `TeachingActivityLedger`；`build_services` 默认按 `db_path` 接线（`main.py`
-  不再单独开关）；追踪写入失败只记日志，不阻塞学习者的本轮 run；
+- **入口**：`start_conversation_run` 先分配 run id 并调用 `TeachingActivityLedger.ensure`，再把真实写入状态交给
+  `build_adaptive_turn` 冻结 trace，最后创建 run 并交给 runtime；`create_run` 拒绝时对已写入 Activity 做
+  `abandoned` 清理。`build_services` 默认按 `db_path` 接线（`main.py` 不再单独开关）；写入失败只记日志，
+  不阻塞学习者的本轮 run，trace 的 `activity.status` 记为 `planned` 而非 `active`；
 - **状态收束**：`RunService._finish` 结算成功后，`failed` / `cancelled` / `interrupted` 把该 run 的
   Activity 走既有 `abandoned` 状态；正常生成完成的 run 保持 `active` 等待学习者提交 Observation，
   Activity 完成不被解释为 Objective 掌握，也不写 Evidence。
@@ -91,8 +92,8 @@ Adaptive 的 run context 写入 `adaptiveTrace`（持久化在既有 `agent_runs
   reasonCodes 与 `GUIDANCE_POLICY_OWNER`），同样标为计划；`expectedObservation` 是下一轮期待
   学习者产生的观察计划，只描述 `requireOutputBeforeReveal`/`learnerOutputKind`/媒体与视觉能力，
   不写入 `learning_observations`，也不成为 Evidence；`activity` 记录本轮确定性 teaching Activity
-  身份（`activity-teaching-<runId>`，所有者 `teaching_activity_service`，初始 `active` 等待学习者
-  提交 Observation），不表示 Objective 掌握；`visualRoute` 保持 `visual_capability_routing` 路由结果；
+  身份（`activity-teaching-<runId>`，所有者 `teaching_activity_service`，写入成功时 `active` 等待学习者
+  提交 Observation，写入失败时 trace 记为 `planned`），不表示 Objective 掌握；`visualRoute` 保持 `visual_capability_routing` 路由结果；
 - **学习者实际表现（observed）**：`recentObservations` 记录 `learning_context.to_wire()` 的
   `recentObservations` 来源、状态、`count`、`sentCount`、`omitted` 与实际发送条目的
   `observationIds`；`basisObservationIds`/`basisAttemptIds` 记录本轮 `TeachingTurnGuidance` 实际

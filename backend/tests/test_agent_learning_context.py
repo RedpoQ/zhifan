@@ -6,8 +6,16 @@ from pathlib import Path
 import pytest
 
 from app.services import activity_service, goal_intent_service, goal_progress_service
-from app.services.agent import learning_context, learning_state_projection, prompt
+from app.services.agent import (
+    learning_context,
+    learning_state_projection,
+    memory_control,
+    prompt,
+)
+from app.storage import database
 from app.storage.database import init_database
+from app.storage.memory_control_repository import insert_control
+from app.storage.repositories import insert_document, insert_learning_unit
 
 
 def _goal_db(tmp_path: Path, *, goal_id: str = "goal-context-test", criteria: str | None = None) -> Path:
@@ -731,3 +739,269 @@ def test_unscoped_recent_observations_still_produce_wait_turn_guidance(
     assert guidance.basis_references.observation_ids == ()
     assert guidance.basis_references.prior_activity_id is None
     assert guidance.basis_references.source == "none"
+
+
+RECENT_TIMESTAMP = "2026-01-01T00:00:00+00:00"
+RECENT_AS_OF = "2026-01-02T00:00:00+00:00"
+
+
+def _recent_scope_db(tmp_path: Path) -> Path:
+    db_path = tmp_path / "recent.sqlite3"
+    init_database(db_path)
+    with database.connection(db_path) as conn:
+        for document_id, revision in (("doc-a", "rev-a"), ("doc-b", "rev-b")):
+            insert_document(
+                conn,
+                id=document_id,
+                title=document_id,
+                file_name=f"{document_id}.md",
+                file_path=f"/{document_id}.md",
+                page_count=1,
+                status="ready",
+                created_at=RECENT_TIMESTAMP,
+                updated_at=RECENT_TIMESTAMP,
+                current_content_revision_id=revision,
+            )
+        for unit_id, document_id, revision in (
+            ("unit-a", "doc-a", "rev-a"),
+            ("unit-b", "doc-b", "rev-b"),
+        ):
+            insert_learning_unit(
+                conn,
+                id=unit_id,
+                document_id=document_id,
+                title=unit_id,
+                summary="",
+                key_points_json="[]",
+                difficulties_json="[]",
+                source_refs_json="[]",
+                status="active",
+                created_at=RECENT_TIMESTAMP,
+                updated_at=RECENT_TIMESTAMP,
+                content_revision_id=revision,
+            )
+        conn.commit()
+    return db_path
+
+
+def _seed_recent_observation(
+    db_path: Path,
+    *,
+    key: str,
+    resource: dict[str, object],
+    revision: str | None,
+    details: dict[str, object],
+    occurred_at: str = RECENT_TIMESTAMP,
+) -> dict[str, object]:
+    activity = activity_service.start_activity(
+        activity_kind="teaching", db_path=db_path
+    )
+    write = activity_service.record_observation(
+        activity_id=activity["id"],
+        resource=resource,
+        source_type="app_observed",
+        method="practice_pack_submission",
+        dedupe_key=key,
+        occurred_at=occurred_at,
+        observed_revision=revision,
+        body=f"body-{key}",
+        details=details,
+        db_path=db_path,
+        observation_id=f"obs-{key}",
+    )
+    return write.observation
+
+
+def test_recent_observations_are_isolated_by_every_scope_dimension(
+    tmp_path: Path,
+) -> None:
+    db_path = _recent_scope_db(tmp_path)
+    base = {
+        "threadId": "thread-a",
+        "objectiveVersionId": "objective-a",
+        "unitId": "unit-a",
+        "contentRevisionId": "rev-a",
+    }
+    match = _seed_recent_observation(
+        db_path,
+        key="match",
+        resource={"kind": "reading", "id": "unit-a", "revision": "rev-a"},
+        revision="rev-a",
+        details=base,
+        occurred_at="2026-01-01T00:01:00+00:00",
+    )
+    _seed_recent_observation(
+        db_path,
+        key="thread",
+        resource={"kind": "reading", "id": "unit-a", "revision": "rev-a"},
+        revision="rev-a",
+        details={**base, "threadId": "thread-b", "studyThreadId": "thread-b"},
+        occurred_at="2026-01-01T00:02:00+00:00",
+    )
+    _seed_recent_observation(
+        db_path,
+        key="objective",
+        resource={"kind": "reading", "id": "unit-a", "revision": "rev-a"},
+        revision="rev-a",
+        details={**base, "objectiveVersionId": "objective-b"},
+        occurred_at="2026-01-01T00:03:00+00:00",
+    )
+    _seed_recent_observation(
+        db_path,
+        key="revision",
+        resource={"kind": "reading", "id": "unit-a", "revision": "rev-b"},
+        revision="rev-b",
+        details={**base, "contentRevisionId": "rev-b"},
+        occurred_at="2026-01-01T00:04:00+00:00",
+    )
+    _seed_recent_observation(
+        db_path,
+        key="unit",
+        resource={"kind": "document", "id": "doc-a", "revision": "rev-a"},
+        revision="rev-a",
+        details={**base, "unitId": "unit-b"},
+        occurred_at="2026-01-01T00:05:00+00:00",
+    )
+    _seed_recent_observation(
+        db_path,
+        key="document",
+        resource={"kind": "document", "id": "doc-b", "revision": "rev-a"},
+        revision="rev-a",
+        details=base,
+        occurred_at="2026-01-01T00:06:00+00:00",
+    )
+    scope = {
+        "studyThreadId": "thread-a",
+        "objectiveVersionId": "objective-a",
+        "contentRevisionId": "rev-a",
+        "learningUnitId": "unit-a",
+        "documentId": "doc-a",
+    }
+
+    recent = learning_context._resolve_recent_observations(
+        scope, db_path=db_path, as_of=RECENT_AS_OF
+    )
+
+    assert recent["source"] == (
+        "storage.activity_repository.list_recent_observations"
+    )
+    assert recent["timestamp"] == RECENT_AS_OF
+    assert recent["scope"] == scope
+    assert recent["missingDimensions"] == []
+    assert recent["state"] == "records"
+    assert recent["count"] == 1
+    assert [item["id"] for item in recent["items"]] == [match["id"]]
+
+
+def test_recent_observation_stamp_is_the_stored_request_fingerprint(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "recent-stamp.sqlite3"
+    init_database(db_path)
+    scope = {"studyThreadId": "thread-stamp"}
+    first = _seed_recent_observation(
+        db_path,
+        key="stamp-one",
+        resource={"kind": "note", "id": "note-1"},
+        revision=None,
+        details={"threadId": "thread-stamp"},
+        occurred_at="2026-01-01T00:01:00+00:00",
+    )
+    second = _seed_recent_observation(
+        db_path,
+        key="stamp-two",
+        resource={"kind": "note", "id": "note-1"},
+        revision=None,
+        details={"threadId": "thread-stamp"},
+        occurred_at="2026-01-01T00:02:00+00:00",
+    )
+    with database.connection(db_path) as conn:
+        fingerprints = {
+            row["id"]: row["request_fingerprint"]
+            for row in conn.execute(
+                "SELECT id, request_fingerprint FROM learning_observations"
+            ).fetchall()
+        }
+
+    recent = learning_context._resolve_recent_observations(
+        scope, db_path=db_path, as_of=RECENT_AS_OF
+    )
+
+    assert recent["state"] == "records"
+    items = {item["id"]: item for item in recent["items"]}
+    assert set(items) == {first["id"], second["id"]}
+    for observation_id, item in items.items():
+        assert item["stamp"] == fingerprints[observation_id]
+        assert item["stamp"]
+    assert items[first["id"]]["stamp"] != items[second["id"]]["stamp"]
+
+
+@pytest.mark.parametrize(
+    "revoke_domain", ["learning_observations", "learning_activities"]
+)
+def test_revoked_observation_or_activity_is_excluded_before_projection(
+    tmp_path: Path, revoke_domain: str
+) -> None:
+    db_path = tmp_path / "recent-revoked.sqlite3"
+    init_database(db_path)
+    scope = {"studyThreadId": "thread-revoked"}
+    kept = _seed_recent_observation(
+        db_path,
+        key="kept",
+        resource={"kind": "note", "id": "note-keep"},
+        revision=None,
+        details={"threadId": "thread-revoked"},
+        occurred_at="2026-01-01T00:01:00+00:00",
+    )
+    gone = _seed_recent_observation(
+        db_path,
+        key="gone",
+        resource={"kind": "note", "id": "note-gone"},
+        revision=None,
+        details={"threadId": "thread-revoked"},
+        occurred_at="2026-01-01T00:02:00+00:00",
+    )
+    target = gone["id"] if revoke_domain == "learning_observations" else gone["activityId"]
+    with database.connection(db_path) as conn:
+        insert_control(
+            conn,
+            id=f"ctl-{revoke_domain}",
+            action="revoke",
+            scope_key="*",
+            source_ref=f"{revoke_domain}:{target}",
+            created_at=RECENT_TIMESTAMP,
+        )
+        conn.commit()
+
+    recent = learning_context._resolve_recent_observations(
+        scope, db_path=db_path, as_of=RECENT_AS_OF
+    )
+
+    assert recent["state"] == "records"
+    assert recent["count"] == 1
+    assert [item["id"] for item in recent["items"]] == [kept["id"]]
+
+
+def test_revoked_study_thread_returns_not_provided(tmp_path: Path) -> None:
+    db_path = tmp_path / "recent-thread-revoked.sqlite3"
+    init_database(db_path)
+    _seed_recent_observation(
+        db_path,
+        key="thread-revoked",
+        resource={"kind": "note", "id": "note-revoked"},
+        revision=None,
+        details={"threadId": "thread-revoked"},
+    )
+    memory_control.revoke_source(
+        source_ref="study_threads:thread-revoked", db_path=db_path
+    )
+
+    recent = learning_context._resolve_recent_observations(
+        {"studyThreadId": "thread-revoked"},
+        db_path=db_path,
+        as_of=RECENT_AS_OF,
+    )
+
+    assert recent["state"] == "not_provided"
+    assert recent["reason"] == "study_thread_revoked"
+    assert "items" not in recent

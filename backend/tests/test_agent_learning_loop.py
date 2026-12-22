@@ -37,7 +37,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
-from app.services import goal_intent_service, note_service
+from app.services import activity_service, goal_intent_service, note_service
 from app.services.agent import learning_context as context_module
 from app.services.agent import wiring
 from app.services.agent.agent_store import MessageRecord, RunRecord
@@ -63,6 +63,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeOutcome,
 )
 from app.services.agent_store_sqlite import build_store
+from app.services.teaching_activity_service import teaching_activity_id
 from app.storage import database
 from tests.agent_support import default_profile, make_services
 
@@ -298,6 +299,44 @@ def test_a_reply_that_cannot_be_stored_never_leaves_a_completed_run(
     assert settled.error_code == TRANSCRIPT_PERSIST_FAILED
     assert settled.error_message and "没有完整保存" in settled.error_message
     assert conversations.list_messages(conversation.id).messages == ()
+
+
+def test_a_failed_transcript_fallback_abandons_the_teaching_activity(
+    tmp_path: Path,
+) -> None:
+    services, db_path = _sqlite_services(tmp_path)
+    conversations = ConversationService(build_store(db_path))
+
+    class BrokenRecorder(ConversationRunRecorder):
+        def build_from_run(self, **kwargs):  # type: ignore[override]
+            return MessageRecord(
+                id="msg_broken_activity",
+                conversation_id="conv_does_not_exist",
+                seq=0,
+                role="assistant",
+                content="这句写不进去",
+                created_at=datetime.now(UTC),
+            )
+
+    services.runs._messages = BrokenRecorder()  # type: ignore[attr-defined]
+    conversation = conversations.create(title="t")
+    record = services.runs.create_run(
+        conversation_id=conversation.id,
+        user_input="问",
+        runtime_kind="fake",
+        config=default_profile().snapshot(),
+    )
+    services.teaching_activities.ensure(run_id=record.id)
+    services.runs.start_run(record.id, adapter=services.runtimes.get("fake"))
+
+    settled = services.runs.get_run(record.id)
+    assert settled.state == "failed"
+    assert settled.error_code == TRANSCRIPT_PERSIST_FAILED
+    activity = activity_service.get_activity(
+        teaching_activity_id(record.id), db_path=db_path
+    )
+    assert activity["status"] == "abandoned"
+    assert activity["endedAt"] is not None
 
 
 def test_store_commits_the_state_and_the_message_in_one_transaction(
@@ -751,6 +790,27 @@ def test_goal_context_preview_is_the_sent_text_and_a_rename_invalidates_it(
 
     # Re-previewing and sending the new stamp is accepted.
     context_module.require_same_context(refreshed.stamp(), refreshed)
+
+
+def test_preview_payload_exposes_recent_observations(tmp_path: Path) -> None:
+    db_path = _goal_db(tmp_path)
+    goal = goal_intent_service.create_goal(
+        db_path=db_path, name="目标", goal_kind="open_learning"
+    )
+    _wire(runtime=FakeRuntime(), db_path=db_path)
+    client = _client()
+
+    response = client.get(
+        "/api/agent/learning-context", params={"goalId": goal["id"]}
+    )
+
+    assert response.status_code == 200, response.text
+    recent = response.json()["recentObservations"]
+    assert recent["state"] == "not_provided"
+    assert recent["reason"] == "requires_study_thread_objective_or_revision"
+    assert recent["source"] == (
+        "storage.activity_repository.list_recent_observations"
+    )
 
 
 def test_context_requires_a_preview_stamp_in_the_api(tmp_path: Path) -> None:

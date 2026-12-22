@@ -999,6 +999,42 @@ def test_abnormal_adaptive_run_abandons_the_teaching_activity(
     assert activity["endedAt"] is not None
 
 
+def test_adaptive_trace_does_not_claim_active_when_activity_write_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = FakeRuntime()
+    services, db_path, _ledger = _teaching_services(tmp_path, runtime=runtime)
+    _seed_goal(db_path)
+
+    def fail_ensure(**kwargs):  # type: ignore[no-untyped-def]
+        raise RuntimeError("activity storage unavailable")
+
+    monkeypatch.setattr(
+        "app.services.teaching_activity_service.ensure_teaching_activity",
+        fail_ensure,
+    )
+    record = start_conversation_run(
+        services=services,
+        adapter=runtime,
+        conversation_id=None,
+        user_input="解释 DNS 递归解析",
+        teaching_harness=TeachingHarness.ADAPTIVE,
+        learning=_learning(),
+    )
+
+    assert record.state == RunState.COMPLETED
+    trace = runtime.start_requests[-1].context["adaptiveTrace"]
+    assert trace["activity"]["status"] != "active"
+    assert trace["activity"]["status"] == "planned"
+    stored = services.runs.get_run(record.id)
+    assert stored.context["adaptiveTrace"]["activity"]["status"] == "planned"
+    with database.connection(db_path) as conn:
+        assert (
+            conn.execute("SELECT COUNT(*) FROM learning_activities").fetchone()[0]
+            == 0
+        )
+
+
 # ---------------------------------------------------------------------------
 # Turn Guidance and Activity decision trace (#1145)
 # ---------------------------------------------------------------------------
