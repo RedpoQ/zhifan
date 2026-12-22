@@ -36,6 +36,7 @@ import {
 } from '@/lib/study-thread/release-badge'
 import { useSlidingIndicator } from '@/lib/use-sliding-indicator'
 
+import { SidebarWorkspaceSummary } from '@/components/layout/SidebarWorkspaceSummary'
 import { openContent } from '@/lib/workspace/open-content'
 
 export type SidebarThreadsSectionProps = {
@@ -234,14 +235,25 @@ function ThreadsFanout({
     [courses, threadByUnitId],
   )
 
+  const mappedUnitIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const c of courses) {
+      for (const u of c.units) ids.add(u.id)
+    }
+    return ids
+  }, [courses])
+
   const standaloneThreads = useMemo(() => {
     if (!showStandalone) return []
-    const mappedUnitIds = new Set<string>()
-    for (const c of courses) {
-      for (const u of c.units) mappedUnitIds.add(u.id)
-    }
     return threads.filter((t) => !t.sourceRef?.learningUnitId || !mappedUnitIds.has(t.sourceRef.learningUnitId))
-  }, [courses, showStandalone, threads])
+  }, [mappedUnitIds, showStandalone, threads])
+
+  const summaryThreads = useMemo(
+    () => (showStandalone
+      ? threads
+      : threads.filter((t) => Boolean(t.sourceRef?.learningUnitId && mappedUnitIds.has(t.sourceRef.learningUnitId)))),
+    [mappedUnitIds, showStandalone, threads],
+  )
 
   const hasAnyItem =
     courses.some((c) => c.units.length > 0 || c.sections.length > 0) ||
@@ -363,6 +375,8 @@ function ThreadsFanout({
       aria-label="我的学习"
       className="mt-2 border-t border-[var(--border-soft)] pt-2"
     >
+      <SidebarWorkspaceSummary threads={summaryThreads} onNavigate={onNavigate} />
+
       <div
         ref={(node) => {
           filterTablistRef.current = node
