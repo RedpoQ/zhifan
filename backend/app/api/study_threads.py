@@ -96,6 +96,41 @@ class ConfirmWorkspaceRequest(BaseModel):
     noteId: str | None = Field(default=None, max_length=MAX_ID)
 
 
+class ConceptCandidateSourceInput(BaseModel):
+    sourceType: str = Field(min_length=1, max_length=80)
+    revision: int | str | None
+    locator: dict[str, Any]
+
+
+class ProposedConceptInput(BaseModel):
+    label: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    sources: list[ConceptCandidateSourceInput] = Field(
+        default_factory=list, max_length=50
+    )
+    proposedBy: str | None = Field(default=None, max_length=80)
+
+
+class ProposedRelationInput(BaseModel):
+    fromLabel: str = Field(min_length=1, max_length=200)
+    toLabel: str = Field(min_length=1, max_length=200)
+    relationType: str | None = Field(default=None, max_length=80)
+    expression: str | None = Field(default=None, max_length=500)
+    sources: list[ConceptCandidateSourceInput] = Field(
+        default_factory=list, max_length=50
+    )
+    proposedBy: str | None = Field(default=None, max_length=80)
+
+
+class ConceptCandidatesPreviewRequest(BaseModel):
+    proposedConcepts: list[ProposedConceptInput] = Field(
+        default_factory=list, max_length=50
+    )
+    proposedRelations: list[ProposedRelationInput] = Field(
+        default_factory=list, max_length=100
+    )
+
+
 class UpdateThreadRequest(BaseModel):
     idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
     expectedThreadRevision: int = Field(ge=1)
@@ -299,6 +334,27 @@ def get_study_thread(
 @router.get("/study-threads/{thread_id}/source-recovery")
 def get_study_thread_source_recovery(thread_id: str):
     return _call(source_recovery.read_source_recovery, thread_id)
+
+
+@router.get("/study-threads/{thread_id}/concept-candidates")
+def get_study_thread_concept_candidates(thread_id: str):
+    return _call(workspace.read_workspace_concept_candidates, thread_id)
+
+
+@router.post("/study-threads/{thread_id}/concept-candidates/preview")
+def preview_study_thread_concept_candidates(
+    thread_id: str, body: ConceptCandidatesPreviewRequest
+):
+    return _call(
+        workspace.read_workspace_concept_candidates,
+        thread_id,
+        proposed_concepts=[
+            item.model_dump() for item in body.proposedConcepts
+        ],
+        proposed_relations=[
+            item.model_dump() for item in body.proposedRelations
+        ],
+    )
 
 
 @router.patch("/study-threads/{thread_id}")
