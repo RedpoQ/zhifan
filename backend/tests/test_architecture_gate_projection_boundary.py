@@ -34,9 +34,9 @@ Two rules, each with its own scope:
     ``difficulties`` and no material API type — everything comes from the
     projection;
   - **legacy material knowledge map** (``components/study-thread/knowledge-map/``):
-    no ``keyPoints`` / ``difficulties``. It predates the projection and still
-    builds ``kind: 'concept'`` nodes from unit key points; that is registered as
-    debt in ``architecture_baseline.json`` (it may shrink, never grow).
+    no ``keyPoints`` / ``difficulties``. It predates the projection and used to
+    build ``kind: 'concept'`` nodes from unit key points; #1191 removed that
+    assembly, so this surface has no registered debt left.
 
   The discovered consumer set is declared twice: ``DECLARED_CONSUMERS`` must equal
   what discovery finds, so a rename or a dropped consumer is a deliberate edit
@@ -163,18 +163,12 @@ DECLARED_CONSUMERS = {
     "frontend/src/pages/ConceptMapPage.tsx",
 }
 
-#: The registered debt of the consumer rule: the legacy knowledge map still turns
-#: material key points into ``kind: 'concept'`` nodes. Keys are ``path:term`` so a
-#: line move does not churn the entry; a second site in the same file appends ``#2``.
-KNOWLEDGE_MAP_DEBT = "legacy material knowledge map, migrate to unified projection"
-DECLARED_CONSUMER_DEBT = {
-    "frontend/src/components/study-thread/knowledge-map/map-layout.ts:keyPoints": (
-        KNOWLEDGE_MAP_DEBT
-    ),
-    "frontend/src/components/study-thread/knowledge-map/map-layout.ts:difficulties": (
-        KNOWLEDGE_MAP_DEBT
-    ),
-}
+#: The registered debt of the consumer rule. It is empty: the legacy material
+#: knowledge map used to turn material key points into ``kind: 'concept'`` nodes,
+#: and #1191 removed that assembly instead of keeping it as accepted debt. Keys are
+#: ``path:term`` so a line move does not churn the entry; a second site in the same
+#: file appends ``#2``.
+DECLARED_CONSUMER_DEBT: dict[str, str] = {}
 
 #: Backend owners an Agent module must not reach on its own. Reading either of these
 #: skips the workspace revision binding the projection applies, which is how a run
