@@ -1,0 +1,168 @@
+{
+  "schema": "learning_ui_l3_sample_v1",
+  "frozenAt": "2026-12-22",
+  "provenance": "deterministic Learning UI L3 evaluation sample set; synthetic inputs, not model output and not learner data",
+  "samples": [
+    {
+      "id": "ui-01-param-q",
+      "title": "二次函数参数探索",
+      "layer": "参数关系",
+      "intent": "parameter_exploration",
+      "workspaceId": "thread-eval-01",
+      "workspaceRevision": 1,
+      "objectiveId": "objective-eval-01",
+      "activityId": "activity-eval-01",
+      "activityKind": "practice",
+      "artifactId": "art_eval_0001",
+      "artifactRevision": 1,
+      "sourceDocumentId": "doc-eval-01",
+      "sourceLearningUnitId": "unit-eval-01",
+      "sourceRevisionId": "rev-eval-01",
+      "requiredConcepts": [
+        "开口方向",
+        "顶点位置"
+      ]
+    },
+    {
+      "id": "ui-02-steps",
+      "title": "同步协议的三步握手",
+      "layer": "流程机制",
+      "intent": "stepwise_explanation",
+      "workspaceId": "thread-eval-02",
+      "workspaceRevision": 1,
+      "objectiveId": "objective-eval-02",
+      "activityId": "activity-eval-02",
+      "activityKind": "reading",
+      "artifactId": "art_eval_0002",
+      "artifactRevision": 1,
+      "sourceDocumentId": "doc-eval-02",
+      "sourceLearningUnitId": "unit-eval-02",
+      "sourceRevisionId": "rev-eval-02",
+      "requiredConcepts": [
+        "请求",
+        "确认"
+      ]
+    },
+    {
+      "id": "ui-03-tree",
+      "title": "目录树的层级结构",
+      "layer": "结构层级",
+      "intent": "structural_relation",
+      "workspaceId": "thread-eval-03",
+      "workspaceRevision": 1,
+      "objectiveId": "objective-eval-03",
+      "activityId": "activity-eval-03",
+      "activityKind": "reading",
+      "artifactId": "art_eval_0003",
+      "artifactRevision": 1,
+      "sourceDocumentId": "doc-eval-03",
+      "sourceLearningUnitId": "unit-eval-03",
+      "sourceRevisionId": "rev-eval-03",
+      "requiredConcepts": [
+        "根目录",
+        "子目录"
+      ]
+    },
+    {
+      "id": "ui-04-trace",
+      "title": "冒泡排序的比较轨迹",
+      "layer": "算法追踪",
+      "intent": "code_trace",
+      "workspaceId": "thread-eval-04",
+      "workspaceRevision": 1,
+      "objectiveId": "objective-eval-04",
+      "activityId": "activity-eval-04",
+      "activityKind": "practice",
+      "artifactId": "art_eval_0004",
+      "artifactRevision": 1,
+      "sourceDocumentId": "doc-eval-04",
+      "sourceLearningUnitId": "unit-eval-04",
+      "sourceRevisionId": "rev-eval-04",
+      "requiredConcepts": [
+        "相邻比较",
+        "交换"
+      ]
+    },
+    {
+      "id": "ui-05-circuit",
+      "title": "多支路直流电路",
+      "layer": "受控复杂可视化",
+      "intent": "controlled_complex_visualization",
+      "workspaceId": "thread-eval-05",
+      "workspaceRevision": 1,
+      "objectiveId": "objective-eval-05",
+      "activityId": "activity-eval-05",
+      "activityKind": "practice",
+      "artifactId": "art_eval_0005",
+      "artifactRevision": 1,
+      "sourceDocumentId": "doc-eval-05",
+      "sourceLearningUnitId": "unit-eval-05",
+      "sourceRevisionId": "rev-eval-05",
+      "requiredConcepts": [
+        "节点电压",
+        "支路电流"
+      ]
+    },
+    {
+      "id": "ui-06-plain-definition",
+      "title": "特征值的定义",
+      "layer": "纯定义",
+      "intent": "plain_explanation",
+      "workspaceId": "thread-eval-06",
+      "workspaceRevision": 1,
+      "objectiveId": "objective-eval-06",
+      "activityId": "activity-eval-06",
+      "activityKind": "reading",
+      "artifactId": "art_eval_0006",
+      "artifactRevision": 1,
+      "sourceDocumentId": "doc-eval-06",
+      "sourceLearningUnitId": "unit-eval-06",
+      "sourceRevisionId": "rev-eval-06",
+      "requiredConcepts": [
+        "非零向量",
+        "标量因子"
+      ]
+    },
+    {
+      "id": "ui-07-text-fallback",
+      "title": "只讲概念的纯文字说明",
+      "layer": "纯定义",
+      "intent": "text_fallback",
+      "workspaceId": "thread-eval-07",
+      "workspaceRevision": 1,
+      "objectiveId": "objective-eval-07",
+      "activityId": "activity-eval-07",
+      "activityKind": "reading",
+      "artifactId": "art_eval_0007",
+      "artifactRevision": 1,
+      "sourceDocumentId": "doc-eval-07",
+      "sourceLearningUnitId": "unit-eval-07",
+      "sourceRevisionId": "rev-eval-07",
+      "requiredConcepts": [
+        "结论",
+        "理由"
+      ]
+    },
+    {
+      "id": "ui-08-plain-compare",
+      "title": "两条规则的对比说明",
+      "layer": "对照辨析",
+      "intent": "plain_explanation",
+      "workspaceId": "thread-eval-08",
+      "workspaceRevision": 1,
+      "objectiveId": "objective-eval-08",
+      "activityId": "activity-eval-08",
+      "activityKind": "reading",
+      "artifactId": "art_eval_0008",
+      "artifactRevision": 1,
+      "sourceDocumentId": "doc-eval-08",
+      "sourceLearningUnitId": "unit-eval-08",
+      "sourceRevisionId": "rev-eval-08",
+      "requiredConcepts": [
+        "成立条件",
+        "例外"
+      ]
+    }
+  ],
+  "sha256": "408ea80e5a76b08686f97470c5cbb8451ea64f4b61103355fae8b5224b5a0798"
+}

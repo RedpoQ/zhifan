@@ -107,6 +107,10 @@ VALIDATION_TOOLS = (
         "scripts/ci/visualization-l3-eval.py",
         (*BASELINE_VALIDATION_TESTS, "tests/test_visualization_l3_eval.py"),
     ),
+    ValidationTool(
+        "scripts/ci/learning-ui-l3-eval.py",
+        (*BASELINE_VALIDATION_TESTS, "tests/test_learning_ui_l3_eval.py"),
+    ),
     ValidationTool("scripts/ci/*", (*BASELINE_VALIDATION_TESTS, "tests/test_ci_cleanup_workspaces.py")),
     ValidationTool("scripts/perf/*", BASELINE_VALIDATION_TESTS),
     ValidationTool(
