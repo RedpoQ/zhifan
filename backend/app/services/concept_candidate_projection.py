@@ -730,6 +730,13 @@ def _sequence_of_mappings(
     return items
 
 
+def _ordered_proposals(
+    value: object, *, field: str, limit: int
+) -> list[Mapping[str, Any]]:
+    items = _sequence_of_mappings(value, field=field, limit=limit)
+    return sorted(items, key=_json_key)
+
+
 def build_concept_candidate_projection(
     *,
     workspace: Mapping[str, Any],
@@ -754,23 +761,15 @@ def build_concept_candidate_projection(
     _add_notes(notes, concepts, groups)
     _add_checkpoints(workspace_id, checkpoints, concepts, groups)
 
-    for raw in _sequence_of_mappings(
-        proposed_concepts,
-        field="proposedConcepts",
-        limit=MAX_PROPOSED_CONCEPTS,
+    for raw in _ordered_proposals(
+        proposed_concepts, field="proposedConcepts", limit=MAX_PROPOSED_CONCEPTS
     ):
         _proposed_concept(raw, concepts)
 
     _derived_relations(concepts, groups, relations)
-    ordered_proposals = sorted(
-        _sequence_of_mappings(
-            proposed_relations,
-            field="proposedRelations",
-            limit=MAX_PROPOSED_RELATIONS,
-        ),
-        key=_json_key,
-    )
-    for raw in ordered_proposals:
+    for raw in _ordered_proposals(
+        proposed_relations, field="proposedRelations", limit=MAX_PROPOSED_RELATIONS
+    ):
         _proposed_relation(raw, concepts, relations)
 
     concept_output = _finalize_concepts(workspace_id, concepts)

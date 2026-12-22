@@ -53,7 +53,7 @@ def _assert_provenance(source: dict) -> None:
     assert isinstance(source["locator"], dict) and source["locator"]
 
 
-def test_concept_candidate_joins_multiple_sources_with_type_revision_and_locator() -> None:
+def test_concept_candidate_joins_multiple_sources_with_provenance() -> None:
     result = projection.build_concept_candidate_projection(
         workspace=WORKSPACE,
         learning_units=[UNIT],
@@ -149,7 +149,7 @@ def test_concept_candidate_joins_multiple_sources_with_type_revision_and_locator
     assert _by_label(result["concepts"], "特征向量")["sources"]
 
 
-def test_relation_candidate_carries_type_expression_sources_and_unconfirmed_state() -> None:
+def test_relation_candidate_carries_type_expression_and_unconfirmed_state() -> None:
     result = projection.build_concept_candidate_projection(
         workspace=WORKSPACE,
         learning_units=[UNIT],
@@ -265,7 +265,18 @@ def test_model_proposed_candidates_stay_unconfirmed_and_can_have_no_sources() ->
 
 def test_stamp_is_deterministic_and_bound_to_workspace_identity_and_revision() -> None:
     proposals = {
-        "proposed_concepts": [{"label": "模型概念", "proposedBy": "model"}],
+        "proposed_concepts": [
+            {
+                "label": "模型-概念",
+                "description": "正序提出",
+                "proposedBy": "model",
+            },
+            {
+                "label": "模型概念",
+                "description": "并列提出的另一种写法",
+                "proposedBy": "other",
+            },
+        ],
         "proposed_relations": [],
     }
     forward = projection.build_concept_candidate_projection(
@@ -285,6 +296,17 @@ def test_stamp_is_deterministic_and_bound_to_workspace_identity_and_revision() -
         proposed_relations=list(reversed(proposals["proposed_relations"])),
     )
     assert forward == backward
+    assert forward["stamp"] == backward["stamp"]
+    merged = _by_label(forward["concepts"], "模型概念")
+    assert len(
+        [
+            item
+            for item in forward["concepts"]
+            if item["id"] == merged["id"]
+        ]
+    ) == 1
+    assert merged["description"] in {"正序提出", "并列提出的另一种写法"}
+    assert sorted(merged["proposedBy"]) == ["model", "other"]
 
     next_revision = projection.build_concept_candidate_projection(
         workspace={**WORKSPACE, "revision": 4},
