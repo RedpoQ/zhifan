@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 from app.services.agent import (
     adaptive_harness_contract as contract,
     prompt as prompt_owner,
+    workspace_projection_context as projection_context,
 )
 from app.services.agent.learning_profile import published_skill_ids_for_route
 from app.services.agent.policy_snapshot import (
@@ -365,9 +366,7 @@ def render_adaptive_request_prompt(
     if isinstance(trace, Mapping):
         raw_facts = trace.get("facts")
         if isinstance(raw_facts, list):
-            fact_wires = tuple(
-                item for item in raw_facts if isinstance(item, Mapping)
-            )
+            fact_wires = tuple(item for item in raw_facts if isinstance(item, Mapping))
     learning = context.get("learningContext")
     central = context.get("centralWorkbench")
     return render_adaptive_prompt(
@@ -691,8 +690,7 @@ def build_adaptive_turn(
             "currentRequest": "run.user_input",
             "history": "conversation.history",
             "learningContext": (
-                "learning_context.to_wire"
-                if learning_context_wire is not None
+                "learning_context.to_wire" if learning_context_wire is not None
                 else "not_provided"
             ),
             "facts": "app.services.agent.adaptive_harness_contract",
@@ -732,6 +730,7 @@ def build_adaptive_turn(
         "activity": activity,
         "expectedObservation": expected_observation,
         "recentObservations": recent_summary,
+        "workspaceProjection": projection_context.trace_summary(learning_context_wire),
         "observationIds": list(observation_ids),
         "basisObservationIds": list(references_wire["basisObservationIds"]),
         "basisAttemptIds": list(references_wire["basisAttemptIds"]),

@@ -55,6 +55,9 @@ from app.services.agent.thread_context_projection import (
     render_recent_observations_section,
 )
 from app.services.agent.thread_submission import render_thread_submission_lines
+from app.services.agent.workspace_projection_context import (
+    render_workspace_projection_section,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, no runtime dependency
     from app.services.agent.runtime_adapter import RuntimeStartRequest
@@ -125,9 +128,12 @@ def render_context_sections(learning_context: Mapping[str, object] | None) -> st
     personal_facts = (
         _mapping(learning_context, "personalFacts") if learning_context else None
     )
+    workspace_projection = render_workspace_projection_section(learning_context)
     parts: list[str] = []
     if thread is not None:
         parts.append(_thread_section(thread))
+    if workspace_projection:
+        parts.append(workspace_projection)
     if goal is not None:
         parts.append(_goal_section(goal))
     if material is not None:

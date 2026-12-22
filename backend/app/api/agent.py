@@ -215,6 +215,7 @@ class LearningContextPayload(BaseModel):
     recentObservations: dict[str, object] | None = None
     recall: dict[str, object] | None = None
     personalFacts: dict[str, object] | None = None
+    workspaceProjection: dict[str, object] | None = None
     stamp: dict[str, object] = Field(default_factory=dict)
 
 
@@ -259,8 +260,7 @@ class RunResponse(BaseModel):
 
         sent = (
             record.context.get("learningContext")
-            if isinstance(record.context, Mapping)
-            else None
+            if isinstance(record.context, Mapping) else None
         )
         sent_context = dict(sent) if isinstance(sent, Mapping) else None
 

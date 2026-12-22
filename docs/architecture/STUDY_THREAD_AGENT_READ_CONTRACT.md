@@ -68,6 +68,31 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
 
 普通提问可以显式引用当前线程的已提交 OpenUI 作答。预览与发送都只接收卡片、观察的标识，由已有点评读路径校验两者归属，并核对应用保存的同版作答回执；按观察所记录的原修订与组件读出有界材料。未显式选择时不自动猜测最近一张卡；选中时不同时带入默认 Challenge 作答。预览凭证固定这条引用及其内容，线程或笔记的向前修订不能放宽该校验。引用仅提供非可信资料，不改教学模式，不运行点评命令或写学习事实；观察仍不是正式判定。 没有对应应用作答回执的卡片不提供此普通引用入口；不为引用补造复习记录。 该回执的保留写入标识归卡片提交入口所有，不由通用活动或复习接口代写。
 
+## 统一工作区投影（#1161）
+
+`LearningContext.workspaceProjection` 取自
+`app.services.learning_workspace_projection.read_learning_workspace_projection`：与侧栏、
+Concept Map 读的是同一个 owner 的同一个函数，Agent 侧只按字段枚举裁剪，保留
+`revision`、`stamp` 与子投影 stamp，不重建第二套投影、不复制 Concept / Overlay / 来源
+派生规则。
+
+这次解析因此比 bundle 多读一次线程记录，边界是三条：
+
+- **同修订**：投影的 `workspace.identity` 必须等于已解析的 `thread.id`/`thread.revision`，
+  否则 `REVISION_CONFLICT`（409，任何写入之前拒绝）；两次读之间发生的并发写入因此不会把两个
+  修订混进同一个 prompt。
+- **读失败显式**：owner 抛错时状态是 `unavailable` 并带 owner 的 code（不含任何工作区内容），
+  不是看起来像「空工作区」的成功。
+- **撤销优先**：线程被撤销（`study_threads:<threadId>`）时不读投影，理由与
+  `learning_context` 丢弃该线程 checkpoints 相同 —— 投影会用经过与笔记重建 Concept 标签，
+  照读等于把被撤销的原文放回 prompt。
+
+stamp 增补 `workspaceProjectionWorkspaceId`、`workspaceProjectionRevision`、
+`workspaceProjectionStamp`。revision 与 `threadRevision` 同源（同一行），按既有「只向前」
+规则采纳；stamp 是内容摘要，与 `contextFingerprint` 一样随内容移动，不能严格比。
+下一步 Activity 是 overlay 所有者已有的只读建议（带 `objectiveAligned` 与限制说明），
+Agent 只是据此决定是否发起，不据此判掌握、不跨目标版本。
+
 ## 上下文选择原则（已裁决，非交付状态）
 
 先识别用户指向的资料／修订、题、提交或活动，优先给当前意图及能改变教法或防止误判的最小事实；其余在授权范围内按需读取。不同入口复用领域身份、来源、版本和条件，不强求相同 prompt 或把 bundle 整包发送。明确区分缺失、未知、截断、过期及未授权；无权时不能泄露来源存在。固定窗口不能承载持久学习状态，摘要不得替代事实。这里只定原则，不冻结切片大小、压缩机制或新的上下文管理模块。
@@ -75,7 +100,7 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
 ## 变异点与边界
 
 - Agent **不会**写线程：不追加 checkpoint、不改 `noteId`/`conversationId`/`revision`。
-- Agent 每次解析只读一次 bundle；预览与 run 复用 `learning_context.resolve_learning_context`，
+- Agent 每次解析只读一次 bundle（统一工作区投影另按上一节读一次，并由同修订校验约束）；预览与 run 复用 `learning_context.resolve_learning_context`，
   并用 `require_same_context` 校验身份与修订。合法向前修订的窄例外可以改变派生 `contextFingerprint`，不承诺同一指纹。
 - 线程绑定是 run 的作用域：带 `studyThreadId` 的请求若携带与之矛盾的
   `documentId`/`learningUnitId`/`noteId`，在**任何写入之前**返回 `409 REVISION_CONFLICT`

@@ -70,6 +70,7 @@ from app.services.agent import (
     prompt as prompt_builder,
     selection_context,
     study_thread_source,
+    workspace_projection_context as projection,
 )
 from app.services.agent.context_stamp import note_binding_from_context
 from app.services.agent.global_learning_state import (
@@ -397,6 +398,7 @@ class LearningContext:
     personal_facts: dict[str, object] | None = None
     selection: selection_context.VerifiedSelection | None = None
     recent_observations: dict[str, object] | None = None
+    workspace_projection: dict[str, object] | None = None
 
     def __bool__(self) -> bool:
         return any(
@@ -414,6 +416,7 @@ class LearningContext:
             "recentObservations": self.recent_observations,
             "recall": None if self.recall is None else self.recall.to_wire(),
             "personalFacts": self.personal_facts,
+            "workspaceProjection": self.workspace_projection,
             "stamp": {**self.stamp(), "snapshotAt": self.snapshot_at},
         }
 
@@ -486,6 +489,7 @@ class LearningContext:
                 else prompt_builder.recall_fingerprint(self.recall.to_wire())
             ),
             **selection_context.stamp_fields(self.selection),
+            **projection.stamp_fields(self.workspace_projection),
             "snapshotAt": self.snapshot_at,
         }
         if self.thread and self.thread.referenced_submission:
@@ -506,6 +510,7 @@ class LearningContext:
             "recentObservations": self.recent_observations,
             "recall": None if self.recall is None else self.recall.to_wire(),
             "personalFacts": self.personal_facts,
+            "workspaceProjection": self.workspace_projection,
         }
 
 
@@ -626,6 +631,7 @@ def resolve_learning_context(
         snapshot_at=as_of if learning_state is not None else None,
         selection=verified,
         recent_observations=recent_observations,
+        workspace_projection=projection.resolve_for_thread(thread, db_path=db_path),
     )
     if verified is not None and goal is None and material is None and thread is None:
         return resolved
@@ -713,9 +719,8 @@ def _resolve_thread(
     source_state = _thread_source_state(source_status, bounded_source)
     note_status, note_payload = _binding_state(bundle.get("artifactNoteState"))
     raw_note = _as_mapping(note_payload)
-    note_pointer = _text(raw_thread.get("noteId")) or (
-        None if raw_note is None else _text(raw_note.get("id"))
-    )
+    note_id = None if raw_note is None else _text(raw_note.get("id"))
+    note_pointer = _text(raw_thread.get("noteId")) or note_id
     note = (
         None
         if note_pointer is None
@@ -725,11 +730,9 @@ def _resolve_thread(
             hint_state=note_status,
         )
     )
-    note_state = (
-        "none"
-        if note_pointer is None
-        else (note.state if note is not None else _note_state_hint(note_status))
-    )
+    note_state = "none"
+    if note_pointer is not None:
+        note_state = note.state if note is not None else _note_state_hint(note_status)
     from app.services.agent.memory_control import read_global_revoked_refs
     revoked_refs = read_global_revoked_refs(db_path=db_path)
     owner_thread_id = str(raw_thread.get("id") or thread_id)
@@ -926,21 +929,15 @@ def _bounded_note_excerpt(body: str) -> tuple[str, bool, int]:
     head = body[:THREAD_NOTE_HEAD_CHARS]
     tail = body[-THREAD_NOTE_TAIL_CHARS:]
     omitted = len(body) - len(head) - len(tail)
-    return (
-        head + THREAD_NOTE_TRUNCATION_MARK.format(omitted=omitted) + tail,
-        True,
-        omitted,
-    )
+    bounded = head + THREAD_NOTE_TRUNCATION_MARK.format(omitted=omitted) + tail
+    return bounded, True, omitted
 
 
 def _thread_checkpoints(raw: object) -> tuple[tuple[ThreadCheckpoint, ...], int]:
     """Newest-first, bounded learning-history window with an honest omit count."""
 
-    entries = (
-        [entry for entry in raw if isinstance(entry, Mapping)]
-        if isinstance(raw, (list, tuple))
-        else []
-    )
+    candidates = raw if isinstance(raw, (list, tuple)) else []
+    entries = [entry for entry in candidates if isinstance(entry, Mapping)]
     ordered = sorted(
         entries,
         key=lambda entry: (
@@ -1033,10 +1030,18 @@ _STRICT_STAMP_FIELDS = (
 #: The thread's own mutable content: the thread owner auto-saves the artifact
 #: note and bumps the thread revision on every checkpoint. Forward-only advances
 #: of these two are adopted; see :func:`_adopted_thread_drift`.
-_THREAD_REVISION_FIELDS = ("threadRevision", "noteRevision")
+_THREAD_REVISION_FIELDS = (
+    "threadRevision",
+    "noteRevision",
+    "workspaceProjectionRevision",
+)
 #: Digests derived from that mutable content. They move with the revisions above,
 #: so they cannot be checked strictly without refusing every auto-save.
-_THREAD_DERIVED_FIELDS = ("noteFingerprint", "contextFingerprint")
+_THREAD_DERIVED_FIELDS = (
+    "noteFingerprint",
+    "contextFingerprint",
+    "workspaceProjectionStamp",
+)
 
 
 def require_same_context(
@@ -1150,9 +1155,7 @@ def _resolve_goal(goal_id: str, *, db_path: Path | str) -> GoalContext:
         raise ContextUnavailable(str(exc), detail={"reason": exc.code}) from exc
     intent = detail.get("intent")
     if not isinstance(intent, Mapping):
-        raise ContextUnavailable(
-            "选择的学习目标还没有意图版本，无法作为学习目标发送。"
-        )
+        raise ContextUnavailable("选择的学习目标还没有意图版本，无法作为学习目标发送。")
     description = intent.get("description")
     truncated = False
     if isinstance(description, str) and description.strip():
@@ -1192,11 +1195,8 @@ def _resolve_material(
         raise ContextNotFound("选择的学习单元或资料不存在。") from exc
     status = str(reading.get("status") or "UNLOCATABLE")
     segment = reading.get("segment")
-    text = (
-        str(segment.get("text") or "")
-        if isinstance(segment, Mapping)
-        else ""
-    )
+    raw_text = segment.get("text") if isinstance(segment, Mapping) else None
+    text = str(raw_text or "")
     # ``RESOLVED`` is exact character location; ``PAGE_SCOPE`` (PDF/PPTX) is the
     # page/slide the unit covers, which the reader already annotates with its
     # limitations. Both are usable material - the limitation travels into the
