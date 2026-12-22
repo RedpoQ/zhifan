@@ -27,11 +27,12 @@ MARKDOWN_RENDERER = REPO_ROOT / "frontend" / "src" / "components" / "ui" / "mark
 
 
 def test_default_registry_is_closed_and_contains_existing_renderers() -> None:
-    assert len(DEFAULT_REGISTRY) == 25
-    assert len({capability.id for capability in DEFAULT_REGISTRY}) == 25
+    assert len(DEFAULT_REGISTRY) == 26
+    assert len({capability.id for capability in DEFAULT_REGISTRY}) == 26
     assert capability_by_id("mermaid.diagram") is not None
     assert capability_by_id("openui.diagram") is not None
     assert capability_by_id("explainer.static_svg") is not None
+    assert capability_by_id("explainer.circuit_network") is not None
     assert capability_by_id("missing") is None
     assert all(capability.version >= 1 for capability in DEFAULT_REGISTRY)
 

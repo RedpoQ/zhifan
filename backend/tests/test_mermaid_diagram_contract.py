@@ -212,7 +212,7 @@ def test_text_alternative_is_bounded_and_non_string_is_empty() -> None:
 def test_registry_registers_mermaid_capability_and_schema_ref() -> None:
     capability = capability_by_id("mermaid.diagram")
     assert capability is not None
-    assert len(DEFAULT_REGISTRY) == 25
+    assert len(DEFAULT_REGISTRY) == 26
     assert capability.family == "mermaid_diagram"
     assert capability.schema_ref == SCHEMA_REF
     assert capability.needs == (

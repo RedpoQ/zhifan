@@ -10,8 +10,11 @@ a second one could answer them differently without anything noticing.
 This module is the single place that answers them, for one activity, as a closed
 document (:func:`contract_document`). What it owns and what it does not:
 
-* it owns the **shape** and its cross-field rules: one binding, one family of
-  parameters, one compute owner, one submission owner, one revision;
+* it owns the **shape** and its cross-field rules: a bounded set of
+  slider-to-display bindings, a bounded local state, a bounded set of registered
+  derivations, a bounded set of conditional rules, one family of parameters, one
+  compute owner, one submission owner, one revision; each collection has a named
+  ceiling and a contract over it is refused, not trimmed;
 * it does **not** own the arithmetic (``app.services.explainer_param_demo``),
   the component catalog (``app.services.agent.openui_catalog``), the capability
   registry (``app.services.visual_capability_routing``), the activity rows
@@ -22,7 +25,10 @@ document (:func:`contract_document`). What it owns and what it does not:
 * it writes nothing and serves nothing: no storage import, no connection, no
   HTTP, no model call. A parameter drag is local state by construction — the
   only field that can produce a learning fact is ``learner_action``, and it
-  names the existing domain entry rather than performing the write.
+  names the existing domain entry rather than performing the write. Conditional
+  display and conditional disable are *declarations*: the deciding function is
+  :func:`app.services.learning_ui_runtime.evaluate_conditional_rules`, so a
+  model that writes the document cannot get an expression of its own executed.
 
 Failure semantics: every rule raises :class:`LearningUIContractError`, never a
 half-valid contract. The browser sees the same document and rejects it at its
@@ -50,6 +56,13 @@ from types import MappingProxyType
 from typing import Any
 
 from app.services.explainer_demo_contract import FAMILY_PARAM_IDS
+from app.services.learning_ui_runtime import (
+    ConditionalRule,
+    LearningUIRuntimeError,
+    bindable_display_kind,
+    derivation_registration,
+    validate_condition_targets,
+)
 from app.services.visual_capability_routing import (
     VisualCapabilityError,
     capability_by_id,
@@ -69,13 +82,19 @@ TEXT_FALLBACK_ID = "text.markdown"
 TEXT_FAMILY = "text"
 MAX_REFERENCE_LENGTH = 80
 MAX_COMPONENT_ID_LENGTH = 64
+MAX_LOCAL_PARAMETERS = 8
+MAX_BINDINGS = 4
+MAX_DERIVATIONS = 4
+MAX_CONDITIONAL_RULES = 6
 
 CONTRACT_DOCUMENT_KEYS: tuple[str, ...] = (
     "contractVersion",
     "capabilityId",
     "activity",
     "localState",
-    "binding",
+    "bindings",
+    "derivations",
+    "conditions",
     "computation",
     "learnerAction",
     "revision",
@@ -113,6 +132,16 @@ def _callable_attribute(module: str, attribute: str) -> None:
         )
 
 
+def _catalog_schemas(capability: str) -> frozenset[str]:
+    from app.services.agent.openui_catalog import OPENUI_CATALOG_V2_SPEC
+
+    return frozenset(
+        f"openui:catalog_v2:{name}"
+        for name, spec in OPENUI_CATALOG_V2_SPEC.items()
+        if spec.capability == capability
+    )
+
+
 def submit_component_schemas() -> frozenset[str]:
     """The catalog v2 components whose own capability is ``submit``.
 
@@ -121,13 +150,7 @@ def submit_component_schemas() -> frozenset[str]:
     catalog's decision, and this contract must follow it without a second list.
     """
 
-    from app.services.agent.openui_catalog import OPENUI_CATALOG_V2_SPEC
-
-    return frozenset(
-        f"openui:catalog_v2:{name}"
-        for name, spec in OPENUI_CATALOG_V2_SPEC.items()
-        if spec.capability == SUBMIT_CAPABILITY
-    )
+    return _catalog_schemas(SUBMIT_CAPABILITY)
 
 
 def _submit_schema_ref(schema_ref: str) -> str:
@@ -167,8 +190,10 @@ def validate_param_contract_alignment(
 ) -> Mapping[str, ParamContractAlignment]:
     """Refuse a join whose capability cannot carry a deterministic contract.
 
-    Runs while this module imports, so a renamed or demoted capability fails the
-    import instead of producing a contract that points at nothing.
+    Runs while this module imports, so a renamed or demoted capability, or an
+    entry point that no longer exists in its owner, fails the import instead of
+    producing a contract that points at nothing. This is the single place that
+    proves the entry point callable: derivations only name the capability.
     """
 
     aligned: dict[str, ParamContractAlignment] = {}
@@ -192,6 +217,7 @@ def validate_param_contract_alignment(
                 "it needs local interaction and a deterministic compute owner"
             )
         _reference(row.entry_point, "alignment entry point", MAX_COMPONENT_ID_LENGTH)
+        _callable_attribute(capability.compute_owner, row.entry_point)
         aligned[row.family] = row
     return MappingProxyType(aligned)
 
@@ -269,20 +295,51 @@ class LocalParameter:
 
 @dataclass(frozen=True, slots=True)
 class ComponentBinding:
-    """The single link from one slider to one display component.
+    """One link from one slider to one display component.
 
-    Exactly one link is expressible: the field is a record, not a list, so a
-    second binding cannot be added without changing this contract on purpose.
+    This record is still single-link: a link is one source, one target and the
+    catalog role the target plays. Plurality lives in
+    :attr:`LearningUIContract.bindings`, a bounded tuple, so a second link is a
+    declared contract on purpose rather than a loosened field.
     """
 
     source_component_id: str
     target_component_id: str
+    target_schema_ref: str = DISPLAY_SCHEMA_REF
 
     def __post_init__(self) -> None:
         _reference(self.source_component_id, "binding source", MAX_COMPONENT_ID_LENGTH)
         _reference(self.target_component_id, "binding target", MAX_COMPONENT_ID_LENGTH)
         if self.source_component_id == self.target_component_id:
             raise LearningUIContractError("a component cannot bind to itself")
+        _reference(self.target_schema_ref, "target schema", MAX_COMPONENT_ID_LENGTH)
+        try:
+            bindable_display_kind(self.target_schema_ref)
+        except LearningUIRuntimeError as error:
+            raise LearningUIContractError(str(error)) from error
+
+    @property
+    def target_kind(self) -> str:
+        """The catalog variant the target plays; the catalogue's fact, not a copy."""
+
+        return resolve_schema_ref(self.target_schema_ref).variant
+
+
+@dataclass(frozen=True, slots=True)
+class DerivedComputation:
+    """One registered derivation feeding one component of this document.
+
+    Only the id is stored: which owner, entry point or kernel computes it is
+    ``DERIVED_COMPUTATION_REGISTRY``'s fact, and validation proves that row
+    exists. Nothing here carries arithmetic.
+    """
+
+    derivation_id: str
+    component_id: str
+
+    def __post_init__(self) -> None:
+        _reference(self.derivation_id, "derivation id", MAX_COMPONENT_ID_LENGTH)
+        _reference(self.component_id, "derivation component", MAX_COMPONENT_ID_LENGTH)
 
 
 @dataclass(frozen=True, slots=True)
@@ -363,7 +420,9 @@ class LearningUIContract:
     capability_id: str
     activity: ActivityIdentity
     local_state: tuple[LocalParameter, ...]
-    binding: ComponentBinding
+    bindings: tuple[ComponentBinding, ...]
+    derivations: tuple[DerivedComputation, ...]
+    conditions: tuple[ConditionalRule, ...]
     computation: DeterministicComputation
     learner_action: LearnerAction
     revision: RevisionBinding
@@ -374,14 +433,30 @@ class LearningUIContract:
         _reference(self.capability_id, "capability id", MAX_COMPONENT_ID_LENGTH)
         if not isinstance(self.local_state, tuple) or not self.local_state:
             raise LearningUIContractError("contract must declare its local parameters")
+        if len(self.local_state) > MAX_LOCAL_PARAMETERS:
+            raise LearningUIContractError(
+                f"contract declares more than {MAX_LOCAL_PARAMETERS} local parameters"
+            )
         for parameter in self.local_state:
             if not isinstance(parameter, LocalParameter):
                 raise LearningUIContractError(
                     "local state entries must be LocalParameter"
                 )
+        bounded = (
+            ("bindings", self.bindings, ComponentBinding, MAX_BINDINGS),
+            ("derivations", self.derivations, DerivedComputation, MAX_DERIVATIONS),
+            ("conditions", self.conditions, ConditionalRule, MAX_CONDITIONAL_RULES),
+        )
+        for label, collection, expected, ceiling in bounded:
+            if not isinstance(collection, tuple):
+                raise LearningUIContractError(f"{label} must be a tuple")
+            if len(collection) > ceiling:
+                raise LearningUIContractError(f"more than {ceiling} {label} declared")
+            for entry in collection:
+                if not isinstance(entry, expected):
+                    raise LearningUIContractError(f"{label} entries have wrong shape")
         shapes = (
             ("activity", self.activity, ActivityIdentity),
-            ("binding", self.binding, ComponentBinding),
             ("computation", self.computation, DeterministicComputation),
             ("learner action", self.learner_action, LearnerAction),
             ("revision", self.revision, RevisionBinding),
@@ -397,7 +472,7 @@ def validate_learning_ui_contract(contract: LearningUIContract) -> LearningUICon
 
     Each check points at an existing owner: the capability registry for the
     compute owner and the fallback chain, the demo contract for the family's
-    parameters, the OpenUI catalog v2 for the two bound components, and the
+    parameters, the OpenUI catalog v2 for each bound component's role, and the
     activity service for the activity kind. Reuse is checked, not asserted.
     """
 
@@ -443,18 +518,23 @@ def validate_learning_ui_contract(contract: LearningUIContract) -> LearningUICon
     component_ids = tuple(parameter.component_id for parameter in contract.local_state)
     if len(set(component_ids)) != len(component_ids):
         raise LearningUIContractError("two parameters cannot share one slider")
-    if contract.binding.source_component_id not in component_ids:
-        raise LearningUIContractError(
-            "binding source is not a declared local parameter"
-        )
-    if contract.learner_action.component_id in (
-        contract.binding.source_component_id,
-        contract.binding.target_component_id,
-        *component_ids,
-    ):
+    if not contract.bindings:
+        raise LearningUIContractError("contract must declare at least one binding")
+    targets = tuple(binding.target_component_id for binding in contract.bindings)
+    if len(set(targets)) != len(targets):
+        raise LearningUIContractError("two bindings cannot drive one display component")
+    for binding in contract.bindings:
+        if binding.source_component_id not in component_ids:
+            raise LearningUIContractError("binding source is not a local parameter")
+        if binding.target_component_id in component_ids:
+            raise LearningUIContractError("a slider cannot also be a bound display")
+    answer_id = contract.learner_action.component_id
+    if answer_id in component_ids or answer_id in targets:
         raise LearningUIContractError(
             "the answer component cannot be a slider or the display it binds"
         )
+    _validate_derivations(contract, targets)
+    _validate_conditions(contract)
 
     if contract.learner_action.action != SUBMIT_ACTION:
         raise LearningUIContractError("learner action must be the submission action")
@@ -478,15 +558,78 @@ def validate_learning_ui_contract(contract: LearningUIContract) -> LearningUICon
     return contract
 
 
+def _validate_derivations(
+    contract: LearningUIContract, targets: tuple[str, ...]
+) -> None:
+    """Every derivation is a registered row that computes its bound target.
+
+    Its declared catalog role must be the role the binding says the target plays.
+    """
+
+    roles = {
+        binding.target_component_id: binding.target_kind
+        for binding in contract.bindings
+    }
+    seen_derivations: set[str] = set()
+    seen_components: set[str] = set()
+    for derivation in contract.derivations:
+        if derivation.derivation_id in seen_derivations:
+            raise LearningUIContractError("two derivations cannot share one id")
+        if derivation.component_id in seen_components:
+            raise LearningUIContractError("one component cannot follow two derivations")
+        try:
+            registration = derivation_registration(derivation.derivation_id)
+        except LearningUIRuntimeError as error:
+            raise LearningUIContractError(str(error)) from error
+        if (
+            registration.capability_id is not None
+            and registration.capability_id != contract.capability_id
+        ):
+            raise LearningUIContractError(
+                "derivation belongs to a capability this contract does not own"
+            )
+        if derivation.component_id not in targets:
+            raise LearningUIContractError("derivation feeds an unbound component")
+        if roles[derivation.component_id] != registration.component_kind:
+            raise LearningUIContractError("derivation does not compute its role")
+        seen_derivations.add(derivation.derivation_id)
+        seen_components.add(derivation.component_id)
+
+
+def _validate_conditions(contract: LearningUIContract) -> None:
+    """Conditional rules may only name what this document declares.
+
+    The rules themselves are the runtime's vocabulary; what they are allowed to
+    name is this document's fact, so the call site supplies the declared
+    components and parameters.
+    """
+
+    try:
+        validate_condition_targets(
+            contract.conditions,
+            answer_component_id=contract.learner_action.component_id,
+            declared_components=tuple(
+                binding.target_component_id for binding in contract.bindings
+            ),
+            parameter_ids=tuple(
+                parameter.parameter_id for parameter in contract.local_state
+            ),
+        )
+    except LearningUIRuntimeError as error:
+        raise LearningUIContractError(str(error)) from error
+
+
 def build_learning_ui_contract(
     *,
     activity: ActivityIdentity,
     artifact_id: str,
     revision: int,
     local_state: Sequence[LocalParameter],
-    binding: ComponentBinding,
+    bindings: Sequence[ComponentBinding],
     answer_component_id: str,
     answer_schema_ref: str = ANSWER_SCHEMA_REF,
+    derivations: Sequence[DerivedComputation] = (),
+    conditions: Sequence[ConditionalRule] = (),
 ) -> LearningUIContract:
     """Assemble one contract and prove it against every owner it references.
 
@@ -494,7 +637,7 @@ def build_learning_ui_contract(
     demo contract's fact, so a caller that passes ``a``/``h``/``k`` gets the
     quadratic owner and cannot ask for arithmetic nobody implemented. The
     component that receives the learner's answer is separate from the bound
-    display: a drag is local, the answer is the only thing that leaves.
+    displays: a drag is local, the answer is the only thing that leaves.
     """
 
     parameters = tuple(local_state)
@@ -508,7 +651,9 @@ def build_learning_ui_contract(
         capability_id=alignment.capability_id,
         activity=activity,
         local_state=parameters,
-        binding=binding,
+        bindings=tuple(bindings),
+        derivations=tuple(derivations),
+        conditions=tuple(conditions),
         computation=DeterministicComputation(
             family=family,
             compute_owner=capability.compute_owner,
@@ -561,11 +706,32 @@ def contract_document(contract: LearningUIContract) -> dict[str, Any]:
             }
             for parameter in checked.local_state
         ],
-        "binding": {
-            "sourceComponentId": checked.binding.source_component_id,
-            "targetComponentId": checked.binding.target_component_id,
-            "bindProp": BIND_PROP,
-        },
+        "bindings": [
+            {
+                "sourceComponentId": binding.source_component_id,
+                "targetComponentId": binding.target_component_id,
+                "targetSchemaRef": binding.target_schema_ref,
+                "bindProp": BIND_PROP,
+            }
+            for binding in checked.bindings
+        ],
+        "derivations": [
+            {
+                "derivationId": derivation.derivation_id,
+                "componentId": derivation.component_id,
+            }
+            for derivation in checked.derivations
+        ],
+        "conditions": [
+            {
+                "componentId": rule.component_id,
+                "effect": rule.effect,
+                "parameterId": rule.when.parameter_id,
+                "comparison": rule.when.comparison,
+                "operand": rule.when.operand,
+            }
+            for rule in checked.conditions
+        ],
         "computation": {
             "family": checked.computation.family,
             "computeOwner": checked.computation.compute_owner,
@@ -596,12 +762,17 @@ __all__ = [
     "CONTRACT_VERSION",
     "CONTROL_SCHEMA_REF",
     "DISPLAY_SCHEMA_REF",
+    "MAX_BINDINGS",
+    "MAX_CONDITIONAL_RULES",
+    "MAX_DERIVATIONS",
+    "MAX_LOCAL_PARAMETERS",
     "SUBMISSION_ENTRY",
     "SUBMISSION_OWNER",
     "SUBMIT_ACTION",
     "TEXT_FALLBACK_ID",
     "ActivityIdentity",
     "ComponentBinding",
+    "DerivedComputation",
     "DeterministicComputation",
     "FallbackPlan",
     "LearnerAction",

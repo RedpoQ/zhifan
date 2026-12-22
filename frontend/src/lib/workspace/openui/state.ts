@@ -455,16 +455,31 @@ export function boundSliderReading(
   const target = nodes.find((candidate) => candidate.id === bind)
   if (!target || target.component !== 'slider') return null
 
-  const range = sliderRange(target)
+  return sliderReading(target, state)
+}
+
+/**
+ * 一个 slider 自己的当前读数：本地状态 → 卡片上的 `value` → `min`，夹到范围里。
+ *
+ * 这是「滑杆现在是多少」的**唯一**实现：渲染（`boundSliderReading`）与契约的条件
+ * 判定（`contractParameterValues`）都读它，所以不会出现旋钮在 0、条件却按 1 判定
+ * 的两份兜底。
+ */
+export function sliderReading(
+  node: OpenUIDocumentNode,
+  state: OpenUIInteractiveState,
+): OpenUIBoundSlider | null {
+  if (node.component !== 'slider') return null
+  const range = sliderRange(node)
   if (!range) return null
 
-  const stored = state.sliderValues[target.id]
-  const fallback = numberProp(target, 'value') ?? range.min
+  const stored = state.sliderValues[node.id]
+  const fallback = numberProp(node, 'value') ?? range.min
   const raw = typeof stored === 'number' && Number.isFinite(stored) ? stored : fallback
   const value = clamp(raw, range.min, range.max)
-  const label = typeof target.props.label === 'string' ? target.props.label : null
+  const label = typeof node.props.label === 'string' ? node.props.label : null
 
-  return { sliderId: target.id, label, value, min: range.min, max: range.max }
+  return { sliderId: node.id, label, value, min: range.min, max: range.max }
 }
 
 // ---------------------------------------------------------------------------
