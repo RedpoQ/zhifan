@@ -7,27 +7,25 @@ visible diff rather than a widening of what an answer can make the page do. Mode
 text never reaches it — the script reads the declarative ``explainer-data`` JSON
 node the template writes.
 
-Two halves, one page:
+The script **computes and formats nothing**. Every reading string it writes into
+the page was produced by the circuit owners on the Python side and shipped in the
+data node's ``frames``; the slider only selects a frame and inserts its strings.
+That is deliberate: ``f"{value:.6f}"`` rounds half to even and JavaScript's
+``toFixed`` rounds half away from zero, so a second formatter in the browser
+would print a different string than the owner for a value such as
+``122.0703125`` (``122.070312`` against ``122.070313``). With no arithmetic and no
+number formatting here, that class of drift cannot exist.
 
-* the DOM half reports height to the host frame protocol, fills the title and
-  summary, updates the reading cells of one sweep position and emits the existing
-  ``zhifan:explainer-snapshot`` / ``zhifan:explainer:snapshot`` messages;
-* ``circuitReadings`` is the browser twin of
-  :func:`app.services.circuit_network.solve_circuit_network` plus the reading
-  strings of :mod:`app.services.circuit_network_presentation`: the same node
-  order, the same modified nodal assembly order, the same partial-pivot
-  elimination and the same six-decimal formatting, so one drag cannot print a
-  number the Python owner would not. It is fenced by the ``circuit math``
-  sentinels because ``tests/test_controlled_circuit_template.py`` extracts it
-  verbatim and runs it under Node against the Python owner: two implementations
-  of one solve are allowed only while a test holds them equal.
+What is left is the DOM half: report height to the host frame protocol, fill the
+title and summary, write one frame's reading cells, clear them with dashes and a
+sentence when a frame is not solvable, and emit the existing
+``zhifan:explainer-snapshot`` / ``zhifan:explainer:snapshot`` messages. A frame
+that the owner classified as ``invalid`` or ``unknown`` carries no readings at
+all, so the page cannot show a number it was not given.
 
-Failure semantics are the owner's, not the page's: a swept value outside the
-declared resistance range reports ``invalid`` and a singular system reports
-``unknown``, and the page then shows dashes plus a sentence and no number at all.
-The script never writes a reading it did not solve, never writes a learning fact,
-and has no network, storage or cross-origin surface — the iframe runs it under
-``sandbox="allow-scripts"`` with ``default-src 'none'``.
+The script never writes a learning fact and has no network, storage or
+cross-origin surface — the iframe runs it under ``sandbox="allow-scripts"`` with
+``default-src 'none'``.
 """
 from __future__ import annotations
 
@@ -58,13 +56,22 @@ CIRCUIT_SCRIPT = """(function () {
     );
   }
 
+  function readingRows() {
+    return document.querySelectorAll("li.reading");
+  }
+
   function readingsText() {
-    var cells = document.querySelectorAll("[data-reading]");
+    var rows = readingRows();
     var parts = [];
     var index;
-    for (index = 0; index < cells.length; index += 1) {
-      parts.push(cells[index].getAttribute("data-reading") + " " +
-        cells[index].textContent);
+    var label;
+    var cell;
+    for (index = 0; index < rows.length; index += 1) {
+      label = rows[index].querySelector("strong");
+      cell = rows[index].querySelector("span");
+      parts.push(
+        (label ? label.textContent : "") + " " + (cell ? cell.textContent : "")
+      );
     }
     return parts.join("；");
   }
@@ -128,298 +135,23 @@ CIRCUIT_SCRIPT = """(function () {
     return;
   }
 
-  // --- circuit math: the twin of circuit_network.solve_circuit_network and of ---
-  // --- the circuit_network_presentation readings; the parity test extracts the ---
-  // --- bytes between the sentinels, so one drag cannot drift from the owner. ---
-  var CIRCUIT_ZERO_TOLERANCE = 1e-12;
-  var CIRCUIT_PIVOT_TOLERANCE = 1e-12;
-  var CIRCUIT_MIN_RESISTANCE_OHMS = 0.001;
-  var CIRCUIT_MAX_RESISTANCE_OHMS = 1000000;
-
-  function circuitNumber(value) {
-    var text = Number(value).toFixed(6);
-    text = text.replace(/0+$/, "").replace(/\\.$/, "");
-    if (text === "" || text === "-" || text === "-0") { return "0"; }
-    return text;
-  }
-
-  function circuitSigned(value) {
-    return Number(value) > 0 ? "+" + circuitNumber(value) : circuitNumber(value);
-  }
-
-  function circuitTidy(value) {
-    return Math.abs(Number(value)) < CIRCUIT_ZERO_TOLERANCE ? 0 : Number(value);
-  }
-
-  function circuitSolveLinear(matrix, rhs) {
-    var size = rhs.length;
-    var augmented = [];
-    var row;
-    var column;
-    var cell;
-    for (row = 0; row < size; row += 1) {
-      augmented.push(matrix[row].slice());
-      augmented[row].push(rhs[row]);
-    }
-    var scale = 0;
-    for (row = 0; row < size; row += 1) {
-      for (cell = 0; cell < size; cell += 1) {
-        if (Math.abs(matrix[row][cell]) > scale) {
-          scale = Math.abs(matrix[row][cell]);
-        }
-      }
-    }
-    if (scale === 0) { return null; }
-    var threshold = CIRCUIT_PIVOT_TOLERANCE * scale;
-    for (column = 0; column < size; column += 1) {
-      var pivot = column;
-      for (row = column + 1; row < size; row += 1) {
-        if (Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column])) {
-          pivot = row;
-        }
-      }
-      if (Math.abs(augmented[pivot][column]) <= threshold) { return null; }
-      if (pivot !== column) {
-        var swap = augmented[column];
-        augmented[column] = augmented[pivot];
-        augmented[pivot] = swap;
-      }
-      var pivotValue = augmented[column][column];
-      for (row = column + 1; row < size; row += 1) {
-        var factor = augmented[row][column] / pivotValue;
-        if (factor === 0) { continue; }
-        augmented[row][column] = 0;
-        for (cell = column + 1; cell <= size; cell += 1) {
-          augmented[row][cell] -= factor * augmented[column][cell];
-        }
-      }
-    }
-    var solution = [];
-    for (row = size - 1; row >= 0; row -= 1) {
-      var total = augmented[row][size];
-      for (column = row + 1; column < size; column += 1) {
-        total -= augmented[row][column] * solution[column];
-      }
-      solution[row] = total / augmented[row][row];
-    }
-    return solution;
-  }
-
-  function circuitReadings(payload, resistorId, valueOhms) {
-    var resistance = Number(valueOhms);
-    if (
-      !isFinite(resistance) ||
-      resistance < CIRCUIT_MIN_RESISTANCE_OHMS ||
-      resistance > CIRCUIT_MAX_RESISTANCE_OHMS
-    ) {
-      return { status: "invalid" };
-    }
-    var circuit = {
-      schema: payload.schema,
-      nodes: payload.nodes,
-      referenceNodeId: payload.referenceNodeId,
-      sources: payload.sources,
-      resistors: payload.resistors.map(function (resistor) {
-        if (resistor.id !== resistorId) { return resistor; }
-        return {
-          id: resistor.id,
-          fromNodeId: resistor.fromNodeId,
-          toNodeId: resistor.toNodeId,
-          resistanceOhms: resistance
-        };
-      })
-    };
-    var nodeIds = [];
-    var nodeIndex = {};
-    var nonReference = [];
-    var index;
-    for (index = 0; index < circuit.nodes.length; index += 1) {
-      nodeIds.push(circuit.nodes[index].id);
-    }
-    var reference = circuit.referenceNodeId;
-    for (index = 0; index < nodeIds.length; index += 1) {
-      if (nodeIds[index] !== reference) {
-        nodeIndex[nodeIds[index]] = nonReference.length;
-        nonReference.push(nodeIds[index]);
-      }
-    }
-    var sourceOffset = nonReference.length;
-    var size = sourceOffset + circuit.sources.length;
-    var matrix = [];
-    var rhs = [];
-    var row;
-    var cell;
-    for (row = 0; row < size; row += 1) {
-      matrix.push([]);
-      for (cell = 0; cell < size; cell += 1) { matrix[row].push(0); }
-      rhs.push(0);
-    }
-    var resistor;
-    for (index = 0; index < circuit.resistors.length; index += 1) {
-      resistor = circuit.resistors[index];
-      var conductance = 1 / Number(resistor.resistanceOhms);
-      if (resistor.fromNodeId !== reference) {
-        matrix[nodeIndex[resistor.fromNodeId]][nodeIndex[resistor.fromNodeId]] +=
-          conductance;
-        if (resistor.toNodeId !== reference) {
-          matrix[nodeIndex[resistor.fromNodeId]][nodeIndex[resistor.toNodeId]] -=
-            conductance;
-        }
-      }
-      if (resistor.toNodeId !== reference) {
-        matrix[nodeIndex[resistor.toNodeId]][nodeIndex[resistor.toNodeId]] +=
-          conductance;
-        if (resistor.fromNodeId !== reference) {
-          matrix[nodeIndex[resistor.toNodeId]][nodeIndex[resistor.fromNodeId]] -=
-            conductance;
-        }
-      }
-    }
-    var source;
-    for (index = 0; index < circuit.sources.length; index += 1) {
-      source = circuit.sources[index];
-      var columnIndex = sourceOffset + index;
-      if (source.positiveNodeId !== reference) {
-        matrix[nodeIndex[source.positiveNodeId]][columnIndex] -= 1;
-      }
-      if (source.negativeNodeId !== reference) {
-        matrix[nodeIndex[source.negativeNodeId]][columnIndex] += 1;
-      }
-      if (source.positiveNodeId !== reference) {
-        matrix[columnIndex][nodeIndex[source.positiveNodeId]] += 1;
-      }
-      if (source.negativeNodeId !== reference) {
-        matrix[columnIndex][nodeIndex[source.negativeNodeId]] -= 1;
-      }
-      rhs[columnIndex] = Number(source.voltageVolts);
-    }
-    var solved = circuitSolveLinear(matrix, rhs);
-    if (solved === null) { return { status: "unknown" }; }
-    var potentials = {};
-    potentials[reference] = 0;
-    for (index = 0; index < nodeIds.length; index += 1) {
-      if (nodeIds[index] !== reference) {
-        potentials[nodeIds[index]] =
-          circuitTidy(solved[nodeIndex[nodeIds[index]]]);
-      }
-    }
-    var sourceCurrents = {};
-    for (index = 0; index < circuit.sources.length; index += 1) {
-      sourceCurrents[circuit.sources[index].id] =
-        circuitTidy(solved[sourceOffset + index]);
-    }
-    var residuals = {};
-    for (index = 0; index < nodeIds.length; index += 1) {
-      residuals[nodeIds[index]] = 0;
-    }
-    for (index = 0; index < circuit.resistors.length; index += 1) {
-      resistor = circuit.resistors[index];
-      var branchCurrent =
-        (potentials[resistor.fromNodeId] - potentials[resistor.toNodeId]) /
-        Number(resistor.resistanceOhms);
-      residuals[resistor.fromNodeId] += branchCurrent;
-      residuals[resistor.toNodeId] -= branchCurrent;
-    }
-    for (index = 0; index < circuit.sources.length; index += 1) {
-      source = circuit.sources[index];
-      residuals[source.positiveNodeId] -= sourceCurrents[source.id];
-      residuals[source.negativeNodeId] += sourceCurrents[source.id];
-    }
-    var kclResidual = 0;
-    for (index = 0; index < nodeIds.length; index += 1) {
-      residuals[nodeIds[index]] = circuitTidy(residuals[nodeIds[index]]);
-      if (Math.abs(residuals[nodeIds[index]]) > kclResidual) {
-        kclResidual = Math.abs(residuals[nodeIds[index]]);
-      }
-    }
-    var nodePotentials = {};
-    for (index = 0; index < nodeIds.length; index += 1) {
-      var display = circuitNumber(potentials[nodeIds[index]]) + " V";
-      if (nodeIds[index] === reference) { display += "（参考地）"; }
-      nodePotentials[nodeIds[index]] = display;
-    }
-    var sources = {};
-    var deliveredTotal = 0;
-    for (index = 0; index < circuit.sources.length; index += 1) {
-      source = circuit.sources[index];
-      var voltage = Number(source.voltageVolts);
-      var current = sourceCurrents[source.id];
-      var deliveredPower = circuitTidy(voltage * current);
-      deliveredTotal += deliveredPower;
-      sources[source.id] = {
-        voltage: circuitNumber(voltage) + " V",
-        currentOutOfPositiveTerminal: circuitSigned(current) + " A",
-        deliveredPower: circuitNumber(deliveredPower) + " W"
-      };
-    }
-    var resistors = {};
-    var absorbedTotal = 0;
-    for (index = 0; index < circuit.resistors.length; index += 1) {
-      resistor = circuit.resistors[index];
-      var resistanceOhms = Number(resistor.resistanceOhms);
-      var drop = circuitTidy(
-        potentials[resistor.fromNodeId] - potentials[resistor.toNodeId]
-      );
-      var currentAmps = circuitTidy(drop / resistanceOhms);
-      var absorbedPower = circuitTidy(currentAmps * drop);
-      absorbedTotal += absorbedPower;
-      resistors[resistor.id] = {
-        resistance: circuitNumber(resistanceOhms) + " Ω",
-        current: circuitSigned(currentAmps) + " A",
-        voltageDrop: circuitSigned(drop) + " V",
-        powerAbsorbed: circuitNumber(absorbedPower) + " W",
-        currentConvention: resistor.fromNodeId + " → " + resistor.toNodeId,
-        actualDirection: currentAmps === 0
-          ? resistor.fromNodeId + " 与 " + resistor.toNodeId + " 等电势（零电流）"
-          : (currentAmps < 0 ? resistor.toNodeId : resistor.fromNodeId) +
-            " → " +
-            (currentAmps < 0 ? resistor.fromNodeId : resistor.toNodeId),
-        arrowDirection: currentAmps > 0
-          ? "forward"
-          : (currentAmps < 0 ? "reverse" : "zero")
-      };
-    }
-    var kvlResidual = 0;
-    for (index = 0; index < circuit.sources.length; index += 1) {
-      source = circuit.sources[index];
-      var residual = circuitTidy(Math.abs(
-        potentials[source.positiveNodeId] -
-        potentials[source.negativeNodeId] -
-        Number(source.voltageVolts)
-      ));
-      if (residual > kvlResidual) { kvlResidual = residual; }
-    }
-    var powerResidual = circuitTidy(Math.abs(deliveredTotal - absorbedTotal));
-    return {
-      status: "valid",
-      readings: {
-        nodePotentials: nodePotentials,
-        sources: sources,
-        resistors: resistors,
-        kclResidual: circuitNumber(kclResidual) + " A",
-        kvlResidual: circuitNumber(kvlResidual) + " V",
-        powerResidual: circuitNumber(powerResidual) + " W"
-      }
-    };
-  }
-  // --- end circuit math ---
-
   function setReading(key, value) {
     var target = document.getElementById("reading-" + key);
     if (target) { target.textContent = value; }
   }
 
   function applyReadings(readings) {
-    var circuit = data.circuit;
     var index;
     var identifier;
     var entry;
-    for (index = 0; index < circuit.nodes.length; index += 1) {
-      identifier = circuit.nodes[index].id;
+    var nodeIds = Object.keys(readings.nodePotentials);
+    for (index = 0; index < nodeIds.length; index += 1) {
+      identifier = nodeIds[index];
       setReading("node-" + identifier, readings.nodePotentials[identifier]);
     }
-    for (index = 0; index < circuit.sources.length; index += 1) {
-      identifier = circuit.sources[index].id;
+    var sourceIds = Object.keys(readings.sources);
+    for (index = 0; index < sourceIds.length; index += 1) {
+      identifier = sourceIds[index];
       entry = readings.sources[identifier];
       setReading("source-" + identifier + "-voltage", entry.voltage);
       setReading(
@@ -427,8 +159,9 @@ CIRCUIT_SCRIPT = """(function () {
       );
       setReading("source-" + identifier + "-power", entry.deliveredPower);
     }
-    for (index = 0; index < circuit.resistors.length; index += 1) {
-      identifier = circuit.resistors[index].id;
+    var resistorIds = Object.keys(readings.resistors);
+    for (index = 0; index < resistorIds.length; index += 1) {
+      identifier = resistorIds[index];
       entry = readings.resistors[identifier];
       setReading("resistor-" + identifier + "-resistance", entry.resistance);
       setReading("resistor-" + identifier + "-current", entry.current);
@@ -442,9 +175,11 @@ CIRCUIT_SCRIPT = """(function () {
   }
 
   function clearReadings() {
-    var cells = document.querySelectorAll("[data-reading]");
-    for (var index = 0; index < cells.length; index += 1) {
-      cells[index].textContent = "—";
+    var rows = readingRows();
+    var cell;
+    for (var index = 0; index < rows.length; index += 1) {
+      cell = rows[index].querySelector("span");
+      if (cell) { cell.textContent = "—"; }
     }
   }
 
@@ -452,39 +187,34 @@ CIRCUIT_SCRIPT = """(function () {
   var sweepLabel = document.getElementById("sweep-value");
   var notice = document.getElementById("sweep-notice");
 
+  function currentFrame() {
+    var frames = data.frames || [];
+    if (!frames.length) { return null; }
+    var index = slider ? Number(slider.value) : 0;
+    if (!(index >= 0 && index < frames.length)) { return frames[0]; }
+    return frames[index];
+  }
+
   function render() {
-    var value = Number(slider.value);
-    if (sweepLabel) { sweepLabel.textContent = circuitNumber(value) + " Ω"; }
-    if (value === Number(data.sweep.valueOhms)) {
-      applyReadings(data.readings);
+    var frame = currentFrame();
+    if (!frame) { return; }
+    if (sweepLabel) { sweepLabel.textContent = frame.label; }
+    if (frame.status === "valid" && frame.readings) {
+      applyReadings(frame.readings);
       if (notice) { notice.textContent = ""; }
-      reportHeight();
-      return;
-    }
-    var solved = circuitReadings(data.circuit, data.sweep.resistorId, value);
-    if (solved.status !== "valid") {
+    } else {
       clearReadings();
       if (notice) {
-        notice.textContent = solved.status === "unknown"
-          ? "R = " + circuitNumber(value) +
-            " Ω 时网络方程奇异，没有唯一解；本页不给出读数。"
-          : "R = " + circuitNumber(value) + " Ω 超出可求解范围；本页不给出读数。";
+        notice.textContent = frame.reasonCode
+          ? "该阻值下电路状态为 " + frame.reasonCode + "，本页不给出任何读数。"
+          : "该阻值下电路没有唯一解，本页不给出任何读数。";
       }
-      reportHeight();
-      return;
     }
-    applyReadings(solved.readings);
-    if (notice) { notice.textContent = ""; }
     reportHeight();
   }
 
-  if (slider) {
-    slider.addEventListener("input", render);
-    if (sweepLabel) {
-      sweepLabel.textContent = circuitNumber(Number(slider.value)) + " Ω";
-    }
-  }
-  reportHeight();
+  if (slider) { slider.addEventListener("input", render); }
+  render();
 })();
 """
 

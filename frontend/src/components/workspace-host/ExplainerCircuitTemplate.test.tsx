@@ -28,14 +28,14 @@ const CIRCUIT_HTML = `<!DOCTYPE html>
 <style>.explainer{}</style>
 </head>
 <body>
-<div class="explainer" data-circuit-template="controlled-circuit-template/v1">
+<div class="explainer circuit-template">
 <h1 id="title"></h1>
 <p class="summary" id="summary"></p>
-<div class="controls"><input type="range" id="sweep" min="5" max="100" step="5" value="10" aria-label="电阻 R（R1）"></div>
-<div class="panel"><ul class="states"><li><strong>节点 A 电势</strong><span id="reading-node-A" data-reading="节点 A 电势">12 V</span></li></ul></div>
+<div class="controls"><input type="range" id="sweep" min="0" max="2" step="1" value="0" aria-label="电阻扫描位置"></div>
+<div class="panel"><ul class="states"><li class="reading"><strong>节点 A 电势</strong><span id="reading-node-A">12 V</span></li></ul></div>
 <button type="button" id="snapshot">记录当前读数到笔记</button>
 </div>
-<script type="application/json" id="explainer-data">{"template":"controlled-circuit-template/v1","status":"valid","sweep":{"resistorId":"R1"}}</script>
+<script type="application/json" id="explainer-data">{"template":"controlled-circuit-template/v1","status":"valid"}</script>
 <script>(function () { "use strict"; })();</script>
 </body>
 </html>`
@@ -48,10 +48,10 @@ const DEGRADED_HTML = `<!DOCTYPE html>
 <style>.explainer{}</style>
 </head>
 <body>
-<div class="explainer" data-circuit-template="controlled-circuit-template/v1">
+<div class="explainer circuit-template">
 <h1 id="title"></h1>
 <p class="summary" id="summary"></p>
-<div class="panel"><h2 data-tone="warn">状态 invalid：存在开路支路</h2><p class="page">原因码：OPEN_CIRCUIT</p></div>
+<div class="panel"><h2>状态 invalid：存在开路支路</h2><p class="page">原因码：OPEN_CIRCUIT</p></div>
 </div>
 <script type="application/json" id="explainer-data">{"template":"controlled-circuit-template/v1","status":"invalid"}</script>
 <script>(function () { "use strict"; })();</script>
@@ -121,7 +121,7 @@ describe('受控电路模板走既有讲解路径', () => {
     expect(frame.getAttribute('sandbox')).not.toContain('allow-popups')
 
     const srcDoc = frame.getAttribute('srcdoc') ?? ''
-    expect(srcDoc).toContain('data-circuit-template="controlled-circuit-template/v1"')
+    expect(srcDoc).toContain('class="explainer circuit-template"')
     expect(srcDoc).toContain('id="explainer-data"')
     expect(srcDoc).toContain('id="reading-node-A"')
     expect(srcDoc).toContain('id="sweep"')

@@ -1,26 +1,28 @@
 """Versioned input and trusted HTML template for a multi-branch DC circuit (#1174).
 
 The activity this module renders is the first *controlled complex visualization*:
-a learner drags one branch resistance and reads the node potentials, branch
-currents and KCL/KVL residuals that the circuit owners already compute. What is
-owned where:
+a learner steps one branch resistance through a declared list of values and reads
+the node potentials, branch currents and KCL/KVL residuals that the circuit
+owners already compute. What is owned where:
 
 * the electrical quantities and the valid/invalid/unknown boundary status are
-  :func:`app.services.circuit_boundary.build_circuit_boundary`'s output; this
-  template never re-solves a network to draw a number, it only renders the
-  strings the owner returns, and it hands the owner's validated SVG through
-  unchanged;
+  :func:`app.services.circuit_boundary.build_circuit_boundary`'s output. The
+  template pre-solves one frame per declared sweep value and renders the strings
+  that owner returns; the frozen script only selects and inserts a frame, so no
+  number is solved or formatted a second time in the browser and the Python
+  formatting rule stays the only one;
 * identity (activity + Objective), revision, learner action and fallback come
   from :mod:`app.services.learning_ui_contract` records and constants, so a
-  circuit card cannot describe a different submission owner or fallback chain
-  than a parameter card does. The document this module builds is the same
+  circuit card cannot name a different submission owner or fallback chain than a
+  parameter card does, and the family→capability join is the same public
+  validator that module owns. The document this module builds is the same
   ``contractVersion`` / ``activity`` / ``learnerAction`` / ``revision`` /
   ``fallback`` shape, not a second protocol;
 * the capability entry, its ``needs``, its renderer, its compute owner and its
   fallback ids are :mod:`app.services.visual_capability_routing`'s facts; this
   module reads the registered entry instead of restating it, and the import-time
-  alignment below refuses a renamed capability, a non-local interaction or a
-  compute owner without the boundary entry point;
+  join below refuses a renamed capability, a non-local interaction or a compute
+  owner without the boundary entry point;
 * the HTML shell, the style block and the CSP meta are the existing trusted ones
   from :mod:`app.services.explainer_demo_templates`; the executable bytes are the
   frozen constant of :mod:`app.services.controlled_circuit_script`. Model text
@@ -29,18 +31,18 @@ owned where:
   data node.
 
 Failure semantics: the input contract is closed and versioned
-(:data:`INPUT_SCHEMA`), so a missing, unknown or wrongly typed field is refused
-with :class:`CircuitTemplateError` rather than half-rendered. A payload the owner
+(:data:`INPUT_SCHEMA`) and names one payload schema explicitly — a missing,
+unknown or wrongly typed field, or a circuit other than ``circuit-static/v2``, is
+refused with :class:`CircuitTemplateError` before any render. A payload the owner
 classifies as ``invalid`` or ``unknown`` renders the status card, the owner's
 reason and repair steps and **no reading at all** — no node potential, current,
-drop or power, and no placeholder number. A valid payload renders the readings
-plus one slider whose browser arithmetic is the frozen twin
-``controlled_circuit_script.circuitReadings``; when that twin cannot solve, the
-page shows dashes and a sentence instead of the last numbers it had.
+drop or power, and no placeholder number. The declared sweep values must start at
+the circuit's own resistance and be strictly increasing, so the label a frame
+shows and the frame it displays cannot disagree.
 
 The module writes nothing: no storage import, no connection, no model call. A
-drag is local state, the learner action names the existing submission owner
-rather than performing the write, and no reading is ever a learning fact.
+frame selection is local state, the learner action names the existing submission
+owner rather than performing the write, and no reading is ever a learning fact.
 """
 from __future__ import annotations
 
@@ -50,10 +52,15 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from app.services.circuit_boundary import STATUS_VALID, build_circuit_boundary
+from app.services.circuit_boundary import (
+    STATUS_VALID,
+    STATUSES,
+    build_circuit_boundary,
+)
 from app.services.circuit_network import (
     MAX_RESISTANCE_OHMS,
     MIN_RESISTANCE_OHMS,
+    PAYLOAD_SCHEMA,
     validate_multibranch_circuit,
 )
 from app.services.controlled_circuit_script import CIRCUIT_SCRIPT
@@ -63,6 +70,7 @@ from app.services.explainer_demo_templates import (
 )
 from app.services.learning_ui_contract import (
     ANSWER_SCHEMA_REF,
+    PARAM_CONTRACT_ALIGNMENT,
     SUBMISSION_ENTRY,
     SUBMISSION_OWNER,
     SUBMIT_ACTION,
@@ -71,6 +79,7 @@ from app.services.learning_ui_contract import (
     DeterministicComputation,
     FallbackPlan,
     LearnerAction,
+    LearningUIContractError,
     ParamContractAlignment,
     RevisionBinding,
     submit_component_schemas,
@@ -92,8 +101,11 @@ MAX_TITLE_CHARS = 200
 MAX_SUMMARY_CHARS = 4000
 MAX_REFERENCE_CHARS = 80
 MAX_COMPONENT_ID_CHARS = 64
+MIN_SWEEP_VALUES = 2
+MAX_SWEEP_VALUES = 16
 _CIRCUIT_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,15}$")
 _REFERENCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
+_PLACEHOLDER_RE = re.compile(r"__(CSP|STYLE|TEMPLATE|BODY|DATA|SCRIPT)__")
 
 _INPUT_KEYS = frozenset(
     {
@@ -109,11 +121,47 @@ _INPUT_KEYS = frozenset(
 )
 _ACTIVITY_KEYS = frozenset({"activityId", "activityKind", "objectiveId"})
 _REVISION_KEYS = frozenset({"artifactId", "revision"})
-_SWEEP_KEYS = frozenset({"resistorId", "minOhms", "maxOhms", "stepOhms"})
+_SWEEP_KEYS = frozenset({"resistorId", "valuesOhms"})
+_FRAME_KEYS = frozenset({"valueOhms", "label", "status", "reasonCode", "readings"})
+_READING_KEYS = frozenset(
+    {
+        "nodePotentials",
+        "sources",
+        "resistors",
+        "kclResidual",
+        "kvlResidual",
+        "powerResidual",
+    }
+)
+_DATA_KEYS = frozenset(
+    {
+        "template",
+        "contractVersion",
+        "capabilityId",
+        "status",
+        "title",
+        "summary",
+        "snapshotLabel",
+        "snapshotTemplate",
+        "frames",
+    }
+)
+_DEGRADED_DATA_KEYS = _DATA_KEYS - {"frames"}
 
 
 class CircuitTemplateError(ValueError):
     """An input outside the closed controlled-circuit template contract."""
+
+
+def _capability() -> Any:
+    capability = capability_by_id(CAPABILITY_ID)
+    if capability is None:
+        raise CircuitTemplateError(f"capability is not registered: {CAPABILITY_ID}")
+    if capability.compute_owner != COMPUTE_OWNER:
+        raise CircuitTemplateError(
+            f"capability {CAPABILITY_ID} does not name {COMPUTE_OWNER} as its owner"
+        )
+    return capability
 
 
 CIRCUIT_ALIGNMENT = validate_param_contract_alignment(
@@ -125,6 +173,11 @@ CIRCUIT_ALIGNMENT = validate_param_contract_alignment(
         ),
     )
 )
+if COMPUTATION_FAMILY in PARAM_CONTRACT_ALIGNMENT:
+    raise CircuitTemplateError(
+        "the circuit family must not shadow a parameter family in "
+        "learning_ui_contract.PARAM_CONTRACT_ALIGNMENT"
+    )
 
 
 def _text(value: Any) -> str:
@@ -141,19 +194,8 @@ def _literal(value: Any) -> str:
 
 
 def _decimal(value: float) -> str:
-    text = f"{float(value):.6f}".rstrip("0").rstrip(".")
+    text = f"{float(value):.10f}".rstrip("0").rstrip(".")
     return "0" if text in {"", "-0"} else text
-
-
-def _capability() -> Any:
-    capability = capability_by_id(CAPABILITY_ID)
-    if capability is None:
-        raise CircuitTemplateError(f"capability is not registered: {CAPABILITY_ID}")
-    if capability.compute_owner != COMPUTE_OWNER:
-        raise CircuitTemplateError(
-            f"capability {CAPABILITY_ID} does not name {COMPUTE_OWNER} as its owner"
-        )
-    return capability
 
 
 def _mapping(value: Any, label: str) -> Mapping[str, Any]:
@@ -203,15 +245,22 @@ def _number(value: Any, label: str) -> float:
     return number
 
 
+def _contract_error(error: LearningUIContractError) -> CircuitTemplateError:
+    return CircuitTemplateError(str(error))
+
+
 def _activity(value: Any) -> dict[str, str]:
     data = _closed(value, _ACTIVITY_KEYS, "activity")
-    identity = ActivityIdentity(
-        activity_id=_reference(data["activityId"], "activity id"),
-        activity_kind=_reference(
-            data["activityKind"], "activity kind", MAX_COMPONENT_ID_CHARS
-        ),
-        objective_id=_reference(data["objectiveId"], "objective id"),
-    )
+    try:
+        identity = ActivityIdentity(
+            activity_id=_reference(data["activityId"], "activity id"),
+            activity_kind=_reference(
+                data["activityKind"], "activity kind", MAX_COMPONENT_ID_CHARS
+            ),
+            objective_id=_reference(data["objectiveId"], "objective id"),
+        )
+    except LearningUIContractError as error:
+        raise _contract_error(error) from error
     from app.services.activity_service import ACTIVITY_KINDS
 
     if identity.activity_kind not in ACTIVITY_KINDS:
@@ -225,23 +274,29 @@ def _activity(value: Any) -> dict[str, str]:
 
 def _revision(value: Any) -> dict[str, Any]:
     data = _closed(value, _REVISION_KEYS, "revision")
-    binding = RevisionBinding(
-        artifact_id=_reference(data["artifactId"], "artifact id"),
-        revision=data["revision"],
-    )
+    try:
+        binding = RevisionBinding(
+            artifact_id=_reference(data["artifactId"], "artifact id"),
+            revision=data["revision"],
+        )
+    except LearningUIContractError as error:
+        raise _contract_error(error) from error
     return {"artifactId": binding.artifact_id, "revision": binding.revision}
 
 
 def _learner_action(answer_component_id: Any) -> dict[str, str]:
-    action = LearnerAction(
-        action=SUBMIT_ACTION,
-        component_id=_reference(
-            answer_component_id, "answer component", MAX_COMPONENT_ID_CHARS
-        ),
-        component_schema_ref=ANSWER_SCHEMA_REF,
-        submission_owner=SUBMISSION_OWNER,
-        submission_entry=SUBMISSION_ENTRY,
-    )
+    try:
+        action = LearnerAction(
+            action=SUBMIT_ACTION,
+            component_id=_reference(
+                answer_component_id, "answer component", MAX_COMPONENT_ID_CHARS
+            ),
+            component_schema_ref=ANSWER_SCHEMA_REF,
+            submission_owner=SUBMISSION_OWNER,
+            submission_entry=SUBMISSION_ENTRY,
+        )
+    except LearningUIContractError as error:
+        raise _contract_error(error) from error
     if action.component_schema_ref not in submit_component_schemas():
         raise CircuitTemplateError(
             f"answer component {ANSWER_SCHEMA_REF} cannot submit in catalog v2"
@@ -256,10 +311,13 @@ def _learner_action(answer_component_id: Any) -> dict[str, str]:
 
 
 def _fallback(capability: Any) -> dict[str, Any]:
-    plan = FallbackPlan(
-        capability_ids=capability.fallback_ids,
-        text_capability_id=TEXT_FALLBACK_ID,
-    )
+    try:
+        plan = FallbackPlan(
+            capability_ids=capability.fallback_ids,
+            text_capability_id=TEXT_FALLBACK_ID,
+        )
+    except LearningUIContractError as error:
+        raise _contract_error(error) from error
     text_capability = capability_by_id(plan.text_capability_id)
     if text_capability is None or text_capability.family != TEXT_FAMILY:
         raise CircuitTemplateError("text fallback must be a registered text capability")
@@ -292,37 +350,90 @@ def _sweep_shape(value: Any) -> dict[str, Any]:
     resistor_id = data["resistorId"]
     if not isinstance(resistor_id, str) or not _CIRCUIT_ID_RE.match(resistor_id):
         raise CircuitTemplateError("sweep.resistorId must be a circuit identifier")
-    minimum = _number(data["minOhms"], "sweep.minOhms")
-    maximum = _number(data["maxOhms"], "sweep.maxOhms")
-    step = _number(data["stepOhms"], "sweep.stepOhms")
-    if minimum <= 0 or minimum >= maximum:
-        raise CircuitTemplateError("sweep range must be increasing and positive")
-    if step <= 0 or step > maximum - minimum:
-        raise CircuitTemplateError("sweep.stepOhms must fit inside the range")
-    if minimum < MIN_RESISTANCE_OHMS or maximum > MAX_RESISTANCE_OHMS:
+    raw_values = data["valuesOhms"]
+    if not isinstance(raw_values, list) or not (
+        MIN_SWEEP_VALUES <= len(raw_values) <= MAX_SWEEP_VALUES
+    ):
         raise CircuitTemplateError(
-            "sweep range must stay inside the declared resistance bounds"
+            "sweep.valuesOhms must list between "
+            f"{MIN_SWEEP_VALUES} and {MAX_SWEEP_VALUES} resistances"
         )
-    return {
-        "resistorId": resistor_id,
-        "minOhms": minimum,
-        "maxOhms": maximum,
-        "stepOhms": step,
-    }
+    values = [
+        _number(item, f"sweep.valuesOhms[{index}]")
+        for index, item in enumerate(raw_values)
+    ]
+    for previous, current in zip(values, values[1:], strict=False):
+        if current <= previous:
+            raise CircuitTemplateError("sweep.valuesOhms must be strictly increasing")
+    if values[0] < MIN_RESISTANCE_OHMS or values[-1] > MAX_RESISTANCE_OHMS:
+        raise CircuitTemplateError(
+            "sweep.valuesOhms must stay inside the declared resistance bounds"
+        )
+    return {"resistorId": resistor_id, "valuesOhms": values}
 
 
-def _sweep_target(circuit: Mapping[str, Any], sweep: Mapping[str, Any]) -> Any:
+def _circuit(value: Any) -> dict[str, Any]:
+    circuit = dict(_mapping(value, "circuit"))
+    if circuit.get("schema") != PAYLOAD_SCHEMA:
+        raise CircuitTemplateError(f"circuit.schema must be {PAYLOAD_SCHEMA!r}")
+    return circuit
+
+
+def _sweep_start(circuit: Mapping[str, Any], sweep: Mapping[str, Any]) -> None:
     resistors = {str(item["id"]): item for item in circuit["resistors"]}
     target = resistors.get(str(sweep["resistorId"]))
     if target is None:
         raise CircuitTemplateError("sweep.resistorId must name a declared resistor")
-    value = float(target["resistanceOhms"])
-    if value < float(sweep["minOhms"]) or value > float(sweep["maxOhms"]):
-        raise CircuitTemplateError("sweep range must contain the declared resistance")
-    return value
+    declared = float(target["resistanceOhms"])
+    if float(sweep["valuesOhms"][0]) != declared:
+        raise CircuitTemplateError(
+            "sweep.valuesOhms must start at the declared resistance"
+        )
 
 
-def _normalized(payload: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+def circuit_readings(
+    payload: Any, resistor_id: str, value_ohms: float
+) -> dict[str, Any]:
+    """One sweep value's readings, produced by the circuit owners.
+
+    The single source of every number and every reading string the template
+    shows: the boundary owner decides the status and formats the readings, so the
+    frames below cannot drift from the solver or from each other.
+    """
+    circuit = validate_multibranch_circuit(payload)
+    resistors = [
+        {**item, "resistanceOhms": float(value_ohms)}
+        if str(item["id"]) == resistor_id
+        else item
+        for item in circuit["resistors"]
+    ]
+    result = build_circuit_boundary({**circuit, "resistors": resistors})
+    if result["status"] != STATUS_VALID:
+        return {"status": result["status"], "reasonCode": result["reasonCode"]}
+    return {"status": STATUS_VALID, "readings": result["readings"]}
+
+
+def _frames(
+    circuit: Mapping[str, Any], sweep: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    frames: list[dict[str, Any]] = []
+    for value in sweep["valuesOhms"]:
+        result = circuit_readings(circuit, str(sweep["resistorId"]), float(value))
+        frames.append(
+            {
+                "valueOhms": float(value),
+                "label": f"{_decimal(value)} Ω",
+                "status": result["status"],
+                "reasonCode": result.get("reasonCode"),
+                "readings": result.get("readings"),
+            }
+        )
+    return frames
+
+
+def _normalized(
+    payload: Any, *, with_frames: bool
+) -> tuple[dict[str, Any], dict[str, Any]]:
     data = _closed(payload, _INPUT_KEYS, "input")
     if data["schema"] != INPUT_SCHEMA:
         raise CircuitTemplateError(f"schema must be {INPUT_SCHEMA!r}")
@@ -338,53 +449,81 @@ def _normalized(payload: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         "learnerAction": _learner_action(data["answerComponentId"]),
         "fallback": _fallback(capability),
         "computation": _computation(capability),
-        "circuit": dict(_mapping(data["circuit"], "circuit")),
+        "circuit": _circuit(data["circuit"]),
         "sweep": _sweep_shape(data["sweep"]),
     }
     boundary = build_circuit_boundary(normalized["circuit"])
     if boundary["status"] == STATUS_VALID:
         normalized["circuit"] = validate_multibranch_circuit(normalized["circuit"])
-        value = _sweep_target(normalized["circuit"], normalized["sweep"])
-        normalized["sweep"] = {**normalized["sweep"], "valueOhms": value}
+        _sweep_start(normalized["circuit"], normalized["sweep"])
+        if with_frames:
+            normalized["frames"] = _frames(normalized["circuit"], normalized["sweep"])
     return normalized, boundary
 
 
 def validate_controlled_circuit_input(payload: Any) -> dict[str, Any]:
     """Validate the versioned template input and return its normalized form.
 
-    The sweep axis gains its ``valueOhms`` only for a ``valid`` circuit: an
-    unsolvable network has no declared resistance for the slider to sit on.
+    The sweep frames are built only for a ``valid`` circuit: an unsolvable
+    network has no declared resistance for the slider to sit on.
     """
-    return _normalized(payload)[0]
+    return _normalized(payload, with_frames=False)[0]
 
 
-def circuit_readings(
-    payload: Any, resistor_id: str, value_ohms: float
-) -> dict[str, Any]:
-    """One sweep position's readings, produced by the circuit owners.
-
-    The Python half of the browser twin in
-    :mod:`app.services.controlled_circuit_script`: the same boundary entry point
-    decides the status, so a parity test can hold the two implementations equal.
-    """
-    circuit = validate_multibranch_circuit(payload)
-    resistors = [
-        {**item, "resistanceOhms": float(value_ohms)}
-        if str(item["id"]) == resistor_id
-        else item
-        for item in circuit["resistors"]
-    ]
-    result = build_circuit_boundary({**circuit, "resistors": resistors})
-    if result["status"] != STATUS_VALID:
-        return {"status": result["status"], "reasonCode": result["reasonCode"]}
-    return {"status": STATUS_VALID, "readings": result["readings"]}
+def validate_controlled_circuit_data_node(data: Any) -> None:
+    """Validate one rendered ``explainer-data`` node against this contract."""
+    parsed = _mapping(data, "explainer-data")
+    status = parsed.get("status")
+    if status not in STATUSES:
+        raise CircuitTemplateError("explainer-data status is unsupported")
+    expected = _DATA_KEYS if status == STATUS_VALID else _DEGRADED_DATA_KEYS
+    if frozenset(parsed) != expected:
+        raise CircuitTemplateError("explainer-data fields are not the template's")
+    if parsed["template"] != DOCUMENT_SCHEMA:
+        raise CircuitTemplateError("explainer-data template version is unsupported")
+    if parsed["contractVersion"] != INPUT_SCHEMA:
+        raise CircuitTemplateError("explainer-data contract version is unsupported")
+    if parsed["capabilityId"] != CAPABILITY_ID:
+        raise CircuitTemplateError("explainer-data capability is not this template's")
+    for key in ("title", "summary"):
+        _bounded_text(parsed[key], f"explainer-data {key}", MAX_SUMMARY_CHARS)
+    if parsed["snapshotLabel"] != SNAPSHOT_LABEL:
+        raise CircuitTemplateError(
+            "explainer-data snapshot label is not the template's"
+        )
+    if parsed["snapshotTemplate"] != SNAPSHOT_TEMPLATE:
+        raise CircuitTemplateError(
+            "explainer-data snapshot template is not the template's"
+        )
+    if status != STATUS_VALID:
+        return
+    frames = parsed["frames"]
+    if not isinstance(frames, list) or not (
+        MIN_SWEEP_VALUES <= len(frames) <= MAX_SWEEP_VALUES
+    ):
+        raise CircuitTemplateError("explainer-data frames are not a bounded list")
+    for frame in frames:
+        checked = _closed(frame, _FRAME_KEYS, "frame")
+        _number(checked["valueOhms"], "frame value")
+        _bounded_text(checked["label"], "frame label", MAX_SUMMARY_CHARS)
+        if checked["status"] not in STATUSES:
+            raise CircuitTemplateError("frame status is unsupported")
+        if checked["status"] == STATUS_VALID:
+            readings = _closed(checked["readings"], _READING_KEYS, "frame readings")
+            for group in ("nodePotentials", "sources", "resistors"):
+                if not isinstance(readings[group], Mapping):
+                    raise CircuitTemplateError(
+                        f"frame readings {group} is not an object"
+                    )
+        elif checked["readings"] is not None:
+            raise CircuitTemplateError("a non-valid frame cannot carry readings")
 
 
 def _reading_cell(key: str, label: str, value: Any) -> str:
     return (
-        f"<li><strong>{_text(label)}</strong>"
-        f'<span id="reading-{key}" data-reading="{_text(label)}">'
-        f"{_text(value)}</span></li>"
+        '<li class="reading">'
+        f"<strong>{_text(label)}</strong>"
+        f'<span id="reading-{key}">{_text(value)}</span></li>'
     )
 
 
@@ -475,25 +614,24 @@ def _readings_panel(boundary: Mapping[str, Any]) -> str:
 def _valid_body(inputs: Mapping[str, Any], boundary: Mapping[str, Any]) -> str:
     sweep = inputs["sweep"]
     resistor_id = str(sweep["resistorId"])
+    start = float(sweep["valuesOhms"][0])
     caption = (
-        f"网络示意图：R（{resistor_id}）= {_decimal(sweep['valueOhms'])} Ω "
-        "的静态切面；拖动滑杆只重算下方读数，不重画本图。"
+        f"网络示意图：R（{resistor_id}）= {_decimal(start)} Ω "
+        "的静态切面；改变滑杆位置只切换下方读数，不重画本图。"
     )
     figure = (
-        '<figure class="panel">'
+        '<div class="panel">'
         f'<div role="img" aria-label="多支路直流电路静态示意图">{boundary["svg"]}</div>'
-        f'<figcaption class="summary">{_text(caption)}</figcaption>'
-        "</figure>"
+        f'<p class="summary">{_text(caption)}</p>'
+        "</div>"
     )
+    last_index = len(sweep["valuesOhms"]) - 1
     controls = (
         '<div class="controls">'
         f'<span class="step-label">R（{_text(resistor_id)}）</span>'
-        f'<input type="range" id="sweep" min="{_decimal(sweep["minOhms"])}" '
-        f'max="{_decimal(sweep["maxOhms"])}" step="{_decimal(sweep["stepOhms"])}" '
-        f'value="{_decimal(sweep["valueOhms"])}" '
-        f'aria-label="电阻 R（{_text(resistor_id)}）">'
-        f'<span class="step-label" id="sweep-value">'
-        f"{_decimal(sweep['valueOhms'])} Ω</span>"
+        f'<input type="range" id="sweep" min="0" max="{last_index}" step="1" '
+        'value="0" aria-label="电阻扫描位置">'
+        f'<span class="step-label" id="sweep-value">{_decimal(start)} Ω</span>'
         "</div>"
     )
     return (
@@ -511,7 +649,7 @@ def _degraded_body(boundary: Mapping[str, Any]) -> str:
     steps = "".join(f"<li>{_text(step)}</li>" for step in boundary["steps"])
     return (
         '<div class="panel">'
-        f'<h2 data-tone="warn">状态 {_text(boundary["status"])}：'
+        f'<h2>状态 {_text(boundary["status"])}：'
         f'{_text(boundary["reason"])}</h2>'
         f'<p class="page">原因码：{_text(boundary["reasonCode"])}</p>'
         '<p class="page">本页不输出节点电势、支路电流、压降或功率读数，'
@@ -532,7 +670,7 @@ _SHELL = """<!DOCTYPE html>
 <style>__STYLE__</style>
 </head>
 <body>
-<div class="explainer" data-circuit-template="__TEMPLATE__">
+<div class="explainer circuit-template">
 <h1 id="title"></h1>
 <p class="summary" id="summary"></p>
 __BODY__
@@ -556,15 +694,9 @@ def _data_node(
         "summary": inputs["summaryMarkdown"],
         "snapshotLabel": SNAPSHOT_LABEL,
         "snapshotTemplate": SNAPSHOT_TEMPLATE,
-        "limits": {
-            "minResistanceOhms": MIN_RESISTANCE_OHMS,
-            "maxResistanceOhms": MAX_RESISTANCE_OHMS,
-        },
     }
     if boundary["status"] == STATUS_VALID:
-        data["circuit"] = inputs["circuit"]
-        data["sweep"] = inputs["sweep"]
-        data["readings"] = boundary["readings"]
+        data["frames"] = inputs["frames"]
     return data
 
 
@@ -574,14 +706,17 @@ def _render_html(inputs: Mapping[str, Any], boundary: Mapping[str, Any]) -> str:
         if boundary["status"] == STATUS_VALID
         else _degraded_body(boundary)
     )
-    return (
-        _SHELL.replace("__CSP__", CONTENT_SECURITY_POLICY)
-        .replace("__STYLE__", trusted_style())
-        .replace("__TEMPLATE__", DOCUMENT_SCHEMA)
-        .replace("__BODY__", body)
-        .replace("__DATA__", _literal(_data_node(inputs, boundary)))
-        .replace("__SCRIPT__", CIRCUIT_SCRIPT)
-    )
+    data = _data_node(inputs, boundary)
+    validate_controlled_circuit_data_node(data)
+    values = {
+        "CSP": CONTENT_SECURITY_POLICY,
+        "STYLE": trusted_style(),
+        "TEMPLATE": DOCUMENT_SCHEMA,
+        "BODY": body,
+        "DATA": _literal(data),
+        "SCRIPT": CIRCUIT_SCRIPT,
+    }
+    return _PLACEHOLDER_RE.sub(lambda match: values[match.group(1)], _SHELL)
 
 
 def build_controlled_circuit_document(payload: Any) -> dict[str, Any]:
@@ -592,7 +727,7 @@ def build_controlled_circuit_document(payload: Any) -> dict[str, Any]:
     ``degraded``/``reason``/``textAlternative``) plus the contract blocks and the
     owner's readings, so no second artifact protocol is introduced.
     """
-    inputs, boundary = _normalized(payload)
+    inputs, boundary = _normalized(payload, with_frames=True)
     valid = boundary["status"] == STATUS_VALID
     text_alternative = boundary["textAlternative"]
     document: dict[str, Any] = {
@@ -641,5 +776,6 @@ __all__ = [
     "build_controlled_circuit_document",
     "circuit_readings",
     "render_controlled_circuit_html",
+    "validate_controlled_circuit_data_node",
     "validate_controlled_circuit_input",
 ]

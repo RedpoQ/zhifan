@@ -1,24 +1,27 @@
-"""Controlled circuit template: versioned input, safe degradation, twin parity (#1174).
+"""Controlled circuit template: versioned input, safe degradation, read path (#1174).
 
 What these cases hold down, and why each one exists:
 
-* the input contract is **closed and versioned**: a missing field, an unknown
-  field, a wrong schema, a sweep that does not name a declared resistor or a
-  range outside the declared resistance bounds is refused, so a half-valid input
-  cannot reach the renderer;
-* the renderer **consumes the boundary owner's output**. The readings shown are
-  the strings ``build_circuit_boundary`` returns, the schematic is the owner's
-  allowlisted SVG, and no electrical quantity is recomputed here;
+* the input contract is **closed and versioned**, names one payload schema and
+  one sweep grid: a missing or unknown field, a circuit that is not
+  ``circuit-static/v2``, a sweep that does not start at the circuit's own
+  resistance, a value outside the declared resistance bounds or a list that is
+  not strictly increasing is refused before any render;
+* the renderer **consumes the boundary owner's output**. It pre-solves one frame
+  per sweep value and ships the owner's strings, so the frozen script selects a
+  frame instead of solving or formatting one: the browser has no number
+  formatter, which is what keeps ``122.0703125`` from printing ``122.070313``
+  (JavaScript) where the owner prints ``122.070312`` (Python half-to-even);
 * an ``invalid`` or ``unknown`` status renders **no reading at all** — no node
   potential, current, drop or power, no slider and no snapshot button, only the
   status card, the reason code and the owner's repair steps;
 * the document reuses the Learning UI Contract records for identity, revision,
   learner action and fallback, and the registry entry for the capability, the
   compute owner and the fallback chain: each is compared against its owner, not
-  restated;
-* the browser twin in ``controlled_circuit_script`` is executed under Node and
-  compared with the Python owner for a sweep of resistance values, because two
-  implementations of one solve are allowed only while a test holds them equal.
+  restated, and the circuit family must stay out of the parameter family join;
+* the HTML survives the **read path**: ``validate_interactive_html`` accepts the
+  registered frozen script and ``project_known_script`` keeps the document
+  instead of dropping it to an empty string.
 
 ``SINGULAR_NETWORK`` is not reachable through the closed ``circuit-static/v2``
 contract: a redundant or conflicting ideal-source constraint is refused by the
@@ -45,6 +48,8 @@ from app.services import (
     circuit_network,
     controlled_circuit_script,
     controlled_circuit_template as template,
+    explainer_document,
+    explainer_projection,
     learning_ui_contract,
     visual_capability_routing,
 )
@@ -55,7 +60,17 @@ SERVICE_DIR = REPO_ROOT / "backend" / "app" / "services"
 TEMPLATE_PATH = SERVICE_DIR / "controlled_circuit_template.py"
 SCRIPT_PATH = SERVICE_DIR / "controlled_circuit_script.py"
 READING_ID_RE = re.compile(r'id="reading-[A-Za-z0-9:-]+"')
+DATA_NODE_RE = re.compile(
+    r'<script type="application/json" id="explainer-data">(.*?)</script>',
+    re.DOTALL,
+)
 FORBIDDEN_SCRIPT_TOKENS = (
+    "toFixed",
+    "Math.",
+    "circuitReadings",
+    "solve",
+    "parseFloat",
+    "parseInt",
     "innerHTML",
     "outerHTML",
     "insertAdjacentHTML",
@@ -68,6 +83,11 @@ FORBIDDEN_SCRIPT_TOKENS = (
     "sessionStorage",
     "importScripts",
 )
+
+#: A resistance whose exact decimal expansion ends in a tie at six places, so
+#: ``f"{value:.6f}"`` (half to even) and ``toFixed(6)`` (half away from zero)
+#: disagree. The template must show the owner's string, not a second formatter's.
+TIE_RESISTANCE = 122.0703125
 
 
 def _circuit() -> dict[str, Any]:
@@ -92,7 +112,7 @@ def _circuit() -> dict[str, Any]:
 
 
 def _sweep() -> dict[str, Any]:
-    return {"resistorId": "R1", "minOhms": 5, "maxOhms": 100, "stepOhms": 5}
+    return {"resistorId": "R1", "valuesOhms": [10, 20, 40]}
 
 
 def _input(**overrides: Any) -> dict[str, Any]:
@@ -116,13 +136,25 @@ def _input(**overrides: Any) -> dict[str, Any]:
     return payload
 
 
+def _data_node(html: str) -> dict[str, Any]:
+    match = DATA_NODE_RE.search(html)
+    assert match is not None
+    return json.loads(match.group(1))
+
+
 def _rendered_readings(html: str) -> dict[str, str]:
     return dict(
         re.findall(
-            r'id="reading-([A-Za-z0-9:-]+)" data-reading="[^"]*">([^<]*)</span>',
+            r'id="reading-([A-Za-z0-9:-]+)">([^<]*)</span>',
             html,
         )
     )
+
+
+def _body_of(html: str) -> str:
+    _, _, rest = html.partition("<body>")
+    body, _, _ = rest.partition('<script type="application/json"')
+    return body
 
 
 def test_valid_input_is_normalized_and_keeps_the_version() -> None:
@@ -130,8 +162,8 @@ def test_valid_input_is_normalized_and_keeps_the_version() -> None:
 
     assert normalized["schema"] == template.INPUT_SCHEMA
     assert template.INPUT_SCHEMA == "controlled-circuit-input/v1"
-    assert normalized["sweep"]["valueOhms"] == 10
     assert normalized["circuit"]["schema"] == circuit_network.PAYLOAD_SCHEMA
+    assert normalized["sweep"]["valuesOhms"] == [10, 20, 40]
     assert normalized["activity"]["activityKind"] == "practice"
     assert normalized["revision"] == {"artifactId": "artifact-circuit-1", "revision": 2}
 
@@ -144,9 +176,13 @@ def test_valid_input_is_normalized_and_keeps_the_version() -> None:
         {"schema": "controlled-circuit-input/v2"},
         {"unexpected": 1},
         {"sweep": {**_sweep(), "resistorId": "R9"}},
-        {"sweep": {**_sweep(), "minOhms": 11}},
-        {"sweep": {**_sweep(), "maxOhms": 2000000}},
-        {"sweep": {**_sweep(), "stepOhms": 0}},
+        {"sweep": {**_sweep(), "valuesOhms": [20, 30]}},
+        {"sweep": {**_sweep(), "valuesOhms": [10, 10, 20]}},
+        {"sweep": {**_sweep(), "valuesOhms": [10, 40, 20]}},
+        {"sweep": {**_sweep(), "valuesOhms": [10]}},
+        {"sweep": {**_sweep(), "valuesOhms": [10, 2000000]}},
+        {"sweep": {**_sweep(), "valuesOhms": [10, "20"]}},
+        {"sweep": {"resistorId": "R1", "minOhms": 5, "maxOhms": 100, "stepOhms": 5}},
         {"activity": {"activityId": "a", "activityKind": "nope", "objectiveId": "o"}},
         {"revision": {"artifactId": "artifact-1", "revision": -1}},
         {"answerComponentId": ""},
@@ -154,7 +190,7 @@ def test_valid_input_is_normalized_and_keeps_the_version() -> None:
     ],
 )
 def test_out_of_contract_inputs_are_refused(overrides: dict[str, Any]) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(template.CircuitTemplateError):
         template.validate_controlled_circuit_input(_input(**overrides))
 
 
@@ -164,6 +200,42 @@ def test_missing_circuit_field_is_refused_before_rendering() -> None:
 
     with pytest.raises(template.CircuitTemplateError):
         template.build_controlled_circuit_document(payload)
+
+
+def test_a_single_loop_payload_is_refused_before_any_solve() -> None:
+    """``circuit-static/v1`` is a valid boundary payload but not this contract's."""
+    single_loop = {
+        "schema": "circuit-static/v1",
+        "nodes": [{"id": "A"}, {"id": "B"}],
+        "referenceNodeId": "B",
+        "source": {
+            "id": "V1",
+            "positiveNodeId": "A",
+            "negativeNodeId": "B",
+            "voltageVolts": 9,
+        },
+        "resistor": {
+            "id": "R1",
+            "fromNodeId": "A",
+            "toNodeId": "B",
+            "resistanceOhms": 10,
+        },
+    }
+    assert circuit_boundary.build_circuit_boundary(single_loop)["status"] == (
+        circuit_boundary.STATUS_VALID
+    )
+
+    with pytest.raises(template.CircuitTemplateError) as captured:
+        template.build_controlled_circuit_document(_input(circuit=single_loop))
+    assert "circuit-static/v2" in str(captured.value)
+
+
+def test_the_sweep_must_start_at_the_declared_resistance() -> None:
+    with pytest.raises(template.CircuitTemplateError) as captured:
+        template.build_controlled_circuit_document(
+            _input(sweep={"resistorId": "R1", "valuesOhms": [12, 20, 40]})
+        )
+    assert "declared resistance" in str(captured.value)
 
 
 def test_valid_render_carries_the_owner_readings_and_one_slider() -> None:
@@ -181,12 +253,12 @@ def test_valid_render_carries_the_owner_readings_and_one_slider() -> None:
     html = document["html"]
     assert CONTENT_SECURITY_POLICY in html
     assert "allow-same-origin" not in html
-    assert 'data-circuit-template="controlled-circuit-template/v1"' in html
+    assert 'class="explainer circuit-template"' in html
     assert html.count('type="range"') == 1
-    assert 'id="sweep" min="5" max="100" step="5" value="10"' in html
+    assert 'id="sweep" min="0" max="2" step="1" value="0"' in html
+    assert 'id="sweep-value">10 Ω</span>' in html
     assert 'id="snapshot"' in html
     assert boundary["textAlternative"] not in html
-    assert boundary["solution"]["referenceNodeId"] + " = 0 V" in boundary["svg"]
 
     cells = _rendered_readings(html)
     assert cells["node-A"] == boundary["readings"]["nodePotentials"]["A"]
@@ -224,10 +296,21 @@ def test_model_text_reaches_the_page_escaped_and_never_as_markup() -> None:
     assert 'onerror="alert(1)"' not in html
 
 
-def _body_of(html: str) -> str:
-    _, _, rest = html.partition("<body>")
-    body, _, _ = rest.partition('<script type="application/json"')
-    return body
+def test_placeholder_literals_in_the_input_cannot_be_expanded() -> None:
+    """A text that spells a shell placeholder must not be replaced by its bytes."""
+    hostile = {
+        "title": "__SCRIPT__ and __DATA__ and __BODY__",
+        "summaryMarkdown": "__SCRIPT__ __CSP__ __STYLE__ __TEMPLATE__",
+    }
+    document = template.build_controlled_circuit_document(_input(**hostile))
+    html = document["html"]
+
+    assert html.count("<script") == 2
+    assert html.count(controlled_circuit_script.CIRCUIT_SCRIPT) == 1
+    data = _data_node(html)
+    assert data["title"] == "__SCRIPT__ and __DATA__ and __BODY__"
+    assert data["summary"] == "__SCRIPT__ __CSP__ __STYLE__ __TEMPLATE__"
+    explainer_document.validate_interactive_html(html)
 
 
 def _degraded_cases() -> list[tuple[str, dict[str, Any], str]]:
@@ -296,6 +379,7 @@ def test_degraded_status_renders_no_reading_at_all(
 
     document = template.build_controlled_circuit_document(_input(**overrides))
     html = document["html"]
+    body = _body_of(html)
 
     assert document["status"] == boundary["status"]
     assert document["reasonCode"] == reason_code
@@ -307,19 +391,15 @@ def test_degraded_status_renders_no_reading_at_all(
     assert document["fallbackBlocks"] == [
         {"kind": "text", "text": boundary["textAlternative"]}
     ]
-    assert READING_ID_RE.search(html) is None
-    assert 'type="range"' not in html
-    assert 'id="snapshot"' not in html
+    assert READING_ID_RE.search(body) is None
+    assert 'class="reading"' not in body
+    assert 'type="range"' not in body
+    assert 'id="snapshot"' not in body
+    assert "<ul" not in body
     assert boundary["reason"] in html
     assert reason_code in html
     for step in boundary["steps"]:
         assert step.replace("'", "&#x27;") in html
-    body = _body_of(html)
-    assert READING_ID_RE.search(body) is None
-    assert 'data-reading=' not in body
-    assert 'type="range"' not in body
-    assert 'id="snapshot"' not in body
-    assert "<ul" not in body
     for reading in (
         "12 V",
         "+0.428571 A",
@@ -330,25 +410,113 @@ def test_degraded_status_renders_no_reading_at_all(
     ):
         assert reading not in body
     assert CONTENT_SECURITY_POLICY in html
-    assert 'data-circuit-template="controlled-circuit-template/v1"' in html
+    assert 'class="explainer circuit-template"' in html
+    explainer_document.validate_interactive_html(html)
 
 
-def test_degraded_data_node_declares_the_status_and_no_circuit() -> None:
+def test_degraded_data_node_declares_the_status_and_no_frames() -> None:
     open_circuit = _degraded_cases()[0][1]["circuit"]
     document = template.build_controlled_circuit_document(_input(circuit=open_circuit))
-    data = json.loads(
-        re.search(
-            r'<script type="application/json" id="explainer-data">(.*?)</script>',
-            document["html"],
-            re.DOTALL,
-        ).group(1)
-    )
+    data = _data_node(document["html"])
 
     assert data["status"] == circuit_boundary.STATUS_INVALID
     assert data["template"] == template.DOCUMENT_SCHEMA
-    assert "circuit" not in data
-    assert "readings" not in data
+    assert "frames" not in data
     assert data["capabilityId"] == template.CAPABILITY_ID
+
+
+def test_every_frame_carries_the_owner_readings() -> None:
+    payload = _input()
+    document = template.build_controlled_circuit_document(payload)
+    data = _data_node(document["html"])
+
+    assert len(data["frames"]) == 3
+    for frame in data["frames"]:
+        expected = template.circuit_readings(
+            payload["circuit"], "R1", frame["valueOhms"]
+        )
+        assert frame["status"] == expected["status"]
+        assert frame["readings"] == expected["readings"]
+        assert frame["label"] == f"{frame['valueOhms']:g} Ω"
+    assert data["frames"][0]["readings"] == document["readings"]
+
+
+def test_a_tie_prone_resistance_keeps_the_owner_strings() -> None:
+    circuit = _circuit()
+    circuit["resistors"][0]["resistanceOhms"] = TIE_RESISTANCE
+    payload = _input(
+        circuit=circuit,
+        sweep={"resistorId": "R1", "valuesOhms": [TIE_RESISTANCE, 200]},
+    )
+    document = template.build_controlled_circuit_document(payload)
+    data = _data_node(document["html"])
+    tie_frame = data["frames"][0]
+
+    assert tie_frame["label"] == "122.0703125 Ω"
+    assert tie_frame["readings"] == template.circuit_readings(
+        circuit, "R1", TIE_RESISTANCE
+    )["readings"]
+    assert document["readings"] == tie_frame["readings"]
+    assert f"{TIE_RESISTANCE:.6f}" == "122.070312"
+
+
+def test_the_frozen_script_formats_and_solves_nothing() -> None:
+    """The two formatters disagree on a tie, so the script must not own one."""
+    node = shutil.which("node")
+    script = controlled_circuit_script.CIRCUIT_SCRIPT
+
+    for token in FORBIDDEN_SCRIPT_TOKENS:
+        assert token not in script, token
+    assert "data.frames" in script
+    assert 'type: "zhifan:explainer-height"' in script
+    if node is None:
+        pytest.skip("Node is required to show the formatter divergence")
+    result = subprocess.run(
+        [
+            node,
+            "-e",
+            "console.log((122.0703125).toFixed(6))",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() != f"{TIE_RESISTANCE:.6f}"
+
+
+def test_the_two_family_joins_cannot_shadow_each_other() -> None:
+    row = template.CIRCUIT_ALIGNMENT[template.COMPUTATION_FAMILY]
+    capability = visual_capability_routing.capability_by_id(template.CAPABILITY_ID)
+    assert capability is not None
+
+    assert (
+        learning_ui_contract.PARAM_CONTRACT_ALIGNMENT.get(template.COMPUTATION_FAMILY)
+        is None
+    )
+    assert set(learning_ui_contract.PARAM_CONTRACT_ALIGNMENT) == set(
+        learning_ui_contract.FAMILY_PARAM_IDS
+    )
+    for alignment in (
+        learning_ui_contract.PARAM_CONTRACT_ALIGNMENT,
+        template.CIRCUIT_ALIGNMENT,
+    ):
+        for entry in alignment.values():
+            assert isinstance(entry, learning_ui_contract.ParamContractAlignment)
+            assert visual_capability_routing.capability_by_id(entry.capability_id)
+    assert row.capability_id == template.CAPABILITY_ID
+    assert row.entry_point == template.COMPUTE_ENTRY
+    assert capability.compute_owner == template.COMPUTE_OWNER
+    with pytest.raises(ValueError):
+        learning_ui_contract.validate_param_contract_alignment(
+            (
+                learning_ui_contract.ParamContractAlignment(
+                    family="drifted",
+                    capability_id="explainer.missing",
+                    entry_point="missing",
+                ),
+            )
+        )
 
 
 def test_document_reuses_the_learning_ui_contract_blocks() -> None:
@@ -370,8 +538,9 @@ def test_document_reuses_the_learning_ui_contract_blocks() -> None:
         "submissionOwner": learning_ui_contract.SUBMISSION_OWNER,
         "submissionEntry": learning_ui_contract.SUBMISSION_ENTRY,
     }
-    assert document["learnerAction"]["componentSchemaRef"] in (
-        learning_ui_contract.submit_component_schemas()
+    assert (
+        document["learnerAction"]["componentSchemaRef"]
+        in learning_ui_contract.submit_component_schemas()
     )
     assert document["revision"] == {"artifactId": "artifact-circuit-1", "revision": 2}
     assert document["activity"]["objectiveId"] == "objective-circuit-1"
@@ -418,112 +587,72 @@ def test_the_request_routes_to_the_registered_capability() -> None:
     assert decision.capability_id == "explainer.circuit_network"
     assert decision.compute_owner == "app.services.circuit_boundary"
 
-    compute_gap = visual_capability_routing.route_visual(
+    submission_gap = visual_capability_routing.route_visual(
         visual_capability_routing.VisualRequest(
             need="multibranch_dc_circuit", requires_submission=True
         )
     )
-    assert compute_gap.capability_id == "explainer.static_svg"
-    assert "requires_submission" in compute_gap.unmet_requirements
+    assert submission_gap.capability_id == "explainer.static_svg"
+    assert "requires_submission" in submission_gap.unmet_requirements
 
 
-def test_the_browser_twin_matches_the_python_owner() -> None:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node is required to execute the frozen circuit twin")
+def test_the_read_path_keeps_the_rendered_template() -> None:
+    document = template.build_controlled_circuit_document(_input())
+    html = document["html"]
 
-    payload = _circuit()
-    values = [5, 10, 12.5, 33, 100, 1, 0.001]
-    script = controlled_circuit_script.CIRCUIT_SCRIPT
-    start = script.index("// --- circuit math")
-    end = script.index("// --- end circuit math ---")
-    program = (
-        script[start:end]
-        + "\nvar payload = "
-        + json.dumps(payload)
-        + ";\nvar values = "
-        + json.dumps(values)
-        + ";\nconsole.log(JSON.stringify(values.map(function (value) {"
-        + " return circuitReadings(payload, 'R1', value); })));\n"
+    explainer_document.validate_interactive_html(html)
+    assert explainer_projection.project_known_script(html) == html
+
+    wired = explainer_projection.wire_document(
+        {"document": {**document, "kind": "interactive_html"}}
     )
-    result = subprocess.run(
-        [node, "-e", program], capture_output=True, text=True, timeout=120
+    assert wired["html"] == html
+    assert wired["complexity"] == "interactive"
+    assert wired["degraded"] is False
+
+    degraded = template.build_controlled_circuit_document(
+        _input(circuit=_degraded_cases()[0][1]["circuit"])
     )
-    assert result.returncode == 0, result.stderr
-
-    for value, page in zip(values, json.loads(result.stdout), strict=True):
-        expected = template.circuit_readings(payload, "R1", value)
-        assert page["status"] == expected["status"], value
-        assert page["readings"] == json.loads(json.dumps(expected["readings"])), value
-
-
-def test_the_browser_twin_refuses_values_outside_the_declared_range() -> None:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node is required to execute the frozen circuit twin")
-
-    payload = _circuit()
-    values = [0.0005, 2000000]
-    script = controlled_circuit_script.CIRCUIT_SCRIPT
-    program = (
-        script[
-            script.index("// --- circuit math") : script.index(
-                "// --- end circuit math ---"
-            )
-        ]
-        + "\nvar payload = "
-        + json.dumps(payload)
-        + ";\nvar values = "
-        + json.dumps(values)
-        + ";\nconsole.log(JSON.stringify(values.map(function (value) {"
-        + " return circuitReadings(payload, 'R1', value); })));\n"
-    )
-    result = subprocess.run(
-        [node, "-e", program], capture_output=True, text=True, timeout=120
-    )
-    assert result.returncode == 0, result.stderr
-
-    for value, page in zip(values, json.loads(result.stdout), strict=True):
-        expected = template.circuit_readings(payload, "R1", value)
-        assert expected["status"] == circuit_boundary.STATUS_INVALID
-        assert expected["reasonCode"] == circuit_boundary.REASON_RESISTANCE_OUT_OF_RANGE
-        assert page["status"] == circuit_boundary.STATUS_INVALID, value
-        assert "readings" not in page
-
-
-def test_the_data_node_publishes_the_owner_readings_for_the_initial_value() -> None:
-    payload = _input()
-    boundary = circuit_boundary.build_circuit_boundary(payload["circuit"])
-    document = template.build_controlled_circuit_document(payload)
-    data = json.loads(
-        re.search(
-            r'<script type="application/json" id="explainer-data">(.*?)</script>',
-            document["html"],
-            re.DOTALL,
-        ).group(1)
+    assert explainer_projection.project_known_script(degraded["html"]) == (
+        degraded["html"]
     )
 
-    assert data["status"] == circuit_boundary.STATUS_VALID
-    assert data["readings"] == boundary["readings"]
-    assert data["sweep"]["valueOhms"] == 10
-    assert data["limits"] == {
-        "minResistanceOhms": circuit_network.MIN_RESISTANCE_OHMS,
-        "maxResistanceOhms": circuit_network.MAX_RESISTANCE_OHMS,
-    }
-    assert data["snapshotLabel"] == template.SNAPSHOT_LABEL
+
+def test_an_unregistered_script_is_still_projected_away() -> None:
+    document = template.build_controlled_circuit_document(_input())
+    html = document["html"].replace(
+        controlled_circuit_script.CIRCUIT_SCRIPT, "(function () { })();"
+    )
+
+    assert explainer_projection.project_known_script(html) == ""
+    with pytest.raises(ValueError):
+        explainer_document.validate_interactive_html(html)
 
 
-def test_the_frozen_script_is_stable_and_has_no_network_or_markup_surface() -> None:
+def test_the_frozen_script_is_byte_stable() -> None:
     script = controlled_circuit_script.CIRCUIT_SCRIPT
 
     assert (
         hashlib.sha256(script.encode("utf-8")).hexdigest()
         == controlled_circuit_script.CIRCUIT_SCRIPT_SHA256
     )
-    for token in FORBIDDEN_SCRIPT_TOKENS:
-        assert token not in script, token
     assert script.count("postMessage") >= 1
-    assert 'type: "zhifan:explainer-height"' in script
+
+
+def test_the_data_node_validator_refuses_a_shape_change() -> None:
+    document = template.build_controlled_circuit_document(_input())
+    data = _data_node(document["html"])
+
+    template.validate_controlled_circuit_data_node(data)
+    for mutated in (
+        {**data, "capabilityId": "explainer.other"},
+        {**data, "status": "bogus"},
+        {**data, "frames": data["frames"][:1]},
+        {**data, "frames": []},
+        {key: value for key, value in data.items() if key != "frames"},
+    ):
+        with pytest.raises(template.CircuitTemplateError):
+            template.validate_controlled_circuit_data_node(mutated)
 
 
 def test_the_template_module_writes_nothing_and_calls_no_model() -> None:
