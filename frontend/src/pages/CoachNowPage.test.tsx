@@ -1,9 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CoachNowPage } from '@/pages/CoachNowPage'
-import { getTodayReviews } from '@/lib/clients/release'
+import { getStudySelection, getTodayReviews, type StudySelection } from '@/lib/clients/release'
 import { listTodayChecks } from '@/lib/clients/review'
 import { listStudyThreads } from '@/lib/clients/study-threads'
 import { createAppRoutes } from '@/routes/app-routes'
@@ -16,7 +16,10 @@ vi.mock('@/lib/version', () => ({
   APP_CHANNEL: 'alpha',
   APP_DISPLAY_VERSION: 'v-test',
 }))
-vi.mock('@/lib/clients/release', () => ({ getTodayReviews: vi.fn() }))
+vi.mock('@/lib/clients/release', () => ({
+  getTodayReviews: vi.fn(),
+  getStudySelection: vi.fn(),
+}))
 vi.mock('@/lib/clients/review', () => ({ listTodayChecks: vi.fn() }))
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
@@ -33,8 +36,36 @@ vi.mock('@/components/study-thread/ThreadOpenUICard', () => ({
 }))
 
 const dueMock = vi.mocked(getTodayReviews)
+const selectionMock = vi.mocked(getStudySelection)
 const checksMock = vi.mocked(listTodayChecks)
 const threadsMock = vi.mocked(listStudyThreads)
+
+function makeSelection(overrides: Partial<StudySelection> = {}): StudySelection {
+  return {
+    selectionVersion: 'zhifan_study_selection_v1',
+    readOnly: true,
+    status: 'unknown',
+    mode: 'unknown',
+    choice: null,
+    reasonCodes: ['insufficient_basis'],
+    items: [],
+    limitations: [],
+    ...overrides,
+  }
+}
+
+function dueItem(cardId: string, unitTitle: string) {
+  return {
+    cardId,
+    targetKind: 'unit' as const,
+    learningUnitId: cardId,
+    objectiveVersionId: null,
+    unitTitle,
+    dueAt: '2026-12-11T00:00:00+00:00',
+    coverage: null,
+    materialState: 'current' as const,
+  }
+}
 
 function emptySources() {
   dueMock.mockResolvedValue({
@@ -42,6 +73,7 @@ function emptySources() {
   })
   checksMock.mockResolvedValue([])
   threadsMock.mockResolvedValue({ threads: [], nextCursor: null })
+  selectionMock.mockResolvedValue(makeSelection())
 }
 
 function renderPage() {
@@ -61,6 +93,9 @@ beforeEach(() => {
   dueMock.mockReset()
   checksMock.mockReset()
   threadsMock.mockReset()
+  selectionMock.mockReset()
+  // 默认「没有依据」：这些用例说的是其余三个来源，不额外断言优先级。
+  selectionMock.mockResolvedValue(makeSelection())
   workspaceStore.reset()
 })
 
@@ -169,16 +204,66 @@ describe('CoachNowPage', () => {
     expect(screen.getByTestId('coach-now-plan')).toBeInTheDocument()
   })
 
-  it('三个来源都读不到时才报错，并给出重试', async () => {
+  it('四个来源都读不到时才报错，并给出重试', async () => {
     dueMock.mockRejectedValue(new Error('boom'))
     checksMock.mockRejectedValue(new Error('boom'))
     threadsMock.mockRejectedValue(new Error('boom'))
+    selectionMock.mockRejectedValue(new Error('boom'))
 
     renderPage()
 
     const alert = await screen.findByTestId('coach-now-error')
     expect(alert).toHaveTextContent('读不到今天的学习事项')
     expect(screen.getByRole('button', { name: /重新读取/ })).toBeInTheDocument()
+  })
+
+  it('按后端选择投影的顺序排第一个动作，并显示它的优先依据（#1183）', async () => {
+    emptySources()
+    dueMock.mockResolvedValue({
+      items: [dueItem('card-training', '未释放单元'), dueItem('card-retention', '已释放单元')],
+      remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
+    })
+    // 与 backend/tests/test_study_selection.py 的积压恢复同形：choice 是 retention，
+    // 后端已把 retention 排到 items 最前，前端照抄这个顺序。
+    selectionMock.mockResolvedValue(makeSelection({
+      status: 'known',
+      mode: 'backlog_recovery',
+      choice: 'retention',
+      reasonCodes: ['interruption_backlog_recovery', 'retention_preferred'],
+      items: [
+        {
+          cardId: 'card-retention', unitTitle: '已释放单元', dueAt: '2026-12-11T00:00:00+00:00',
+          activityKind: 'retention', reasonCodes: ['released_retention_review'],
+        },
+        {
+          cardId: 'card-training', unitTitle: '未释放单元', dueAt: '2026-12-11T00:00:00+00:00',
+          activityKind: 'training', reasonCodes: ['unreleased_material_training'],
+        },
+      ],
+    }))
+
+    renderPage()
+
+    const plan = await screen.findByTestId('coach-now-plan')
+    expect(within(plan).getAllByRole('listitem')[0]).toHaveTextContent('已释放单元')
+    expect(screen.getByTestId('coach-now-selection-basis'))
+      .toHaveTextContent('优先依据：停了两周以上，先恢复；先做保持')
+  })
+
+  it('选择投影单独读不到时只点名这一块，计划不声称优先', async () => {
+    emptySources()
+    dueMock.mockResolvedValue({
+      items: [dueItem('card-1', '图 3')],
+      remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
+    })
+    selectionMock.mockRejectedValue(new Error('HTTP 502'))
+
+    renderPage()
+
+    const partial = await screen.findByTestId('coach-now-partial')
+    expect(partial).toHaveTextContent('学习选择')
+    expect(await screen.findByTestId('coach-now-action-due-review')).toHaveTextContent('图 3')
+    expect(screen.queryByTestId('coach-now-selection-basis')).not.toBeInTheDocument()
   })
 
   it('工作区里开着的交互卡不在本页重复挂载，只给回工作区的入口', async () => {

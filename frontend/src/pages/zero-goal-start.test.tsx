@@ -18,7 +18,7 @@ import { generateLearningUnits, getUnitsPolicy, uploadDocument } from '@/lib/api
 import { agentSession } from '@/lib/agent/session-store'
 import { getAgentCapability } from '@/lib/clients/agent'
 import { createNote, updateNote } from '@/lib/clients/notes'
-import { getTodayReviews } from '@/lib/clients/release'
+import { getStudySelection, getTodayReviews } from '@/lib/clients/release'
 import { getReviewSession, listReviewSessions, listTodayChecks } from '@/lib/clients/review'
 import {
   createStudyThread,
@@ -46,7 +46,10 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
-vi.mock('@/lib/clients/release', () => ({ getTodayReviews: vi.fn() }))
+vi.mock('@/lib/clients/release', () => ({
+  getTodayReviews: vi.fn(),
+  getStudySelection: vi.fn(),
+}))
 
 vi.mock('@/lib/clients/review', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/review')>()
@@ -79,6 +82,7 @@ const getBundleMock = vi.mocked(getStudyThreadBundle)
 const listReviewsMock = vi.mocked(listReviewSessions)
 const listChecksMock = vi.mocked(listTodayChecks)
 const getTodayReviewsMock = vi.mocked(getTodayReviews)
+const getStudySelectionMock = vi.mocked(getStudySelection)
 const getReviewSessionMock = vi.mocked(getReviewSession)
 const updateNoteMock = vi.mocked(updateNote)
 const createNoteMock = vi.mocked(createNote)
@@ -173,6 +177,17 @@ beforeEach(() => {
   listChecksMock.mockResolvedValue([])
   getTodayReviewsMock.mockResolvedValue({
     items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
+  })
+  // 这条路径不涉及学习选择：#1183 接上的是第四个只读来源，这里给「没有依据」。
+  getStudySelectionMock.mockResolvedValue({
+    selectionVersion: 'zhifan_study_selection_v1',
+    readOnly: true,
+    status: 'unknown',
+    mode: 'unknown',
+    choice: null,
+    reasonCodes: ['insufficient_basis'],
+    items: [],
+    limitations: [],
   })
   getReviewSessionMock.mockRejectedValue(new Error('本次路径不读复习会话'))
   getUnitsPolicyMock.mockResolvedValue({ onDemand: true })
