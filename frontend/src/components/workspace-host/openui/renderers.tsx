@@ -21,7 +21,11 @@ import { MicroBlank, StepCard } from './local-learning'
 import type { OpenUIAnswer, OpenUILocalAction } from '@/lib/workspace/openui/actions'
 import type { OpenUIResultStatus } from '@/lib/workspace/openui/catalog'
 import type { OpenUIPracticeChoice } from '@/lib/workspace/openui/practice'
-import { boundSliderReading, type OpenUIInteractiveState } from '@/lib/workspace/openui/state'
+import {
+  boundSliderReading,
+  sliderReading,
+  type OpenUIInteractiveState,
+} from '@/lib/workspace/openui/state'
 import { activeTraceStep, layoutDiagram, plotGeometry } from '@/lib/workspace/openui/visuals'
 import type { OpenUIDocumentNode, OpenUINormalizedNode } from '@/lib/workspace/openui/validate'
 
@@ -42,6 +46,8 @@ export interface OpenUIBlockProps {
   documentNodes: OpenUIDocumentNode[]
   handlers: OpenUIBlockHandlers
   readOnly?: boolean
+  /** 契约的条件禁用：只挡输入，不改变内容与只读语义。 */
+  disabled?: boolean
 }
 
 function textProp(node: OpenUINormalizedNode, key: string): string | null {
@@ -121,7 +127,15 @@ function Block({
   )
 }
 
-export function OpenUIBlock({ node, state, practice, handlers, documentNodes, readOnly = false }: OpenUIBlockProps) {
+export function OpenUIBlock({
+  node,
+  state,
+  practice,
+  handlers,
+  documentNodes,
+  readOnly = false,
+  disabled = false,
+}: OpenUIBlockProps) {
   if (node.component === 'unsupported') {
     return (
       <Block node={node} title="暂不支持的组件">
@@ -161,13 +175,46 @@ export function OpenUIBlock({ node, state, practice, handlers, documentNodes, re
     case 'comparison':
       return <ComparisonBlock node={node} />
     case 'slider':
-      return <SliderBlock node={node} state={state} handlers={handlers} readOnly={readOnly} />
+      return (
+        <SliderBlock
+          node={node}
+          state={state}
+          handlers={handlers}
+          readOnly={readOnly}
+          disabled={disabled}
+        />
+      )
     case 'hint':
-      return <HintBlock node={node} state={state} handlers={handlers} readOnly={readOnly} />
+      return (
+        <HintBlock
+          node={node}
+          state={state}
+          handlers={handlers}
+          readOnly={readOnly}
+          disabled={disabled}
+        />
+      )
     case 'shortAnswer':
-      return <ShortAnswerBlock node={node} state={state} handlers={handlers} readOnly={readOnly} />
+      return (
+        <ShortAnswerBlock
+          node={node}
+          state={state}
+          handlers={handlers}
+          readOnly={readOnly}
+          disabled={disabled}
+        />
+      )
     case 'choice':
-      return <ChoiceBlock node={node} state={state} practice={practice ?? null} handlers={handlers} readOnly={readOnly} />
+      return (
+        <ChoiceBlock
+          node={node}
+          state={state}
+          practice={practice ?? null}
+          handlers={handlers}
+          readOnly={readOnly}
+          disabled={disabled}
+        />
+      )
     case 'result':
       return <ResultBlock node={node} />
     case 'diagram':
@@ -590,20 +637,23 @@ function SliderBlock({
   state,
   handlers,
   readOnly,
+  disabled,
 }: {
   node: OpenUINormalizedNode
   state: OpenUIInteractiveState
   handlers: OpenUIBlockHandlers
   readOnly?: boolean
+  disabled?: boolean
 }) {
+  const locked = Boolean(readOnly || disabled)
   const label = textProp(node, 'label') ?? '参数'
   const min = numberProp(node, 'min') ?? 0
   const max = numberProp(node, 'max') ?? 100
   const step = numberProp(node, 'step') ?? 1
   const unit = textProp(node, 'unit')
   const examples = examplesProp(node, 'examples')
-  const stored = state.sliderValues[node.id]
-  const value = stored !== undefined && Number.isFinite(stored) ? stored : (numberProp(node, 'value') ?? min)
+  // 滑块位置与条件判定读同一个读数：实现只有 state.ts 的 `sliderReading` 一处。
+  const value = sliderReading(node, state)?.value ?? min
   const inputId = `${node.id}-slider`
 
   return (
@@ -617,9 +667,9 @@ function SliderBlock({
           step={step}
           value={value}
           aria-label={label}
-          disabled={readOnly}
+          disabled={locked}
           onChange={(event) => {
-            if (!readOnly) handlers.local({ type: 'set-slider', componentId: node.id, value: Number(event.currentTarget.value) })
+            if (!locked) handlers.local({ type: 'set-slider', componentId: node.id, value: Number(event.currentTarget.value) })
           }}
           className="min-w-0 flex-1"
         />
@@ -635,9 +685,9 @@ function SliderBlock({
               key={`${example.label}-${index}`}
               type="button"
               aria-pressed={state.selectedExamples[node.id] === index}
-              disabled={readOnly}
+              disabled={locked}
               onClick={() => {
-                if (!readOnly) handlers.local({ type: 'select-example', componentId: node.id, index })
+                if (!locked) handlers.local({ type: 'select-example', componentId: node.id, index })
               }}
               className="rounded-lg border border-[var(--border)] px-2 py-1 text-xs text-[var(--secondary)]"
             >
@@ -656,12 +706,15 @@ function HintBlock({
   state,
   handlers,
   readOnly,
+  disabled,
 }: {
   node: OpenUINormalizedNode
   state: OpenUIInteractiveState
   handlers: OpenUIBlockHandlers
   readOnly?: boolean
+  disabled?: boolean
 }) {
+  const locked = Boolean(readOnly || disabled)
   const summary = textProp(node, 'summary') ?? '提示'
   const body = textProp(node, 'body') ?? ''
   const open = state.hintsOpen[node.id] === true
@@ -673,9 +726,9 @@ function HintBlock({
         type="button"
         aria-expanded={open}
         aria-controls={bodyId}
-        disabled={readOnly}
+        disabled={locked}
         onClick={() => {
-          if (!readOnly) handlers.local({ type: 'toggle-hint', componentId: node.id })
+          if (!locked) handlers.local({ type: 'toggle-hint', componentId: node.id })
         }}
         className="w-full text-left text-sm font-medium text-[var(--primary)]"
       >
@@ -708,12 +761,15 @@ function ShortAnswerBlock({
   state,
   handlers,
   readOnly,
+  disabled,
 }: {
   node: OpenUINormalizedNode
   state: OpenUIInteractiveState
   handlers: OpenUIBlockHandlers
   readOnly?: boolean
+  disabled?: boolean
 }) {
+  const locked = Boolean(readOnly || disabled)
   const prompt = textProp(node, 'prompt') ?? '你的回答'
   const placeholder = textProp(node, 'placeholder') ?? undefined
   const hint = textProp(node, 'hint')
@@ -730,10 +786,10 @@ function ShortAnswerBlock({
         value={draft}
         placeholder={placeholder}
         maxLength={maxLength}
-        disabled={submitted || readOnly}
+        disabled={submitted || locked}
         aria-label={prompt}
         onChange={(event) => {
-          if (!readOnly) handlers.local({ type: 'set-draft', componentId: node.id, text: event.currentTarget.value })
+          if (!locked) handlers.local({ type: 'set-draft', componentId: node.id, text: event.currentTarget.value })
         }}
         className="min-h-24 w-full resize-y rounded-xl border border-[var(--border)] p-2 text-sm leading-7 disabled:bg-[var(--surface-soft)]"
       />
@@ -741,9 +797,9 @@ function ShortAnswerBlock({
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
-          disabled={submitted || readOnly || draft.trim().length === 0}
+          disabled={submitted || locked || draft.trim().length === 0}
           onClick={() => {
-            if (!readOnly) handlers.submit(node.id, { kind: 'short-answer', text: draft })
+            if (!locked) handlers.submit(node.id, { kind: 'short-answer', text: draft })
           }}
           className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-[var(--on-primary)] disabled:opacity-50"
         >
@@ -764,13 +820,16 @@ function ChoiceBlock({
   practice,
   handlers,
   readOnly,
+  disabled,
 }: {
   node: OpenUINormalizedNode
   state: OpenUIInteractiveState
   practice: OpenUIPracticeChoice | null
   handlers: OpenUIBlockHandlers
   readOnly?: boolean
+  disabled?: boolean
 }) {
+  const locked = Boolean(readOnly || disabled)
   const prompt = textProp(node, 'prompt') ?? '选择作答'
   const hint = textProp(node, 'hint')
   const submitLabel = textProp(node, 'submitLabel') ?? '提交选择'
@@ -784,7 +843,7 @@ function ChoiceBlock({
 
   return (
     <Block node={node} title={prompt}>
-      <fieldset className="space-y-1" disabled={submitted || readOnly}>
+      <fieldset className="space-y-1" disabled={submitted || locked}>
         <legend className="sr-only">{prompt}</legend>
         {options.map((option, index) => (
           <label key={index} className="flex items-start gap-2 text-sm text-[var(--ink)]">
@@ -795,7 +854,7 @@ function ChoiceBlock({
               checked={selected.includes(index)}
               aria-describedby={helpId}
               onChange={() => {
-                if (!readOnly) handlers.local({ type: 'select-option', componentId: node.id, optionIndex: index })
+                if (!locked) handlers.local({ type: 'select-option', componentId: node.id, optionIndex: index })
               }}
             />
             <span className="break-words">{option}</span>
@@ -809,9 +868,9 @@ function ChoiceBlock({
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
-          disabled={submitted || readOnly || selected.length === 0}
+          disabled={submitted || locked || selected.length === 0}
           onClick={() => {
-            if (readOnly || selected.length === 0) return
+            if (locked || selected.length === 0) return
             handlers.submit(node.id, { kind: 'choice', optionIndices: [...selected] })
           }}
           className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-[var(--on-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] disabled:opacity-50"

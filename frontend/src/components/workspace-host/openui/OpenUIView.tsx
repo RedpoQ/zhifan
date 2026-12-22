@@ -18,6 +18,10 @@ import { contentKindLabel, type ContentRef } from '@/lib/workspace/content-ref'
 import { defaultResourceName } from '@/lib/workspace/context-envelope'
 import { openContent } from '@/lib/workspace/open-content'
 import type { OpenUIAnswer } from '@/lib/workspace/openui/actions'
+import {
+  evaluateContractConditions,
+  type LearningUIContractFault,
+} from '@/lib/workspace/openui/contract'
 import { practiceChoiceForNode } from '@/lib/workspace/openui/practice'
 import type {
   OpenUIPracticeFeedback,
@@ -78,10 +82,17 @@ function OpenUIContent({
     )
   }
 
-  const { artifact, interactive, readOnly } = snapshot
+  const { artifact, interactive, readOnly, contract } = snapshot
   // 降级（未知组件/忽略属性）与丢弃（属性非法）都要说明，否则用户只会看到“少了一块”。
   const notable = snapshot.diagnostics
   const submitFeedback = snapshot.submitFeedback
+  // 条件显示/禁用由契约声明的谓词 + local state 决定；不执行任何模型给的表达式。
+  const feedback = contract
+    ? evaluateContractConditions(contract, artifact, interactive)
+    : null
+  const nodes = feedback
+    ? artifact.document.nodes.filter((node) => !feedback.hidden.includes(node.id))
+    : artifact.document.nodes
 
   function submit(componentId: string, answer: OpenUIAnswer) {
     runtime.dispatch({
@@ -134,13 +145,14 @@ function OpenUIContent({
             {snapshot.lastIgnoredReason ? `（${ignoredReasonLabel(snapshot.lastIgnoredReason)}）` : ''}。
           </p>
         ) : null}
+        {snapshot.contractFault ? <ContractFaultNote fault={snapshot.contractFault} /> : null}
         {snapshot.submitError ? (
           <p role="alert" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-2 text-sm text-[var(--secondary)]">
             {snapshot.submitError}
           </p>
         ) : null}
 
-        {artifact.document.nodes.map((node) => (
+        {nodes.map((node) => (
           <div key={node.id} className="space-y-2">
             <OpenUIBlock
               node={node}
@@ -148,6 +160,7 @@ function OpenUIContent({
               documentNodes={artifact.document.nodes}
               practice={practiceChoiceForNode(artifact.document.nodes, artifact.practiceChoice, node)}
               readOnly={readOnly}
+              disabled={feedback?.disabled.includes(node.id) ?? false}
               handlers={{
                 local: (action) =>
                   runtime.dispatch({
@@ -187,6 +200,38 @@ function OpenUIContent({
   )
 }
 
+/**
+ * 契约运行不起来时的文字说明。
+ *
+ * 这是「runtime 失败时退回静态内容或文字解释」的落点：组件照常按卡片内容渲染，
+ * 只是不再按契约联动/禁用；不猜原因、不假装成功。
+ */
+function ContractFaultNote({ fault }: { fault: LearningUIContractFault }) {
+  return (
+    <p
+      role="status"
+      data-testid="openui-contract-degraded"
+      data-contract-fault={fault}
+      className="rounded-xl border border-dashed border-[var(--border)] p-2 text-xs text-[var(--secondary)]"
+    >
+      联动规则暂时不可用（{contractFaultLabel(fault)}）；已退回静态内容与文字说明，交互仍可用。
+    </p>
+  )
+}
+
+function contractFaultLabel(fault: LearningUIContractFault): string {
+  switch (fault) {
+    case 'contract-revision-mismatch':
+      return '规则与当前修订不一致'
+    case 'unsupported-version':
+      return '规则版本不受支持'
+    case 'invalid-document':
+      return '规则内容不合法'
+    default:
+      return '规则无法解析'
+  }
+}
+
 function ignoredReasonLabel(reason: string): string {
   switch (reason) {
     case 'read-only':
@@ -204,6 +249,10 @@ function ignoredReasonLabel(reason: string): string {
       return '结构或取值不合法'
     case 'unknown-component':
       return '组件不在当前修订'
+    case 'contract-hidden':
+      return '当前参数下该组件不显示'
+    case 'contract-disabled':
+      return '当前参数下该组件被禁用'
     default:
       return '已拒绝'
   }
