@@ -1,0 +1,150 @@
+{
+  "schema": "learning_ui_trace_v1",
+  "id": "revision-mismatch",
+  "scenario": "revision_mismatch",
+  "synthetic": true,
+  "notEvaluation": true,
+  "provenance": "synthetic replay fixture (合成回放数据，不是评测结果); no live model output, no real learner data",
+  "context": {
+    "workspaceId": "workspace-trace-revision",
+    "workspaceRevision": 1,
+    "objectiveId": "objective-trace-revision",
+    "activityId": "activity-trace-revision",
+    "activityTitle": "合成修订活动",
+    "activityKind": "practice",
+    "activityStatus": "active",
+    "source": {
+      "documentId": "document-trace-revision",
+      "learningUnitId": "unit-trace-revision",
+      "contentRevisionId": "content-rev-trace-revision"
+    }
+  },
+  "selection": {
+    "intent": "plain_explanation"
+  },
+  "artifact": {
+    "artifactId": "art_00000000000000000000000000000005",
+    "kind": "openui",
+    "title": "合成修订卡",
+    "raw": "synthetic-revision-card",
+    "catalogVersion": 2,
+    "schemaVersion": 1,
+    "sources": [
+      {"kind": "study_thread", "id": "thread-trace-revision"},
+      {
+        "kind": "learning_unit",
+        "id": "unit-trace-revision",
+        "documentId": "document-trace-revision",
+        "contentRevisionId": "content-rev-trace-revision"
+      }
+    ],
+    "document": [
+      {
+        "id": "slider-a",
+        "component": "slider",
+        "props": {"label": "二次项系数 a", "min": -2, "max": 2, "step": 0.1, "value": 1}
+      },
+      {
+        "id": "slider-h",
+        "component": "slider",
+        "props": {"label": "横向偏移 h", "min": -4, "max": 4, "step": 0.1, "value": 0}
+      },
+      {
+        "id": "slider-k",
+        "component": "slider",
+        "props": {"label": "纵向偏移 k", "min": -4, "max": 4, "step": 0.1, "value": 0}
+      },
+      {
+        "id": "curve",
+        "component": "plot",
+        "props": {
+          "title": "合成曲线",
+          "xLabel": "x",
+          "yLabel": "y",
+          "xMin": -2,
+          "xMax": 2,
+          "yMin": -4,
+          "yMax": 4,
+          "seriesLabel": "合成序列",
+          "points": [{"x": -2, "y": 4}, {"x": 0, "y": 0}, {"x": 2, "y": 4}],
+          "bindSliderId": "slider-a"
+        }
+      },
+      {
+        "id": "answer-q1",
+        "component": "shortAnswer",
+        "props": {"prompt": "合成问题一：原始修订的问题。", "maxLength": 200}
+      }
+    ]
+  },
+  "contract": {
+    "localState": [
+      {"componentId": "slider-a", "parameterId": "a", "minimum": -2.0, "maximum": 2.0, "value": 1.0, "step": 0.1},
+      {"componentId": "slider-h", "parameterId": "h", "minimum": -4.0, "maximum": 4.0, "value": 0.0, "step": 0.1},
+      {"componentId": "slider-k", "parameterId": "k", "minimum": -4.0, "maximum": 4.0, "value": 0.0, "step": 0.1}
+    ],
+    "bindings": [
+      {"sourceComponentId": "slider-a", "targetComponentId": "curve", "targetSchemaRef": "openui:catalog_v2:plot"}
+    ],
+    "derivations": [
+      {"derivationId": "quadratic.readings", "componentId": "curve"}
+    ],
+    "conditions": [],
+    "answerComponentId": "answer-q1"
+  },
+  "events": [
+    {
+      "kind": "submit-answer",
+      "revision": 1,
+      "componentId": "answer-q1",
+      "answer": {"kind": "short-answer", "text": "修订一的有效回答。"},
+      "hintUsed": false,
+      "submittedAt": "2026-01-01T10:10:00+00:00"
+    },
+    {
+      "kind": "edit-revision",
+      "expectedRevision": 1,
+      "componentId": "answer-q1",
+      "prompt": "合成问题一：修订二的问题。"
+    },
+    {
+      "kind": "stale-submit",
+      "revision": 1,
+      "componentId": "answer-q1",
+      "answer": {"kind": "short-answer", "text": "对旧修订的迟到回答。"},
+      "hintUsed": false
+    }
+  ],
+  "renderer": {
+    "chain": ["openui.markdown"]
+  },
+  "expect": {
+    "workspaceRevision": 1,
+    "objectiveVersionId": "objective-trace-revision",
+    "activityId": "activity-trace-revision",
+    "sourceRevisionId": "content-rev-trace-revision",
+    "selectedCapability": "openui.markdown",
+    "selectionRenderer": "openui",
+    "capabilityFamily": "openui_component",
+    "selectionFallbackUsed": false,
+    "renderer": "openui",
+    "rendererMount": "openui",
+    "rendererCapabilityId": "openui.markdown",
+    "rendererFallbackReason": null,
+    "rendererFallbackUsed": false,
+    "artifactRevision": 2,
+    "artifactKind": "openui",
+    "contractRevision": 1,
+    "contractActivityId": "activity-trace-revision",
+    "contractObjectiveId": "objective-trace-revision",
+    "submissionActivityId": "activity-openui-art_00000000000000000000000000000005-r1",
+    "failureCode": "REVISION_CONFLICT",
+    "restoreReason": "revision-mismatch",
+    "restoreReadOnly": true,
+    "revision1Submissions": 1,
+    "revision2Submissions": 0,
+    "observationStatus": "applied",
+    "observationCount": 1,
+    "eventCodes": ["applied", "revised", "REVISION_CONFLICT"]
+  }
+}

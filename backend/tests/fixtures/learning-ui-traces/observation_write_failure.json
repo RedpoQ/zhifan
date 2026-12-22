@@ -1,0 +1,144 @@
+{
+  "schema": "learning_ui_trace_v1",
+  "id": "observation-write-failure",
+  "scenario": "observation_write_failure",
+  "synthetic": true,
+  "notEvaluation": true,
+  "provenance": "synthetic replay fixture (合成回放数据，不是评测结果); no live model output, no real learner data",
+  "context": {
+    "workspaceId": "workspace-trace-failure",
+    "workspaceRevision": 1,
+    "objectiveId": "objective-trace-failure",
+    "activityId": "activity-trace-failure",
+    "activityTitle": "合成观察写入失败活动",
+    "activityKind": "practice",
+    "activityStatus": "active",
+    "source": {
+      "documentId": "document-trace-failure",
+      "learningUnitId": "unit-trace-failure",
+      "contentRevisionId": "content-rev-trace-failure"
+    }
+  },
+  "selection": {
+    "intent": "plain_explanation"
+  },
+  "artifact": {
+    "artifactId": "art_00000000000000000000000000000007",
+    "kind": "openui",
+    "title": "合成观察失败卡",
+    "raw": "synthetic-failure-card",
+    "catalogVersion": 2,
+    "schemaVersion": 1,
+    "sources": [
+      {"kind": "study_thread", "id": "thread-trace-failure"},
+      {
+        "kind": "learning_unit",
+        "id": "unit-trace-failure",
+        "documentId": "document-trace-failure",
+        "contentRevisionId": "content-rev-trace-failure"
+      }
+    ],
+    "document": [
+      {
+        "id": "slider-a",
+        "component": "slider",
+        "props": {"label": "二次项系数 a", "min": -2, "max": 2, "step": 0.1, "value": 1}
+      },
+      {
+        "id": "slider-h",
+        "component": "slider",
+        "props": {"label": "横向偏移 h", "min": -4, "max": 4, "step": 0.1, "value": 0}
+      },
+      {
+        "id": "slider-k",
+        "component": "slider",
+        "props": {"label": "纵向偏移 k", "min": -4, "max": 4, "step": 0.1, "value": 0}
+      },
+      {
+        "id": "curve",
+        "component": "plot",
+        "props": {
+          "title": "合成曲线",
+          "xLabel": "x",
+          "yLabel": "y",
+          "xMin": -2,
+          "xMax": 2,
+          "yMin": -4,
+          "yMax": 4,
+          "seriesLabel": "合成序列",
+          "points": [{"x": -2, "y": 4}, {"x": 0, "y": 0}, {"x": 2, "y": 4}],
+          "bindSliderId": "slider-a"
+        }
+      },
+      {
+        "id": "answer-q1",
+        "component": "shortAnswer",
+        "props": {"prompt": "合成问题一：先提交一个有效回答。", "maxLength": 200}
+      }
+    ]
+  },
+  "contract": {
+    "localState": [
+      {"componentId": "slider-a", "parameterId": "a", "minimum": -2.0, "maximum": 2.0, "value": 1.0, "step": 0.1},
+      {"componentId": "slider-h", "parameterId": "h", "minimum": -4.0, "maximum": 4.0, "value": 0.0, "step": 0.1},
+      {"componentId": "slider-k", "parameterId": "k", "minimum": -4.0, "maximum": 4.0, "value": 0.0, "step": 0.1}
+    ],
+    "bindings": [
+      {"sourceComponentId": "slider-a", "targetComponentId": "curve", "targetSchemaRef": "openui:catalog_v2:plot"}
+    ],
+    "derivations": [
+      {"derivationId": "quadratic.readings", "componentId": "curve"}
+    ],
+    "conditions": [],
+    "answerComponentId": "answer-q1"
+  },
+  "events": [
+    {
+      "kind": "submit-answer",
+      "revision": 1,
+      "componentId": "answer-q1",
+      "answer": {"kind": "short-answer", "text": "第一次已写入的合成回答。"},
+      "hintUsed": false,
+      "submittedAt": "2026-01-01T10:20:00+00:00"
+    },
+    {
+      "kind": "submit-answer-conflict",
+      "revision": 1,
+      "componentId": "answer-q1",
+      "answer": {"kind": "short-answer", "text": "同一去重键下内容不同的合成回答。"},
+      "hintUsed": false,
+      "submittedAt": "2026-01-01T10:21:00+00:00"
+    }
+  ],
+  "renderer": {
+    "chain": ["openui.markdown"]
+  },
+  "expect": {
+    "workspaceRevision": 1,
+    "objectiveVersionId": "objective-trace-failure",
+    "activityId": "activity-trace-failure",
+    "sourceRevisionId": "content-rev-trace-failure",
+    "selectedCapability": "openui.markdown",
+    "selectionRenderer": "openui",
+    "capabilityFamily": "openui_component",
+    "selectionFallbackUsed": false,
+    "renderer": "openui",
+    "rendererMount": "openui",
+    "rendererCapabilityId": "openui.markdown",
+    "rendererFallbackReason": null,
+    "rendererFallbackUsed": false,
+    "artifactRevision": 1,
+    "artifactKind": "openui",
+    "contractRevision": 1,
+    "contractActivityId": "activity-trace-failure",
+    "contractObjectiveId": "objective-trace-failure",
+    "submissionActivityId": "activity-openui-art_00000000000000000000000000000007-r1",
+    "failureCode": "IDEMPOTENCY_CONFLICT",
+    "submissionActivityStatus": "active",
+    "observationStatus": "applied",
+    "observationCount": 1,
+    "observationBodies": ["第一次已写入的合成回答。"],
+    "observationComponents": ["answer-q1"],
+    "eventCodes": ["applied", "IDEMPOTENCY_CONFLICT"]
+  }
+}

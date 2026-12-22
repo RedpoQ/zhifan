@@ -1,0 +1,93 @@
+{
+  "schema": "learning_ui_trace_v1",
+  "id": "html-circuit-activity",
+  "scenario": "html_circuit_activity",
+  "synthetic": true,
+  "notEvaluation": true,
+  "provenance": "synthetic replay fixture (合成回放数据，不是评测结果); no live model output, no real learner data",
+  "context": {
+    "workspaceId": "workspace-trace-circuit",
+    "workspaceRevision": 1,
+    "objectiveId": "objective-trace-circuit",
+    "activityId": "activity-trace-circuit",
+    "activityTitle": "合成电路活动",
+    "activityKind": "practice",
+    "activityStatus": "active",
+    "source": {
+      "documentId": "document-trace-circuit",
+      "learningUnitId": "unit-trace-circuit",
+      "contentRevisionId": "content-rev-trace-circuit"
+    }
+  },
+  "selection": {
+    "intent": "controlled_complex_visualization"
+  },
+  "artifact": {
+    "artifactId": "art_00000000000000000000000000000003",
+    "kind": "interactive_html",
+    "title": "合成受控电路讲解",
+    "catalogVersion": 2,
+    "schemaVersion": 1,
+    "sources": [
+      {"kind": "study_thread", "id": "thread-trace-circuit"},
+      {
+        "kind": "learning_unit",
+        "id": "unit-trace-circuit",
+        "documentId": "document-trace-circuit",
+        "contentRevisionId": "content-rev-trace-circuit"
+      }
+    ]
+  },
+  "circuit": {
+    "answerComponentId": "answer-circuit",
+    "title": "合成多支路分压网络",
+    "summaryMarkdown": "本回放只验证受控电路模板与活动身份，合成数据不代表评测结论。",
+    "stateSnapshotTemplate": "## {title}\n\n- {label}\n- {readings}",
+    "circuit": {
+      "schema": "circuit-static/v2",
+      "nodes": [{"id": "A"}, {"id": "B"}, {"id": "C"}],
+      "referenceNodeId": "C",
+      "sources": [
+        {"id": "V1", "positiveNodeId": "A", "negativeNodeId": "C", "voltageVolts": 12}
+      ],
+      "resistors": [
+        {"id": "R1", "fromNodeId": "A", "toNodeId": "B", "resistanceOhms": 10},
+        {"id": "R2", "fromNodeId": "B", "toNodeId": "C", "resistanceOhms": 20},
+        {"id": "R3", "fromNodeId": "A", "toNodeId": "B", "resistanceOhms": 40}
+      ]
+    },
+    "sweep": {"resistorId": "R1", "valuesOhms": [10, 20, 40]}
+  },
+  "events": [
+    {"kind": "local-frame", "index": 1}
+  ],
+  "renderer": {
+    "chain": ["explainer.circuit_network"]
+  },
+  "expect": {
+    "workspaceRevision": 1,
+    "objectiveVersionId": "objective-trace-circuit",
+    "activityId": "activity-trace-circuit",
+    "sourceRevisionId": "content-rev-trace-circuit",
+    "selectedCapability": "explainer.circuit_network",
+    "selectionRenderer": "controlled_html",
+    "capabilityFamily": "explainer_template",
+    "selectionFallbackUsed": false,
+    "renderer": "controlled_html",
+    "rendererMount": "controlled_html",
+    "rendererCapabilityId": "explainer.circuit_network",
+    "rendererFallbackReason": null,
+    "rendererFallbackUsed": false,
+    "artifactRevision": 1,
+    "artifactKind": "interactive_html",
+    "contractRevision": 1,
+    "contractActivityId": "activity-trace-circuit",
+    "contractObjectiveId": "objective-trace-circuit",
+    "circuitStatus": "valid",
+    "circuitCapabilityId": "explainer.circuit_network",
+    "circuitHtmlPreserved": true,
+    "observationStatus": "none",
+    "observationCount": 0,
+    "eventCodes": ["local"]
+  }
+}

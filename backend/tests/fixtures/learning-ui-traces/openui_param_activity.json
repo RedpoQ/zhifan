@@ -1,0 +1,135 @@
+{
+  "schema": "learning_ui_trace_v1",
+  "id": "openui-param-activity",
+  "scenario": "openui_param_activity",
+  "synthetic": true,
+  "notEvaluation": true,
+  "provenance": "synthetic replay fixture (合成回放数据，不是评测结果); no live model output, no real learner data",
+  "context": {
+    "workspaceId": "workspace-trace-param",
+    "workspaceRevision": 1,
+    "objectiveId": "objective-trace-param",
+    "activityId": "activity-trace-param",
+    "activityTitle": "合成参数探索活动",
+    "activityKind": "practice",
+    "activityStatus": "active",
+    "source": {
+      "documentId": "document-trace-param",
+      "learningUnitId": "unit-trace-param",
+      "contentRevisionId": "content-rev-trace-param"
+    }
+  },
+  "selection": {
+    "intent": "plain_explanation"
+  },
+  "artifact": {
+    "artifactId": "art_00000000000000000000000000000001",
+    "kind": "openui",
+    "title": "合成二次函数参数卡",
+    "raw": "synthetic-param-card",
+    "catalogVersion": 2,
+    "schemaVersion": 1,
+    "sources": [
+      {"kind": "study_thread", "id": "thread-trace-param"},
+      {
+        "kind": "learning_unit",
+        "id": "unit-trace-param",
+        "documentId": "document-trace-param",
+        "contentRevisionId": "content-rev-trace-param"
+      }
+    ],
+    "document": [
+      {
+        "id": "slider-a",
+        "component": "slider",
+        "props": {"label": "二次项系数 a", "min": -2, "max": 2, "step": 0.1, "value": 1}
+      },
+      {
+        "id": "slider-h",
+        "component": "slider",
+        "props": {"label": "横向偏移 h", "min": -4, "max": 4, "step": 0.1, "value": 0}
+      },
+      {
+        "id": "slider-k",
+        "component": "slider",
+        "props": {"label": "纵向偏移 k", "min": -4, "max": 4, "step": 0.1, "value": 0}
+      },
+      {
+        "id": "curve",
+        "component": "plot",
+        "props": {
+          "title": "合成抛物线",
+          "xLabel": "x",
+          "yLabel": "y",
+          "xMin": -2,
+          "xMax": 2,
+          "yMin": -4,
+          "yMax": 4,
+          "seriesLabel": "合成序列",
+          "points": [{"x": -2, "y": 4}, {"x": 0, "y": 0}, {"x": 2, "y": 4}],
+          "bindSliderId": "slider-a"
+        }
+      },
+      {
+        "id": "answer-q1",
+        "component": "shortAnswer",
+        "props": {"prompt": "合成问题一：解释参数如何影响曲线。", "maxLength": 200}
+      }
+    ]
+  },
+  "contract": {
+    "localState": [
+      {"componentId": "slider-a", "parameterId": "a", "minimum": -2.0, "maximum": 2.0, "value": 1.0, "step": 0.1},
+      {"componentId": "slider-h", "parameterId": "h", "minimum": -4.0, "maximum": 4.0, "value": 0.0, "step": 0.1},
+      {"componentId": "slider-k", "parameterId": "k", "minimum": -4.0, "maximum": 4.0, "value": 0.0, "step": 0.1}
+    ],
+    "bindings": [
+      {"sourceComponentId": "slider-a", "targetComponentId": "curve", "targetSchemaRef": "openui:catalog_v2:plot"}
+    ],
+    "derivations": [
+      {"derivationId": "quadratic.readings", "componentId": "curve"}
+    ],
+    "conditions": [
+      {
+        "componentId": "answer-q1",
+        "effect": "disable",
+        "when": {"parameterId": "a", "comparison": "eq", "operand": 0.0}
+      }
+    ],
+    "answerComponentId": "answer-q1"
+  },
+  "events": [
+    {
+      "kind": "local-slider",
+      "componentId": "slider-a",
+      "values": {"a": 0.0, "h": 0.0, "k": 0.0}
+    }
+  ],
+  "renderer": {
+    "chain": ["openui.markdown"]
+  },
+  "expect": {
+    "workspaceRevision": 1,
+    "objectiveVersionId": "objective-trace-param",
+    "activityId": "activity-trace-param",
+    "sourceRevisionId": "content-rev-trace-param",
+    "selectedCapability": "openui.markdown",
+    "selectionRenderer": "openui",
+    "capabilityFamily": "openui_component",
+    "selectionFallbackUsed": false,
+    "renderer": "openui",
+    "rendererMount": "openui",
+    "rendererCapabilityId": "openui.markdown",
+    "rendererFallbackReason": null,
+    "rendererFallbackUsed": false,
+    "artifactRevision": 1,
+    "artifactKind": "openui",
+    "contractRevision": 1,
+    "contractActivityId": "activity-trace-param",
+    "contractObjectiveId": "objective-trace-param",
+    "conditionOutcome": {"hidden": [], "disabled": ["answer-q1"], "undetermined": []},
+    "observationStatus": "none",
+    "observationCount": 0,
+    "eventCodes": ["local"]
+  }
+}
