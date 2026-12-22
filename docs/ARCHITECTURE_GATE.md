@@ -24,11 +24,11 @@
 | G17 | 「这次读没有写库」的断言不得比较数据库文件的原始字节，必须用 `tests.support.database_bytes.checkpointed_bytes`（先把 WAL 折进来） | 已实现，棘轮 25 条（`backend/tests/test_architecture_gate_database_bytes.py`，只许收缩） |
 | LEARNER-PROJECTION | 面向学习者的下发投影（函数名以 `learner_delivery` 结尾）必须以显式字段清单构造返回值，不得用 `{**row}` / `dict(**row)` 展开；展开会把该行的每个列都带下去 | 已实现，基线为空 |
 | VISUALIZATION-CONTRACT | 脱敏 trace 回放可视化合同：OpenUI props（#1137）、SVG 受信外壳 ID/ARIA 隔离（#1138）、Vega-Lite 空白图（#1139）、Mermaid 非法语句（#1140）、fallback 假阴性（#1141）；失败信息必须包含能力、payload 与错误分类 | 已实现，基线为空（`backend/tests/test_architecture_gate_visualization_contract.py`） |
-| PROJECTION-CONSUMER-STRUCTURE | 统一 Learning Workspace 投影的消费者不得从资料字段自拼学习结构：引用 `LearningWorkspaceProjection` 的前端模块与 Concept Map 面（`pages/ConceptMapPage.tsx`、`components/study-thread/concept-map/`）不得读 `keyPoints` / `difficulties`，也不得导入 `LearningUnitResponse` | 已实现，基线为空（`backend/tests/test_architecture_gate_projection_boundary.py`） |
-| PROJECTION-AGENT-BYPASS | Agent 不得绕过统一投影读结构：`app/services/agent/**` 不得导入候选 / 覆盖层 / workspace 读取 owner，也不得读 `keyPoints` / `key_points` / `difficulties`；唯一入口是 `workspace_projection_context.resolve_for_thread` → `read_learning_workspace_projection` | 已实现，基线为空（同上模块） |
-| PROJECTION-UNCONFIRMED-FACTS | 只读投影不得断言事实：投影模块（含 `writesFormalFacts` 的模块）里不得出现 `confirmed: True`、`status` 为 `confirmed`/`validated`/`mastered`、或 `writesFormalFacts: True`；透传 owner 自己的未确认标记仍合法 | 已实现，基线为空（`backend/tests/test_architecture_gate_projection_semantics.py`） |
-| PROJECTION-LEARNING-UNIT-ANCHOR | LearningUnit 保持资料章节锚点语义：两个锚点构造器必须保留 `documentId`/`learningUnitId`/`chunkId(s)`/`contentRevisionId`，且不得挂上 `title`/`summary`/`status`/`mastery`/`keyPoints` 等语义字段 | 已实现，基线为空（同上模块） |
-| PROJECTION-STAMP | 侧栏摘要、Concept Map、Agent 上下文三个消费者共读同一投影身份：必须读 workspace revision 与 stamp，不得丢弃也不再自算摘要 | 已实现，基线为空（同上模块） |
+| PROJECTION-CONSUMER-STRUCTURE | 呈现工作区的面不得从资料字段自拼学习结构。四个面：按引用 `LearningWorkspaceProjection` 发现的消费者（禁 `keyPoints`/`difficulties`/`LearningUnitResponse`）；侧栏面 `components/layout/`+`lib/study-thread/`（禁资料字段，允许 `LearningUnitResponse` 展示章节）；Concept Map 投影面 `pages/ConceptMapPage.tsx`+`concept-map/`（三者皆禁）；legacy 知识地图 `knowledge-map/`（禁资料字段，现存 2 条债务） | 已实现，2 条登记债务（`backend/tests/test_architecture_gate_projection_boundary.py`） |
+| PROJECTION-AGENT-BYPASS | Agent 不得绕过统一投影读结构：`app/services/agent/**` 不得**导入**候选 / 覆盖层 / workspace 读取 owner，也不得读 `keyPoints` / `key_points` / `difficulties`（AST 导入与字符串常量判定，注释不算）；bridge `workspace_projection_context.py` 必须经 AST 证明仍**调用** `read_learning_workspace_projection` | 已实现，基线为空（同上模块） |
+| PROJECTION-UNCONFIRMED-FACTS | 只读投影不得断言事实：投影模块（含 `writesFormalFacts` 的模块）里不得出现真值 `confirmed`（`True`/非零/非空串）、`status` 为 `confirmed`/`validated`/`mastered`、`writesFormalFacts: True`，也不得声明已确认的 `*STATUS*` 常量；`None`/`0`/`""` 与透传 owner 标记仍合法 | 已实现，基线为空（`backend/tests/test_architecture_gate_projection_semantics.py`） |
+| PROJECTION-LEARNING-UNIT-ANCHOR | LearningUnit 保持资料章节锚点语义：检查构造器**实际构造**的键（字典字面量 + `for key in (...)` 索引写入），`_mounts_payload` 必须保留 `documentId`/`learningUnitId`/`chunkId`/`contentRevisionId`，`_add_learning_units` 必须保留 `documentId`/`learningUnitId`/`chunkIds` 并从单元自身绑定 `revision`；两者都不得挂 `title`/`summary`/`status`/`mastery`/`keyPoints` 等语义字段 | 已实现，基线为空（同上模块） |
+| PROJECTION-STAMP | 三个消费者在**各自锚点函数体内**读同一投影身份：TS 侧 `buildSidebarWorkspaceSummary`/`ConceptMapPage` 必须读 `stamp` 与 `revision`（解构、改名均可），Python 侧 `stamp_fields` 的每个返回字典都必须含 `workspaceProjectionStamp`/`workspaceProjectionRevision`；不得自算摘要 | 已实现，基线为空（同上模块） |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
 | G5 | `app/api/**` 的 GET 处理器不得直接打开可写连接或初始化数据库 | 已实现，基线为空 |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
@@ -257,38 +257,71 @@ main 之后才红（#617 修）。失效的不是判据而是文件名——定�
 两个模块，每个检测器都按合同形状 `detect_<rule>(root: Path) -> list[Violation]` 提供：
 
 - `backend/tests/test_architecture_gate_projection_boundary.py`
-  - `PROJECTION-CONSUMER-STRUCTURE`（`root` 为仓库根，与 G9 相同）：消费者按**引用
-    `LearningWorkspaceProjection`** 自动发现，`DECLARED_CONSUMERS` 声明「发现集合必须等于这个集合」，
-    所以改名、或消费者不再读投影，都是需要显式改声明的事件，而不是规则静默失效。Concept Map 面按路径
-    前缀发现（新增文件自动纳入）。命中 `keyPoints` / `difficulties` / `LearningUnitResponse` 即违规；
-    注释先剥离，所以「文档里写明不从 keyPoints 拼节点」不会被误判。
-  - `PROJECTION-AGENT-BYPASS`（`root` 为含 `app` 的目录）：`app/services/agent/**` 的导入语句与字符串
-    常量逐节点检查，命中候选 / 覆盖层 / workspace 读取 owner（`concept_candidate_projection`、
+  - `PROJECTION-CONSUMER-STRUCTURE`（`root` 为仓库根，与 G9 相同）。按面治理，面的判定是路径前缀或发现：
+    - **unified projection consumer**：引用 `LearningWorkspaceProjection` 的前端模块，`DECLARED_CONSUMERS`
+      断言「发现集合 == 声明集合」，改名或停止消费投影都必须显式改声明；
+    - **sidebar learning summary**：`components/layout/` 与 `lib/study-thread/`。只禁资料结构字段，
+      `LearningUnitResponse` 合法——`SidebarThreadsSection.tsx` 用它列出文档自己的章节，那是资料展示，
+      不是学习结构；
+    - **Concept Map projection view**：`pages/ConceptMapPage.tsx` 与 `concept-map/`，三者皆禁；
+    - **legacy material knowledge map**：`components/study-thread/knowledge-map/`。它属于 Concept Map 面
+      （它确实在画 Concept），但早于统一投影，仍把 `unit.keyPoints` 铺成 `kind: 'concept'` 节点——这条现存
+      违规按稳定 key 登记为债务（见下），**只许收缩，新违规仍阻断**。
+
+    命中 `keyPoints` / `difficulties` / `LearningUnitResponse` 即违规。前端注释先剥离，且剥离跳过字符串
+    字面量：`const u = 'https://x'; unit.keyPoints` 里的 URL 不会把同行后面的代码当注释抹掉。
+  - `PROJECTION-AGENT-BYPASS`（`root` 为含 `app` 的目录）：`app/services/agent/**` 的**导入语句**与
+    **字符串常量**用 AST 判定，命中候选 / 覆盖层 / workspace 读取 owner（`concept_candidate_projection`、
     `concept_overlay_projection`、`learning_workspace_service`、`build_*`、`read_workspace_concept_*`）
-    或资料字段（`keyPoints` / `key_points` / `difficulties`）即违规。一条 import 只报最具体的那个目标，
-    不把一个 bypass 记成两条。另有一条反空转断言：bridge 模块必须仍然调用
-    `read_learning_workspace_projection`。
+    或资料字段（`keyPoints` / `key_points` / `difficulties`）即违规。一条 import 只报最具体的那个目标。
+    docstring 不算字符串常量，注释也不进 AST，所以「这里永不 import concept_candidate_projection」这类
+    说明不会误报。反空转检查也走 AST：bridge 必须真的存在，且其 `_read_projection` 调用链里有对
+    `read_learning_workspace_projection` 的 `Call`；只在注释里写一遍不算，缺 bridge 也报。
 - `backend/tests/test_architecture_gate_projection_semantics.py`
   - `PROJECTION-UNCONFIRMED-FACTS`（`root` 为含 `app` 的目录）：投影模块按**声明 `writesFormalFacts`
-    这个键**发现（新投影自动纳入），只看字典字面量与模块级常量。`confirmed` 取真值常量、`status` 取
-    `confirmed`/`validated`/`mastered`、`writesFormalFacts` 非 `False`、以及模块级 `*STATUS*` 常量取已确认
-    词表，均违规。**有意不抓**透传 `value.get("confirmed") is True`：消费者复制 owner 的标记不会凭空
+    这个键**发现（新投影自动纳入），看字典字面量、`dict(...)` 关键字与模块级常量（含注解写法
+    `STATUS_X: str = "confirmed"`）。`confirmed` 只在**真值常量**时报（`None` / `0` / `""` 不报，
+    否则「未判定」会被当成事实），`status` 取 `confirmed`/`validated`/`mastered`、`writesFormalFacts`
+    非 `False` 均违规。**有意不抓**透传 `value.get("confirmed") is True`：复制 owner 的标记不会凭空
     制造确认，假装它违规只会逼作者改写成更难读的形式。
-  - `PROJECTION-LEARNING-UNIT-ANCHOR`：`ANCHOR_BUILDERS` 声明两个锚点构造器及其必需键，双向判定——
-    缺键失败（删掉 `contentRevisionId` 不是精简，是把锚点降级成自由文本），出现语义字段也失败（锚点一旦
-    带 `title`，它就是换了名字的 Concept）。构造器被改名 / 删除同样失败，避免规则指向空气。
-  - `PROJECTION-STAMP`（`root` 为仓库根）：`STAMP_CONSUMERS` 声明三个消费者各自的必需 token 与锚点符号，
-    缺 token 报在锚点符号所在行，自算摘要（`createHash` / `sha256` / `hashlib`）报在命中行。注释先
-    剥离，所以只在注释里提到 stamp 不满足规则。
+  - `PROJECTION-LEARNING-UNIT-ANCHOR`：`ANCHOR_BUILDERS` 声明两个构造器、必需键与「是否绑定单元 revision」。
+    判定读**实际构造的键**——字典字面量的字符串键，以及 `for key in ("documentId", ...)` 循环里
+    `mount[key] = ...` 这种索引写入的常量元组；docstring 里提到键名既不算满足也不算违规。缺键失败
+    （删掉 `contentRevisionId` 不是精简，是把锚点降级成自由文本），出现语义字段失败（锚点一旦带
+    `title`，它就是换了名字的 Concept），`_add_learning_units` 把 revision 写成常量也失败（那把章节锚点
+    钉在了它从未有过的文档修订上）。构造器被改名 / 删除同样失败。
+  - `PROJECTION-STAMP`（`root` 为仓库根）：`STAMP_CONSUMERS` 声明三个消费者及其锚点，检查**限定在锚点
+    函数体内**，不是整份文件：
+    - TS：先按锚点找到函数（`_body_opening` 跳过参数里的解构花括号），再在函数体里找 `stamp` 与
+      `revision` 的读取。属性访问（`projection.stamp`、`projection.workspace.revision`）和解构 / 改名
+      （`const { stamp, workspace } = projection`、`({ stamp, revision })`）都算；
+    - Python：解析 `stamp_fields` 的 AST，要求它返回的**每一个**字典都含
+      `workspaceProjectionStamp` 与 `workspaceProjectionRevision`；只留在 fallback 分支里不算，
+      注释里写 token 更不算；
+    - 自算摘要（`createHash` / `sha256` / `hashlib`）在文件内任意位置都报。
 
-每条规则的负向测试都在 `tmp_path` 里构造注入违规的合成树，断言报出的 `path` 指向注入文件、`detail` 以
-`path:line` 开头并带修复提示；两个模块各有一条 `test_every_violation_names_a_file_a_line_*` 把「失败必须说清
-位置与修法」钉住。两者都匹配 `ARCH_GATE_PATTERNS`，`--list-arch-gates` 自动收集，`changed` 轨道因此会跑到。
+每条规则的负向测试都在 `tmp_path` 里构造注入违规的合成树，断言报出的 `path` 指向注入文件、`line` 落在
+违规行、`key` 以 `path` 开头、`detail` 带违规符号与修复提示；两个模块各有一条
+`test_every_violation_names_a_file_a_line_*` 把「失败必须说清位置与修法」钉住，并断言 `detail` 不重复
+`path:line`（位置由 `Violation.render()` 拼一次，其它门禁的渲染行为不变）。两者都匹配
+`ARCH_GATE_PATTERNS`，`--list-arch-gates` 自动收集，`changed` 轨道因此会跑到。
 
-静态边界：这些是源码形状规则。绕一层 helper 之后才读 `keyPoints`（`(unit as unknown as {...}).keyPoints`）、
-用计算键（`unit[field]`）、在别的模块先映射成 `points` 再消费、以及用表达式算出的 `confirmed`，都看不见；
-锚点键来自模块级列表、stamp 在声明文件之外重算，同样看不见。消费者与锚点构造器的范围是**声明**而非发现，
-所以改名会让门禁变红，而不是让它静默失守。
+**债务**：`architecture_baseline.json` 的 `PROJECTION-CONSUMER-STRUCTURE` 只有两条，都指向
+`components/study-thread/knowledge-map/map-layout.ts` 的 `keyPoints` / `difficulties`，理由为
+`legacy material knowledge map, migrate to unified projection`。真实仓库测试既跑
+`assert_no_unexpected`（新站点失败 / 陈旧条目失败），又断言检出集合恰好等于这份债务；迁移到统一投影后
+必须删掉这两条，不允许改成「已知可接受」。其余五条 PROJECTION 规则基线为空。
+
+静态边界：这些是源码形状规则。
+
+- 绕一层 helper 之后才读 `keyPoints`（`(unit as unknown as {...}).keyPoints`）、用计算键
+  （`unit[field]`）、在别的模块先映射成 `points` 再消费，都看不见；
+- `confirmed` 由表达式算出、用 `setattr`/`**kwargs` 拼字典、或从别的列推导，不报；只认字面量、
+  `dict(...)` 关键字与模块级常量赋值/注解；
+- 锚点键来自模块级列表（而不是同一函数里的字面量元组）时，门禁看不见它被构造；
+- stamp 在消费者调用的 helper 里读取、或在声明文件之外重算，都看不见；TS 花括号扫描不建模模板字符串
+  里的 `${...}`，可能提前结束函数体；
+- 消费者、锚点构造器与 stamp 消费者的范围是**声明**而非发现，所以改名会让门禁变红，而不是让它静默失守。
 
 ### G13 检测语义
 
