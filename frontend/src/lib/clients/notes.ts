@@ -32,6 +32,39 @@ export type NoteExternalSourceWriteResult = {
   status: 'applied' | 'already_applied'
 }
 
+/**
+ * 「这一条笔记的原文在哪」的派生状态（#1186）。
+ *
+ * 只有 `ready` 能回跳；其余都是「锚点还在，但那个位置读不到了」，各自给出原因，
+ * 不用当前版本顶替。判定归后端（`note_source_anchor`），这里只带类型。
+ */
+export type NoteSourceAnchorStatus =
+  | 'ready'
+  | 'stale-revision'
+  | 'missing'
+  | 'unlocatable'
+  | 'block-missing'
+  | 'quote-mismatch'
+
+/** 摘录时冻结的阅读位置；资料名与单元名是摘录当时的标签。 */
+export type NoteSourceAnchor = {
+  documentId: string
+  learningUnitId: string
+  contentRevisionId: string
+  blockId: string
+  charStart: number
+  charEnd: number
+  quote: string
+  chunkIds: string[]
+  pageNumber: number | null
+  section: string | null
+  documentTitle: string
+  unitTitle: string
+  createdAt: string
+  status: NoteSourceAnchorStatus
+  reason: string | null
+}
+
 export type NoteRecord = {
   id: string
   title: string
@@ -46,6 +79,8 @@ export type NoteRecord = {
   tags?: NoteTagRef[]
   goalIds?: string[]
   externalSources?: NoteExternalSource[]
+  /** 摘录自资料的笔记才有；普通笔记为 `null`（读接口总是给出这个键）。 */
+  sourceAnchor?: NoteSourceAnchor | null
 }
 
 /** `WriteResult` 的笔记切片（actionId 属 W1 的 action log，尚未提供）。 */
@@ -219,6 +254,26 @@ export type UpdateNoteInput = {
 }
 
 /**
+ * 「把这一段原文摘录成笔记」的请求（#1186）。
+ *
+ * `selection` 只带定位字段：服务端用既有的选段核对把文本与修订重验一遍，客户端
+ * 说什么不算。`bodyMarkdown` 省略时正文就是选中的原文；标题由笔记域派生。
+ */
+export type CreateNoteExcerptInput = {
+  idempotencyKey: string
+  selection: {
+    documentId: string
+    learningUnitId: string
+    contentRevisionId: string
+    blockId: string
+    charStart: number
+    charEnd: number
+    quote: string
+  }
+  bodyMarkdown?: string
+}
+
+/**
  * 「保存为笔记」单条命令的请求体（#1184）。
  *
  * 后端在同一个事务内写外部学习记录、写用户确认的笔记并建立来源关联；
@@ -342,6 +397,21 @@ export async function createNote(input: CreateNoteInput): Promise<NoteWriteResul
       ...(input.idempotencyKey !== undefined ? { idempotencyKey: input.idempotencyKey } : {}),
       ...(input.noteId !== undefined ? { noteId: input.noteId } : {}),
       ...(input.externalRecordId !== undefined ? { externalRecordId: input.externalRecordId } : {}),
+    },
+  })
+}
+
+/** 「摘录到笔记」：一段已核对的原文变成一条带来源锚点的笔记（#1186）。 */
+export async function createNoteExcerpt(
+  input: CreateNoteExcerptInput,
+): Promise<NoteWriteResult> {
+  return request<NoteWriteResult>({
+    method: 'POST',
+    path: `${BASE}/from-selection`,
+    json: {
+      idempotencyKey: input.idempotencyKey,
+      selection: input.selection,
+      ...(input.bodyMarkdown !== undefined ? { bodyMarkdown: input.bodyMarkdown } : {}),
     },
   })
 }

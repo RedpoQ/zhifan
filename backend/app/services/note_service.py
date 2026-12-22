@@ -150,7 +150,7 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _fingerprint(payload: Mapping[str, Any]) -> str:
+def write_fingerprint(payload: Mapping[str, Any]) -> str:
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -193,7 +193,7 @@ def _require_revision(value: object) -> int:
     return value
 
 
-def _require_key(value: object) -> str:
+def require_idempotency_key(value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise NoteError("INVALID_NOTE_INPUT", "idempotencyKey 不能为空。")
     if len(value) > MAX_ID_LENGTH:
@@ -202,7 +202,7 @@ def _require_key(value: object) -> str:
 
 
 def _optional_key(value: object) -> str | None:
-    return None if value is None else _require_key(value)
+    return None if value is None else require_idempotency_key(value)
 
 
 def _note_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -256,7 +256,7 @@ def _conflict(note_id: str, current_revision: int) -> NoteError:
     )
 
 
-def _replay(
+def replay_note_write(
     conn: sqlite3.Connection, key: str | None, fingerprint: str
 ) -> dict[str, Any] | None:
     """Recognize a committed request and return the current note snapshot.
@@ -435,7 +435,7 @@ def create_note_with_source_in_tx(
     clean_title = _require_title(title)
     body = _require_body(body_markdown)
     record_id = None if external_record_id is None else _require_external_record_id(external_record_id)
-    key = _optional_key(idempotency_key) if record_id is None else _require_key(idempotency_key)
+    key = _optional_key(idempotency_key) if record_id is None else require_idempotency_key(idempotency_key)
     requested_id = _require_id(note_id) if note_id is not None else None
     payload = {
         "op": "create_note",
@@ -445,8 +445,8 @@ def create_note_with_source_in_tx(
     }
     if record_id is not None:
         payload["externalRecordId"] = record_id
-    fingerprint = _fingerprint(payload)
-    replayed = _replay(conn, key, fingerprint)
+    fingerprint = write_fingerprint(payload)
+    replayed = replay_note_write(conn, key, fingerprint)
     if replayed is not None:
         return replayed
     result = create_note_in_tx(
@@ -510,7 +510,7 @@ def update_note(
     """Append a guarded revision and attach the confirmed source, when supplied."""
     identifier = _require_id(note_id)
     expected = _require_revision(expected_revision)
-    key = _require_key(idempotency_key)
+    key = require_idempotency_key(idempotency_key)
     if title is None and body_markdown is None:
         raise NoteError("INVALID_NOTE_INPUT", "更新必须包含标题或正文。")
     new_title = None if title is None else _require_title(title)
@@ -525,12 +525,12 @@ def update_note(
     }
     if record_id is not None:
         payload["externalRecordId"] = record_id
-    fingerprint = _fingerprint(payload)
+    fingerprint = write_fingerprint(payload)
     timestamp = _now()
 
     with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        replayed = _replay(conn, key, fingerprint)
+        replayed = replay_note_write(conn, key, fingerprint)
         if replayed is not None:
             return replayed
         # BEGIN IMMEDIATE serializes the replay check and save. An integrity

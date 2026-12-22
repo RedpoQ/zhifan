@@ -20,6 +20,10 @@ export type ReadingSelectionPreviewProps = {
   error: string | null
   onConfirm: () => void
   onCancel: () => void
+  /** 「摘录到笔记」：显式动作，不自动写库（#1186）。 */
+  onExcerpt: () => void
+  excerpting: boolean
+  excerptError: string | null
 }
 
 export function ReadingSelectionPreview({
@@ -30,6 +34,9 @@ export function ReadingSelectionPreview({
   error,
   onConfirm,
   onCancel,
+  onExcerpt,
+  excerpting,
+  excerptError,
 }: ReadingSelectionPreviewProps) {
   const origin = describeSelectionOrigin(selection)
   return (
@@ -67,12 +74,28 @@ export function ReadingSelectionPreview({
           {error}
         </p>
       ) : null}
-      <div className="flex items-center gap-2">
+      {excerptError ? (
+        <p role="alert" data-testid="reading-excerpt-error" className="text-[var(--error-text)]">
+          {excerptError}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
           variant="primary"
           className="min-h-8 px-3 text-xs"
-          disabled={sending || !question.trim()}
+          data-testid="reading-selection-excerpt"
+          disabled={sending || excerpting}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onExcerpt}
+        >
+          {excerpting ? '摘录中…' : '摘录到笔记'}
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          className="min-h-8 px-3 text-xs"
+          disabled={sending || excerpting || !question.trim()}
           onMouseDown={(event) => event.preventDefault()}
           onClick={onConfirm}
         >
@@ -82,7 +105,7 @@ export function ReadingSelectionPreview({
           type="button"
           variant="secondary"
           className="min-h-8 px-3 text-xs"
-          disabled={sending}
+          disabled={sending || excerpting}
           onMouseDown={(event) => event.preventDefault()}
           onClick={onCancel}
         >

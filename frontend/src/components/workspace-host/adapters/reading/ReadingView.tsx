@@ -54,6 +54,8 @@ import {
 } from '@/lib/workspace/reading-selection'
 import { openContent } from '@/lib/workspace/open-content'
 import { readingSiblingSteps } from '@/lib/workspace/next-step'
+import { createIdempotencyKey, createNoteExcerpt } from '@/lib/clients/notes'
+import { excerptRequest } from '@/lib/workspace/note-excerpt'
 
 export function ReadingView(props: TabRendererProps) {
   if (!isReadingAdapter(props.adapter)) {
@@ -122,6 +124,11 @@ function ReadingSelectionPanel({
   })
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
   const [selectionError, setSelectionError] = useState<string | null>(null)
+  const [excerpt, setExcerpt] = useState<{
+    status: 'idle' | 'saving' | 'saved' | 'failed'
+    message: string | null
+  }>({ status: 'idle', message: null })
+  const excerptingRef = useRef(false)
   const currentSelection =
     selectionOutcome.status === 'selected' &&
     selectionOutcome.scopeKey === scopeKey &&
@@ -138,6 +145,7 @@ function ReadingSelectionPanel({
     pendingConfirm.scopeKey === currentSelection.scopeKey &&
     pendingConfirm.previewId === currentSelection.previewId &&
     pendingConfirm.selectionKey === selectionDescriptorKey(currentSelection.selection)
+  const excerpting = excerpt.status === 'saving'
 
   useEffect(() => {
     selectionSendingRef.current = selectionSending
@@ -169,6 +177,7 @@ function ReadingSelectionPanel({
         selectionSendingRef.current = false
         setPendingConfirm(null)
         setSelectionError(null)
+        setExcerpt({ status: 'idle', message: null })
         setSelectionOutcome({
           status: 'selected',
           selection: outcome.selection,
@@ -272,6 +281,47 @@ function ReadingSelectionPanel({
     onSelectionHistoryChange(false)
   }
 
+  /**
+   * 「摘录到笔记」：唯一一个把选段写成笔记的动作，且只在一个显式点击上发生。
+   *
+   * 请求里只带定位字段（{@link excerptRequest}）：服务端用既有的选段核对重验文本
+   * 与修订，不通过就不写库。成功后打开那条笔记（同类内容只切焦点），选段随之作废；
+   * 失败时保留选区与可以重试的提示，不假装已经摘录。
+   */
+  async function excerptSelection() {
+    const current = currentSelection
+    if (!current || excerptingRef.current || selectionSending) return
+    excerptingRef.current = true
+    setExcerpt({ status: 'saving', message: null })
+    try {
+      const result = await createNoteExcerpt({
+        idempotencyKey: createIdempotencyKey(),
+        selection: excerptRequest(current.selection),
+      })
+      if (!mountedRef.current) return
+      setExcerpt({
+        status: 'saved',
+        message: `已摘录为笔记「${result.note.title}」，可在笔记里继续编辑。`,
+      })
+      activeSelectionRef.current = null
+      window.getSelection()?.removeAllRanges()
+      setSelectionOutcome({ status: 'none' })
+      onSelectionHistoryChange(false)
+      openContent({ kind: 'note', id: result.note.id })
+    } catch (error) {
+      if (!mountedRef.current) return
+      setExcerpt({
+        status: 'failed',
+        message:
+          error instanceof Error && error.message
+            ? error.message
+            : '摘录失败，请稍后重试。',
+      })
+    } finally {
+      excerptingRef.current = false
+    }
+  }
+
   return (
     <>
       {activeSelection ? (
@@ -283,7 +333,19 @@ function ReadingSelectionPanel({
           error={selectionError}
           onConfirm={() => void confirmSelection()}
           onCancel={cancelSelection}
+          onExcerpt={() => void excerptSelection()}
+          excerpting={excerpting}
+          excerptError={excerpt.status === 'failed' ? excerpt.message : null}
         />
+      ) : null}
+      {excerpt.status === 'saved' && excerpt.message ? (
+        <p
+          role="status"
+          data-testid="reading-excerpt-notice"
+          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          {excerpt.message}
+        </p>
       ) : null}
       {selectionOutcome.status === 'too-long' ? (
         <p
