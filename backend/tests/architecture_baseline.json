@@ -31,5 +31,13 @@
     "app/api/weakness.py -> app.storage.repositories": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): weakness primitives."
   },
   "G13": {},
-  "LEARNER-PROJECTION": {}
+  "LEARNER-PROJECTION": {},
+  "PROJECTION-CONSUMER-STRUCTURE": {
+    "frontend/src/components/study-thread/knowledge-map/map-layout.ts:keyPoints": "legacy material knowledge map, migrate to unified projection",
+    "frontend/src/components/study-thread/knowledge-map/map-layout.ts:difficulties": "legacy material knowledge map, migrate to unified projection"
+  },
+  "PROJECTION-AGENT-BYPASS": {},
+  "PROJECTION-UNCONFIRMED-FACTS": {},
+  "PROJECTION-LEARNING-UNIT-ANCHOR": {},
+  "PROJECTION-STAMP": {}
 }
