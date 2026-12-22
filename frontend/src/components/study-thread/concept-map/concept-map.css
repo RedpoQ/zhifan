@@ -1,0 +1,96 @@
+.concept-map-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 960 / 560;
+  min-height: 320px;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-soft);
+  background: var(--paper);
+}
+
+.concept-map-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.concept-map-relation {
+  cursor: pointer;
+  outline: none;
+}
+
+.concept-map-relation-path {
+  fill: none;
+  stroke: var(--field-border);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.concept-map-relation--unconfirmed .concept-map-relation-path {
+  stroke-dasharray: 7 5;
+  stroke: var(--warning-text, var(--secondary));
+}
+
+.concept-map-relation[data-selected="true"] .concept-map-relation-path,
+.concept-map-relation:focus-visible .concept-map-relation-path {
+  stroke: var(--primary);
+  stroke-width: 2.25;
+}
+
+.concept-map-relation-label {
+  fill: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.concept-map-relation-meta {
+  fill: var(--secondary);
+  font-size: 12px;
+}
+
+.concept-map-relation--unconfirmed .concept-map-relation-meta {
+  fill: var(--warning-text, var(--secondary));
+}
+
+.concept-map-node {
+  position: absolute;
+  display: flex;
+  max-width: 180px;
+  min-width: 110px;
+  transform: translate(-50%, -50%);
+  flex-direction: column;
+  gap: 2px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong, var(--field-border));
+  background: var(--panel-bg);
+  padding: 8px 10px;
+  text-align: left;
+  color: var(--ink);
+  box-shadow: var(--shadow-card, none);
+  cursor: pointer;
+}
+
+.concept-map-node[data-confirmed="false"] {
+  border-style: dashed;
+  border-color: var(--warning-text, var(--border-strong, var(--field-border)));
+}
+
+.concept-map-node[data-selected="true"],
+.concept-map-node:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.concept-map-node-label {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.concept-map-node-meta {
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}

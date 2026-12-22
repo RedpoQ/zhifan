@@ -118,6 +118,7 @@ const ROUTE_MANIFEST = [
   { key: '/review/due/:cardId', url: () => `/review/due/${MISSING_CARD}`, seed: 'none', note: 'no due card is seeded: the placeholder id exercises the not-found read path' },
   { key: '/threads', url: () => '/threads', seed: 'none' },
   { key: '/threads/:threadId', url: (ids) => `/threads/${ids.threadId}`, seed: 'thread' },
+  { key: '/threads/:threadId/map', url: (ids) => `/threads/${ids.threadId}/map`, seed: 'thread' },
   { key: '/upload', url: () => '/upload', seed: 'none' },
   { key: '/coach/now', url: () => '/coach/now', seed: 'none' },
   { key: '/analysis', url: () => '/analysis', seed: 'none' },

@@ -467,6 +467,77 @@ export type ThreadPracticeQuestionsResponse = {
   questions: ThreadPracticeQuestion[]
 }
 
+export type ConceptCandidateSource = {
+  sourceType: string
+  revision: number | string | null
+  locator: Record<string, unknown>
+}
+
+export type ConceptCandidateUncertainty = {
+  state: string
+  basis: string
+}
+
+export type ConceptCandidate = {
+  id: string
+  label: string
+  description: string | null
+  status: string
+  confirmed: boolean
+  uncertainty: ConceptCandidateUncertainty
+  origin: string
+  proposedBy: string[]
+  sources: ConceptCandidateSource[]
+}
+
+export type ConceptRelationCandidate = {
+  id: string
+  fromConceptId: string
+  toConceptId: string
+  fromLabel: string
+  toLabel: string
+  relationType: string
+  expression: string
+  status: string
+  confirmed: boolean
+  uncertainty: ConceptCandidateUncertainty
+  origin: string
+  proposedBy: string[]
+  sources: ConceptCandidateSource[]
+}
+
+export type ConceptCandidateProjection = {
+  projectionVersion: string
+  workspace: { id: string; revision: number }
+  stamp: string
+  readOnly: boolean
+  writesFormalFacts: boolean
+  limitations: string[]
+  concepts: ConceptCandidate[]
+  relations: ConceptRelationCandidate[]
+}
+
+export type ProposedConceptCandidateInput = {
+  label: string
+  description?: string | null
+  sources?: ConceptCandidateSource[]
+  proposedBy?: string | null
+}
+
+export type ProposedRelationCandidateInput = {
+  fromLabel: string
+  toLabel: string
+  relationType?: string | null
+  expression?: string | null
+  sources?: ConceptCandidateSource[]
+  proposedBy?: string | null
+}
+
+export type ConceptCandidatesPreviewInput = {
+  proposedConcepts?: ProposedConceptCandidateInput[]
+  proposedRelations?: ProposedRelationCandidateInput[]
+}
+
 export type SubmitChallengeResult = {
   status: WriteReceiptStatus
   submission: ChallengeSubmission
@@ -642,6 +713,30 @@ export function getStudyThreadSourceRecovery(
   return request<StudyThreadSourceRecovery>({
     method: 'GET',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/source-recovery`,
+    signal,
+  })
+}
+
+export function getConceptCandidates(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<ConceptCandidateProjection> {
+  return request<ConceptCandidateProjection>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/concept-candidates`,
+    signal,
+  })
+}
+
+export function previewConceptCandidates(
+  threadId: string,
+  input: ConceptCandidatesPreviewInput,
+  signal?: AbortSignal,
+): Promise<ConceptCandidateProjection> {
+  return request<ConceptCandidateProjection>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/concept-candidates/preview`,
+    json: input,
     signal,
   })
 }

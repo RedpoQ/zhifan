@@ -13,6 +13,7 @@ import { MaterialsPage, PracticePage } from '@/pages/StudyCollections'
 import { UploadPage } from '@/pages/UploadPage'
 import {
   AnalysisPage,
+  ConceptMapPage,
   LazyRoute,
   LearningHistoryPage,
   RecallPage,
@@ -63,6 +64,7 @@ export function createAppRoutes(): RouteObject[] {
         // 今日学习台到期卡深链：cardId 来自服务端只读队列。
         { path: 'review/due/:cardId', element: <LazyRoute><DueReviewPage /></LazyRoute> },
         { path: 'threads', element: <LazyRoute><StudyThreadsEntryPage /></LazyRoute> },
+        { path: 'threads/:threadId/map', element: <LazyRoute><ConceptMapPage /></LazyRoute> },
         { path: 'threads/:threadId', element: <LazyRoute><StudyThreadPage /></LazyRoute> },
         { path: 'upload', element: <UploadPage /> },
         // 全屏教练的「现在」：只读今日事项 + 30 分钟计划，状态仍归各领域所有者。

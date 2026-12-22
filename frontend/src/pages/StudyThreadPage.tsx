@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowRight, Calendar, Cpu, SlidersHorizontal } from 'lucide-react'
+import { ArrowRight, Calendar, Cpu, GitBranch, SlidersHorizontal } from 'lucide-react'
 
 import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
 
@@ -38,7 +38,7 @@ import {
   type StudyThreadBundle,
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
-import { THREADS_PATH, studyThreadPath } from '@/lib/routes'
+import { THREADS_PATH, studyThreadMapPath, studyThreadPath } from '@/lib/routes'
 import { useModelReadiness } from '@/lib/use-model-readiness'
 import {
   snapshotFromSaved,
@@ -947,6 +947,15 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
       <div className="flex shrink-0 items-center gap-2">
         <WorkbenchViewBar active={view} onSelect={selectView} onOpenMap={() => setMapOpen(true)} statuses={viewStatuses} />
+        <Link
+          to={studyThreadMapPath(threadId)}
+          aria-label="概念地图"
+          data-testid="thread-concept-map-link"
+          className="inline-flex h-8 min-h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] @[720px]:px-3"
+        >
+          <Icon icon={GitBranch} className="size-3.5" iconClassName="size-3.5" />
+          <span className="hidden @[520px]:inline">概念地图</span>
+        </Link>
         {!topNavSlot && (
           <Button
             type="button"
