@@ -37,8 +37,10 @@ refused with :class:`CircuitTemplateError` before any render. A payload the owne
 classifies as ``invalid`` or ``unknown`` renders the status card, the owner's
 reason and repair steps and **no reading at all** — no node potential, current,
 drop or power, and no placeholder number. The declared sweep values must start at
-the circuit's own resistance and be strictly increasing, so the label a frame
-shows and the frame it displays cannot disagree.
+the circuit's own resistance and be strictly increasing. Each frame's label is the
+owner's own resistance string for that value (``readings.resistors[id].resistance``)
+rather than a second formatter's, so the slider label and the reading row beside it
+are the same characters even where the owner's six-place formatter rounds.
 
 The module writes nothing: no storage import, no connection, no model call. A
 frame selection is local state, the learner action names the existing submission
@@ -191,11 +193,6 @@ def _literal(value: Any) -> str:
         .replace("<", "\\u003c")
         .replace(">", "\\u003e")
     )
-
-
-def _decimal(value: float) -> str:
-    text = f"{float(value):.10f}".rstrip("0").rstrip(".")
-    return "0" if text in {"", "-0"} else text
 
 
 def _mapping(value: Any, label: str) -> Mapping[str, Any]:
@@ -417,15 +414,22 @@ def _frames(
     circuit: Mapping[str, Any], sweep: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
     frames: list[dict[str, Any]] = []
+    resistor_id = str(sweep["resistorId"])
     for value in sweep["valuesOhms"]:
-        result = circuit_readings(circuit, str(sweep["resistorId"]), float(value))
+        result = circuit_readings(circuit, resistor_id, float(value))
+        readings = result.get("readings")
+        if readings is None:
+            raise CircuitTemplateError(
+                f"sweep value {float(value)!r} leaves the valid state: "
+                f"{result['status']} ({result.get('reasonCode')})"
+            )
         frames.append(
             {
                 "valueOhms": float(value),
-                "label": f"{_decimal(value)} Ω",
+                "label": readings["resistors"][resistor_id]["resistance"],
                 "status": result["status"],
                 "reasonCode": result.get("reasonCode"),
-                "readings": result.get("readings"),
+                "readings": readings,
             }
         )
     return frames
@@ -614,9 +618,9 @@ def _readings_panel(boundary: Mapping[str, Any]) -> str:
 def _valid_body(inputs: Mapping[str, Any], boundary: Mapping[str, Any]) -> str:
     sweep = inputs["sweep"]
     resistor_id = str(sweep["resistorId"])
-    start = float(sweep["valuesOhms"][0])
+    start = inputs["frames"][0]["label"]
     caption = (
-        f"网络示意图：R（{resistor_id}）= {_decimal(start)} Ω "
+        f"网络示意图：R（{resistor_id}）= {start} "
         "的静态切面；改变滑杆位置只切换下方读数，不重画本图。"
     )
     figure = (
@@ -631,7 +635,7 @@ def _valid_body(inputs: Mapping[str, Any], boundary: Mapping[str, Any]) -> str:
         f'<span class="step-label">R（{_text(resistor_id)}）</span>'
         f'<input type="range" id="sweep" min="0" max="{last_index}" step="1" '
         'value="0" aria-label="电阻扫描位置">'
-        f'<span class="step-label" id="sweep-value">{_decimal(start)} Ω</span>'
+        f'<span class="step-label" id="sweep-value">{_text(start)}</span>'
         "</div>"
     )
     return (

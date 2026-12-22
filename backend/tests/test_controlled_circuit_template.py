@@ -437,11 +437,37 @@ def test_every_frame_carries_the_owner_readings() -> None:
         )
         assert frame["status"] == expected["status"]
         assert frame["readings"] == expected["readings"]
-        assert frame["label"] == f"{frame['valueOhms']:g} Ω"
+        assert frame["label"] == frame["readings"]["resistors"]["R1"]["resistance"]
     assert data["frames"][0]["readings"] == document["readings"]
+    assert [frame["label"] for frame in data["frames"]] == ["10 Ω", "20 Ω", "40 Ω"]
+
+
+def test_the_label_and_the_reading_row_are_the_same_characters() -> None:
+    """One formatter, not two: the slider label is the owner's resistance string."""
+    rounded = 12.3456789
+    circuit = _circuit()
+    circuit["resistors"][0]["resistanceOhms"] = rounded
+    payload = _input(
+        circuit=circuit,
+        sweep={"resistorId": "R1", "valuesOhms": [rounded, 200]},
+    )
+    document = template.build_controlled_circuit_document(payload)
+    data = _data_node(document["html"])
+    frame = data["frames"][0]
+    owner_row = frame["readings"]["resistors"]["R1"]["resistance"]
+    html = document["html"]
+
+    assert owner_row == "12.345679 Ω"
+    assert frame["label"] == owner_row
+    assert frame["label"] == document["readings"]["resistors"]["R1"]["resistance"]
+    assert f'id="sweep-value">{owner_row}</span>' in html
+    assert _rendered_readings(html)["resistor-R1-resistance"] == owner_row
+    assert f"= {owner_row} 的静态切面" in html
+    assert "12.3456789 Ω" not in html
 
 
 def test_a_tie_prone_resistance_keeps_the_owner_strings() -> None:
+    """The half-to-even string is the label too, not a lost extra digit."""
     circuit = _circuit()
     circuit["resistors"][0]["resistanceOhms"] = TIE_RESISTANCE
     payload = _input(
@@ -451,13 +477,16 @@ def test_a_tie_prone_resistance_keeps_the_owner_strings() -> None:
     document = template.build_controlled_circuit_document(payload)
     data = _data_node(document["html"])
     tie_frame = data["frames"][0]
+    owner_row = tie_frame["readings"]["resistors"]["R1"]["resistance"]
 
-    assert tie_frame["label"] == "122.0703125 Ω"
     assert tie_frame["readings"] == template.circuit_readings(
         circuit, "R1", TIE_RESISTANCE
     )["readings"]
     assert document["readings"] == tie_frame["readings"]
     assert f"{TIE_RESISTANCE:.6f}" == "122.070312"
+    assert owner_row == "122.070312 Ω"
+    assert tie_frame["label"] == owner_row
+    assert f'id="sweep-value">{owner_row}</span>' in document["html"]
 
 
 def test_the_frozen_script_formats_and_solves_nothing() -> None:
