@@ -47,6 +47,7 @@ vi.mock('@/lib/clients/release', async (importOriginal) => {
 
 vi.mock('@/lib/clients/study-threads', () => ({
   createStudyThread: createStudyThreadMock,
+  getLearningWorkspaceProjection: vi.fn(async () => ({})),
   listStudyThreads: listStudyThreadsMock,
   nextIdempotencyKey: vi.fn(() => 'idem-1'),
   notifyStudyThreadsChanged: vi.fn(),

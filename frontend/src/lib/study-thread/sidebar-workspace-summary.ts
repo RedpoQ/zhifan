@@ -1,12 +1,13 @@
 /**
- * 侧栏「继续学习」摘要的唯一派生入口（#1156）。
+ * 侧栏「继续学习」摘要的唯一派生入口（#1156 / #1160）。
  *
- * 只读取 `GET /api/study-threads` 的只读投影字段：名称、学习问题、目标指针、
- * 恢复断点/下一步与记录摘要。不把自述、未判定或单次作答写成掌握结论，也不从
- * 资料单元的 `keyPoints` / `difficulties` 自行拼学习结构。
+ * 只读取统一 `LearningWorkspaceProjection`：名称、学习问题、目标指针、恢复断点/
+ * 下一步与记录摘要全部从同一份带 workspace id/revision/stamp 的只读投影派生。
+ * 不把自述、未判定或单次作答写成掌握结论，也不从资料单元的 `keyPoints` /
+ * `difficulties` 自行拼学习结构。
  */
 import type {
-  StudyThreadSummary,
+  LearningWorkspaceProjection,
   ThreadRecordBucket,
   ThreadRecordSummaryItem,
 } from '@/lib/clients/study-threads'
@@ -22,6 +23,8 @@ const INITIAL_STATUS = '还没有学习记录，先从这个学习问题开始�
 
 export type SidebarWorkspaceSummary = {
   threadId: string
+  workspaceRevision: number
+  stamp: string
   name: string
   learningProblem: string | null
   objectiveSealed: boolean
@@ -44,9 +47,9 @@ function firstLine(value: string | null | undefined): string | null {
 }
 
 function statusFor(
-  thread: StudyThreadSummary,
+  projection: LearningWorkspaceProjection,
 ): { text: string; latest: ThreadRecordSummaryItem | null; withdrawn: boolean } {
-  const summary = thread.recordSummary
+  const summary = projection.recordSummary
   if (summary?.state === 'withdrawn') {
     return {
       text: cleanText(summary.limitations?.[0]) ?? '这条学习记录已撤回，不再据此显示进展',
@@ -64,8 +67,8 @@ function statusFor(
   if (summary?.state === 'no_records') {
     return { text: INITIAL_STATUS, latest: null, withdrawn: false }
   }
-  const checkpoint = cleanText(thread.checkpointSummary)
-  const nextAction = cleanText(thread.nextAction)
+  const checkpoint = cleanText(projection.checkpointSummary)
+  const nextAction = cleanText(projection.nextAction)
   if (checkpoint || nextAction) {
     const parts: string[] = []
     if (checkpoint) parts.push(`上次断点：${checkpoint}`)
@@ -76,50 +79,60 @@ function statusFor(
 }
 
 function positionFor(
-  thread: StudyThreadSummary,
+  projection: LearningWorkspaceProjection,
   latest: ThreadRecordSummaryItem | null,
   hasRecentActivity: boolean,
 ): { label: string; to: string } {
+  const threadId = projection.workspace.id
   if (latest) {
     const label = `「${latest.taskLabel}」`
     if (latest.record.kind === 'challenge') {
-      return { label: `演练题${label}`, to: studyThreadQuizPath(thread.id) }
+      return { label: `演练题${label}`, to: studyThreadQuizPath(threadId) }
     }
     if (latest.record.kind === 'practice_pack') {
-      return { label: `题包题目${label}`, to: studyThreadQuizPath(thread.id) }
+      return { label: `题包题目${label}`, to: studyThreadQuizPath(threadId) }
     }
     if (latest.record.kind === 'checkpoint') {
-      return { label: `学习记录${label}`, to: studyThreadPath(thread.id) }
+      return { label: `学习记录${label}`, to: studyThreadPath(threadId) }
     }
-    return { label: `最近学习${label}`, to: studyThreadPath(thread.id) }
+    return { label: `最近学习${label}`, to: studyThreadPath(threadId) }
   }
   if (hasRecentActivity) {
-    const position = cleanText(thread.nextAction) ?? cleanText(thread.checkpointSummary)
-    if (position) return { label: position, to: studyThreadPath(thread.id) }
+    const position =
+      cleanText(projection.nextAction) ?? cleanText(projection.checkpointSummary)
+    if (position) return { label: position, to: studyThreadPath(threadId) }
   }
-  return { label: '尚未开始', to: studyThreadPath(thread.id) }
+  return { label: '尚未开始', to: studyThreadPath(threadId) }
 }
 
 export function buildSidebarWorkspaceSummary(
-  thread: StudyThreadSummary,
+  projection: LearningWorkspaceProjection,
 ): SidebarWorkspaceSummary {
-  const problemStatement = cleanText(thread.problemStatement)
-  const name = cleanText(thread.title) ?? firstLine(problemStatement) ?? '未命名学习空间'
-  const learningProblem = problemStatement && problemStatement !== name ? problemStatement : null
-  const { text: status, latest, withdrawn } = statusFor(thread)
+  const problemStatement = cleanText(projection.workspace.problemStatement)
+  const name =
+    cleanText(projection.workspace.title) ??
+    firstLine(problemStatement) ??
+    '未命名学习空间'
+  const learningProblem =
+    problemStatement && problemStatement !== name ? problemStatement : null
+  const { text: status, latest, withdrawn } = statusFor(projection)
   const hasRecentActivity =
     latest !== null ||
-    (thread.recordSummary == null &&
-      Boolean(cleanText(thread.nextAction) || cleanText(thread.checkpointSummary)))
-  const position = positionFor(thread, latest, hasRecentActivity)
+    (projection.recordSummary == null &&
+      Boolean(
+        cleanText(projection.nextAction) || cleanText(projection.checkpointSummary),
+      ))
+  const position = positionFor(projection, latest, hasRecentActivity)
   const continueLabel = hasRecentActivity || withdrawn ? '继续学习' : '开始学习'
   return {
-    threadId: thread.id,
+    threadId: projection.workspace.id,
+    workspaceRevision: projection.workspace.revision,
+    stamp: projection.stamp,
     name,
     learningProblem,
-    objectiveSealed: Boolean(cleanText(thread.objectiveVersionId)),
+    objectiveSealed: Boolean(cleanText(projection.workspace.objectiveVersionId)),
     status,
-    nextAction: hasRecentActivity ? cleanText(thread.nextAction) : null,
+    nextAction: hasRecentActivity ? cleanText(projection.nextAction) : null,
     positionLabel: withdrawn ? '学习记录已撤回' : position.label,
     continueLabel,
     continuePath: position.to,

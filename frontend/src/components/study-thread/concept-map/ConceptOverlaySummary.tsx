@@ -1,15 +1,24 @@
-import type { ConceptMapOverlays } from '@/lib/clients/study-threads'
+import type { ConceptMapOverlayObjective, ConceptOverlay } from '@/lib/clients/study-threads'
 import { SURFACE_BLOCK } from '@/components/ui/surface'
 import { overlayStateLabel } from './concept-map-labels'
 
 const LEGEND_STATES = ['touched', 'learning', 'difficulty', 'untouched'] as const
 
-export function ConceptOverlaySummary({ overlays }: { overlays: ConceptMapOverlays }) {
+export function ConceptOverlaySummary({
+  objective,
+  concepts,
+  limitations,
+  stamp,
+}: {
+  objective: ConceptMapOverlayObjective
+  concepts: readonly ConceptOverlay[]
+  limitations: readonly string[]
+  stamp: string
+}) {
   const counts = new Map<string, number>()
-  for (const concept of overlays.concepts) {
+  for (const concept of concepts) {
     counts.set(concept.state, (counts.get(concept.state) ?? 0) + 1)
   }
-  const objective = overlays.objective
   return (
     <section
       aria-label="学习覆盖层摘要"
@@ -19,7 +28,7 @@ export function ConceptOverlaySummary({ overlays }: { overlays: ConceptMapOverla
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-xs font-medium text-[var(--ink)]">学习覆盖层（只读）</h2>
         <span data-testid="concept-map-overlay-stamp">
-          覆盖层印章 {overlays.stamp}
+          覆盖层印章 {stamp}
         </span>
       </div>
       <div data-testid="concept-map-overlay-objective" className="space-y-1">
@@ -54,9 +63,9 @@ export function ConceptOverlaySummary({ overlays }: { overlays: ConceptMapOverla
           </li>
         ))}
       </ul>
-      {overlays.limitations.length > 0 ? (
+      {limitations.length > 0 ? (
         <p data-testid="concept-map-overlay-limitations">
-          {overlays.limitations.join('；')}
+          {limitations.join('；')}
         </p>
       ) : null}
     </section>
