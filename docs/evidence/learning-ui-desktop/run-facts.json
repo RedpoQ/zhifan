@@ -1,0 +1,133 @@
+{
+  "issue": 1179,
+  "review_round": "B1/B2/G1-G4 fixes",
+  "run_id": "20261223-0119-review",
+  "base_sha": "ff5464e212c1da6e2f3a506a5cc902ed8766318c",
+  "base_tree": "4c349d24853407460504c6d67d9ac0f70ff85d07",
+  "branch": "feat/1179-learning-ui-desktop-path",
+  "started_at_utc": "2026-12-22T17:13:58.651064+00:00",
+  "finished_at_utc": "2026-12-22T17:14:10.901145+00:00",
+  "platform": "Linux (Arch Omarchy), Wayland wayland-1, DISPLAY :0",
+  "host_mode": "release (minimal whitelisted environment; ZHIFAN_HOST_MODE=release; ZHIFAN_LLM_ENABLED=0; TMPDIR in stage; no inherited ZHIFAN_* / provider env)",
+  "host_binary": "desktop built with -tags e2e (linux/amd64); no uvicorn started; no business port listener",
+  "worker": "backend/.venv/bin/python -u -m app.ipc_worker via NDJSON IPC",
+  "browser_engine": "WebKitGTK 2.54.3; GTK 4.24.2",
+  "ids": {
+    "documentId": "doc_ae22b6601cc9496f946da9becd72dd1c",
+    "threadId": "thread-92e4af3341284246a56c0ef0c5d7f2fc",
+    "unitId": "doc_ae22b6601cc9496f946da9becd72dd1c-initial_2fae39742e62434781f985a6083d57c0-lu-0001",
+    "activityId": "activity-613129a6108e451dbbe11842b3d64ac4"
+  },
+  "host_pids": {
+    "first_run_host": 3220392,
+    "restart_run_host": 3220880,
+    "first_run_worker": [
+      {
+        "pid": 3220456,
+        "cmdline": "/home/redpoq/code/wt-iu07b-desktop/backend/.venv/bin/python -u -m app.ipc_worker"
+      }
+    ],
+    "restart_run_worker": [
+      {
+        "pid": 3220943,
+        "cmdline": "/home/redpoq/code/wt-iu07b-desktop/backend/.venv/bin/python -u -m app.ipc_worker"
+      }
+    ],
+    "first_stop_remaining": [],
+    "restart_stop_remaining": []
+  },
+  "reload_capture": {
+    "capturedAt": "2026-12-22T17:14:04.900Z",
+    "href": "mygo://localhost/",
+    "title": "知返 - 本地优先的个人主动学习工作台",
+    "workspace": true,
+    "body": "跳到主要内容\n\n知返\n\n今天\n资料\n练习\n笔记\n最近在学\nIU-07b review desktop acceptance probe\n设置\nCtrl+,\nv0.2-alpha.2 本地版\nCtrl+K\n教练\n今天\n12 月 23 日 · 周三\n\n现在先做\n\n继续「IU-07b review desktop acceptance probe」\n\n进入「IU-07b review desktop acceptan」继续下一步\n\n依据\n上次断点：待开始：IU-07b review desktop acceptance probe\n完成标准\n完成这一步：进入「IU-07b review desktop acceptan」继续下一步\n继续学习\n导入资料\n\n输入主题直接开始学习，拖入或选择文件会存入「资料库」。\n\n今日复习\n\n今天暂时没有待复习项目。"
+  },
+  "restart_capture_page_facts": {
+    "capturedAt": "2026-12-22T17:14:10.026306+00:00",
+    "home_href": "mygo://localhost/",
+    "thread_href": "mygo://localhost/threads/thread-92e4af3341284246a56c0ef0c5d7f2fc",
+    "read_href": "mygo://localhost/analysis/doc_ae22b6601cc9496f946da9becd72dd1c"
+  },
+  "db_counts_after_reload": {
+    "documents": 1,
+    "pages": 1,
+    "chunks": 1,
+    "learning_units": 1,
+    "study_threads": 1,
+    "notes": 1,
+    "note_revisions": 1,
+    "artifacts": 0,
+    "learning_activities": 1,
+    "learning_observations": 1,
+    "activity_resources": 1,
+    "provider_calls": 0,
+    "agent_runs": 0
+  },
+  "db_counts_after_restart": {
+    "documents": 1,
+    "pages": 1,
+    "chunks": 1,
+    "learning_units": 1,
+    "study_threads": 1,
+    "notes": 1,
+    "note_revisions": 1,
+    "artifacts": 0,
+    "learning_activities": 1,
+    "learning_observations": 1,
+    "activity_resources": 1,
+    "provider_calls": 0,
+    "agent_runs": 0
+  },
+  "artifact_hashes": {
+    "02-after-reload.png": {
+      "sha256": "23036ac9feac87f490666f0def3c6b45c7813be6da5ba18f76db547efd2a048b",
+      "git_blob": "30c52f5509b6abbdbb2fe81de6cac31f06fa8c4f",
+      "bytes": 82441
+    },
+    "03-thread-page.png": {
+      "sha256": "6831e400d20742e5a1bd080b5a1260bdf2af7f6377ed7e00a4d8b27f6cba98d4",
+      "git_blob": "d58f39d5c99c287763d37e9a54404c216b995431",
+      "bytes": 88884
+    },
+    "04-after-restart.png": {
+      "sha256": "ca8f1fc21b924d8d255138a68f1c02b9a0281b0a893701ed36fe58c8a693e8b3",
+      "git_blob": "7bb86919c264839c52ea4c71397f70501560215c",
+      "bytes": 145102
+    },
+    "18-after-reload.txt": {
+      "sha256": "f5dac57023cb808eb564a8bac693b7c49a455af0f7be43b1419749ee2dab824b",
+      "git_blob": "bdbd08df42d717b54635a85e9dfe2f02dfaa11c6",
+      "bytes": 831
+    },
+    "page-after-restart.txt": {
+      "sha256": "4224ad9179caa52d00523cb6aebbbe036d36798513094e699955fd4ccd946353",
+      "git_blob": "aa220c0278edafc52ca26f7bd0e53159d092f2e2",
+      "bytes": 6713
+    },
+    "db-readonly-after-reload.json": {
+      "sha256": "4e435a25242507c1bdf2f8b32560fd52f26a57f6da03a3da2ae4bf96361ca165",
+      "git_blob": "972bbacbe37bc9ffdfd7bab02a48dde31f3854e0",
+      "bytes": 2862
+    },
+    "db-readonly-after-restart.json": {
+      "sha256": "44e603a1bd760148911fe2b85ddf0871f4e203129c95c5199c9083e3fc234671",
+      "git_blob": "f78bd10a069216ca03f53fc534f292f50a6d7c07",
+      "bytes": 2862
+    }
+  },
+  "commands_logs": [
+    "commands-first-run.txt",
+    "commands-restart-run.txt",
+    "actions-first-run.jsonl",
+    "actions-restart-run.jsonl"
+  ],
+  "notes": [
+    "First and restart hosts were separate processes with separate automation sockets/sessions; restart reused the same isolated stage data root and new MyGo window.",
+    "Both reload and restart snapshots query identical table list including notes and include notes rows; captured_at differs.",
+    "Refresh screenshot 02-after-reload.png is home after reload (mygo://localhost/); restart screenshot 04-after-restart.png is the reopened document analysis page (/analysis/{docId}) in the restarted host, giving an independent screenshot blob.",
+    "03-thread-page.png is captured on the thread page before reload; page-after-restart.txt includes reopened thread and reopened read facts from the restarted host.",
+    "The seven Learning UI paths remain NOT RUN except generic Activity/Observation owner path RUN as recorded in REPORT.md; Windows remains NOT RUN — requires Windows host."
+  ],
+  "run_script": "/home/redpoq/code/wt-iu07b-desktop/.logs/iu07b-desktop/20261223-0119-review/run_acceptance.py"
+}

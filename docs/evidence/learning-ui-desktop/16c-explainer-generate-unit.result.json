@@ -1,0 +1,5 @@
+{
+  "status": 503,
+  "contentType": "application/json",
+  "body": "{\"detail\":{\"code\":\"MODEL_NOT_CONFIGURED\",\"reason\":\"no_profile\",\"message\":\"还没有可用的模型：请到设置的「AI 与模型」添加并选中一个可用的提供商，再回到这里重试。\",\"settingsPath\":\"/settings?tab=settings-learning\"}}"
+}

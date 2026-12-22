@@ -1,0 +1,5 @@
+{
+  "status": 404,
+  "contentType": "application/json",
+  "body": "{\"detail\":{\"code\":\"RESOURCE_NOT_FOUND\",\"message\":\"交互内容不存在。\"}}"
+}

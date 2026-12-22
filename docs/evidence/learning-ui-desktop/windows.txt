@@ -1,0 +1,1 @@
+w1 [page] "今日学习台 · 知返" url=mygo://localhost/

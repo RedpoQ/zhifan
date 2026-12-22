@@ -1,0 +1,100 @@
+{
+  "captured_at": "2026-12-22T17:14:10.028482+00:00",
+  "db_path": "/home/redpoq/code/wt-iu07b-desktop/.logs/iu07b-desktop/20261223-0119-review/stage/data/index/zhifan.sqlite3",
+  "mode": "ro",
+  "tables_queried": [
+    "documents",
+    "pages",
+    "chunks",
+    "learning_units",
+    "study_threads",
+    "notes",
+    "note_revisions",
+    "artifacts",
+    "learning_activities",
+    "learning_observations",
+    "activity_resources",
+    "provider_calls",
+    "agent_runs"
+  ],
+  "counts": {
+    "documents": 1,
+    "pages": 1,
+    "chunks": 1,
+    "learning_units": 1,
+    "study_threads": 1,
+    "notes": 1,
+    "note_revisions": 1,
+    "artifacts": 0,
+    "learning_activities": 1,
+    "learning_observations": 1,
+    "activity_resources": 1,
+    "provider_calls": 0,
+    "agent_runs": 0
+  },
+  "rows": {
+    "documents": [
+      {
+        "id": "doc_ae22b6601cc9496f946da9becd72dd1c",
+        "title": "iu07b-review",
+        "status": "ready",
+        "current_content_revision_id": "initial_2fae39742e62434781f985a6083d57c0"
+      }
+    ],
+    "learning_units": [
+      {
+        "id": "doc_ae22b6601cc9496f946da9becd72dd1c-initial_2fae39742e62434781f985a6083d57c0-lu-0001",
+        "document_id": "doc_ae22b6601cc9496f946da9becd72dd1c",
+        "title": "Active recall",
+        "content_revision_id": "initial_2fae39742e62434781f985a6083d57c0",
+        "status": "active"
+      }
+    ],
+    "study_threads": [
+      {
+        "id": "thread-92e4af3341284246a56c0ef0c5d7f2fc",
+        "title": "IU-07b review desktop acceptance probe",
+        "revision": 1,
+        "note_id": "note-de17a39bc27d47b9b2324605d160ed46"
+      }
+    ],
+    "notes": [
+      {
+        "id": "note-de17a39bc27d47b9b2324605d160ed46",
+        "current_revision": 1,
+        "deleted_at": null
+      }
+    ],
+    "artifacts": [],
+    "learning_activities": [
+      {
+        "id": "activity-613129a6108e451dbbe11842b3d64ac4",
+        "activity_kind": "practice",
+        "title": "IU-07b review desktop activity probe",
+        "status": "completed",
+        "ended_at": "2026-12-22T17:14:00+00:00"
+      }
+    ],
+    "learning_observations": [
+      {
+        "id": "observation-5d086855b34e44589693f8c39ebfeaeb",
+        "activity_id": "activity-613129a6108e451dbbe11842b3d64ac4",
+        "resource_kind": "document",
+        "resource_id": "doc_ae22b6601cc9496f946da9becd72dd1c",
+        "source_type": "app_observed",
+        "method": "iu07b.desktop_probe",
+        "dedupe_key": "iu07b-review-observation-20261223-0119-review",
+        "body": "desktop probe observation"
+      }
+    ],
+    "activity_resources": [
+      {
+        "activity_id": "activity-613129a6108e451dbbe11842b3d64ac4",
+        "resource_kind": "document",
+        "resource_id": "doc_ae22b6601cc9496f946da9becd72dd1c",
+        "resource_revision": null
+      }
+    ],
+    "provider_calls": []
+  }
+}
