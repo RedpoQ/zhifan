@@ -448,15 +448,15 @@ def _recent_observations_summary(
     return summary, ids
 
 
-def _activity_plan(run_id: str | None) -> dict[str, object] | None:
-    if not run_id:
+def _activity_plan(run: str | None, status: str = "active") -> dict[str, object] | None:
+    if not run:
         return None
     return {
         "kind": "plan",
-        "id": teaching_activity_id(run_id),
+        "id": teaching_activity_id(run),
         "activityKind": "teaching",
-        "status": "active",
-        "runId": run_id,
+        "status": status,
+        "runId": run,
         "source": "app.services.teaching_activity_service.teaching_activity_id",
         "owner": "app.services.teaching_activity_service",
         "claimsObjectiveMastery": False,
@@ -537,6 +537,7 @@ def build_adaptive_turn(
     skills_available: bool = True,
     extra_context: Mapping[str, object] | None = None,
     run_id: str | None = None,
+    activity_status: str = "active",
 ) -> AdaptiveTurn:
     """Assemble one Adaptive turn without changing permission or formal data."""
 
@@ -585,7 +586,7 @@ def build_adaptive_turn(
     recent_summary, observation_ids = _recent_observations_summary(
         learning_context_wire
     )
-    activity = _activity_plan(run_id)
+    activity = _activity_plan(run_id, activity_status)
     assistance_decision = _assistance_decision_plan(guidance_wire)
     expected_observation = _expected_observation_plan(guidance_wire, activity)
     teaching_context: dict[str, object] = {

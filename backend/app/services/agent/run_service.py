@@ -654,7 +654,7 @@ class RunService:
         self._snapshots.pop(run_id, None)
         self._tool_policies.pop(run_id, None)
         self._record_usage(updated, snapshot, events=events)
-        if self._teaching is not None and state != RunState.COMPLETED:
+        if self._teaching is not None and updated.state != RunState.COMPLETED:
             ended = now.isoformat(timespec="seconds")
             try:
                 self._teaching.abandon(run_id=updated.id, ended_at=ended)
