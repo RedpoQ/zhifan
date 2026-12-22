@@ -78,6 +78,48 @@ export type TodayReviews = {
   needsReviewItems: NeedsReviewItem[]
 }
 
+/** 学习选择的活动类型闭集（`study_selection_service.ACTIVITY_KINDS`）。 */
+export type StudyActivityKind = 'training' | 'retention' | 'application'
+
+/** 选择模式闭集。`unknown` 表示没有依据——此时任何「谁优先」的说法都是编出来的。 */
+export type StudySelectionMode =
+  | 'exam_sprint'
+  | 'backlog_recovery'
+  | 'steady_state'
+  | 'unknown'
+
+export type StudySelectionStatus = 'known' | 'unknown'
+
+/**
+ * 选择投影里的一张卡：身份字段与 `TodayReviews.items` 同源，外加后端判定好的
+ * `activityKind` 与该判定的 `reasonCodes`。前端只读这两项，不重新分类。
+ */
+export type StudySelectionItem = {
+  cardId: string
+  unitTitle: string
+  dueAt: string
+  activityKind: StudyActivityKind
+  reasonCodes: string[]
+}
+
+/**
+ * #1183 的只读学习选择（`study_selection_service.read_study_selection`）。
+ *
+ * 后端拥有全部判定：`mode` / `choice` / `reasonCodes` 是它给的解释，`items` 是它按
+ * `choice` 重排过的既有每日队列。前端照抄顺序，不重算优先级，也不写任何学习记录。
+ */
+export type StudySelection = {
+  selectionVersion: string
+  readOnly: true
+  status: StudySelectionStatus
+  mode: StudySelectionMode
+  /** 本次优先的活动类型；`null` 表示没有可排的候选。 */
+  choice: StudyActivityKind | null
+  reasonCodes: string[]
+  items: StudySelectionItem[]
+  limitations: string[]
+}
+
 export type MaterialState = 'current' | 'retained_same_content'
 
 export type RecoveryReason = 'MATERIAL_CONTENT_CHANGED' | 'SOURCE_NOT_READABLE'
@@ -270,6 +312,30 @@ function readNullableLiteral<const T extends string>(
   return match
 }
 
+function readLiteral<const T extends string>(
+  source: Record<string, unknown>,
+  key: string,
+  allowed: readonly T[],
+  path: string,
+): T {
+  const match = readNullableLiteral(source, key, allowed, path)
+  if (match === null) throw parseFailure(`${path}.${key}`)
+  return match
+}
+
+function readStringList(
+  source: Record<string, unknown>,
+  key: string,
+  path: string,
+): string[] {
+  const value = source[key]
+  if (!Array.isArray(value)) throw parseFailure(`${path}.${key}`)
+  return value.map((entry: unknown, index: number) => {
+    if (typeof entry !== 'string') throw parseFailure(`${path}.${key}[${index}]`)
+    return entry
+  })
+}
+
 function decodePreparationItem(input: unknown, path: string): DueReviewPreparationItem {
   const row = readObject(input, path)
   return {
@@ -411,6 +477,44 @@ function decodeTodayReviews(input: unknown): TodayReviews {
   }
 }
 
+function decodeStudySelection(input: unknown): StudySelection {
+  const path = '学习选择'
+  const root = readObject(input, path)
+  // 只读投影：`read_only` 一旦不是 true，前端就没有可安全消费的东西。
+  if (root.read_only !== true) throw parseFailure(`${path}.read_only`)
+  const items = root.items
+  if (!Array.isArray(items)) throw parseFailure(`${path}.items`)
+  return {
+    selectionVersion: readString(root, 'selection_version', path),
+    readOnly: true,
+    status: readLiteral(root, 'status', ['known', 'unknown'], path),
+    mode: readLiteral(
+      root,
+      'mode',
+      ['exam_sprint', 'backlog_recovery', 'steady_state', 'unknown'],
+      path,
+    ),
+    choice: readNullableLiteral(
+      root, 'choice', ['training', 'retention', 'application'], path,
+    ),
+    reasonCodes: readStringList(root, 'reason_codes', path),
+    items: items.map((item: unknown, index: number) => {
+      const itemPath = `${path}.items[${index}]`
+      const row = readObject(item, itemPath)
+      return {
+        cardId: readString(row, 'card_id', itemPath),
+        unitTitle: readString(row, 'unit_title', itemPath),
+        dueAt: readString(row, 'due_at', itemPath),
+        activityKind: readLiteral(
+          row, 'activity_kind', ['training', 'retention', 'application'], itemPath,
+        ),
+        reasonCodes: readStringList(row, 'reason_codes', itemPath),
+      }
+    }),
+    limitations: readStringList(root, 'limitations', path),
+  }
+}
+
 function decodeDueReviewTarget(input: unknown): DueReviewTarget {
   const path = '今日复查目标'
   const root = readObject(input, path)
@@ -493,6 +597,30 @@ export async function getTodayReviews({
     ...(signal ? { signal } : {}),
   })
   return decodeTodayReviews(readTodayJson(response))
+}
+
+/**
+ * 读只读学习选择。失败是**这一个来源**失败：调用方按来源报错与重试，不当作
+ * 「今天没有事项」，也不自己补一个优先级。
+ */
+export async function getStudySelection(signal?: AbortSignal): Promise<StudySelection> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: '/api/review/selection',
+    ...(signal ? { signal } : {}),
+  })
+  if (response.status < 200 || response.status >= 300) {
+    // 选择投影用自己的失败文案：它不共享 `ReleaseNotFoundError` 的
+    // 「学习单元不存在」（那个 404 属于释放投影的单单元读取）。
+    throw createApiError(undefined, `读取学习选择失败（HTTP ${response.status}）`)
+  }
+  let body: unknown
+  try {
+    body = JSON.parse(response.text) as unknown
+  } catch {
+    throw parseFailure('学习选择.body')
+  }
+  return decodeStudySelection(body)
 }
 
 export async function getDueReviewTarget(

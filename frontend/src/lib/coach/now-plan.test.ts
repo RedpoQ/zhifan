@@ -5,6 +5,7 @@ import {
   NOW_PLAN_MAX_ACTIONS,
   buildNowPlan,
   type NowPlanFacts,
+  type NowPlanSelection,
 } from '@/lib/coach/now-plan'
 
 function facts(overrides: Partial<NowPlanFacts> = {}): NowPlanFacts {
@@ -167,5 +168,99 @@ describe('buildNowPlan', () => {
     expect(plan.totalMinutes).toBe(
       plan.actions.reduce((sum, action) => sum + action.minutes, 0),
     )
+  })
+})
+
+/**
+ * 选择投影的夹具：与 `backend/tests/test_study_selection.py` 的「停了两周后的积压
+ * 恢复」同形——已释放的卡判 `retention`，未释放的判 `training`，后端把 `choice`
+ * 对应的类型排在最前，所以 `items`/`cardIds` 是 `retention → training`。
+ */
+const BACKLOG_SELECTION: NowPlanSelection = {
+  status: 'known',
+  mode: 'backlog_recovery',
+  choice: 'retention',
+  reasonCodes: ['interruption_backlog_recovery', 'retention_preferred'],
+  cardIds: ['card-retention', 'card-training'],
+}
+
+const TWO_DUE_CARDS: NowPlanFacts['dueReviews'] = [
+  { cardId: 'card-training', unitTitle: '未释放单元', dueAt: '2026-02-01T09:00:00+00:00' },
+  { cardId: 'card-retention', unitTitle: '已释放单元', dueAt: '2026-02-01T09:00:00+00:00' },
+]
+
+describe('buildNowPlan 的学习选择输入', () => {
+  it('照抄后端排好的卡片顺序：首选动作就是 choice 对应的那张卡', () => {
+    const plan = buildNowPlan(facts({ dueReviews: TWO_DUE_CARDS, selection: BACKLOG_SELECTION }))
+
+    // 同一组夹具下，后端的 `choice` 与它的 `items[0]` 都是 retention；前端首项必须一致。
+    expect(plan.actions[0].id).toBe('due:card-retention')
+    expect(plan.actions[1].id).toBe('due:card-training')
+    expect(plan.selectionBasis).toBe('停了两周以上，先恢复；先做保持')
+  })
+
+  it('没有选择投影时保持各来源自己的顺序，也不声称优先', () => {
+    const withoutSelection = buildNowPlan(facts({ dueReviews: TWO_DUE_CARDS }))
+    const unknownSelection = buildNowPlan(
+      facts({
+        dueReviews: TWO_DUE_CARDS,
+        selection: {
+          status: 'unknown',
+          mode: 'unknown',
+          choice: null,
+          reasonCodes: ['insufficient_basis'],
+          cardIds: [],
+        },
+      }),
+    )
+
+    expect(withoutSelection.actions[0].id).toBe('due:card-training')
+    expect(withoutSelection.selectionBasis).toBeNull()
+    // `unknown` 不重排、不硬凑依据：两种输入给出同一个计划。
+    expect(unknownSelection).toEqual(withoutSelection)
+  })
+
+  it('未知原因码不当作文案，也不影响顺序', () => {
+    const plan = buildNowPlan(
+      facts({
+        dueReviews: TWO_DUE_CARDS,
+        selection: { ...BACKLOG_SELECTION, reasonCodes: ['mystery_code', 'goal_context_ambiguous'] },
+      }),
+    )
+
+    expect(plan.selectionBasis).toBe('停了两周以上，先恢复；先做保持；有多个考试目标，没有替你选')
+    expect(plan.selectionBasis).not.toContain('mystery_code')
+  })
+
+  it('首项不是到期卡时，选择依据不贴到别的动作上', () => {
+    const plan = buildNowPlan(
+      facts({
+        threads: [
+          { id: 'thread-1', title: '讲清因果链', problemStatement: '讲清因果链', nextAction: '复述一遍' },
+        ],
+        selection: { ...BACKLOG_SELECTION, cardIds: [] },
+      }),
+    )
+
+    expect(plan.actions[0].kind).toBe('continue-thread')
+    expect(plan.selectionBasis).toBeNull()
+  })
+
+  it('投影里没有的卡保留原有相对顺序排在后面，不丢事实', () => {
+    const plan = buildNowPlan(
+      facts({
+        dueReviews: [
+          { cardId: 'card-extra', unitTitle: '队列外的一张', dueAt: null },
+          ...TWO_DUE_CARDS,
+        ],
+        selection: { ...BACKLOG_SELECTION, cardIds: ['card-retention'] },
+      }),
+    )
+
+    expect(plan.actions.map((action) => action.id)).toEqual([
+      'due:card-retention',
+      'due:card-extra',
+      'wrap-up',
+    ])
   })
 })

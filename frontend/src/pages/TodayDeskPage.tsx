@@ -13,7 +13,12 @@ import {
   type ImportPhase,
 } from '@/components/workspace/import-material'
 import { isCancellation } from '@/lib/cancellation'
-import { getTodayReviews, type TodayReviews } from '@/lib/clients/release'
+import {
+  getStudySelection,
+  getTodayReviews,
+  type StudySelection,
+  type TodayReviews,
+} from '@/lib/clients/release'
 import {
   listReviewSessions,
   listTodayChecks,
@@ -29,7 +34,7 @@ import {
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
 import { publishRecentThreads, publishReviewCount } from '@/lib/chrome/palette-recent-cache'
-import { buildNowPlan } from '@/lib/coach/now-plan'
+import { buildNowPlan, type NowPlanSelection } from '@/lib/coach/now-plan'
 import { scopeLabel } from '@/lib/review/review-facts'
 import { REVIEW_SESSION_STATE_LABELS } from '@/lib/review/review-labels'
 import {
@@ -66,6 +71,15 @@ type AsyncListState<T> =
 type TodayReviewState =
   | { status: 'loading' }
   | { status: 'ready'; reviews: TodayReviews }
+  | { status: 'error'; message: string }
+
+/**
+ * 只读学习选择的读取状态。它是与到期队列、排期、会话并列的**第四个来源**：
+ * 读失败只把这一块标成失败，计划改用各来源自己的顺序，不冒充「今天没有事项」。
+ */
+type TodaySelectionState =
+  | { status: 'loading' }
+  | { status: 'ready'; selection: StudySelection }
   | { status: 'error'; message: string }
 
 type RecommendationProgressState =
@@ -251,6 +265,8 @@ export function TodayDeskPage() {
   const [checkReloadNonce, setCheckReloadNonce] = useState(0)
   const [dueState, setDueState] = useState<TodayReviewState>({ status: 'loading' })
   const [dueReloadNonce, setDueReloadNonce] = useState(0)
+  const [selectionState, setSelectionState] = useState<TodaySelectionState>({ status: 'loading' })
+  const [selectionReloadNonce, setSelectionReloadNonce] = useState(0)
 
   const [threadState, setThreadState] = useState<AsyncListState<StudyThreadSummary>>({ status: 'loading' })
   const [threadReloadNonce, setThreadReloadNonce] = useState(0)
@@ -302,6 +318,24 @@ export function TodayDeskPage() {
       })
     return () => controller.abort()
   }, [dueReloadNonce])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getStudySelection(controller.signal)
+      .then((selection) => {
+        if (controller.signal.aborted) return
+        setSelectionState({ status: 'ready', selection })
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return
+        // 读不到就说出来：隐掉这一行，用户会把「没读到」看成「没有依据」。
+        setSelectionState({
+          status: 'error',
+          message: describeError(reason, '读取学习选择失败'),
+        })
+      })
+    return () => controller.abort()
+  }, [selectionReloadNonce])
 
   useEffect(() => {
     let cancelled = false
@@ -357,6 +391,11 @@ export function TodayDeskPage() {
   const retryDue = useCallback(() => {
     setDueState({ status: 'loading' })
     setDueReloadNonce((n) => n + 1)
+  }, [])
+
+  const retrySelection = useCallback(() => {
+    setSelectionState({ status: 'loading' })
+    setSelectionReloadNonce((n) => n + 1)
   }, [])
 
   const retryChecks = useCallback(() => {
@@ -524,10 +563,23 @@ export function TodayDeskPage() {
     reviewCount === 0 && !recoverable.length && !needsReview.length && !otherChecks.length && !deferred
 
   // 与「现在」共用优先级。工作区会话必须经 openContent 打开。
+  // 到期卡之间的先后由后端选择投影给出（`cardIds` 是它按 `choice` 排好的顺序）；
+  // 这一块读失败时索性不传，计划就用各路来源自己的顺序，不编一个优先级。
+  const selectionFacts: NowPlanSelection | undefined =
+    selectionState.status === 'ready'
+      ? {
+          status: selectionState.selection.status,
+          mode: selectionState.selection.mode,
+          choice: selectionState.selection.choice,
+          reasonCodes: selectionState.selection.reasonCodes,
+          cardIds: selectionState.selection.items.map((item) => item.cardId),
+        }
+      : undefined
   const plan = buildNowPlan({
     dueReviews: due,
     todayChecks: dueChecks.filter((item) => item.threadId),
     threads,
+    ...(selectionFacts ? { selection: selectionFacts } : {}),
   })
   const reviewStart = { reviewProgress: { current: 1, total: due.length } }
   const suggestedActions = plan.actions
@@ -540,6 +592,8 @@ export function TodayDeskPage() {
     completion: string
     label: string
     threadId?: string
+    /** 后端选择投影的解释，只挂在它真正解释的那一个动作上。 */
+    selectionBasis?: string
     start: () => void
   }[] = suggestedActions.map((action) => {
     const threadId = threadIdByPath.get(action.to)
@@ -560,6 +614,8 @@ export function TodayDeskPage() {
         : check
           ? '完成这次手动复查并保存回答；跳过或延后不会记为已作答。'
           : '完成这项学习安排。'
+    const selectionBasis =
+      plan.selectionBasis && plan.actions[0]?.id === action.id ? plan.selectionBasis : null
     return {
       title: action.title,
       detail: action.detail,
@@ -567,6 +623,7 @@ export function TodayDeskPage() {
       completion,
       label: action.kind === 'continue-thread' ? '继续学习' : '开始复习',
       threadId,
+      ...(selectionBasis ? { selectionBasis } : {}),
       start: () => { void navigate(action.to, action.kind === 'due-review' ? { state: reviewStart } : {}) },
     }
   })
@@ -669,6 +726,13 @@ export function TodayDeskPage() {
   return (
     <div className="@container mx-auto w-full max-w-3xl space-y-5 [overflow-wrap:anywhere]">
       <PageHeader title="今天" actions={<span className={META}>{date}</span>} />
+      {selectionState.status === 'error' && (
+        <ReadError
+          testId="today-selection-error"
+          message={selectionState.message}
+          retry={retrySelection}
+        />
+      )}
       {suggestion && (
         <section aria-label="现在先做" className={`${SURFACE_GROUP} mb-4! space-y-4 p-5 @[560px]:p-6`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -684,6 +748,12 @@ export function TodayDeskPage() {
             <p className="whitespace-pre-wrap text-base leading-6 text-[var(--ink)]">{suggestion.detail}</p>
           </div>
           <dl className="space-y-2 border-t border-[var(--border-soft)] pt-4 text-sm leading-6">
+            {suggestion.selectionBasis && (
+              <div className="grid gap-x-4 @[420px]:grid-cols-[5rem_1fr]" data-testid="today-suggestion-selection-basis">
+                <dt className="font-medium text-[var(--secondary)]">优先依据</dt>
+                <dd className="min-w-0 text-[var(--secondary)]">{suggestion.selectionBasis}</dd>
+              </div>
+            )}
             <div className="grid gap-x-4 @[420px]:grid-cols-[5rem_1fr]" data-testid="today-suggestion-basis">
               <dt className="font-medium text-[var(--secondary)]">依据</dt>
               <dd className="min-w-0 text-[var(--secondary)]">{suggestion.basis}</dd>
