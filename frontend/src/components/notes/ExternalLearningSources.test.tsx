@@ -17,6 +17,7 @@ const mockCreateExternalLearningRecord = vi.fn()
 const mockGetExternalLearningRecord = vi.fn()
 const mockGetNote = vi.fn()
 const mockCreateNote = vi.fn()
+const mockSaveNoteWithExternalRecord = vi.fn()
 const mockUpdateNote = vi.fn()
 const mockAttachExternalSource = vi.fn()
 const mockDetachExternalSource = vi.fn()
@@ -38,6 +39,7 @@ vi.mock('@/lib/clients/notes', async () => {
     ...actual,
     getNote: (...args: unknown[]) => mockGetNote(...args),
     createNote: (...args: unknown[]) => mockCreateNote(...args),
+    saveNoteWithExternalRecord: (...args: unknown[]) => mockSaveNoteWithExternalRecord(...args),
     updateNote: (...args: unknown[]) => mockUpdateNote(...args),
     attachNoteExternalSource: (...args: unknown[]) => mockAttachExternalSource(...args),
     detachNoteExternalSource: (...args: unknown[]) => mockDetachExternalSource(...args),
@@ -598,5 +600,139 @@ describe('FE-EXT-PROVENANCE-01 external record provenance (#118)', () => {
     }
     expect(payload.platform).toBe('Cambridge 19')
     expect(payload.sourceUrl).toBe('http://example.com/t2')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #1184：「保存原文」与「保存为笔记」是两个动作；后者是一条幂等命令。
+// ---------------------------------------------------------------------------
+describe('FE-EXT-CAPTURE-01 save excerpt with a linked note in one command', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const captureWrite = (rawText: string, overrides: Record<string, unknown> = {}) => ({
+    status: 'applied' as const,
+    record: {
+      id: 'rec_capture_1',
+      activityId: 'act_capture_1',
+      rawText,
+      parsed: {},
+      occurredOn: null,
+      timezone: null,
+      reportedAt: '2026-12-02T00:00:00Z',
+      platform: null,
+      sourceUrl: null,
+      sourceType: 'user_report' as const,
+      dedupeKey: 'k_capture',
+      createdAt: '2026-12-02T00:00:00Z',
+      verification: 'not_verified' as const,
+      ...overrides,
+    },
+    note: {
+      id: 'note_capture_1',
+      title: '外部学习笔记',
+      bodyMarkdown: rawText,
+      revision: 1,
+      createdAt: '2026-12-02T00:00:00Z',
+      updatedAt: '2026-12-02T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      externalSources: [{ recordId: 'rec_capture_1', status: 'available' as const }],
+    },
+  })
+
+  it('offers two actions and sends the exact excerpt through the single command', async () => {
+    const crlfRaw = '  第一行\r\n第二行 😊  '
+    mockSaveNoteWithExternalRecord.mockResolvedValueOnce(captureWrite(crlfRaw))
+
+    render(<ExternalLearningForm mode="record" />)
+    fireEvent.paste(screen.getByTestId('external-learning-raw-input'), {
+      clipboardData: {
+        getData: (type: string) => (type === 'text/plain' ? crlfRaw : ''),
+      },
+    })
+    expect(screen.getByRole('button', { name: '保存原文' })).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('external-learning-save-note'))
+
+    const saved = await screen.findByTestId('external-capture-saved')
+    expect(saved).toHaveAttribute('data-record-id', 'rec_capture_1')
+    expect(saved).toHaveAttribute('data-note-id', 'note_capture_1')
+    expect(saved).toHaveTextContent('初始正文就是这段原文')
+    expect(screen.getByTestId('external-capture-open-note')).toBeInTheDocument()
+    expect(mockCreateExternalLearningRecord).not.toHaveBeenCalled()
+    const payload = mockSaveNoteWithExternalRecord.mock.calls[0]?.[0] as {
+      rawText: string
+      idempotencyKey: string
+      title: string
+      platform: string | null
+      sourceUrl: string | null
+    } & Record<string, unknown>
+    expect(payload.rawText).toBe(crlfRaw)
+    // 不传正文：后端用原文作为笔记初始正文，前端不自造空正文。
+    expect(payload).not.toHaveProperty('bodyMarkdown')
+    expect(payload.title).toBe('外部学习笔记')
+    expect(payload.platform).toBeNull()
+    expect(payload.sourceUrl).toBeNull()
+    expect(payload.idempotencyKey).toEqual(expect.any(String))
+    expect(saved).toHaveTextContent('来源：未知')
+  })
+
+  it('keeps the excerpt and the key on retry and shows the readable failure', async () => {
+    const rawText = '粘贴的原文'
+    mockSaveNoteWithExternalRecord
+      .mockRejectedValueOnce(new Error('同一幂等键已被用于不同内容'))
+      .mockResolvedValueOnce(captureWrite(rawText))
+
+    render(<ExternalLearningForm mode="record" />)
+    fireEvent.change(screen.getByTestId('external-learning-raw-input'), { target: { value: rawText } })
+    fireEvent.click(screen.getByTestId('external-learning-save-note'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('external-capture-error')).toHaveTextContent('同一幂等键已被用于不同内容'),
+    )
+    expect(screen.queryByTestId('external-capture-saved')).not.toBeInTheDocument()
+    expect(screen.getByTestId('external-learning-raw-input')).toHaveValue(rawText)
+
+    fireEvent.click(screen.getByTestId('external-learning-save-note'))
+    await waitFor(() => expect(screen.getByTestId('external-capture-saved')).toBeInTheDocument())
+    expect(screen.queryByTestId('external-capture-error')).not.toBeInTheDocument()
+    const first = mockSaveNoteWithExternalRecord.mock.calls[0]?.[0] as { idempotencyKey: string }
+    const second = mockSaveNoteWithExternalRecord.mock.calls[1]?.[0] as { idempotencyKey: string }
+    expect(second.idempotencyKey).toBe(first.idempotencyKey)
+  })
+
+  it('sends the stated source and link and shows them verbatim', async () => {
+    mockSaveNoteWithExternalRecord.mockResolvedValueOnce(
+      captureWrite('原文', { platform: 'B站', sourceUrl: 'https://example.com/a' }),
+    )
+
+    render(<ExternalLearningForm mode="record" />)
+    fireEvent.change(screen.getByTestId('external-learning-raw-input'), { target: { value: '原文' } })
+    fireEvent.change(screen.getByLabelText('平台'), { target: { value: ' B站 ' } })
+    fireEvent.change(screen.getByLabelText('原始链接'), { target: { value: 'https://example.com/a' } })
+    fireEvent.click(screen.getByTestId('external-learning-save-note'))
+
+    const saved = await screen.findByTestId('external-capture-saved')
+    expect(saved).toHaveTextContent('来源：B站')
+    expect(saved).toHaveTextContent('链接：https://example.com/a')
+    const payload = mockSaveNoteWithExternalRecord.mock.calls[0]?.[0] as {
+      platform: string | null
+      sourceUrl: string | null
+    }
+    expect(payload.platform).toBe('B站')
+    expect(payload.sourceUrl).toBe('https://example.com/a')
+  })
+
+  it('still saves the excerpt alone through the existing record entry', async () => {
+    mockCreateExternalLearningRecord.mockResolvedValueOnce(captureWrite('只看原文'))
+
+    render(<ExternalLearningForm mode="record" />)
+    fireEvent.change(screen.getByTestId('external-learning-raw-input'), { target: { value: '只看原文' } })
+    fireEvent.click(screen.getByTestId('external-learning-save'))
+
+    await waitFor(() => expect(screen.getByTestId('external-learning-saved')).toBeInTheDocument())
+    expect(mockCreateExternalLearningRecord).toHaveBeenCalledTimes(1)
+    expect(mockSaveNoteWithExternalRecord).not.toHaveBeenCalled()
   })
 })

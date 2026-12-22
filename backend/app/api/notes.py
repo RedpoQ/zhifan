@@ -8,6 +8,11 @@ Route order matters: the static ``/notes/search``, ``/notes/link-candidates``,
 ``/notes/folders`` and ``/notes/tags`` paths are declared before
 ``/notes/{note_id}`` so a note id can never shadow them.
 
+``POST /notes/with-external-record`` is the single command that writes one
+external learning record, one confirmed note and their link; the transaction
+and the ordering live in ``external_capture_service``, so this module still only
+validates, calls the application layer and maps errors.
+
 Body updates and saves with an external source require ``idempotencyKey``. It
 lets a retried save return the result without creating another revision.
 Organization writes (folder moves, tag and goal links) are set operations and
@@ -21,7 +26,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 
-from app.services import note_service as service
+from app.services import external_capture_service as capture, note_service as service
 
 router = APIRouter(tags=["notes"])
 
@@ -81,10 +86,39 @@ class AttachExternalSourceRequest(BaseModel):
     expectedRevision: int = Field(ge=1)
 
 
+class SaveExternalNoteRequest(BaseModel):
+    """One pasted excerpt plus the note the learner confirms, saved together.
+
+    ``bodyMarkdown`` is optional: omitted means the note starts from ``rawText``
+    itself (exact whitespace and line endings), which is what the note action
+    offers by default.
+    """
+
+    rawText: str = Field(min_length=1)
+    idempotencyKey: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=MAX_TITLE_LENGTH)
+    bodyMarkdown: str | None = None
+    platform: str | None = None
+    sourceUrl: str | None = None
+    occurredOn: str | None = Field(default=None, max_length=10)
+    timezone: str | None = Field(default=None, max_length=64)
+    reportedAt: str | None = Field(default=None, max_length=64)
+
+
 def _call(fn, *args, **kwargs) -> Any:
     try:
         return fn(*args, db_path=service.default_db_path(), **kwargs)
     except service.NoteError as exc:
+        detail: dict[str, Any] = {"code": exc.code, "message": str(exc)}
+        if exc.details:
+            detail["details"] = exc.details
+        raise HTTPException(status_code=exc.status, detail=detail) from exc
+
+
+def _capture(fn, *args, **kwargs) -> Any:
+    try:
+        return fn(*args, db_path=capture.default_db_path(), **kwargs)
+    except capture.ExternalCaptureError as exc:
         detail: dict[str, Any] = {"code": exc.code, "message": str(exc)}
         if exc.details:
             detail["details"] = exc.details
@@ -164,6 +198,22 @@ def create_note(body: CreateNoteRequest):
         idempotency_key=body.idempotencyKey,
         note_id=body.noteId,
         external_record_id=body.externalRecordId,
+    )
+
+
+@router.post("/notes/with-external-record")
+def save_note_with_external_record(body: SaveExternalNoteRequest):
+    return _capture(
+        capture.save_external_note,
+        raw_text=body.rawText,
+        idempotency_key=body.idempotencyKey,
+        title=body.title,
+        body_markdown=body.bodyMarkdown,
+        platform=body.platform,
+        source_url=body.sourceUrl,
+        occurred_on=body.occurredOn,
+        timezone=body.timezone,
+        reported_at=body.reportedAt,
     )
 
 

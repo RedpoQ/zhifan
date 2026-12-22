@@ -39,20 +39,20 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from app.services.note_service_errors import (
     NoteError,
+    readable_connection,
     require_live_note as _require_live_note,
     require_note_folder as _require_note_folder,
     require_note_view as _require_note_view,
+    writable_connection,
 )
 from app.storage import database as storage_database
-from app.storage.database import connection, readonly_connection
 from app.storage.note_link_parser import parse_note_links
 from app.storage.note_link_resolution import (
     LINK_AMBIGUOUS,
@@ -203,53 +203,6 @@ def _require_key(value: object) -> str:
 
 def _optional_key(value: object) -> str | None:
     return None if value is None else _require_key(value)
-
-
-def _is_migration_gap(exc: sqlite3.Error) -> bool:
-    """A missing table or file means the database was never migrated.
-
-    Only that one case is translated: reads and writes report
-    ``MIGRATION_REQUIRED`` instead of pretending the vault is empty (plan §10: an
-    empty list must not hide a failed request). Anything else stays a real
-    ``sqlite3`` error - the contract has no frozen code for "storage broke",
-    and inventing one locally would fork the error vocabulary.
-    """
-    text = str(exc).lower()
-    return "no such table" in text or "unable to open database file" in text
-
-
-@contextmanager
-def _writable(db_path: Path | str) -> Iterator[sqlite3.Connection]:
-    try:
-        with connection(Path(db_path)) as conn:
-            yield conn
-    except NoteError:
-        raise
-    except sqlite3.Error as exc:
-        if _is_migration_gap(exc):
-            raise NoteError(
-                "MIGRATION_REQUIRED",
-                "数据库尚未初始化或需要迁移，笔记暂不可用。",
-                503,
-            ) from exc
-        raise
-
-
-@contextmanager
-def _readable(db_path: Path | str) -> Iterator[sqlite3.Connection]:
-    try:
-        with readonly_connection(Path(db_path)) as conn:
-            yield conn
-    except NoteError:
-        raise
-    except sqlite3.Error as exc:
-        if _is_migration_gap(exc):
-            raise NoteError(
-                "MIGRATION_REQUIRED",
-                "数据库尚未初始化或需要迁移，笔记暂不可用。",
-                503,
-            ) from exc
-        raise
 
 
 def _note_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -464,6 +417,53 @@ def update_note_in_tx(
     return _write_result(APPLIED, _note_dict(_require_note_view(conn, identifier)))
 
 
+def create_note_with_source_in_tx(
+    conn: sqlite3.Connection,
+    *,
+    title: str,
+    body_markdown: str = "",
+    note_id: str | None = None,
+    external_record_id: str | None = None,
+    idempotency_key: str | None = None,
+    timestamp: str | None = None,
+) -> dict[str, Any]:
+    """Create revision 1 and attach the confirmed source on the caller's connection.
+
+    Replaying the same key with the same fingerprint returns the earlier note, so
+    one request never produces two notes; a replay leaves a later detach alone.
+    """
+    clean_title = _require_title(title)
+    body = _require_body(body_markdown)
+    record_id = None if external_record_id is None else _require_external_record_id(external_record_id)
+    key = _optional_key(idempotency_key) if record_id is None else _require_key(idempotency_key)
+    requested_id = _require_id(note_id) if note_id is not None else None
+    payload = {
+        "op": "create_note",
+        "noteId": requested_id,
+        "title": clean_title,
+        "bodyMarkdown": body,
+    }
+    if record_id is not None:
+        payload["externalRecordId"] = record_id
+    fingerprint = _fingerprint(payload)
+    replayed = _replay(conn, key, fingerprint)
+    if replayed is not None:
+        return replayed
+    result = create_note_in_tx(
+        conn,
+        title=clean_title,
+        body_markdown=body,
+        note_id=requested_id,
+        timestamp=timestamp,
+        idempotency_key=key,
+        request_fingerprint=None if key is None else fingerprint,
+    )
+    if record_id is not None:
+        note_id = result["note"]["id"]
+        attach_external_source_in_tx(conn, note_id=note_id, record_id=record_id)
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Writes
 # ---------------------------------------------------------------------------
@@ -481,40 +481,18 @@ def create_note(
     """Create revision 1 and attach the confirmed source, when supplied."""
     clean_title = _require_title(title)
     body = _require_body(body_markdown)
-    record_id = None if external_record_id is None else _require_external_record_id(external_record_id)
-    key = _optional_key(idempotency_key) if record_id is None else _require_key(idempotency_key)
-    requested_id = _require_id(note_id) if note_id is not None else None
-    # A generated note ID is excluded so the same create request can replay.
-    payload = {
-        "op": "create_note",
-        "noteId": requested_id,
-        "title": clean_title,
-        "bodyMarkdown": body,
-    }
-    if record_id is not None:
-        payload["externalRecordId"] = record_id
-    fingerprint = _fingerprint(payload)
-    identifier = requested_id or f"note-{uuid.uuid4().hex}"
     timestamp = _now()
-
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        replayed = _replay(conn, key, fingerprint)
-        if replayed is not None:
-            return replayed
-        # One mutation path: the public entry and the composable entry both run
-        # the same insert/link sequence; only the transaction owner differs.
-        result = create_note_in_tx(
+        result = create_note_with_source_in_tx(
             conn,
             title=clean_title,
             body_markdown=body,
-            note_id=identifier,
+            note_id=note_id,
+            external_record_id=external_record_id,
+            idempotency_key=idempotency_key,
             timestamp=timestamp,
-            idempotency_key=key,
-            request_fingerprint=None if key is None else fingerprint,
         )
-        if record_id is not None:
-            _attach_external_source_in_tx(conn, note_id=identifier, record_id=record_id)
         conn.commit()
     return result
 
@@ -550,7 +528,7 @@ def update_note(
     fingerprint = _fingerprint(payload)
     timestamp = _now()
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         replayed = _replay(conn, key, fingerprint)
         if replayed is not None:
@@ -568,7 +546,7 @@ def update_note(
             request_fingerprint=fingerprint,
         )
         if record_id is not None:
-            _attach_external_source_in_tx(conn, note_id=identifier, record_id=record_id)
+            attach_external_source_in_tx(conn, note_id=identifier, record_id=record_id)
         conn.commit()
     return result
 
@@ -588,7 +566,7 @@ def soft_delete_note(
     expected = None if expected_revision is None else _require_revision(expected_revision)
     timestamp = _now()
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = get_note_view(conn, identifier)
         if current is None:
@@ -629,7 +607,7 @@ def get_note(
     include_deleted: bool = False,
 ) -> dict[str, Any]:
     identifier = _require_id(note_id)
-    with _readable(db_path) as conn:
+    with readable_connection(db_path) as conn:
         row = get_note_view(conn, identifier)
         if row is not None and (row["deleted_at"] is None or include_deleted):
             note = _one_with_relations(conn, row)
@@ -667,7 +645,7 @@ def list_notes(
     if folder_id is not None:
         folder_id = _require_id(folder_id)
 
-    with _readable(db_path) as conn:
+    with readable_connection(db_path) as conn:
         rows = list_note_views(
             conn,
             include_deleted=include_deleted,
@@ -761,7 +739,7 @@ def create_note_folder(
     identifier = _require_id(folder_id) if folder_id is not None else f"folder-{uuid.uuid4().hex}"
     timestamp = _now()
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         if parent is not None:
             parent_row = get_note_folder(conn, parent)
@@ -797,7 +775,7 @@ def create_note_folder(
 
 def list_note_folders(*, db_path: Path | str) -> dict[str, Any]:
     """Live folders plus the 未整理 count (``folder_id IS NULL``)."""
-    with _readable(db_path) as conn:
+    with readable_connection(db_path) as conn:
         rows = _list_note_folders(conn)
         counts = {
             row["folder_id"]: int(row["note_count"]) for row in count_notes_per_folder(conn)
@@ -816,7 +794,7 @@ def rename_note_folder(folder_id: str, *, db_path: Path | str, name: str) -> dic
     )
     timestamp = _now()
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         folder = get_note_folder(conn, identifier)
         if folder is None or folder["deleted_at"] is not None:
@@ -851,7 +829,7 @@ def delete_note_folder(folder_id: str, *, db_path: Path | str) -> dict[str, Any]
     identifier = _require_id(folder_id)
     timestamp = _now()
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         folder = get_note_folder(conn, identifier)
         if folder is None or folder["deleted_at"] is not None:
@@ -886,7 +864,7 @@ def move_note_to_folder(
     identifier = _require_id(note_id)
     target = None if folder_id is None else _require_id(folder_id)
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _require_live_note(conn, identifier)
         if target is not None:
@@ -910,7 +888,7 @@ def create_note_tag(*, db_path: Path | str, name: str, tag_id: str | None = None
     identifier = _require_id(tag_id) if tag_id is not None else f"tag-{uuid.uuid4().hex}"
     timestamp = _now()
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         existing = find_note_tag_by_name(conn, clean_name)
         if existing is not None:
@@ -931,7 +909,7 @@ def create_note_tag(*, db_path: Path | str, name: str, tag_id: str | None = None
 
 
 def list_note_tags(*, db_path: Path | str) -> dict[str, Any]:
-    with _readable(db_path) as conn:
+    with readable_connection(db_path) as conn:
         rows = _list_note_tags(conn)
         counts = {row["tag_id"]: int(row["note_count"]) for row in count_tag_relations_per_tag(conn)}
     return {
@@ -951,7 +929,7 @@ def delete_note_tag(tag_id: str, *, db_path: Path | str) -> dict[str, Any]:
     """Delete a tag and its relations; only live notes are counted as detached."""
     identifier = _require_id(tag_id)
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         tag = get_note_tag(conn, identifier)
         if tag is None:
@@ -973,7 +951,7 @@ def set_note_tags(
     wanted = _unique_ids(tag_ids, what="tagIds")
     timestamp = _now()
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _require_live_note(conn, identifier)
         for tag_id in wanted:
@@ -1008,7 +986,7 @@ def set_note_goals(
     wanted = _unique_ids(goal_ids, what="goalIds")
     timestamp = _now()
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _require_live_note(conn, identifier)
         current = set(list_note_goal_ids(conn, identifier))
@@ -1033,9 +1011,13 @@ def set_note_goals(
 # ---------------------------------------------------------------------------
 
 
-def _attach_external_source_in_tx(
+def attach_external_source_in_tx(
     conn: sqlite3.Connection, *, note_id: str, record_id: str
 ) -> int:
+    """Link one external record to a note on the caller's connection.
+
+    Returns the number of rows written: ``0`` means the link already existed.
+    """
     if not external_record_exists(conn, record_id):
         raise NoteError(
             "RESOURCE_NOT_FOUND", "外部学习记录不存在。", 404, details={"recordId": record_id}
@@ -1056,7 +1038,7 @@ def set_note_external_source(
     record_id = _require_external_record_id(record_id)
     expected = _require_revision(expected_revision)
 
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         note = _require_live_note(conn, identifier)
         current_revision = int(note["current_revision"])
@@ -1064,7 +1046,7 @@ def set_note_external_source(
             raise _conflict(identifier, current_revision)
 
         if attached:
-            changed = _attach_external_source_in_tx(conn, note_id=identifier, record_id=record_id)
+            changed = attach_external_source_in_tx(conn, note_id=identifier, record_id=record_id)
         else:
             changed = unlink_note_external_source(conn, note_id=identifier, record_id=record_id)
         conn.commit()
@@ -1130,7 +1112,7 @@ def search_notes(
     limit, offset = _paging(limit=limit, offset=offset, max_limit=MAX_SEARCH_LIMIT)
 
     mode = "fts" if len(text) >= FTS_MIN_QUERY_LENGTH else "substring"
-    with _readable(db_path) as conn:
+    with readable_connection(db_path) as conn:
         if mode == "fts":
             match = _fts_phrase(text)
             rows = search_notes_fts(conn, match, limit=limit, offset=offset)
@@ -1323,7 +1305,7 @@ def _link_dict(row: sqlite3.Row, *, live_candidates: list[sqlite3.Row]) -> dict[
 def list_note_links(note_id: str, *, db_path: Path | str) -> dict[str, Any]:
     """Outgoing links of the note's current revision, with resolution status."""
     identifier = _require_id(note_id)
-    with _readable(db_path) as conn:
+    with readable_connection(db_path) as conn:
         note = get_note_view(conn, identifier)
         if note is None or note["deleted_at"] is not None:
             raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
@@ -1349,7 +1331,7 @@ def list_note_links(note_id: str, *, db_path: Path | str) -> dict[str, Any]:
 def list_note_backlinks(note_id: str, *, db_path: Path | str) -> dict[str, Any]:
     """Notes whose current revision links to this one."""
     identifier = _require_id(note_id)
-    with _readable(db_path) as conn:
+    with readable_connection(db_path) as conn:
         note = get_note_view(conn, identifier)
         if note is None or note["deleted_at"] is not None:
             raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
@@ -1374,7 +1356,7 @@ def link_candidates(label: str, *, db_path: Path | str) -> dict[str, Any]:
     bug this endpoint exists to avoid.
     """
     text = _require_label(label, max_length=MAX_TITLE_LENGTH, what="链接标题")
-    with _readable(db_path) as conn:
+    with readable_connection(db_path) as conn:
         rows = find_notes_by_title(conn, text)
     return {
         "label": text,

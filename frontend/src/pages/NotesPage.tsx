@@ -306,6 +306,21 @@ export function NotesPage() {
         </p>
       </div>
 
+      <div data-testid="notes-external-capture">
+        <ExternalLearningForm
+          mode="record"
+          saveVariant="secondary"
+          onOpenRecord={(recordId) => {
+            void openContent({ kind: 'external', id: recordId })
+            void navigate(WORKSPACE_PATH)
+          }}
+          onNoteSaved={(write) => {
+            void openContent({ kind: 'note', id: write.note.id, revision: write.note.revision })
+            void navigate(WORKSPACE_PATH)
+          }}
+        />
+      </div>
+
       <section className="space-y-3">
         <div className="sr-only">
           <h2 className={CARD_TITLE}>笔记列表</h2>
@@ -568,13 +583,13 @@ export function NotesPage() {
 
         <details className="px-1 py-2">
           <summary className="cursor-pointer text-sm font-medium text-[var(--secondary)] hover:text-[var(--ink)]">
-            高级：外部学习记录与关联新建
+            更多：按记录编号关联外部记录
           </summary>
           <div className="mt-4 space-y-6 border-t border-[var(--border-soft)] pt-4">
             <section className="space-y-3" data-testid="create-linked-note-section">
-              <h2 className={CARD_TITLE}>从外部来源新建笔记</h2>
+              <h2 className={CARD_TITLE}>从已有外部记录新建笔记</h2>
               <p className="text-xs text-[var(--secondary)]">
-                仅关联外部学习记录引用，不复制原文到笔记正文。
+                仅关联外部学习记录引用，不复制原文到笔记正文。粘贴一段新原文时用上方的「保存为笔记」。
               </p>
               <form
                 className="flex flex-col gap-3 sm:flex-row sm:items-center"
@@ -619,23 +634,6 @@ export function NotesPage() {
                 </p>
               ) : null}
             </section>
-
-            <ExternalLearningForm
-              mode="record"
-              saveVariant="secondary"
-              onSaved={(write) => {
-                setLinkedRecordId(write.record.id)
-                linkedKeyRef.current = null
-              }}
-              onOpenRecord={(recordId) => {
-                openContent({ kind: 'external', id: recordId })
-                navigate(WORKSPACE_PATH)
-              }}
-              onLinkedNoteCreated={(note) => {
-                openContent({ kind: 'note', id: note.id, revision: note.revision })
-                navigate(WORKSPACE_PATH)
-              }}
-            />
           </div>
         </details>
       </div>
