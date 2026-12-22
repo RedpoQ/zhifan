@@ -209,6 +209,9 @@ def test_recursive_call_stack_two_turn_changes_activity_from_observation(
     activity_a = teaching_activity_id(first_record.id)
 
     assert first_trace["recentObservations"]["state"] == "no_records"
+    assert first_trace["workspaceProjection"]["state"] == "not_provided"
+    assert first_trace["workspaceProjection"]["revision"] is None
+    assert first_learning.to_wire()["workspaceProjection"]["state"] == "not_provided"
     assert first_trace["basisSource"] == "learningState.observed.recentAttempts"
     assert first_trace["basisObservationIds"] == []
     assert first_trace["basisAttemptIds"] == [attempt_one, attempt_two]
@@ -327,6 +330,8 @@ def test_recursive_call_stack_two_turn_changes_activity_from_observation(
     activity_b = teaching_activity_id(second_record.id)
 
     assert second_trace["recentObservations"]["state"] == "records"
+    assert second_trace["workspaceProjection"]["state"] == "not_provided"
+    assert second_trace["workspaceProjection"]["stamp"] is None
     assert second_trace["recentObservations"]["count"] == 1
     assert second_trace["recentObservations"]["source"] == (
         "storage.activity_repository.list_recent_observations"

@@ -314,6 +314,9 @@ _STAMP_KEYS = (
     "selectionLearningUnitId",
     "selectionRevisionId",
     "selectionBlockId",
+    "workspaceProjectionWorkspaceId",
+    "workspaceProjectionRevision",
+    "workspaceProjectionStamp",
     "snapshotAt",
 )
 SELECTION_KEYS = frozenset(

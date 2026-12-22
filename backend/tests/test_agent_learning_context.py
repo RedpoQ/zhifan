@@ -215,6 +215,7 @@ def test_context_wire_state_is_json_serializable_and_additive() -> None:
         "recentObservations",
         "recall",
         "personalFacts",
+        "workspaceProjection",
         "stamp",
     }
     assert wire["thread"] is None
