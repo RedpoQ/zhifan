@@ -24,11 +24,7 @@ export function SidebarWorkspaceSummary({
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    if (visible.length === 0) {
-      setProjections([])
-      setFailed(false)
-      return
-    }
+    if (visible.length === 0) return
     const controller = new AbortController()
     let active = true
     void Promise.all(
@@ -55,10 +51,18 @@ export function SidebarWorkspaceSummary({
     }
   }, [visible])
 
-  const summaries = useMemo(
-    () => projections.map(buildSidebarWorkspaceSummary),
-    [projections],
+  const visibleIds = useMemo(
+    () => new Set(visible.map((thread) => thread.id)),
+    [visible],
   )
+  const summaries = useMemo(
+    () =>
+      projections
+        .filter((projection) => visibleIds.has(projection.workspace.id))
+        .map(buildSidebarWorkspaceSummary),
+    [projections, visibleIds],
+  )
+  if (visible.length === 0) return null
   if (summaries.length === 0 && !failed) return null
   return (
     <section
