@@ -5,7 +5,13 @@ import type {
   ConceptOverlay,
   ConceptRelationCandidate,
 } from '@/lib/clients/study-threads'
-import { overlayStateLabel, uncertaintyStateLabel } from './concept-map-labels'
+import {
+  overlayStateLabel,
+  relationTypeLabel,
+  relationTypeTone,
+  uncertaintyStateLabel,
+  uncertaintyTone,
+} from './concept-map-labels'
 import {
   CONCEPT_MAP_HEIGHT,
   CONCEPT_MAP_WIDTH,
@@ -64,14 +70,16 @@ export function ConceptMapCanvas({
   selection,
   onSelect,
   overlayByConcept,
+  focusConceptId = null,
 }: {
   concepts: readonly ConceptCandidate[]
   relations: readonly ConceptRelationCandidate[]
   selection: ConceptMapSelection
   onSelect: (selection: ConceptMapSelection) => void
   overlayByConcept?: ReadonlyMap<string, ConceptOverlay>
+  focusConceptId?: string | null
 }) {
-  const positions = layoutConceptMap(concepts)
+  const positions = layoutConceptMap(concepts, focusConceptId)
 
   return (
     <div
@@ -79,6 +87,7 @@ export function ConceptMapCanvas({
       role="group"
       aria-label="概念地图画布"
       data-testid="concept-map-canvas"
+      data-focus-concept-id={focusConceptId ?? ''}
     >
       <svg
         className="concept-map-edges"
@@ -94,6 +103,8 @@ export function ConceptMapCanvas({
           const geometry = edgeGeometry(from, to, index % 2 === 0 ? 1 : -1)
           const selected = selection?.kind === 'relation' && selection.id === relation.id
           const stateLabel = uncertaintyStateLabel(relation.uncertainty.state, relation.confirmed)
+          const tone = uncertaintyTone(relation.uncertainty.state, relation.confirmed)
+          const typeTone = relationTypeTone(relation.relationType)
           const relationLabel = relation.expression || relation.relationType
           const activate = () => onSelect({ kind: 'relation', id: relation.id })
           return (
@@ -102,14 +113,16 @@ export function ConceptMapCanvas({
               role="button"
               tabIndex={0}
               aria-pressed={selected}
-              aria-label={`关系：${relation.fromLabel} → ${relation.toLabel}，${relationLabel}，${stateLabel}，${relation.sources.length} 个来源`}
+              aria-label={`关系：${relation.fromLabel} → ${relation.toLabel}，${relationLabel}，关系类型 ${relationTypeLabel(relation.relationType)}，${stateLabel}，${relation.sources.length} 个来源`}
               data-testid="concept-relation"
               data-relation-id={relation.id}
               data-relation-type={relation.relationType}
+              data-relation-type-tone={typeTone}
               data-relation-state={relation.status}
+              data-uncertainty-tone={tone}
               data-confirmed={String(relation.confirmed)}
               data-selected={selected ? 'true' : 'false'}
-              className={`concept-map-relation ${
+              className={`concept-map-relation concept-map-relation--${typeTone} ${
                 relation.confirmed ? '' : 'concept-map-relation--unconfirmed'
               }`}
               onClick={activate}
@@ -134,6 +147,19 @@ export function ConceptMapCanvas({
               >
                 {relation.relationType} · {stateLabel} · {relation.sources.length} 个来源
               </text>
+              {focusConceptId ? (
+                <text
+                  className="concept-map-relation-type"
+                  data-testid="concept-relation-type"
+                  data-relation-type={relation.relationType}
+                  data-relation-type-tone={typeTone}
+                  x={geometry.labelX}
+                  y={geometry.labelY + 28}
+                  textAnchor="middle"
+                >
+                  {relationTypeLabel(relation.relationType)}
+                </text>
+              ) : null}
             </g>
           )
         })}
@@ -144,6 +170,8 @@ export function ConceptMapCanvas({
         if (!position) return null
         const selected = selection?.kind === 'concept' && selection.id === concept.id
         const stateLabel = uncertaintyStateLabel(concept.uncertainty.state, concept.confirmed)
+        const tone = uncertaintyTone(concept.uncertainty.state, concept.confirmed)
+        const focused = focusConceptId === concept.id
         const overlay = overlayByConcept?.get(concept.id)
         return (
           <button
@@ -154,8 +182,10 @@ export function ConceptMapCanvas({
             data-concept-status={concept.status}
             data-confirmed={String(concept.confirmed)}
             data-selected={selected ? 'true' : 'false'}
+            data-focused={focused ? 'true' : 'false'}
+            data-uncertainty-tone={tone}
             data-source-count={concept.sources.length}
-            data-overlay-state={overlay?.state}
+            data-overlay-state={overlay?.state ?? 'unavailable'}
             aria-pressed={selected}
             aria-label={`${concept.label}，${stateLabel}，${concept.sources.length} 个来源`}
             className="concept-map-node"
@@ -166,13 +196,20 @@ export function ConceptMapCanvas({
             onClick={() => onSelect({ kind: 'concept', id: concept.id })}
           >
             <span className="concept-map-node-label">{concept.label}</span>
-            {overlay ? (
+            <span
+              data-testid="concept-node-overlay-state"
+              data-overlay-state={overlay?.state ?? 'unavailable'}
+              className="concept-map-node-state"
+            >
+              {overlay ? overlayStateLabel(overlay.state, overlay.stateLabel) : '覆盖状态不可用'}
+            </span>
+            {tone === 'unknown' || tone === 'unavailable' ? (
               <span
-                data-testid="concept-node-overlay-state"
-                data-overlay-state={overlay.state}
-                className="concept-map-node-state"
+                data-testid="concept-node-uncertainty"
+                data-uncertainty-tone={tone}
+                className="concept-map-node-uncertainty"
               >
-                {overlayStateLabel(overlay.state, overlay.stateLabel)}
+                {stateLabel} · 不表示未掌握
               </span>
             ) : null}
             <span className="concept-map-node-meta">

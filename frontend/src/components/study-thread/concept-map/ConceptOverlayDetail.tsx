@@ -82,6 +82,15 @@ export function ConceptOverlayDetail({
         <p data-testid="concept-overlay-objective-basis" className="text-xs leading-relaxed text-[var(--secondary)]">
           关联依据：{overlay.objective.basis}
         </p>
+        {overlay.objective.match === 'unavailable' ? (
+          <p
+            data-testid="concept-overlay-objective-unavailable"
+            data-objective-match={overlay.objective.match}
+            className="text-xs leading-relaxed text-[var(--secondary)]"
+          >
+            Objective 关联不可用：当前投影没有可关联的 ObjectiveVersion，不表示该 Concept 未对齐。
+          </p>
+        ) : null}
         {overlay.objective.matchedFields.length > 0 ? (
           <p className="break-all text-xs text-[var(--secondary)]">
             命中字段：{overlay.objective.matchedFields.join('、')}

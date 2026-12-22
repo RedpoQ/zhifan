@@ -71,16 +71,7 @@
 .knowledge-map-node rect.knowledge-map-card {
   fill: var(--panel-bg);
   stroke: var(--border-strong, var(--field-border));
-  stroke-width: 1px;
-}
-
-.knowledge-map-node[data-kind="unit"] rect.knowledge-map-card {
   stroke-width: 1.25px;
-}
-
-.knowledge-map-node[data-kind="difficulty"] rect.knowledge-map-card {
-  fill: var(--warning-bg);
-  stroke: var(--warning-border);
 }
 
 .knowledge-map-node[data-blind-spot="true"] rect.knowledge-map-card {
@@ -132,17 +123,13 @@
   fill: var(--border-strong);
 }
 
-.knowledge-map-accent[data-tone="difficulty"] {
-  fill: var(--warning-text);
-}
-
 .knowledge-map-node text {
   fill: var(--ink);
   font-size: 15px;
   pointer-events: none;
 }
 
-.knowledge-map-node[data-kind="unit"] text.knowledge-map-title {
+.knowledge-map-node text.knowledge-map-title {
   font-weight: 600;
 }
 

@@ -38,6 +38,32 @@ const RELATION_TYPE_LABELS: Record<string, string> = {
   contrasts_with: '对比',
 }
 
+const UNCERTAINTY_STATE_LABELS: Record<string, string> = {
+  unconfirmed: '未确认',
+  unknown: '状态未知',
+  unavailable: '状态不可用',
+}
+
+export type UncertaintyTone = 'confirmed' | 'unconfirmed' | 'unknown' | 'unavailable'
+
+export type RelationTypeTone =
+  | 'prerequisite'
+  | 'contrast'
+  | 'association'
+  | 'co_occurrence'
+  | 'other'
+
+const RELATION_TYPE_TONES: Record<string, RelationTypeTone> = {
+  prerequisite_for: 'prerequisite',
+  contrasts_with: 'contrast',
+  related_to: 'association',
+  co_occurs_in_source: 'co_occurrence',
+}
+
+/** Text that keeps an absent state from reading as a mastery conclusion. */
+export const ABSENT_STATE_NOTE =
+  '状态未知与状态不可用只表示投影没有事实，不代表未掌握或已掌握。'
+
 export function sourceTypeLabel(sourceType: string): string {
   return SOURCE_TYPE_LABELS[sourceType] ?? sourceType
 }
@@ -46,10 +72,20 @@ export function relationTypeLabel(relationType: string): string {
   return RELATION_TYPE_LABELS[relationType] ?? relationType
 }
 
+/** Stable tone per relation type, so the map can colour edges without a new taxonomy. */
+export function relationTypeTone(relationType: string): RelationTypeTone {
+  return RELATION_TYPE_TONES[relationType] ?? 'other'
+}
+
+export function uncertaintyTone(state: string, confirmed: boolean): UncertaintyTone {
+  if (confirmed) return 'confirmed'
+  if (state === 'unknown' || state === 'unavailable') return state
+  return 'unconfirmed'
+}
+
 export function uncertaintyStateLabel(state: string, confirmed: boolean): string {
   if (confirmed) return '已确认'
-  if (state === 'unconfirmed') return '未确认'
-  return state
+  return UNCERTAINTY_STATE_LABELS[state] ?? state
 }
 
 export function uncertaintyBasisLabel(basis: string): string {
