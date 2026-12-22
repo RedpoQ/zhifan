@@ -26,6 +26,9 @@ export const StudyThreadsEntryPage = lazy(() =>
 export const StudyThreadPage = lazy(() =>
   import('@/pages/StudyThreadPage').then((m) => ({ default: m.StudyThreadPage })),
 )
+export const ConceptMapPage = lazy(() =>
+  import('@/pages/ConceptMapPage').then((m) => ({ default: m.ConceptMapPage })),
+)
 export const WeaknessDetailPage = lazy(() =>
   import('@/pages/WeaknessDetailPage').then((m) => ({ default: m.WeaknessDetailPage })),
 )

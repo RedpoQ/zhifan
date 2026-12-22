@@ -21,6 +21,7 @@ import {
   studyThreadPracticeItemPath,
   studyThreadPracticeSummaryPath,
   studyThreadQuizPath,
+  studyThreadMapPath,
 } from '@/lib/routes'
 
 vi.mock('@/lib/version', () => ({
@@ -161,5 +162,16 @@ describe('study thread practice deep links (#949)', () => {
     expect(studyThreadPracticeSummaryPath('t-1')).toBe(
       '/threads/t-1?tab=challenge&summary=1',
     )
+  })
+})
+
+describe('concept map route (#1158)', () => {
+  it('registers the independent map view under the thread without changing the thread route', () => {
+    expect(studyThreadMapPath('t-1')).toBe('/threads/t-1/map')
+    expect(studyThreadMapPath('t/1')).toBe('/threads/t%2F1/map')
+    expect(lastMatch('/threads/t-1/map').route.path).toBe('threads/:threadId/map')
+    expect(lastMatch('/threads/t-1').route.path).toBe('threads/:threadId')
+    expect(pageTitleForPath('/threads/t-1/map')).toBe('概念地图')
+    expect(primaryNavIdForPath('/threads/t-1/map')).toBe('threads')
   })
 })

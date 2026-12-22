@@ -60,6 +60,11 @@ export function studyThreadPath(threadId: string): string {
   return `${THREADS_PATH}/${encodeURIComponent(threadId)}`
 }
 
+/** 独立 Concept Map 视图：带 Focus Question 的只读候选地图。 */
+export function studyThreadMapPath(threadId: string): string {
+  return `${studyThreadPath(threadId)}/map`
+}
+
 /** 线程工作台直接落到「巩固测验」视图：`?tab=challenge` 是线程页认识的深链取值。 */
 export function studyThreadQuizPath(threadId: string): string {
   return `${studyThreadPath(threadId)}?tab=challenge`
@@ -204,6 +209,7 @@ export function hidesTopNav(pathname: string): boolean {
 
 export function pageTitleForPath(pathname: string): string {
   if (pathname === '/') return '今日学习台'
+  if (/^\/threads\/[^/]+\/map\/?$/.test(pathname)) return '概念地图'
   for (const route of ROUTE_TITLES) {
     if (pathname.startsWith(route.prefix)) return route.title
   }
