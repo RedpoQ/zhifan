@@ -8,6 +8,29 @@ const SOURCE_TYPE_LABELS: Record<string, string> = {
   model_inference: '模型推断',
 }
 
+const OVERLAY_STATE_LABELS: Record<string, string> = {
+  touched: '已接触',
+  learning: '正在学习',
+  difficulty: '存在困难',
+  untouched: '待学习',
+}
+
+const ACTIVITY_TYPE_LABELS: Record<string, string> = {
+  explanation: '讲解',
+  diagram: '图解',
+  question: '题目',
+  review: '复习',
+  external: '外部学习',
+  other: '其他',
+}
+
+const ACTIVITY_STATUS_LABELS: Record<string, string> = {
+  planned: '计划中',
+  active: '进行中',
+  completed: '已完成',
+  abandoned: '已放弃',
+}
+
 const RELATION_TYPE_LABELS: Record<string, string> = {
   co_occurs_in_source: '同源共现',
   related_to: '相关',
@@ -65,6 +88,24 @@ export function groupSources(sources: readonly ConceptCandidateSource[]): Source
     label: sourceTypeLabel(sourceType),
     items,
   }))
+}
+
+export function overlayStateLabel(state: string, fallback?: string): string {
+  return OVERLAY_STATE_LABELS[state] ?? fallback ?? state
+}
+
+export function activityTypeLabel(activityType: string, fallback?: string): string {
+  return ACTIVITY_TYPE_LABELS[activityType] ?? fallback ?? activityType
+}
+
+export function activityStatusLabel(status: string): string {
+  return ACTIVITY_STATUS_LABELS[status] ?? status
+}
+
+export function hintUsedLabel(value: boolean | null): string {
+  if (value === true) return '使用了提示'
+  if (value === false) return '未使用提示'
+  return '提示使用未记录'
 }
 
 export function formatRevision(revision: number | string | null): string {

@@ -341,6 +341,11 @@ def get_study_thread_concept_candidates(thread_id: str):
     return _call(workspace.read_workspace_concept_candidates, thread_id)
 
 
+@router.get("/study-threads/{thread_id}/concept-map-overlays")
+def get_study_thread_concept_map_overlays(thread_id: str):
+    return _call(workspace.read_workspace_concept_overlays, thread_id)
+
+
 @router.post("/study-threads/{thread_id}/concept-candidates/preview")
 def preview_study_thread_concept_candidates(
     thread_id: str, body: ConceptCandidatesPreviewRequest

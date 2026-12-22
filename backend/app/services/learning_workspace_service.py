@@ -13,7 +13,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.services import (
+    activity_service,
     concept_candidate_projection as candidates,
+    concept_overlay_projection as overlays,
+    goal_objective_service as objectives,
     learning_workspace_matching as matching,
     note_service,
     study_thread_service as thread_service,
@@ -34,11 +37,16 @@ from app.services.study_thread_scope import (
     require_source,
     source_kind,
 )
+from app.storage.activity_repository import (
+    list_activity_ids_for_scope,
+    list_recent_observations,
+)
 from app.storage.repositories import get_document, get_learning_unit
 from app.storage.study_thread_repository import list_checkpoints, list_live_threads
 
 MAX_CANDIDATE_LIMIT = 50
 DEFAULT_CANDIDATE_LIMIT = 20
+OVERLAY_OBSERVATION_LIMIT = 200
 DECISION_CREATE = "create"
 DECISION_ENTER = "enter"
 
@@ -266,3 +274,131 @@ def read_workspace_concept_candidates(
             )
     except candidates.ConceptCandidateError as exc:
         raise StudyThreadError(exc.code, str(exc), exc.status) from exc
+
+def _overlay_activity_scope(
+    thread, source: object
+) -> tuple[list[tuple[str, str]], list[str]]:
+    resources: set[tuple[str, str]] = set()
+    note_id = thread["note_id"]
+    if isinstance(note_id, str) and note_id:
+        resources.add(("note", note_id))
+    if isinstance(source, Mapping):
+        document_id = source.get("documentId")
+        if isinstance(document_id, str) and document_id.strip():
+            resources.add(("document", document_id.strip()))
+        unit_id = source.get("learningUnitId")
+        if isinstance(unit_id, str) and unit_id.strip():
+            resources.add(("lesson", unit_id.strip()))
+            resources.add(("reading", unit_id.strip()))
+    activity_ids = [f"activity-pack-{thread['id']}"]
+    return sorted(resources), activity_ids
+
+def _overlay_observation(row: Mapping[str, Any]) -> dict[str, Any]:
+    raw_details = row.get("details_json")
+    details = load_json(raw_details, {}) if isinstance(raw_details, str) else {}
+    if not isinstance(details, Mapping):
+        details = {}
+    returned_details = dict(details)
+    objective_ids: set[str] = set()
+    for key in ("objectiveVersionId", "objective_version_id"):
+        value = returned_details.get(key)
+        if isinstance(value, str) and value.strip():
+            objective_ids.add(value.strip())
+    for column in ("question_objective_version_id", "pack_objective_version_id"):
+        value = row.get(column)
+        if isinstance(value, str) and value.strip():
+            objective_ids.add(value.strip())
+    hint_recorded = bool(row.get("hint_recorded"))
+    body = row.get("body")
+    return {
+        "id": str(row.get("id") or ""),
+        "activityId": str(row.get("activity_id") or ""),
+        "resourceRef": {
+            "kind": str(row.get("resource_kind") or ""),
+            "id": str(row.get("resource_id") or ""),
+            "revision": row.get("observed_revision"),
+        },
+        "sourceType": str(row.get("source_type") or ""),
+        "method": str(row.get("method") or ""),
+        "hintUsed": bool(row.get("hint_used")) if hint_recorded else None,
+        "occurredAt": row.get("occurred_at"),
+        "observedRevision": row.get("observed_revision"),
+        "body": body if isinstance(body, str) else str(body or ""),
+        "details": returned_details,
+        "objectiveVersionIds": sorted(objective_ids),
+        "createdAt": row.get("created_at"),
+    }
+
+
+def read_workspace_concept_overlays(
+    thread_id: str, *, db_path: Path | str
+) -> dict[str, Any]:
+    """Read the Concept Map Objective / Activity / Evidence overlay projection."""
+    identifier = require_id(thread_id, what="学习空间标识")
+    with readable_thread_connection(db_path) as conn:
+        thread = require_thread(conn, identifier)
+        source = load_json(thread["source_json"], None)
+        workspace_payload = {
+            "id": str(thread["id"]),
+            "revision": int(thread["revision"]),
+            "title": thread["title"],
+            "problemStatement": thread["problem_statement"],
+        }
+        projection = candidates.build_concept_candidate_projection(
+            workspace=workspace_payload,
+            learning_units=_workspace_learning_units(conn, source),
+            notes=_workspace_notes(conn, thread),
+            checkpoints=_workspace_checkpoints(conn, identifier),
+        )
+        raw_objective_id = thread["objective_version_id"]
+        objective_version_id = (
+            raw_objective_id.strip()
+            if isinstance(raw_objective_id, str) and raw_objective_id.strip()
+            else None
+        )
+        objective_version = (
+            objectives.read_objective_version_in_tx(conn, objective_version_id)
+            if objective_version_id is not None
+            else None
+        )
+        rows = list_recent_observations(
+            conn,
+            study_thread_id=identifier,
+            objective_version_id=objective_version_id,
+            limit=OVERLAY_OBSERVATION_LIMIT,
+        )
+        observations = [_overlay_observation(dict(row)) for row in rows]
+        scope_resources, scope_activity_ids = _overlay_activity_scope(thread, source)
+        discovered_ids = list_activity_ids_for_scope(
+            conn,
+            resources=scope_resources,
+            activity_ids=scope_activity_ids,
+            limit=OVERLAY_OBSERVATION_LIMIT,
+        )
+        activity_ids = sorted(
+            {
+                observation["activityId"]
+                for observation in observations
+                if observation["activityId"]
+            }
+            | set(discovered_ids)
+        )
+        activities = [
+            activity
+            for activity in (
+                activity_service.get_activity_in_tx(conn, activity_id)
+                for activity_id in activity_ids
+            )
+            if activity is not None
+        ]
+        return overlays.build_concept_overlay_projection(
+            workspace={
+                "id": str(thread["id"]),
+                "revision": int(thread["revision"]),
+            },
+            concepts=projection["concepts"],
+            objective_version_id=objective_version_id,
+            objective_version=objective_version,
+            observations=observations,
+            activities=activities,
+        )
