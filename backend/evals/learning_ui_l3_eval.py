@@ -119,6 +119,23 @@ CRITERIA = (
     "fallbackQuality",
     "traceCompleteness",
 )
+FAILURE_CATEGORIES = (
+    "preflight_failed",
+    "malformed_harness",
+    "sender_error",
+    "invalid_sender_result",
+    "invalid_reply_json",
+    "reply_not_object",
+    "budget_exceeded",
+    "max_calls_reached",
+    "unregistered_capability",
+    "capability_mismatch",
+    "contract_invalid",
+    "renderer_failed",
+    "fallback_incomplete",
+    "trace_incomplete",
+    "unknown_failure",
+)
 TRACE_REQUIRED_KEYS = (
     "traceVersion",
     "activityId",
@@ -534,6 +551,16 @@ def build_plan(samples: Sequence[Mapping[str, Any]] | None = None) -> dict[str, 
     return plan
 
 
+def _positive_finite_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        numeric = float(value)
+    except (OverflowError, ValueError):
+        return False
+    return math.isfinite(numeric) and numeric > 0
+
+
 def authorization_problems(
     *,
     enable_real_model: bool,
@@ -563,12 +590,8 @@ def authorization_problems(
             problems.append(f"planned calls {planned_calls} exceed max_calls={max_calls}")
         if max_calls > ceiling:
             problems.append(f"max_calls {max_calls} exceeds retry ceiling {ceiling}")
-    if (
-        not isinstance(budget_usd, (int, float))
-        or isinstance(budget_usd, bool)
-        or float(budget_usd) <= 0
-    ):
-        problems.append("budget_usd must be a positive number")
+    if not _positive_finite_number(budget_usd):
+        problems.append("budget_usd must be a finite positive number")
     if not str(statement or "").strip():
         problems.append("authorization statement must record who approved the spend")
     if sender is None:
@@ -626,17 +649,19 @@ def _validate_sender_result(result: Any) -> tuple[dict[str, Any] | None, str | N
     }, None
 
 
-def _parse_reply(reply: str) -> tuple[dict[str, Any] | None, str | None]:
+def _parse_reply(
+    reply: str,
+) -> tuple[dict[str, Any] | None, str | None, str | None]:
     text = reply.strip()
     if text.startswith("```"):
-        return None, "invalid_reply_json"
+        return None, "invalid_reply_json", "invalid_reply_json:fenced_reply"
     try:
         parsed = json.loads(text)
     except (json.JSONDecodeError, ValueError) as exc:
-        return None, f"invalid_reply_json:{type(exc).__name__}"
+        return None, "invalid_reply_json", f"invalid_reply_json:{type(exc).__name__}"
     if not isinstance(parsed, dict):
-        return None, "reply_not_object"
-    return parsed, None
+        return None, "reply_not_object", f"reply_not_object:{type(parsed).__name__}"
+    return parsed, None, None
 
 
 def _identity_for(sample: Mapping[str, Any]) -> renderer.RendererIdentity:
@@ -1050,9 +1075,13 @@ def run_evaluation(
             )
         else:
             valid_samples.append(dict(sample))
-    for problem in harness_problems or ():
-        if str(problem):
-            harness_failures.append({"kind": "malformed_harness", "problems": [str(problem)]})
+    explicit_harness = [
+        str(problem) for problem in (harness_problems or ()) if str(problem)
+    ]
+    for problem in explicit_harness:
+        harness_failures.append(
+            {"kind": "malformed_harness", "problems": [problem]}
+        )
 
     expected_by_sample: dict[str, dict[str, Any]] = {}
     for sample in list(valid_samples):
@@ -1076,6 +1105,20 @@ def run_evaluation(
                 }
             )
             valid_samples.remove(sample)
+
+    if explicit_harness:
+        excluded.append(
+            {
+                "scope": "harness",
+                "caseIds": [
+                    f"{sample['id']}:{arm_id}"
+                    for sample in valid_samples
+                    for arm_id in ARM_IDS
+                ],
+                "reason": "malformed_harness",
+                "detail": "; ".join(explicit_harness),
+            }
+        )
 
     eligible_cases = [
         f"{sample['id']}:{arm_id}" for sample in valid_samples for arm_id in ARM_IDS
@@ -1102,7 +1145,7 @@ def run_evaluation(
             "providerProfile": provider_profile or None,
             "model": model or None,
             "maxCalls": max_calls,
-            "budgetUsd": budget_usd,
+            "budgetUsd": float(budget_usd) if _positive_finite_number(budget_usd) else None,
             "authorizationStatement": statement or None,
             "sender": getattr(sender, "__name__", None) if sender is not None else None,
             "authorized": False,
@@ -1111,7 +1154,7 @@ def run_evaluation(
     )
     plan["budget"].update(
         {
-            "budgetUsd": budget_usd if isinstance(budget_usd, (int, float)) and not isinstance(budget_usd, bool) and budget_usd > 0 else None,
+            "budgetUsd": float(budget_usd) if _positive_finite_number(budget_usd) else None,
             "maxCalls": max_calls,
         }
     )
@@ -1168,6 +1211,7 @@ def run_evaluation(
                     "callsMade": 0,
                     "failureType": None,
                     "failureTypes": [],
+                    "failureDetail": None,
                     "failureCategories": list(CRITERIA),
                     "scores": _empty_scores("not_run"),
                     "provider": None,
@@ -1210,32 +1254,43 @@ def run_evaluation(
             "arm": case["arm"],
         }
         started = time.monotonic()
+        sender_detail: str | None = None
         try:
             raw_result = sender(request)
-            sender_error = None
+            sender_error: str | None = None
         except Exception as exc:  # noqa: BLE001 - eval records sender failures
             raw_result = None
-            sender_error = f"sender_error:{type(exc).__name__}"
+            sender_error = "sender_error"
+            sender_detail = f"sender_error:{type(exc).__name__}"
         elapsed_ms = round((time.monotonic() - started) * 1000, 2)
         calls_made += 1
         case["attempts"] = int(case["attempts"]) + 1
         case["callsMade"] = int(case["callsMade"]) + 1
         case["failureTypes"] = []
+        case["failureDetail"] = None
         if sender_error is not None or raw_result is None:
-            error = sender_error or "sender_error:Empty"
+            error = sender_error or "sender_error"
+            unknown_cost_calls += 1
             case["status"] = "failed"
             case["failureType"] = error
             case["failureTypes"] = [error]
-            case["detail"] = error
+            case["failureDetail"] = sender_detail or error
+            case["detail"] = case["failureDetail"]
+            case["providerCostStatus"] = "UNKNOWN"
+            case["costUsd"] = None
             case["scores"] = _empty_scores(error)
             return True
         normalized, validation_error = _validate_sender_result(raw_result)
         if validation_error is not None or normalized is None:
+            unknown_cost_calls += 1
             case["status"] = "failed"
-            case["failureType"] = validation_error or "invalid_sender_result"
-            case["failureTypes"] = [case["failureType"]]
-            case["detail"] = case["failureType"]
-            case["scores"] = _empty_scores(case["failureType"])
+            case["failureType"] = "invalid_sender_result"
+            case["failureTypes"] = ["invalid_sender_result"]
+            case["failureDetail"] = validation_error or "invalid_sender_result"
+            case["detail"] = case["failureDetail"]
+            case["providerCostStatus"] = "UNKNOWN"
+            case["costUsd"] = None
+            case["scores"] = _empty_scores("invalid_sender_result")
             return True
         case["provider"] = {
             "responseModel": normalized["responseModel"],
@@ -1259,13 +1314,14 @@ def run_evaluation(
             case["detail"] = f"spent={round(cost_spent, 6)}"
             case["scores"] = _empty_scores("budget_exceeded")
             return False
-        parsed, parse_error = _parse_reply(normalized["reply"])
+        parsed, parse_error, parse_detail = _parse_reply(normalized["reply"])
         if parse_error is not None or parsed is None:
             error = parse_error or "invalid_reply_json"
             case["status"] = "failed"
             case["failureType"] = error
             case["failureTypes"] = [error]
-            case["detail"] = error
+            case["failureDetail"] = parse_detail or error
+            case["detail"] = case["failureDetail"]
             case["scores"] = _empty_scores(error)
             return True
         expected = expected_by_sample[str(sample["id"])]
@@ -1290,10 +1346,7 @@ def run_evaluation(
         if calls_made >= ceiling:
             stopped_reason = f"max_calls={ceiling} reached"
             break
-        if case["failureTypes"] and case["failureTypes"][0] in {
-            "budget_exceeded",
-            "sender_error:Empty",
-        }:
+        if case["failureTypes"] and case["failureTypes"][0] == "budget_exceeded":
             continue
         retries_used += 1
         call_case(case, by_id[str(case["sampleId"])])
@@ -1317,60 +1370,86 @@ def run_evaluation(
                 "sampleId": case["sampleId"],
                 "failureType": case["failureType"],
                 "failureTypes": list(case["failureTypes"]),
+                "failureDetail": case.get("failureDetail"),
                 "detail": case["detail"] if isinstance(case["detail"], str) else None,
             }
         )
-    by_arm: dict[str, Any] = {}
+
+    def model_identity(case: Mapping[str, Any]) -> str:
+        provider = case.get("provider")
+        if isinstance(provider, Mapping):
+            model_name = provider.get("responseModel")
+            if isinstance(model_name, str) and model_name.strip():
+                return model_name
+        return "UNKNOWN"
+
+    by_arm: dict[str, dict[str, Any]] = {}
+    criteria_summary: dict[str, Any] = {}
     for arm in ARM_SPECS:
         arm_cases = [case for case in cases if case["arm"] == arm["id"]]
-        arm_attempted = [case for case in arm_cases if case["callsMade"] > 0]
-        by_arm[arm["id"]] = {
-            "label": arm["label"],
-            "promptVariant": arm["promptVariant"],
-            "skillMounted": arm["skillMounted"],
-            "formalCases": len(arm_cases),
-            "attempted": len(arm_attempted),
-            "completed": sum(1 for case in arm_cases if case["status"] == "completed"),
-            "failed": sum(1 for case in arm_cases if case["status"] == "failed"),
-            "notRun": sum(1 for case in arm_cases if case["callsMade"] == 0),
-            "criteria": {
-                name: {
-                    "PASS": sum(
-                        1
-                        for case in arm_attempted
-                        if case["scores"].get(name, {}).get("status") == "PASS"
-                    ),
-                    "FAIL": sum(
-                        1
-                        for case in arm_attempted
-                        if case["scores"].get(name, {}).get("status") == "FAIL"
-                    ),
-                }
-                for name in CRITERIA
-            },
-            "providerCostStatus": (
-                "KNOWN"
-                if arm_attempted
-                and all(case["providerCostStatus"] == "KNOWN" for case in arm_attempted)
-                else "UNKNOWN"
-            ),
-        }
-    criteria_summary = {
-        name: {
-            "PASS": sum(
-                1
-                for case in attempted
-                if case["scores"].get(name, {}).get("status") == "PASS"
-            ),
-            "FAIL": sum(
-                1
-                for case in attempted
-                if case["scores"].get(name, {}).get("status") == "FAIL"
-            ),
-            "NOT RUN": len(not_run),
-        }
-        for name in CRITERIA
-    }
+        model_ids = sorted({model_identity(case) for case in arm_cases})
+        by_arm[arm["id"]] = {}
+        for model_id in model_ids:
+            group = [case for case in arm_cases if model_identity(case) == model_id]
+            group_attempted = [case for case in group if case["callsMade"] > 0]
+            by_arm[arm["id"]][model_id] = {
+                "arm": arm["id"],
+                "model": model_id,
+                "label": arm["label"],
+                "promptVariant": arm["promptVariant"],
+                "skillMounted": arm["skillMounted"],
+                "formalCases": len(group),
+                "attempted": len(group_attempted),
+                "completed": sum(1 for case in group if case["status"] == "completed"),
+                "failed": sum(1 for case in group if case["status"] == "failed"),
+                "notRun": sum(1 for case in group if case["callsMade"] == 0),
+                "criteria": {
+                    name: {
+                        "PASS": sum(
+                            1
+                            for case in group_attempted
+                            if case["scores"].get(name, {}).get("status") == "PASS"
+                        ),
+                        "FAIL": sum(
+                            1
+                            for case in group_attempted
+                            if case["scores"].get(name, {}).get("status") == "FAIL"
+                        ),
+                    }
+                    for name in CRITERIA
+                },
+                "providerCostStatus": (
+                    "KNOWN"
+                    if group_attempted
+                    and all(
+                        case["providerCostStatus"] == "KNOWN"
+                        for case in group_attempted
+                    )
+                    else "UNKNOWN"
+                ),
+            }
+            criteria_summary[f"{arm['id']}|{model_id}"] = {
+                "arm": arm["id"],
+                "model": model_id,
+                "criteria": {
+                    name: {
+                        "PASS": sum(
+                            1
+                            for case in group_attempted
+                            if case["scores"].get(name, {}).get("status") == "PASS"
+                        ),
+                        "FAIL": sum(
+                            1
+                            for case in group_attempted
+                            if case["scores"].get(name, {}).get("status") == "FAIL"
+                        ),
+                        "NOT RUN": sum(
+                            1 for case in group if case["callsMade"] == 0
+                        ),
+                    }
+                    for name in CRITERIA
+                },
+            }
     cost_status = (
         "KNOWN"
         if attempted and unknown_cost_calls == 0
@@ -1504,15 +1583,24 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             f"{row.get('notRun', 0)} | {row.get('inL3Denominator')} |"
         )
     if report.get("byArm"):
-        lines.extend(["", "| 臂 | 状态样本 | PASS 能力选择 | PASS 合同 | PASS renderer | PASS fallback | PASS trace | cost |", "| --- | --- | --- | --- | --- | --- | --- | --- |"])
-        for arm_id, arm in report["byArm"].items():
-            c = arm["criteria"]
-            lines.append(
-                f"| {arm_id} | {arm['completed']}/{arm['formalCases']} | "
-                f"{c['capabilitySelection']['PASS']} | {c['contractValidity']['PASS']} | "
-                f"{c['rendererSuccess']['PASS']} | {c['fallbackQuality']['PASS']} | "
-                f"{c['traceCompleteness']['PASS']} | {arm['providerCostStatus']} |"
-            )
+        lines.extend(
+            [
+                "",
+                "| 臂 | 模型 | 状态样本 | PASS 能力选择 | PASS 合同 | PASS renderer | PASS fallback | PASS trace | cost |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for arm_id, models in report["byArm"].items():
+            if not isinstance(models, Mapping):
+                continue
+            for model_id, arm in sorted(models.items()):
+                c = arm["criteria"]
+                lines.append(
+                    f"| {arm_id} | {model_id} | {arm['completed']}/{arm['formalCases']} | "
+                    f"{c['capabilitySelection']['PASS']} | {c['contractValidity']['PASS']} | "
+                    f"{c['rendererSuccess']['PASS']} | {c['fallbackQuality']['PASS']} | "
+                    f"{c['traceCompleteness']['PASS']} | {arm['providerCostStatus']} |"
+                )
     if report.get("failureCounts"):
         lines.extend(["", "## 失败分类", ""])
         for failure_type, count in sorted(report["failureCounts"].items()):

@@ -12,7 +12,12 @@ import pytest
 from evals import learning_ui_l3_eval as l3
 
 
-def _valid_reply(sample: dict[str, Any], *, cost_status: str = "missing") -> dict[str, Any]:
+def _valid_reply(
+    sample: dict[str, Any],
+    *,
+    cost_status: str = "missing",
+    model: str | None = None,
+) -> dict[str, Any]:
     expected = l3.expected_selection(sample)
     capability = expected["capabilityId"]
     renderer_kind = l3.renderer.renderer_for_capability(capability)
@@ -37,7 +42,7 @@ def _valid_reply(sample: dict[str, Any], *, cost_status: str = "missing") -> dic
     }
     result: dict[str, Any] = {
         "reply": json.dumps(reply, ensure_ascii=False),
-        "responseModel": f"fake-{sample['id']}-v1",
+        "responseModel": model or f"fake-{sample['id']}-v1",
         "usage": {"calls": 1, "inputTokens": 100, "outputTokens": 50},
         "latencyMs": 1.5,
     }
@@ -274,13 +279,26 @@ def test_authorized_run_records_per_arm_scores_and_missing_cost_is_unknown(
     assert report["denominators"]["completedCases"] == 32
     assert report["denominators"]["failedCases"] == 0
     assert report["denominators"]["excludedFromDenominator"] == 0
+    expected_models = {f"fake-{sample['id']}-v1" for sample in samples}
     assert set(report["byArm"]) == set(l3.ARM_IDS)
-    for arm in report["byArm"].values():
-        assert arm["formalCases"] == 8
-        assert arm["completed"] == 8
-        for criterion in l3.CRITERIA:
-            assert arm["criteria"][criterion] == {"PASS": 8, "FAIL": 0}
-        assert arm["providerCostStatus"] == "UNKNOWN"
+    for arm_id, models in report["byArm"].items():
+        assert set(models) == expected_models
+        for model_id, arm in models.items():
+            assert arm["arm"] == arm_id
+            assert arm["model"] == model_id
+            assert arm["formalCases"] == 1
+            assert arm["completed"] == 1
+            for criterion in l3.CRITERIA:
+                assert arm["criteria"][criterion] == {"PASS": 1, "FAIL": 0}
+            assert arm["providerCostStatus"] == "UNKNOWN"
+            key = f"{arm_id}|{model_id}"
+            assert report["criteria"][key]["arm"] == arm_id
+            assert report["criteria"][key]["model"] == model_id
+            assert report["criteria"][key]["criteria"]["capabilitySelection"] == {
+                "PASS": 1,
+                "FAIL": 0,
+                "NOT RUN": 0,
+            }
     assert report["provider"]["providerCostStatus"] == "UNKNOWN"
     assert report["budget"]["costStatus"] == "UNKNOWN"
     assert report["budget"]["costSpentUsd"] is None
@@ -384,4 +402,235 @@ def test_invalid_json_reply_fails_case_and_keeps_cost_unknown() -> None:
     assert report["status"] == "PARTIAL"
     assert report["provider"]["providerCostStatus"] == "UNKNOWN"
     assert report["failureCounts"].get("invalid_reply_json", 0) >= 32
+    assert set(report["failureCounts"]).issubset(l3.FAILURE_CATEGORIES)
     assert report["denominators"]["formalDenominator"] == 32
+
+
+def test_nonfinite_or_nonpositive_budget_is_rejected_before_sender() -> None:
+    samples = l3.load_frozen_samples()[0]
+    valid = {
+        "enable_real_model": True,
+        "allow_real_model_cost": True,
+        "provider_profile": "profile",
+        "model": "model",
+        "max_calls": 39,
+        "budget_usd": 1.0,
+        "statement": "user approved",
+        "sender": lambda request: {},
+    }
+    for bad_budget in (float("nan"), float("inf"), float("-inf"), 0, -1.0):
+        problems = l3.authorization_problems(**{**valid, "budget_usd": bad_budget})
+        assert any("budget_usd" in problem for problem in problems)
+        sender, calls = _sender_for(samples)
+        report = l3.run_evaluation(
+            enable_real_model=True,
+            allow_real_model_cost=True,
+            provider_profile="fake-profile",
+            model="fake-model",
+            max_calls=39,
+            budget_usd=bad_budget,
+            statement="authorized test spend",
+            sender=sender,
+        )
+        assert report["status"] == "NOT RUN"
+        assert calls == []
+        assert report["budget"]["budgetUsd"] is None
+        assert report["denominators"]["formalDenominator"] == 0
+        json.dumps(report, allow_nan=False)
+
+
+def test_all_sender_errors_keep_provider_cost_unknown_not_success() -> None:
+    samples = l3.load_frozen_samples()[0]
+    calls: list[dict[str, Any]] = []
+
+    def sender(request: dict[str, Any]) -> dict[str, Any]:
+        calls.append(request)
+        raise RuntimeError("provider unavailable")
+
+    report = l3.run_evaluation(
+        enable_real_model=True,
+        allow_real_model_cost=True,
+        provider_profile="fake-profile",
+        model="fake-model",
+        max_calls=39,
+        budget_usd=1.0,
+        statement="authorized test spend",
+        sender=sender,
+    )
+    assert calls
+    assert report["status"] != "COMPLETED"
+    assert report["provider"]["providerCostStatus"] == "UNKNOWN"
+    assert report["budget"]["costStatus"] == "UNKNOWN"
+    assert report["budget"]["costSpentUsd"] is None
+    assert report["budget"]["withinBudget"] is None
+    assert report["budget"]["unaccountedCalls"] == len(calls)
+    assert report["denominators"]["unknown"] == 32
+    assert report["failureCounts"] == {"sender_error": 32}
+    assert set(report["failureCounts"]).issubset(l3.FAILURE_CATEGORIES)
+    assert all("RuntimeError" in case["failureDetail"] for case in report["cases"])
+    json.dumps(report, allow_nan=False)
+
+
+def test_all_invalid_sender_results_keep_provider_cost_unknown() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def sender(request: dict[str, Any]) -> dict[str, Any]:
+        calls.append(request)
+        return {"reply": "{}", "responseModel": "fake-v1"}
+
+    report = l3.run_evaluation(
+        enable_real_model=True,
+        allow_real_model_cost=True,
+        provider_profile="fake-profile",
+        model="fake-model",
+        max_calls=39,
+        budget_usd=1.0,
+        statement="authorized test spend",
+        sender=sender,
+    )
+    assert calls
+    assert report["status"] != "COMPLETED"
+    assert report["provider"]["providerCostStatus"] == "UNKNOWN"
+    assert report["budget"]["costStatus"] == "UNKNOWN"
+    assert report["budget"]["costSpentUsd"] is None
+    assert report["failureCounts"] == {"invalid_sender_result": 32}
+    assert set(report["failureCounts"]).issubset(l3.FAILURE_CATEGORIES)
+    json.dumps(report, allow_nan=False)
+
+
+def test_mixed_response_models_are_not_merged_in_arm_or_criteria_aggregation() -> None:
+    samples = l3.load_frozen_samples()[0]
+    by_id = {sample["id"]: sample for sample in samples}
+    half = len(samples) // 2
+    model_a_ids = {sample["id"] for sample in samples[:half]}
+
+    def sender(request: dict[str, Any]) -> dict[str, Any]:
+        sample = by_id[request["sampleId"]]
+        model_name = "model-a" if sample["id"] in model_a_ids else "model-b"
+        result = _valid_reply(sample, model=model_name)
+        if model_name == "model-b":
+            reply = json.loads(result["reply"])
+            reply["capabilityId"] = "made.up.capability"
+            result["reply"] = json.dumps(reply, ensure_ascii=False)
+        return result
+
+    report = l3.run_evaluation(
+        enable_real_model=True,
+        allow_real_model_cost=True,
+        provider_profile="fake-profile",
+        model="fake-model",
+        max_calls=39,
+        budget_usd=1.0,
+        statement="authorized test spend",
+        sender=sender,
+    )
+    assert report["status"] == "PARTIAL"
+    assert report["provider"]["modelConsistent"] is False
+    for arm_id, models in report["byArm"].items():
+        assert set(models) == {"model-a", "model-b"}
+        assert models["model-a"]["formalCases"] == 4
+        assert models["model-a"]["completed"] == 4
+        assert models["model-a"]["failed"] == 0
+        assert models["model-b"]["formalCases"] == 4
+        assert models["model-b"]["completed"] == 0
+        assert models["model-b"]["failed"] == 4
+        assert report["criteria"][f"{arm_id}|model-a"]["criteria"]["capabilitySelection"] == {
+            "PASS": 4,
+            "FAIL": 0,
+            "NOT RUN": 0,
+        }
+        assert report["criteria"][f"{arm_id}|model-b"]["criteria"]["capabilitySelection"] == {
+            "PASS": 0,
+            "FAIL": 4,
+            "NOT RUN": 0,
+        }
+
+
+def test_malformed_harness_flag_is_recorded_and_excluded_from_denominator() -> None:
+    samples = l3.load_frozen_samples()[0]
+    sender, calls = _sender_for(samples)
+    report = l3.run_evaluation(
+        enable_real_model=True,
+        allow_real_model_cost=True,
+        provider_profile="fake-profile",
+        model="fake-model",
+        max_calls=39,
+        budget_usd=1.0,
+        statement="authorized test spend",
+        sender=sender,
+        harness_problems=["malformed harness fixture"],
+    )
+    assert report["status"] == "NOT RUN"
+    assert calls == []
+    assert any(
+        failure["kind"] == "malformed_harness"
+        for failure in report["harnessFailures"]
+    )
+    harness_records = [
+        record
+        for record in report["excludedFromDenominator"]
+        if record["scope"] == "harness"
+    ]
+    assert len(harness_records) == 1
+    assert "malformed harness fixture" in harness_records[0]["detail"]
+    assert len(harness_records[0]["caseIds"]) == 32
+    assert report["denominators"]["formalDenominator"] == 0
+    assert report["denominators"]["notRun"] == 32
+    assert report["denominators"]["excludedFromDenominator"] == 32
+
+
+def test_failure_categories_are_closed_and_keep_original_exception_detail() -> None:
+    samples = l3.load_frozen_samples()[0]
+    calls: list[dict[str, Any]] = []
+
+    def sender(request: dict[str, Any]) -> dict[str, Any]:
+        calls.append(request)
+        raise KeyError("provider unavailable")
+
+    report = l3.run_evaluation(
+        enable_real_model=True,
+        allow_real_model_cost=True,
+        provider_profile="fake-profile",
+        model="fake-model",
+        max_calls=39,
+        budget_usd=1.0,
+        statement="authorized test spend",
+        sender=sender,
+    )
+    assert calls
+    assert report["failureCounts"] == {"sender_error": 32}
+    assert set(report["failureCounts"]).issubset(l3.FAILURE_CATEGORIES)
+    assert all(case["failureType"] == "sender_error" for case in report["cases"])
+    assert all("KeyError" in case["failureDetail"] for case in report["cases"])
+    assert all(
+        failure["failureType"] == "sender_error"
+        and "KeyError" in failure["failureDetail"]
+        for failure in report["failures"]
+    )
+
+
+def test_invalid_json_exception_name_is_detail_not_failure_category() -> None:
+    samples = l3.load_frozen_samples()[0]
+    by_id = {sample["id"]: sample for sample in samples}
+
+    def sender(request: dict[str, Any]) -> dict[str, Any]:
+        sample = by_id[request["sampleId"]]
+        result = _valid_reply(sample)
+        result["reply"] = "not-json"
+        return result
+
+    report = l3.run_evaluation(
+        enable_real_model=True,
+        allow_real_model_cost=True,
+        provider_profile="fake-profile",
+        model="fake-model",
+        max_calls=39,
+        budget_usd=1.0,
+        statement="authorized test spend",
+        sender=sender,
+    )
+    assert report["status"] == "PARTIAL"
+    assert report["failureCounts"].get("invalid_reply_json", 0) >= 32
+    assert set(report["failureCounts"]).issubset(l3.FAILURE_CATEGORIES)
+    assert all(case["failureType"] == "invalid_reply_json" for case in report["cases"])
+    assert all("JSONDecodeError" in case["failureDetail"] for case in report["cases"])
