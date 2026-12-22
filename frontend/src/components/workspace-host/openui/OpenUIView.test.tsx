@@ -850,8 +850,6 @@ describe('生命周期', () => {
  */
 const CONTRACT_ART = {
   sliderLabel: '阈值',
-  hiddenLabel: '结论',
-  hiddenText: '只在阈值够大时出现',
   answerPrompt: '写下你的判断',
   curveTitle: '联动曲线',
 }
@@ -881,7 +879,6 @@ function contractArtifactInput() {
             bindSliderId: 'slider',
           },
         },
-        { id: 'conclusion', component: 'markdown', props: { text: CONTRACT_ART.hiddenText } },
         { id: 'answer', component: 'shortAnswer', props: { prompt: CONTRACT_ART.answerPrompt, maxLength: 50 } },
       ],
     },
@@ -905,8 +902,10 @@ function contractInput(overrides: Record<string, unknown> = {}) {
       },
     ],
     derivations: [],
+    // 作用面与后端同规则：reveal 指向本契约声明过的组件（这里是被绑定的展示组件），
+    // disable 指向接收作答的组件。
     conditions: [
-      { componentId: 'conclusion', effect: 'reveal', parameterId: 'n', comparison: 'gte', operand: 5 },
+      { componentId: 'curve', effect: 'reveal', parameterId: 'n', comparison: 'gte', operand: 5 },
       { componentId: 'answer', effect: 'disable', parameterId: 'n', comparison: 'gte', operand: 5 },
     ],
     computation: {
@@ -955,7 +954,7 @@ describe('受控联动接线（Learning UI Contract）', () => {
   it('条件显示与条件禁用跟随 local state 变化，拖动即可切换', async () => {
     await mountWithContract(async () => contractInput())
 
-    expect(screen.queryByText(CONTRACT_ART.hiddenText)).not.toBeInTheDocument()
+    expect(screen.queryByText(CONTRACT_ART.curveTitle)).not.toBeInTheDocument()
     const answer = screen.getByRole('textbox', { name: CONTRACT_ART.answerPrompt })
     expect(answer).not.toBeDisabled()
 
@@ -963,7 +962,7 @@ describe('受控联动接线（Learning UI Contract）', () => {
       target: { value: '7' },
     })
 
-    await waitFor(() => expect(screen.getByText(CONTRACT_ART.hiddenText)).toBeVisible())
+    await waitFor(() => expect(screen.getByText(CONTRACT_ART.curveTitle)).toBeVisible())
     expect(screen.getByRole('textbox', { name: CONTRACT_ART.answerPrompt })).toBeDisabled()
   })
 

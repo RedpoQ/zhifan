@@ -28,6 +28,7 @@ import inspect
 import re
 from dataclasses import fields, replace
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -762,23 +763,23 @@ def test_derivations_come_from_the_registered_registry() -> None:
         )
 
 
-def test_derivation_registry_proves_every_owner_and_kernel() -> None:
+def test_derivation_registry_proves_every_capability_and_kernel() -> None:
     from app.services.compute_kernel_registry import kernel_by_id
 
-    kernel_rows = [
-        row
-        for row in DERIVED_COMPUTATION_REGISTRY.values()
-        if row.source == "kernel"
-    ]
-    assert len(kernel_rows) >= 1
-    for row in kernel_rows:
-        assert kernel_by_id(str(row.kernel_id)) is not None
-        assert row.compute_owner is None and row.entry_point is None
     for row in DERIVED_COMPUTATION_REGISTRY.values():
-        if row.source != "capability":
+        if row.source == "kernel":
+            assert kernel_by_id(str(row.kernel_id)) is not None
+            assert row.capability_id is None
             continue
-        owner = importlib.import_module(str(row.compute_owner))
-        assert callable(getattr(owner, str(row.entry_point)))
+        capability = capability_by_id(str(row.capability_id))
+        assert capability is not None and capability.compute_owner is not None
+        alignment = next(
+            entry
+            for entry in PARAM_CONTRACT_ALIGNMENT.values()
+            if entry.capability_id == row.capability_id
+        )
+        owner = importlib.import_module(capability.compute_owner)
+        assert callable(getattr(owner, alignment.entry_point))
 
     with pytest.raises(LearningUIRuntimeError, match="unregistered kernel"):
         validate_derivation_registry(
@@ -796,21 +797,6 @@ def test_derivation_registry_proves_every_owner_and_kernel() -> None:
                     "capability",
                     "plot",
                     capability_id="openui.plot",
-                    compute_owner="app.services.explainer_param_demo",
-                    entry_point="quadratic_readings",
-                ),
-            )
-        )
-    with pytest.raises(LearningUIRuntimeError, match="missing entry point"):
-        validate_derivation_registry(
-            (
-                DerivedComputationRegistration(
-                    "ghost.entry",
-                    "capability",
-                    "plot",
-                    capability_id="explainer.param_quadratic",
-                    compute_owner="app.services.explainer_param_demo",
-                    entry_point="quadratic_ghost",
                 ),
             )
         )
@@ -830,12 +816,67 @@ def test_derivation_registry_proves_every_owner_and_kernel() -> None:
                     "capability",
                     "plot",
                     capability_id="explainer.param_quadratic",
-                    compute_owner="app.services.explainer_param_demo",
-                    entry_point="quadratic_readings",
                     kernel_id="symbolic.solve",
                 ),
             )
         )
+    with pytest.raises(LearningUIRuntimeError, match="also name a capability"):
+        validate_derivation_registry(
+            (
+                DerivedComputationRegistration(
+                    "ghost.kernel.capability",
+                    "kernel",
+                    "plot",
+                    capability_id="explainer.param_quadratic",
+                    kernel_id="symbolic.solve",
+                ),
+            )
+        )
+
+
+def test_the_derivation_table_does_not_restate_the_aligned_entry_point() -> None:
+    """只有一个真源：派生表说「哪个能力」，所有者与入口点归 alignment。
+
+    派生表曾经把 `app.services.explainer_param_demo` 与 `quadratic_readings` 抄了
+    一遍；owner 会被 `capability_by_id` 纠偏，入口点不会。现在两边只能有一个写它。
+    """
+
+    runtime_source = RUNTIME_PATH.read_text(encoding="utf-8")
+    alignment = param_contract_alignment("quadratic")
+    capability = capability_by_id(alignment.capability_id)
+    assert capability is not None and capability.compute_owner is not None
+
+    assert alignment.entry_point not in runtime_source
+    assert capability.compute_owner not in runtime_source
+    document = contract_document(
+        build_contract(bindings=two_bindings(), derivations=quadratic_derivations())
+    )
+    assert document["computation"]["entryPoint"] == alignment.entry_point
+    for row in DERIVED_COMPUTATION_REGISTRY.values():
+        if row.source != "capability":
+            continue
+        assert any(
+            entry.capability_id == row.capability_id
+            for entry in PARAM_CONTRACT_ALIGNMENT.values()
+        ), row.derivation_id
+
+
+def test_a_derivation_from_another_capability_is_refused(monkeypatch) -> None:
+    # 借用另一个真实注册的能力造一行「别家的」派生，证明族不一致会被拒。
+    foreign = DerivedComputationRegistration(
+        "foreign.readings",
+        "capability",
+        "plot",
+        capability_id="explainer.generic_vector",
+    )
+    validate_derivation_registry((foreign,))
+    monkeypatch.setattr(
+        "app.services.learning_ui_runtime.DERIVED_COMPUTATION_REGISTRY",
+        MappingProxyType({"foreign.readings": foreign}),
+    )
+
+    with pytest.raises(LearningUIContractError, match="does not own"):
+        build_contract(derivations=(DerivedComputation("foreign.readings", "curve"),))
 
 
 def test_conditions_are_decided_from_local_state_alone() -> None:
@@ -973,4 +1014,6 @@ def test_frontend_declares_the_same_runtime_faults_and_bounds() -> None:
         ("MAX_CONTRACT_DERIVATIONS", MAX_DERIVATIONS),
         ("MAX_CONTRACT_CONDITIONS", MAX_CONDITIONAL_RULES),
     ):
-        assert f"export const {name} = {value}" in source, name
+        declared = re.search(rf"export const {name} = (\d+)", source)
+        assert declared is not None, f"contract.ts must declare {name}"
+        assert int(declared.group(1)) == value, name

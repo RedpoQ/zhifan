@@ -24,7 +24,6 @@ holds.
 
 from __future__ import annotations
 
-import importlib
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -95,14 +94,6 @@ def _revision(value: Any, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise LearningUIRuntimeError(f"{label} must be a non-negative int")
     return value
-
-
-def _callable_attribute(module: str, attribute: str) -> None:
-    resolved = importlib.import_module(module)
-    if not callable(getattr(resolved, attribute, None)):
-        raise LearningUIRuntimeError(
-            f"derivation references a missing entry point: {module}.{attribute}"
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,19 +281,19 @@ def bindable_display_kind(schema_ref: str) -> str:
 class DerivedComputationRegistration:
     """One registered deterministic derivation a contract may point a component at.
 
-    Either ``capability``-sourced — a registered capability's own owner plus an
-    entry point that is callable in it — or ``kernel``-sourced, naming a row of
-    the existing compute kernel registry. Both cases are proved to exist while
-    this module imports, so a contract cannot name a derivation that computes
-    nothing.
+    Either ``capability``-sourced — naming a registered capability, whose compute
+    owner and entry point stay in ``PARAM_CONTRACT_ALIGNMENT`` — or
+    ``kernel``-sourced, naming a row of the existing compute kernel registry. The
+    owner and the entry point are deliberately **not** restated here: a second
+    copy of them is a second truth, and this table would win on the entry point
+    because nothing else checks it. Both cases are proved to exist while this
+    module imports.
     """
 
     derivation_id: str
     source: str
     component_kind: str
     capability_id: str | None = None
-    compute_owner: str | None = None
-    entry_point: str | None = None
     kernel_id: str | None = None
 
 
@@ -343,22 +334,10 @@ def validate_derivation_registry(
                 raise LearningUIRuntimeError(
                     f"derivation capability has no owner: {row.capability_id}"
                 )
-            if row.compute_owner != capability.compute_owner:
-                raise LearningUIRuntimeError(
-                    f"derivation owner is not the capability owner: {row.derivation_id}"
-                )
-            _reference(
-                row.entry_point, "derivation entry point", MAX_IDENTIFIER_LENGTH
-            )
-            _callable_attribute(str(row.compute_owner), str(row.entry_point))
         else:
-            if row.capability_id is not None or row.compute_owner is not None:
+            if row.capability_id is not None:
                 raise LearningUIRuntimeError(
-                    "a kernel derivation cannot also name a capability owner"
-                )
-            if row.entry_point is not None:
-                raise LearningUIRuntimeError(
-                    "a kernel derivation is named by kernel id, not by entry point"
+                    "a kernel derivation cannot also name a capability"
                 )
             _reference(row.kernel_id, "derivation kernel", MAX_IDENTIFIER_LENGTH)
             if kernel_by_id(str(row.kernel_id)) is None:
@@ -379,8 +358,6 @@ DERIVED_COMPUTATION_REGISTRY: Mapping[str, DerivedComputationRegistration] = (
                 source="capability",
                 component_kind="plot",
                 capability_id="explainer.param_quadratic",
-                compute_owner="app.services.explainer_param_demo",
-                entry_point="quadratic_readings",
             ),
             DerivedComputationRegistration(
                 derivation_id="quadratic.roots",

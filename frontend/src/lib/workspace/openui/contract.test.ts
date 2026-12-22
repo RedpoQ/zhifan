@@ -11,12 +11,14 @@ import {
   LEARNING_UI_RUNTIME_VERSION,
   MAX_CONTRACT_BINDINGS,
   MAX_CONTRACT_CONDITIONS,
+  MAX_CONTRACT_LOCAL_PARAMETERS,
+  contractParameterValues,
   readContractBinding,
   readContractBindings,
   restoreContractState,
   type LearningUIContract,
 } from './contract'
-import { createOpenUIState } from './state'
+import { boundSliderReading, createOpenUIState } from './state'
 import { plotGeometry } from './visuals'
 
 function artifactInput(
@@ -25,9 +27,16 @@ function artifactInput(
     plotBind?: string
     sliderAMin?: number
     sliderAMax?: number
+    sliderAValue?: number
   } = {},
 ) {
-  const { revision = 3, plotBind = 'slider-a', sliderAMin = -2, sliderAMax = 2 } = options
+  const {
+    revision = 3,
+    plotBind = 'slider-a',
+    sliderAMin = -2,
+    sliderAMax = 2,
+    sliderAValue = 1,
+  } = options
   return {
     artifactId: 'art_1',
     rendererKind: 'openui',
@@ -41,7 +50,7 @@ function artifactInput(
         {
           id: 'slider-a',
           component: 'slider',
-          props: { label: 'a', min: sliderAMin, max: sliderAMax, step: 0.1, value: 1 },
+          props: { label: 'a', min: sliderAMin, max: sliderAMax, step: 0.1, value: sliderAValue },
         },
         {
           id: 'slider-h',
@@ -249,6 +258,38 @@ describe('契约解码', () => {
           ],
         },
         'invalid-conditions',
+      ],
+      [
+        {
+          ...contractInput(),
+          conditions: [
+            { componentId: 'curve', effect: 'disable', parameterId: 'a', comparison: 'eq', operand: 0 },
+          ],
+        },
+        'invalid-conditions',
+      ],
+      [
+        {
+          ...contractInput(),
+          conditions: [
+            { componentId: 'ghost', effect: 'reveal', parameterId: 'a', comparison: 'eq', operand: 0 },
+          ],
+        },
+        'invalid-conditions',
+      ],
+      [
+        {
+          ...contractInput(),
+          localState: Array.from({ length: MAX_CONTRACT_LOCAL_PARAMETERS + 1 }, (_, index) => ({
+            componentId: `slider-${index}`,
+            parameterId: `p${index}`,
+            minimum: -1,
+            maximum: 1,
+            value: 0,
+            step: 0.1,
+          })),
+        },
+        'invalid-local-state',
       ],
       [{ ...contractInput(), computation: { family: 'cubic' } }, 'invalid-computation'],
       [
@@ -546,14 +587,14 @@ describe('条件显示与条件禁用', () => {
     const contract = makeContract({ conditions: gateAnswerWhenComparison('eq', 0) })
     const artifact = makeArtifact()
 
-    const initial = evaluateContractConditions(contract, createOpenUIState(artifact))
+    const initial = evaluateContractConditions(contract, artifact, createOpenUIState(artifact))
     expect(initial.disabled).toEqual([])
 
     const atZero = sliderState('a', 0)
-    expect(evaluateContractConditions(contract, atZero.state).disabled).toEqual(['answer'])
+    expect(evaluateContractConditions(contract, makeArtifact(), atZero.state).disabled).toEqual(['answer'])
 
     const away = sliderState('a', 1.5)
-    expect(evaluateContractConditions(contract, away.state).disabled).toEqual([])
+    expect(evaluateContractConditions(contract, makeArtifact(), away.state).disabled).toEqual([])
   })
 
   it('条件显示：谓词不成立时隐藏目标组件', () => {
@@ -569,10 +610,10 @@ describe('条件显示与条件禁用', () => {
       ],
     })
     const below = sliderState('h', -1)
-    expect(evaluateContractConditions(contract, below.state).hidden).toEqual(['curve'])
+    expect(evaluateContractConditions(contract, makeArtifact(), below.state).hidden).toEqual(['curve'])
 
     const atZero = sliderState('h', 0)
-    expect(evaluateContractConditions(contract, atZero.state).hidden).toEqual([])
+    expect(evaluateContractConditions(contract, makeArtifact(), atZero.state).hidden).toEqual([])
   })
 
   it('谓词读到契约没声明的参数时判为未决，不猜', () => {
@@ -582,14 +623,14 @@ describe('条件显示与条件禁用', () => {
         parameterId: 'b',
       })),
     })
-    const feedback = evaluateContractConditions(contract, createOpenUIState(makeArtifact()))
+    const feedback = evaluateContractConditions(contract, makeArtifact(), createOpenUIState(makeArtifact()))
     expect(feedback.undetermined).toEqual(['answer'])
     expect(feedback.disabled).toEqual([])
   })
 
   it('没有条件声明时什么都不隐藏、不禁用', () => {
     const contract = makeContract()
-    const feedback = evaluateContractConditions(contract, createOpenUIState(makeArtifact()))
+    const feedback = evaluateContractConditions(contract, makeArtifact(), createOpenUIState(makeArtifact()))
     expect(feedback).toEqual({ hidden: [], disabled: [], undetermined: [] })
   })
 })
@@ -649,6 +690,62 @@ describe('运行时 trace 与受控恢复', () => {
     expect(restored.invalidation).toBe('revision-mismatch')
     expect(restored.contractCurrent).toBe(false)
     expect(restored.parameters).toEqual({ a: 1, h: 0, k: 0 })
-    expect(evaluateContractConditions(contract, restored.state).disabled).toEqual(['answer'])
+    expect(evaluateContractConditions(contract, revised, restored.state).disabled).toEqual(['answer'])
+  })
+})
+
+describe('条件的作用面与值来源', () => {
+  it('disable 只能落在接收作答的组件上，reveal 只能指向契约声明过的组件', () => {
+    const answerGate = makeContract({
+      conditions: [
+        { componentId: 'answer', effect: 'disable', parameterId: 'a', comparison: 'eq', operand: 0 },
+      ],
+    })
+    expect(answerGate.conditions).toHaveLength(1)
+
+    // reveal 指向被绑定的展示组件是合法的（它是契约声明过的组件）。
+    const revealCurve = makeContract({
+      conditions: [
+        { componentId: 'curve', effect: 'reveal', parameterId: 'a', comparison: 'eq', operand: 0 },
+      ],
+    })
+    expect(revealCurve.conditions).toHaveLength(1)
+
+    for (const conditions of [
+      [{ componentId: 'curve', effect: 'disable', parameterId: 'a', comparison: 'eq', operand: 0 }],
+      [{ componentId: 'ghost', effect: 'reveal', parameterId: 'a', comparison: 'eq', operand: 0 }],
+    ]) {
+      const decoded = decodeLearningUIContract(contractInput({ conditions }))
+      expect(decoded.status).toBe('invalid')
+      if (decoded.status !== 'invalid') continue
+      expect(decoded.issue).toBe('invalid-conditions')
+    }
+  })
+
+  it('卡片 value 与契约 value 不一致时，条件按卡片（渲染可见的那个值）判定', () => {
+    // 卡片上是 0，契约初值写的是 1：旋钮在 0，条件就不能按 1 判定。
+    const artifact = makeArtifact({ sliderAValue: 0 })
+    const contract = makeContract({
+      localState: [
+        { componentId: 'slider-a', parameterId: 'a', minimum: -2, maximum: 2, value: 1, step: 0.1 },
+        { componentId: 'slider-h', parameterId: 'h', minimum: -4, maximum: 4, value: 0, step: 0.1 },
+        { componentId: 'slider-k', parameterId: 'k', minimum: -4, maximum: 4, value: 0, step: 0.1 },
+      ],
+      conditions: [
+        { componentId: 'curve', effect: 'reveal', parameterId: 'a', comparison: 'gte', operand: 1 },
+      ],
+    })
+    const state = createOpenUIState(artifact)
+
+    const curve = artifact.document.nodes.find((node) => node.id === 'curve')
+    if (!curve) throw new Error('fixture missing curve')
+    // 渲染读到的值与条件读到的值是同一个。
+    expect(boundSliderReading(curve, state, artifact.document.nodes)?.value).toBe(0)
+    expect(contractParameterValues(contract, artifact, state).a).toBe(0)
+    expect(evaluateContractConditions(contract, artifact, state).hidden).toEqual(['curve'])
+
+    const dragged = sliderState('a', 1.5)
+    expect(contractParameterValues(contract, artifact, dragged.state).a).toBe(1.5)
+    expect(evaluateContractConditions(contract, artifact, dragged.state).hidden).toEqual([])
   })
 })

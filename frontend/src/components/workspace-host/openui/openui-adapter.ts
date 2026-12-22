@@ -201,6 +201,7 @@ export function createOpenUIAdapter(
       }
       const blocked = blockedByContract(
         snapshot.contract,
+        snapshot.artifact,
         snapshot.interactive,
         interaction.componentId,
       )
@@ -437,11 +438,12 @@ export function createOpenUIAdapter(
  */
 function blockedByContract(
   contract: LearningUIContract | null,
+  artifact: OpenUIArtifact,
   state: OpenUIInteractiveState,
   componentId: string,
 ): 'hidden' | 'disabled' | null {
   if (!contract) return null
-  const feedback = evaluateContractConditions(contract, state)
+  const feedback = evaluateContractConditions(contract, artifact, state)
   if (feedback.hidden.includes(componentId)) return 'hidden'
   if (feedback.disabled.includes(componentId)) return 'disabled'
   return null

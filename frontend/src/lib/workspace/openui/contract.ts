@@ -23,6 +23,7 @@ import {
   boundSliderReading,
   isStateCurrent,
   restoreOpenUIState,
+  sliderReading,
   type OpenUIBoundSlider,
   type OpenUIInteractiveState,
   type OpenUIInteractionResult,
@@ -197,14 +198,15 @@ export function decodeLearningUIContract(input: unknown): LearningUIContractDeco
   const derivations = readDerivations(input.derivations)
   if (!derivations) return invalid('invalid-derivations')
 
-  const conditions = readConditions(input.conditions)
-  if (!conditions) return invalid('invalid-conditions')
-
   const computation = readComputation(input.computation)
   if (!computation) return invalid('invalid-computation')
 
   const learnerAction = readLearnerAction(input.learnerAction)
   if (!learnerAction) return invalid('invalid-learner-action')
+
+  // 条件的两个作用面规则要读 bindings 与答案组件，所以放在它们之后解码。
+  const conditions = readConditions(input.conditions, bindings, learnerAction.componentId)
+  if (!conditions) return invalid('invalid-conditions')
 
   const revision = readRevision(input.revision)
   if (!revision) return invalid('invalid-revision')
@@ -308,20 +310,24 @@ export function readContractBindings(
 // ---------------------------------------------------------------------------
 
 /**
- * 契约声明的每个参数的当前值：本地状态里没有时回落契约自己的初值。
+ * 契约声明的每个参数的当前值，与渲染同源：都走 `sliderReading`。
  *
- * 不读卡片属性、不猜默认：契约之外的组件不在返回值里，所以条件判定只能看
- * 契约声明过的参数。
+ * 顺序是「本地状态 → 卡片上的 value → min」，所以旋钮显示什么，条件就按什么判定。
+ * 只有卡片里根本没有这个滑杆时才回落契约自己的初值，并让判定留在 `undetermined`，
+ * 不由这里替它猜一个数。
  */
 export function contractParameterValues(
   contract: LearningUIContract,
+  artifact: OpenUIArtifact,
   state: OpenUIInteractiveState,
 ): Record<string, number> {
   const values: Record<string, number> = {}
   for (const parameter of contract.localState) {
-    const stored = state.sliderValues[parameter.componentId]
-    values[parameter.parameterId] =
-      typeof stored === 'number' && Number.isFinite(stored) ? stored : parameter.value
+    const node = artifact.document.nodes.find(
+      (candidate) => candidate.id === parameter.componentId,
+    )
+    const reading = node ? sliderReading(node, state) : null
+    values[parameter.parameterId] = reading ? reading.value : parameter.value
   }
   return values
 }
@@ -344,9 +350,10 @@ export type LearningUIContractFeedback = {
  */
 export function evaluateContractConditions(
   contract: LearningUIContract,
+  artifact: OpenUIArtifact,
   state: OpenUIInteractiveState,
 ): LearningUIContractFeedback {
-  const values = contractParameterValues(contract, state)
+  const values = contractParameterValues(contract, artifact, state)
   const hidden: string[] = []
   const disabled: string[] = []
   const undetermined: string[] = []
@@ -452,7 +459,7 @@ export function restoreContractState(
     state: restored.state,
     invalidation: restored.reason,
     contractCurrent: isStateCurrent(restored.state, contract.revision),
-    parameters: contractParameterValues(contract, restored.state),
+    parameters: contractParameterValues(contract, artifact, restored.state),
   }
 }
 
@@ -485,6 +492,7 @@ function readActivity(value: unknown): LearningUIContractActivity | null {
 
 function readLocalState(value: unknown): LearningUIContractLocalParameter[] | null {
   if (!Array.isArray(value) || value.length === 0) return null
+  if (value.length > MAX_CONTRACT_LOCAL_PARAMETERS) return null
   const parameters: LearningUIContractLocalParameter[] = []
   for (const entry of value) {
     if (!isRecord(entry)) return null
@@ -552,9 +560,18 @@ function readDerivations(value: unknown): LearningUIContractDerivation[] | null 
   return derivations
 }
 
-function readConditions(value: unknown): LearningUIContractCondition[] | null {
+function readConditions(
+  value: unknown,
+  bindings: LearningUIContractBinding[],
+  answerComponentId: string,
+): LearningUIContractCondition[] | null {
   if (!Array.isArray(value)) return null
   if (value.length > MAX_CONTRACT_CONDITIONS) return null
+  // 与后端 `validate_condition_targets` 同两条作用面规则：disable 只能落在接收
+  // 作答的组件上，reveal 只能指向本契约声明过的组件（绑定目标或答案组件）。
+  const declaredComponents = new Set(
+    bindings.map((binding) => binding.targetComponentId).concat(answerComponentId),
+  )
   const conditions: LearningUIContractCondition[] = []
   const seen = new Set<string>()
   for (const entry of value) {
@@ -567,6 +584,8 @@ function readConditions(value: unknown): LearningUIContractCondition[] | null {
     const effect = readWord(entry.effect, LEARNING_UI_CONDITION_EFFECTS)
     const comparison = readWord(entry.comparison, LEARNING_UI_CONDITION_COMPARISONS)
     if (!effect || !comparison) return null
+    if (effect === 'disable' && componentId !== answerComponentId) return null
+    if (effect === 'reveal' && !declaredComponents.has(componentId)) return null
     const key = `${componentId}\u0000${effect}`
     if (seen.has(key)) return null
     seen.add(key)

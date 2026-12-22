@@ -578,6 +578,13 @@ def _validate_derivations(
             registration = derivation_registration(derivation.derivation_id)
         except LearningUIRuntimeError as error:
             raise LearningUIContractError(str(error)) from error
+        if (
+            registration.capability_id is not None
+            and registration.capability_id != contract.capability_id
+        ):
+            raise LearningUIContractError(
+                "derivation belongs to a capability this contract does not own"
+            )
         if derivation.component_id not in targets:
             raise LearningUIContractError("derivation feeds an unbound component")
         if roles[derivation.component_id] != registration.component_kind:

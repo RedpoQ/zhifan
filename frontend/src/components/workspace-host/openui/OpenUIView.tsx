@@ -87,7 +87,9 @@ function OpenUIContent({
   const notable = snapshot.diagnostics
   const submitFeedback = snapshot.submitFeedback
   // 条件显示/禁用由契约声明的谓词 + local state 决定；不执行任何模型给的表达式。
-  const feedback = contract ? evaluateContractConditions(contract, interactive) : null
+  const feedback = contract
+    ? evaluateContractConditions(contract, artifact, interactive)
+    : null
   const nodes = feedback
     ? artifact.document.nodes.filter((node) => !feedback.hidden.includes(node.id))
     : artifact.document.nodes
