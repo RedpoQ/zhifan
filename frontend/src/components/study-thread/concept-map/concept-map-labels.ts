@@ -31,12 +31,6 @@ const ACTIVITY_STATUS_LABELS: Record<string, string> = {
   abandoned: '已放弃',
 }
 
-const EVIDENCE_RESULT_LABELS: Record<string, string> = {
-  correct: '正确',
-  partial: '部分正确',
-  wrong: '错误',
-}
-
 const RELATION_TYPE_LABELS: Record<string, string> = {
   co_occurs_in_source: '同源共现',
   related_to: '相关',
@@ -106,10 +100,6 @@ export function activityTypeLabel(activityType: string, fallback?: string): stri
 
 export function activityStatusLabel(status: string): string {
   return ACTIVITY_STATUS_LABELS[status] ?? status
-}
-
-export function evidenceResultLabel(result: string): string {
-  return EVIDENCE_RESULT_LABELS[result] ?? result
 }
 
 export function hintUsedLabel(value: boolean | null): string {

@@ -2,10 +2,10 @@ import { Link } from 'react-router-dom'
 
 import type { ConceptOverlay, ConceptOverlayNextActivity } from '@/lib/clients/study-threads'
 import { studyThreadPath } from '@/lib/routes'
+import { verdictLabel } from '@/lib/verdict-labels'
 import {
   activityStatusLabel,
   activityTypeLabel,
-  evidenceResultLabel,
   hintUsedLabel,
   overlayStateLabel,
 } from './concept-map-labels'
@@ -54,7 +54,7 @@ export function ConceptOverlayDetail({
           状态依据：{overlay.stateBasis.basis}
         </p>
         {overlay.stateBasis.facts.length > 0 ? (
-          <ul data-testid="concept-overlay-state-facts" className="list-disc space-y-0.5 pl-4 text-xs text-[var(--secondary)]">
+          <ul data-testid="concept-overlay-state-facts" className="list-disc space-y-1 pl-4 text-xs text-[var(--secondary)]">
             {overlay.stateBasis.facts.map((fact, index) => (
               <li key={`${fact.fact}-${fact.observationId ?? fact.activityId ?? index}`}>
                 {fact.fact}
@@ -157,7 +157,7 @@ export function ConceptOverlayDetail({
                     <>
                       {' · '}
                       <span data-testid="concept-overlay-evidence-result">
-                        {evidenceResultLabel(fact.result)}（{fact.result}）
+                        {verdictLabel(fact.result)}（{fact.result}）
                       </span>
                     </>
                   ) : null}
