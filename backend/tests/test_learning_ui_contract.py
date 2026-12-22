@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pytest
 
+from app.services.artifact_revision_validation import SUBMITTABLE_COMPONENT_KINDS
 from app.services.artifact_service import submit_artifact_answer
 from app.services.explainer_demo_contract import FAMILY_PARAM_IDS
 from app.services.explainer_param_demo import quadratic_readings
@@ -342,6 +343,22 @@ def test_answer_component_kind_must_be_a_catalog_v2_submit_component() -> None:
     ):
         with pytest.raises(LearningUIContractError):
             build_contract(answer_schema_ref=moved)
+
+
+def test_submit_capability_matches_the_submission_gate() -> None:
+    catalog_components = {
+        schema_ref.removeprefix("openui:catalog_v2:")
+        for schema_ref in submit_component_schemas()
+    }
+    gate_components = frozenset(SUBMITTABLE_COMPONENT_KINDS)
+    catalog_only = sorted(catalog_components - gate_components)
+    gate_only = sorted(gate_components - catalog_components)
+
+    assert catalog_components == gate_components, (
+        "catalog v2 submit capability and artifact_revision_validation disagree: "
+        f"catalog submits but the gate does not {catalog_only}; "
+        f"the gate submits but the catalog does not {gate_only}"
+    )
 
 
 def test_activity_kind_must_be_a_registered_activity_kind() -> None:
