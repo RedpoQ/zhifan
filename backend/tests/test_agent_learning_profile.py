@@ -23,6 +23,7 @@ from app.services.agent.learning_profile import (
     learning_profile_patch_text,
     materialize_learning_profile,
     publish_run_skills,
+    published_run_skill_ids,
     run_skill_patch_text,
     validate_profile_receipt,
 )
@@ -35,6 +36,10 @@ from app.services.agent.runtime_adapter import (
 )
 from app.services.agent.skills.loader import skill_body
 from app.services.agent.skills.routing import IN_RUN_SELECTION
+from app.services.learning_ui_selection_skill import (
+    SKILL_ID as SELECTION_SKILL_ID,
+    render_learning_ui_selection_guidance,
+)
 
 
 def request(candidates: list[str], versions: dict[str, str]) -> RuntimeStartRequest:
@@ -91,9 +96,12 @@ def test_run_publication_reuses_bodies_and_excludes_non_candidates(tmp_path: Pat
         destination,
     )
 
-    assert selected == ("retrieval-practice", "openui-card-catalog")
+    assert selected == (
+        "retrieval-practice", "openui-card-catalog", SELECTION_SKILL_ID,
+    )
     assert sorted(path.name for path in destination.iterdir()) == [
-        "openui-card-catalog.md", "retrieval-practice.md",
+        f"{SELECTION_SKILL_ID}.md", "openui-card-catalog.md",
+        "retrieval-practice.md",
     ]
     published = (destination / "retrieval-practice.md").read_text(encoding="utf-8")
     assert "name: retrieval-practice" in published
@@ -124,9 +132,26 @@ def test_the_catalog_alone_keeps_the_model_tool_on(tmp_path: Path) -> None:
     """A run with no routed skill still needs the skill tool to load the catalog."""
 
     destination = tmp_path / "run-skills"
-    assert publish_run_skills(request([], {}), destination) == ("openui-card-catalog",)
+    assert publish_run_skills(request([], {}), destination) == (
+        "openui-card-catalog", SELECTION_SKILL_ID,
+    )
     overlay = json.loads(run_skill_patch_text(destination, enabled=True))
     assert overlay[1] == {"id": "tool-skill", "disabled": False}
+
+
+def test_selection_skill_is_published_into_the_run_directory(
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / "run-skills"
+    run = request([], {})
+    selected = publish_run_skills(run, destination)
+    assert SELECTION_SKILL_ID in selected
+    assert SELECTION_SKILL_ID in published_run_skill_ids(run)
+    path = destination / f"{SELECTION_SKILL_ID}.md"
+    assert path.is_file()
+    text = path.read_text(encoding="utf-8")
+    assert f"name: {SELECTION_SKILL_ID}\n" in text
+    assert render_learning_ui_selection_guidance() in text
 
 
 @pytest.mark.parametrize(
@@ -190,8 +215,13 @@ def test_dsh_publishes_learner_turn_control_with_optional_guidance(tmp_path, wit
     prompt = build_prompt(run, published_skills=plan.published_skills)
     assert ("openui-card-catalog" in persona) is False
     assert ("openui-card-catalog" in prompt) is with_artifacts
+    assert (SELECTION_SKILL_ID in persona) is False
+    assert (SELECTION_SKILL_ID in prompt) is with_artifacts
     assert "`guided-explanation`" in prompt
     assert ("bindSliderId" in persona) is False
     assert (plan.home / "skills" / "openui-card-catalog.md").exists() is with_artifacts
+    assert (
+        plan.home / "skills" / f"{SELECTION_SKILL_ID}.md"
+    ).exists() is with_artifacts
     assert "skill" in plan.allowed_model_tools
     assert "用户要求练习时" in persona

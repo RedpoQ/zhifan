@@ -518,7 +518,7 @@ def test_formal_launch_exposes_only_scope_tools_and_routed_skills(
         assert route["semanticSelection"] == IN_RUN_SELECTION
         assert tuple(route["candidates"]) == tuple(expected_skills)
         expected_files = {f"{skill_id}.md" for skill_id in expected_skills} | {
-            "openui-card-catalog.md"
+            "openui-card-catalog.md", "learning-ui-selection.md",
         }
         assert {path.name for path in (plan.home / "skills").iterdir()} == expected_files
         for skill_id in expected_skills:
