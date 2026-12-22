@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from typing import Any
 
 from app.services import note_service
@@ -21,10 +22,15 @@ from app.services.study_thread_pack_target import (
     committed_explainer_pack_receipt,
     explainer_context_for_connection,
 )
-from app.services.study_thread_scope import source_status
+from app.services.study_thread_scope import (
+    SOURCE_KIND_DOCUMENT,
+    source_kind,
+    source_status,
+)
 from app.storage.review_session_repository import list_schedules
 from app.storage.study_thread_repository import (
     active_open_question,
+    count_checkpoints,
     find_active_challenge,
     list_checkpoints,
 )
@@ -60,6 +66,61 @@ def _pending_challenge(conn: sqlite3.Connection, thread_id: str) -> sqlite3.Row 
     if active is None or challenge_is_answerable(conn, active):
         return active
     return None
+
+
+def _learning_unit_mounts(source: Any) -> list[dict[str, Any]]:
+    if source_kind(source) != SOURCE_KIND_DOCUMENT:
+        return []
+    document_id = source.get("documentId")
+    unit_id = source.get("learningUnitId")
+    if not (
+        isinstance(document_id, str)
+        and document_id.strip()
+        and isinstance(unit_id, str)
+        and unit_id.strip()
+    ):
+        return []
+    mount: dict[str, Any] = {
+        "documentId": document_id.strip(),
+        "learningUnitId": unit_id.strip(),
+    }
+    if source.get("chunkId") is not None:
+        mount["chunkId"] = str(source["chunkId"])
+    if source.get("contentRevisionId") is not None:
+        mount["contentRevisionId"] = str(source["contentRevisionId"])
+    return [mount]
+
+
+def _workspace_projection(
+    conn: sqlite3.Connection,
+    thread: sqlite3.Row,
+    source: Any,
+    active: sqlite3.Row | None,
+) -> dict[str, Any]:
+    return {
+        "identity": {
+            "id": str(thread["id"]),
+            "revision": int(thread["revision"]),
+        },
+        "title": thread["title"],
+        "problemStatement": thread["problem_statement"],
+        "mounts": {
+            "learningUnits": _learning_unit_mounts(source),
+            "objectiveVersionId": thread["objective_version_id"],
+            "activities": {
+                "noteId": thread["note_id"],
+                "conversationId": thread["conversation_id"],
+                "reviewSessionId": thread["review_session_id"],
+                "activeChallengeId": (
+                    None if active is None else str(active["id"])
+                ),
+                "checkpointCount": count_checkpoints(conn, str(thread["id"])),
+            },
+            "sources": (
+                [dict(source)] if isinstance(source, Mapping) else []
+            ),
+        },
+    }
 
 
 def schedule_projection(conn: sqlite3.Connection, thread: sqlite3.Row) -> dict[str, Any] | None:
@@ -114,9 +175,14 @@ def build_thread_bundle(
     active_question = active_open_question(
         conn, str(thread["id"]), closing_command=COMMAND_RETURN_TO_MAINLINE
     )
+    checkpoints = [
+        checkpoint_dict(row)
+        for row in list_checkpoints(conn, str(thread["id"]), limit=checkpoint_limit)
+    ]
 
     return {
         "thread": thread_dict(thread),
+        "workspace": _workspace_projection(conn, thread, source, active),
         "artifactNoteState": artifact_state,
         "sourceState": source_state,
         "explainerState": _explainer_state(explainer),
@@ -124,10 +190,7 @@ def build_thread_bundle(
         "explainerContext": (
             None if explainer is None else explainer.prompt_payload()
         ),
-        "checkpoints": [
-            checkpoint_dict(row)
-            for row in list_checkpoints(conn, str(thread["id"]), limit=checkpoint_limit)
-        ],
+        "checkpoints": checkpoints,
         "activeChallenge": None if active is None else challenge_dict(conn, active),
         # Kept separate from ``activeChallenge``: after submission the prompt is no
         # longer open, but the answer/facts must still restore (and export).
