@@ -10,6 +10,17 @@ consume learning-fact fields, and the OpenUI adapter must not write submissions
 or observations itself — the shared host callback does that through the artifact
 client.
 
+``text.markdown`` is a capability id owned by the registry
+(``app/services/visual_capability_routing.py``) and exposed once as
+``TEXT_FALLBACK_ID`` in the contract. It may be named literally only in the
+registry entries themselves, the contract constant, and two declared
+preferred-chain reference tables (``learning_ui_selection.py`` and
+``agent/teaching_turn_guidance.py``); those two sites reference a capability in
+a preference chain rather than re-declaring a fact constant, so they are
+explicitly listed. Every other module must import ``TEXT_FALLBACK_ID`` instead
+of writing the literal, so a second fallback-id constant cannot be introduced
+elsewhere.
+
 Static limits: a duplicate fact written as a computed property key or a value
 passed through an opaque helper is invisible here.
 """
@@ -44,15 +55,21 @@ CONTRACT_VALUES = {
     "TEXT_FALLBACK_ID": "text.markdown",
     "ANSWER_SCHEMA_REF": "openui:catalog_v2:shortAnswer",
 }
+_TEXT_FALLBACK_ID = CONTRACT_VALUES["TEXT_FALLBACK_ID"]
 _UNIQUE_VALUES = (
     "submit-answer",
     "app.services.artifact_service",
     "submit_artifact_answer",
     "openui:catalog_v2:shortAnswer",
+    _TEXT_FALLBACK_ID,
 )
 _ALLOWED_LITERAL_FILES = {
     CONTRACT_MODULE,
     "backend/app/services/visual_capability_routing.py",
+}
+_TEXT_FALLBACK_REFERENCE_FILES = {
+    "backend/app/services/learning_ui_selection.py",
+    "backend/app/services/agent/teaching_turn_guidance.py",
 }
 _REQUIRED_IMPORTS = {
     "backend/app/services/controlled_circuit_template.py": {
@@ -177,22 +194,39 @@ def _backend_violations(root: Path) -> list[Violation]:
         relative = path.relative_to(root).as_posix()
         tree = parse(path)
 
-        if relative not in _ALLOWED_LITERAL_FILES:
-            for value, line in string_constants(tree):
-                if value in _UNIQUE_VALUES:
-                    violations.append(
-                        Violation(
-                            rule=RULE,
-                            key=f"{relative}:{line}:duplicate-{value}",
-                            path=relative,
-                            line=line,
-                            detail=(
-                                f"duplicates shared learning fact literal `{value}`; "
-                                f"import it from {CONTRACT_MODULE} instead of maintaining "
-                                "a second copy in the OpenUI/HTML path (#1177)"
-                            ),
-                        )
-                    )
+        for value, line in string_constants(tree):
+            if value not in _UNIQUE_VALUES:
+                continue
+            allowed = relative in _ALLOWED_LITERAL_FILES or (
+                value == _TEXT_FALLBACK_ID
+                and relative in _TEXT_FALLBACK_REFERENCE_FILES
+            )
+            if allowed:
+                continue
+            if value == _TEXT_FALLBACK_ID:
+                detail = (
+                    "duplicates capability id `text.markdown`; it may appear only in "
+                    "app/services/visual_capability_routing.py registry entries, the "
+                    f"TEXT_FALLBACK_ID constant in {CONTRACT_MODULE}, or the declared "
+                    "preferred-chain reference sites "
+                    f"{sorted(_TEXT_FALLBACK_REFERENCE_FILES)}; import TEXT_FALLBACK_ID "
+                    "instead of re-declaring it elsewhere (#1177)"
+                )
+            else:
+                detail = (
+                    f"duplicates shared learning fact literal `{value}`; "
+                    f"import it from {CONTRACT_MODULE} instead of maintaining "
+                    "a second copy in the OpenUI/HTML path (#1177)"
+                )
+            violations.append(
+                Violation(
+                    rule=RULE,
+                    key=f"{relative}:{line}:duplicate-{value}",
+                    path=relative,
+                    line=line,
+                    detail=detail,
+                )
+            )
 
         required = _REQUIRED_IMPORTS.get(relative)
         if required is not None:
@@ -388,3 +422,35 @@ def test_duplicate_fact_and_html_learning_fields_fail(tmp_path: Path) -> None:
     assert "content-only" in rendered
     assert f"{_FRONTEND_OPENUI_ADAPTER}:2" in rendered
     assert "submitArtifactAnswer" in rendered
+
+
+def test_text_fallback_capability_id_literal_outside_owners_fails(
+    tmp_path: Path,
+) -> None:
+    unrelated = tmp_path / "backend/app/services/unrelated.py"
+    unrelated.parent.mkdir(parents=True)
+    unrelated.write_text('X = "text.markdown"\n', encoding="utf-8")
+    violations = detect_learning_ui_fact_ownership(tmp_path)
+    assert len(violations) == 1
+    violation = violations[0]
+    assert violation.path == "backend/app/services/unrelated.py"
+    assert violation.line == 1
+    assert violation.key == "backend/app/services/unrelated.py:1:duplicate-text.markdown"
+    assert "text.markdown" in violation.detail
+    assert "TEXT_FALLBACK_ID" in violation.detail
+    assert "visual_capability_routing.py" in violation.detail
+
+
+def test_declared_text_fallback_reference_sites_are_allowed(tmp_path: Path) -> None:
+    for relative in (
+        "backend/app/services/learning_ui_selection.py",
+        "backend/app/services/agent/teaching_turn_guidance.py",
+    ):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            'PREFERRED = ("openui.markdown", "text.markdown")\n',
+            encoding="utf-8",
+        )
+    violations = detect_learning_ui_fact_ownership(tmp_path)
+    assert violations == []

@@ -35,7 +35,7 @@
 | LEARNING-UI-HTML-SANDBOX | 受控 HTML 只能经冻结沙箱：唯一 `<iframe>` 属于 `ExplainerSandboxFrame` 且 `sandbox` 必须恰好是 `allow-scripts`；`ExplainerView`/`ThreadExplainPane` 必须使用该组件；后端 `validate_interactive_html`→`_validate_csp_meta`、编辑校验→`validate_explainer_document`、`project_known_script`→`validate_interactive_html`、`_render_html`→`CONTENT_SECURITY_POLICY` 均须保留 | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_html_sandbox.py`） |
 | LEARNING-UI-EVENT-EVIDENCE | UI 事件不得直接写 Evidence：OpenUI/讲解组件不得直连 `fetch`/`getTransport`/goals/objectives/evidence client 或 `/evidence` 写入口；提交路径不得含 observation/evidence 表 DML，`submit_artifact_answer` 必须先调用 `record_observation` 且不得直调 `submit_answer` 等 evidence/answer writer | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_event_evidence.py`） |
 | LEARNING-UI-ACTIVITY-MASTERY | Activity 完成不得被当作掌握：后端字典/关键字/赋值不得把 `mastered`/`mastery`/`masteryClaim` 等设为真值或 `mastered`/`activity_completed` 推导值；前端不得由 `completed` 计算掌握、写非中性 `mastery*` 字段或渲染「已掌握」标签 | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_activity_mastery.py`） |
-| LEARNING-UI-FACT-OWNERSHIP | OpenUI 与 HTML 共用一份学习事实合同：`learning_ui_contract.py` 必须保有唯一共享常量与 `RevisionBinding`/`ActivityIdentity`/`LearnerAction`，其他模块不得复制事实字面量；circuit/renderer 必须从合同导入；模板/renderer 不得导入 storage 或调用写入 owner；前端 HTML decoder 不得声明学习事实字段，OpenUI adapter 不得自行提交 | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_fact_ownership.py`） |
+| LEARNING-UI-FACT-OWNERSHIP | OpenUI 与 HTML 共用一份学习事实合同：`learning_ui_contract.py` 必须保有唯一共享常量（含 `TEXT_FALLBACK_ID = "text.markdown"`）与 `RevisionBinding`/`ActivityIdentity`/`LearnerAction`，其他模块不得复制事实字面量；`text.markdown` 是能力注册表 id，只允许出现在注册表条目（`visual_capability_routing.py`）、合同常量（`learning_ui_contract.py`）及两个声明的首选链引用点（`learning_ui_selection.py`、`agent/teaching_turn_guidance.py`）；circuit/renderer 必须从合同导入；模板/renderer 不得导入 storage 或调用写入 owner；前端 HTML decoder 不得声明学习事实字段，OpenUI adapter 不得自行提交 | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_fact_ownership.py`） |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
 | G5 | `app/api/**` 的 GET 处理器不得直接打开可写连接或初始化数据库 | 已实现，基线为空 |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
@@ -356,8 +356,15 @@ PROJECTION 规则基线为空。
   `completed`/`activity_completed` 推导；前端禁止由 `completed` 计算掌握或渲染「已掌握」标签。
 - `backend/tests/test_architecture_gate_learning_ui_fact_ownership.py`：
   `LEARNING-UI-FACT-OWNERSHIP`。共享合同常量/类型必须存在于 `learning_ui_contract.py` 且唯一；
-  circuit/renderer 必须导入共享定义；模板/renderer 不得导入 storage 或调用 artifact/activity 写入；
-  前端 HTML decoder 不得声明学习事实字段，OpenUI adapter 不得自行提交或调用 observation writer。
+  `SUBMIT_ACTION`/`SUBMISSION_OWNER`/`SUBMISSION_ENTRY`/`TEXT_FALLBACK_ID`/`ANSWER_SCHEMA_REF` 的事实字面量
+  不得在别处复制。`text.markdown` 是能力注册表里的 capability id，允许出现处仅限：注册表自身条目
+  （`visual_capability_routing.py`）、合同常量（`learning_ui_contract.py` 的 `TEXT_FALLBACK_ID`）、以及两个
+  声明的首选链引用点（`learning_ui_selection.py` 的表达偏好链、`agent/teaching_turn_guidance.py` 的媒体形态
+  首选链）——后两处是引用能力 id 而非重新声明事实常量，已在规则 docstring 与允许清单中写明。其余模块
+  （包括新模块里的 `X = "text.markdown"`）出现该字面量即失败，失败信息点名文件、行号、重复的 capability id
+  与允许位置；应改导入 `TEXT_FALLBACK_ID`。circuit/renderer 必须导入共享定义；模板/renderer 不得导入
+  storage 或调用 artifact/activity 写入；前端 HTML decoder 不得声明学习事实字段，OpenUI adapter 不得
+  自行提交或调用 observation writer。
 
 静态边界：这些规则只看源码形状。运行期拼接的 URL/表名、经 `importlib`/`getattr`/别名隐藏的调用、
 另一个 helper 里重命名的字段、计算属性键、以及浏览器运行时注入的 DOM/iframe 都不可见；
