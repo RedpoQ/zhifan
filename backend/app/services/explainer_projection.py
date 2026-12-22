@@ -13,6 +13,7 @@ import hashlib
 from collections.abc import Mapping
 from typing import Any
 
+from app.services.controlled_circuit_script import CIRCUIT_SCRIPT_SHA256
 from app.services.explainer_demo_contract import DEMO_SHAPE_STEPS, read_demo_fields
 from app.services.explainer_demo_script import (
     EXECUTABLE_SCRIPT,
@@ -149,9 +150,14 @@ def project_known_script(html: str) -> str:
     script = parser.executable_scripts[0]
     digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
     known_generic = (
-        digest in (GENERIC_EXECUTABLE_SCRIPT_SHA256, EXECUTABLE_SCRIPT_SHA256)
+        digest
+        in (
+            GENERIC_EXECUTABLE_SCRIPT_SHA256,
+            EXECUTABLE_SCRIPT_SHA256,
+            SVG_VISUALIZATION_SCRIPT_SHA256,
+            CIRCUIT_SCRIPT_SHA256,
+        )
         or digest in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
-        or digest == SVG_VISUALIZATION_SCRIPT_SHA256
         or digest in SVG_VISUALIZATION_SCRIPT_LEGACY_SHA256
     )
     if known_generic:

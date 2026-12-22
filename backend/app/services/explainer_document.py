@@ -31,6 +31,13 @@ from collections.abc import Mapping
 from html.parser import HTMLParser
 from typing import Any
 
+from app.services.controlled_circuit_script import (
+    CIRCUIT_SCRIPT,
+    CIRCUIT_SCRIPT_SHA256,
+)
+from app.services.controlled_circuit_template import (
+    validate_controlled_circuit_data_node,
+)
 from app.services.explainer_demo_contract import (
     DEMO_SHAPE_MECHANISM,
     DEMO_SHAPE_PARAM,
@@ -288,6 +295,28 @@ def _validate_svg_executable_script(script: str) -> None:
             raise ValueError(f"SVG 脚本含禁用内容：{token}")
 
 
+def _validate_circuit_executable_script(script: str) -> None:
+    if script != CIRCUIT_SCRIPT:
+        digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
+        if digest != CIRCUIT_SCRIPT_SHA256:
+            raise ValueError("可执行 script 与固定可信脚本不一致。")
+    _validate_script_channels(script)
+    for token in _GENERIC_SCRIPT_FORBIDDEN_TOKENS:
+        if token in script:
+            raise ValueError(f"电路模板脚本含禁用内容：{token}")
+
+
+def _validate_circuit_data_script(raw: str) -> None:
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("explainer-data 必须是合法 JSON。") from exc
+    try:
+        validate_controlled_circuit_data_node(parsed)
+    except ValueError as exc:
+        raise ValueError(f"circuit explainer-data 不合法：{exc}") from exc
+
+
 def _validate_svg_data_script(raw: str) -> None:
     try:
         parsed = json.loads(raw)
@@ -446,6 +475,12 @@ def validate_interactive_html(html: str) -> None:
         _validate_generic_data_script(raw_data, legacy_script=legacy_generic)
         for style in parser.styles:
             _validate_generic_style(style)
+        return
+    if script == CIRCUIT_SCRIPT or script_digest == CIRCUIT_SCRIPT_SHA256:
+        _validate_circuit_executable_script(script)
+        _validate_circuit_data_script(raw_data)
+        for style in parser.styles:
+            _validate_style(style)
         return
     _validate_executable_script(script)
     _validate_data_script(raw_data)

@@ -65,6 +65,14 @@ def _compute_schema_target(suffix: str, validator: str) -> SchemaRefTarget:
     )
 
 
+def _validator_target(
+    schema_ref: str, module: str, attribute: str, variant: str | None = None
+) -> SchemaRefTarget:
+    return SchemaRefTarget(
+        schema_ref, (SchemaRefValidator(module, attribute),), variant=variant
+    )
+
+
 _SCHEMA_REF_VALIDATORS: Mapping[str, SchemaRefTarget] = {
     "explainer_visualization_plan+svg_allowlist": SchemaRefTarget(
         "explainer_visualization_plan+svg_allowlist",
@@ -78,86 +86,63 @@ _SCHEMA_REF_VALIDATORS: Mapping[str, SchemaRefTarget] = {
             ),
         ),
     ),
-    "explainer_document": SchemaRefTarget(
+    "explainer_document": _validator_target(
         "explainer_document",
-        (
-            SchemaRefValidator(
-                "app.services.explainer_document", "validate_explainer_document"
-            ),
-        ),
+        "app.services.explainer_document",
+        "validate_explainer_document",
     ),
-    "explainer_demo_contract": SchemaRefTarget(
+    "explainer_demo_contract": _validator_target(
         "explainer_demo_contract",
-        (
-            SchemaRefValidator(
-                "app.services.explainer_demo_contract", "validate_data_demo"
-            ),
-        ),
+        "app.services.explainer_demo_contract",
+        "validate_data_demo",
     ),
-    "explainer_demo_contract:param:quadratic": SchemaRefTarget(
+    "explainer_demo_contract:param:quadratic": _validator_target(
         "explainer_demo_contract:param:quadratic",
-        (
-            SchemaRefValidator(
-                "app.services.explainer_demo_contract", "parse_param_demo"
-            ),
-        ),
+        "app.services.explainer_demo_contract",
+        "parse_param_demo",
         variant="quadratic",
     ),
-    "explainer_generic_contract:process": SchemaRefTarget(
+    "explainer_generic_contract:process": _validator_target(
         "explainer_generic_contract:process",
-        (
-            SchemaRefValidator(
-                "app.services.explainer_generic_contract", "parse_generic_scene"
-            ),
-        ),
+        "app.services.explainer_generic_contract",
+        "parse_generic_scene",
         variant="process",
     ),
-    "explainer_generic_contract:trace": SchemaRefTarget(
+    "explainer_generic_contract:trace": _validator_target(
         "explainer_generic_contract:trace",
-        (
-            SchemaRefValidator(
-                "app.services.explainer_generic_contract", "parse_generic_scene"
-            ),
-        ),
+        "app.services.explainer_generic_contract",
+        "parse_generic_scene",
         variant="trace",
     ),
-    "explainer_generic_plot_contract:relation": SchemaRefTarget(
+    "explainer_generic_plot_contract:relation": _validator_target(
         "explainer_generic_plot_contract:relation",
-        (
-            SchemaRefValidator(
-                "app.services.explainer_generic_plot_contract", "parse_relation_scene"
-            ),
-        ),
+        "app.services.explainer_generic_plot_contract",
+        "parse_relation_scene",
         variant="relation",
     ),
-    "explainer_generic_plot_contract:vector": SchemaRefTarget(
+    "explainer_generic_plot_contract:vector": _validator_target(
         "explainer_generic_plot_contract:vector",
-        (
-            SchemaRefValidator(
-                "app.services.explainer_generic_plot_contract", "parse_vector_scene"
-            ),
-        ),
+        "app.services.explainer_generic_plot_contract",
+        "parse_vector_scene",
         variant="vector",
+    ),
+    "controlled_circuit_input_v1": _validator_target(
+        "controlled_circuit_input_v1",
+        "app.services.controlled_circuit_template",
+        "validate_controlled_circuit_input",
     ),
     "markdown_text_only_no_html_links": SchemaRefTarget(
         "markdown_text_only_no_html_links", (_OPENUI_VALIDATOR,), variant="markdown"
     ),
-    "mermaid_text_dsl_v1": SchemaRefTarget(
+    "mermaid_text_dsl_v1": _validator_target(
         "mermaid_text_dsl_v1",
-        (
-            SchemaRefValidator(
-                "app.services.mermaid_diagram_contract",
-                "validate_mermaid_diagram",
-            ),
-        ),
+        "app.services.mermaid_diagram_contract",
+        "validate_mermaid_diagram",
     ),
-    "vega_lite_controlled_subset": SchemaRefTarget(
+    "vega_lite_controlled_subset": _validator_target(
         "vega_lite_controlled_subset",
-        (
-            SchemaRefValidator(
-                "app.services.vega_lite_contract", "validate_vega_lite_spec"
-            ),
-        ),
+        "app.services.vega_lite_contract",
+        "validate_vega_lite_spec",
     ),
     "compute_kernel:symbolic.differentiate": _compute_schema_target(
         "symbolic.differentiate", "validate_differentiate_payload"
@@ -366,6 +351,19 @@ DEFAULT_CAPABILITIES: tuple[VisualCapability, ...] = (
         safety_surface="frozen_iframe_script_style_csp",
         schema_ref="explainer_generic_plot_contract:vector",
         fallback_ids=("explainer.static_svg",),
+    ),
+    VisualCapability(
+        id="explainer.circuit_network",
+        version=1, family="explainer_template",
+        renderer=(
+            "app.services.controlled_circuit_template.render_controlled_circuit_html"
+        ),
+        needs=("multibranch_dc_circuit",),
+        interaction="local",
+        compute_owner="app.services.circuit_boundary",
+        safety_surface="frozen_iframe_script_style_csp",
+        schema_ref="controlled_circuit_input_v1",
+        fallback_ids=("explainer.static_svg", "explainer.steps", "text.markdown"),
     ),
     VisualCapability(
         id="mermaid.diagram",
