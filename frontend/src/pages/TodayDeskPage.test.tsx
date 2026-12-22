@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateLearningUnits, getUnitsPolicy, uploadDocument } from '@/lib/api'
 import { resetUnitsPolicyCache } from '@/lib/units-policy'
 import { publishReviewCount, resetPaletteRecentCache, useReviewCount } from '@/lib/chrome/palette-recent-cache'
-import { getTodayReviews } from '@/lib/clients/release'
+import { getStudySelection, getTodayReviews, type StudySelection, type TodayReviews } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import {
   createStudyThread,
@@ -35,6 +35,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 vi.mock('@/lib/clients/release', () => ({
   getTodayReviews: vi.fn(),
+  getStudySelection: vi.fn(),
 }))
 
 vi.mock('@/lib/clients/review', () => ({
@@ -56,6 +57,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
 const uploadDocumentMock = vi.mocked(uploadDocument)
 const generateLearningUnitsMock = vi.mocked(generateLearningUnits)
 const getTodayReviewsMock = vi.mocked(getTodayReviews)
+const getStudySelectionMock = vi.mocked(getStudySelection)
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
 const listTodayChecksMock = vi.mocked(listTodayChecks)
 const listStudyThreadsMock = vi.mocked(listStudyThreads)
@@ -149,6 +151,34 @@ function makeCheck(index: number, overrides: Partial<TodayCheckItem> = {}): Toda
   }
 }
 
+function makeDueReview(cardId: string, unitTitle: string): TodayReviews['items'][number] {
+  return {
+    cardId,
+    targetKind: 'unit',
+    learningUnitId: cardId,
+    objectiveVersionId: null,
+    unitTitle,
+    dueAt: '2026-01-02T00:00:00Z',
+    coverage: null,
+    materialState: 'current',
+  }
+}
+
+/** 选择投影夹具的默认值：没有依据（unknown），此时计划就按各来源自己的顺序排。 */
+function makeSelection(overrides: Partial<StudySelection> = {}): StudySelection {
+  return {
+    selectionVersion: 'zhifan_study_selection_v1',
+    readOnly: true,
+    status: 'unknown',
+    mode: 'unknown',
+    choice: null,
+    reasonCodes: ['insufficient_basis'],
+    items: [],
+    limitations: [],
+    ...overrides,
+  }
+}
+
 describe('TodayDeskPage (S1 + S2)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -159,6 +189,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
     getTodayReviewsMock.mockResolvedValue({
       items: [], remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
     })
+    getStudySelectionMock.mockResolvedValue(makeSelection())
     listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
     getPracticePackMock.mockReset()
     getPracticePackMock.mockResolvedValue({
@@ -1161,6 +1192,80 @@ describe('TodayDeskPage (S1 + S2)', () => {
     fireEvent.click(within(screen.getByTestId('today-review-error')).getByRole('button'))
     expect(await screen.findByTestId('today-review-list')).toHaveTextContent('复查项目 2')
     expect(screen.queryByTestId('today-review-error')).not.toBeInTheDocument()
+  })
+  it('把选择投影排好的卡片顺序接到「现在先做」，优先依据来自后端判定（#1183）', async () => {
+    // 夹具与 backend/tests/test_study_selection.py 的积压恢复同形：已释放的卡判
+    // `retention`，未释放的判 `training`；后端按 `choice` 把 retention 排在最前。
+    getTodayReviewsMock.mockResolvedValue({
+      items: [
+        makeDueReview('card:training', '未释放单元'),
+        makeDueReview('card:retention', '已释放单元'),
+      ],
+      remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
+    })
+    getStudySelectionMock.mockResolvedValue(makeSelection({
+      status: 'known',
+      mode: 'backlog_recovery',
+      choice: 'retention',
+      reasonCodes: ['interruption_backlog_recovery', 'retention_preferred'],
+      items: [
+        {
+          cardId: 'card:retention', unitTitle: '已释放单元', dueAt: '2026-01-02T00:00:00Z',
+          activityKind: 'retention', reasonCodes: ['released_retention_review'],
+        },
+        {
+          cardId: 'card:training', unitTitle: '未释放单元', dueAt: '2026-01-02T00:00:00Z',
+          activityKind: 'training', reasonCodes: ['unreleased_material_training'],
+        },
+      ],
+    }))
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    expect(hero).toHaveTextContent('复查「已释放单元」')
+    expect(within(hero).getByTestId('today-suggestion-selection-basis'))
+      .toHaveTextContent('停了两周以上，先恢复；先做保持')
+
+    // 「换个安排」只换建议：依据属于被换下来的那个动作，不能跟到下一个上面。
+    fireEvent.click(within(hero).getByRole('button', { name: '换个安排' }))
+    expect(hero).toHaveTextContent('复查「未释放单元」')
+    expect(within(hero).queryByTestId('today-suggestion-selection-basis')).toBeNull()
+  })
+
+  it('选择投影读不到时只点名这一块，真实到期卡照常显示，重试后补上依据', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: [makeDueReview('card:1', '水的沸点')],
+      remainingToday: 0, deferredReason: null, recoverableItems: [], needsReviewItems: [],
+    })
+    getStudySelectionMock.mockReset()
+    getStudySelectionMock.mockRejectedValueOnce(new Error('学习选择暂不可用'))
+    getStudySelectionMock.mockResolvedValue(makeSelection({
+      status: 'known',
+      mode: 'steady_state',
+      choice: 'retention',
+      reasonCodes: ['steady_state_existing_queue_order'],
+      items: [{
+        cardId: 'card:1', unitTitle: '水的沸点', dueAt: '2026-01-02T00:00:00Z',
+        activityKind: 'retention', reasonCodes: ['released_retention_review'],
+      }],
+    }))
+    renderTodayDesk()
+
+    const error = await screen.findByTestId('today-selection-error')
+    expect(error).toHaveTextContent('学习选择暂不可用')
+    // 读不到选择不等于读不到到期卡：真实事项继续显示，只是不声称优先。
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    expect(hero).toHaveTextContent('复查「水的沸点」')
+    expect(within(hero).queryByTestId('today-suggestion-selection-basis')).toBeNull()
+
+    fireEvent.click(within(error).getByRole('button', { name: '重试' }))
+
+    const basis = await screen.findByTestId('today-suggestion-selection-basis')
+    expect(basis).toHaveTextContent('按现有队列顺序；先做保持')
+    expect(screen.queryByTestId('today-selection-error')).not.toBeInTheDocument()
+    expect(getStudySelectionMock).toHaveBeenCalledTimes(2)
+    // 重试只重读失败的那个来源，其它来源不跟着重来。
+    expect(getTodayReviewsMock).toHaveBeenCalledTimes(1)
   })
 })
 
