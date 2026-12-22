@@ -60,8 +60,9 @@ export type ViewRegistryEntry = {
   /** 诊断与测试用的稳定标识。 */
   rendererKey: string
   /**
-   * 这类内容由哪一个 renderer 显示（词表在 `lib/workspace/renderer-fallback.ts`）。
-   * 只有确实唯一的内容类型才登记，其余保持 `undefined` 而不是猜一个。
+   * 这类内容登记的能力族 renderer（词表在 `lib/workspace/renderer-fallback.ts`）。
+   * 它是登记值，不是每次挂载的结论：`explainer` 登记为 `controlled_html`，而一张
+   * static_card 讲解实际由 `selectArtifactRenderer` 挂成 `openui` 或 `text`。
    */
   rendererKind?: RendererKind
   renderer: ComponentType<TabRendererProps>

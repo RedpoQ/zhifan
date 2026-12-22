@@ -36,7 +36,6 @@ import pytest
 
 from app.services import (
     artifact_sources,
-    explainer_fallback,
     learning_ui_contract as contract,
     learning_ui_renderer as renderer,
     learning_ui_runtime as runtime,
@@ -141,6 +140,44 @@ def test_a_join_with_a_hole_on_either_side_is_refused() -> None:
         renderer.validate_family_renderers(unreachable)
 
 
+def test_renderer_and_mount_are_two_named_facts_and_the_mount_table_is_closed() -> None:
+    assert set(renderer.RENDERER_MOUNTS) == set(renderer.RENDERER_KINDS)
+    assert set(renderer.RENDERER_MOUNTS.values()) == set(renderer.MOUNT_KINDS)
+    assert renderer.RENDERER_MOUNTS[renderer.STATIC_SVG_RENDERER] == (
+        renderer.MOUNT_CONTROLLED_HTML
+    )
+    svg = renderer.select_renderer(
+        _identity(), chain=("explainer.static_svg", "text.markdown"), text=_text()
+    )
+    assert svg.renderer == renderer.STATIC_SVG_RENDERER
+    assert svg.mount == renderer.MOUNT_CONTROLLED_HTML
+    trace = svg.trace_document()
+    assert trace["renderer"] == renderer.STATIC_SVG_RENDERER
+    assert trace["mount"] == renderer.MOUNT_CONTROLLED_HTML
+    assert trace["mountChain"] == [renderer.MOUNT_CONTROLLED_HTML]
+    assert svg.document()["mount"] == renderer.MOUNT_CONTROLLED_HTML
+    with pytest.raises(ValueError):
+        renderer.validate_renderer_mounts({"openui": "openui"})
+    with pytest.raises(ValueError):
+        renderer.validate_renderer_mounts(
+            {
+                renderer.OPENUI_RENDERER: renderer.MOUNT_OPENUI,
+                renderer.CONTROLLED_HTML_RENDERER: "iframe",
+                renderer.STATIC_SVG_RENDERER: renderer.MOUNT_CONTROLLED_HTML,
+                renderer.TEXT_RENDERER: renderer.MOUNT_TEXT,
+            }
+        )
+    with pytest.raises(ValueError):
+        renderer.validate_renderer_mounts(
+            {
+                renderer.OPENUI_RENDERER: renderer.MOUNT_OPENUI,
+                renderer.CONTROLLED_HTML_RENDERER: renderer.MOUNT_CONTROLLED_HTML,
+                renderer.STATIC_SVG_RENDERER: renderer.MOUNT_CONTROLLED_HTML,
+                renderer.TEXT_RENDERER: renderer.MOUNT_CONTROLLED_HTML,
+            }
+        )
+
+
 def test_four_renderers_share_one_identity_source_and_fallback_contract() -> None:
     identity = _identity()
     selections = {
@@ -202,28 +239,35 @@ def selection_identity(document: dict[str, Any]) -> tuple[Any, ...]:
 
 def test_switching_renderer_mints_no_activity_and_no_observation() -> None:
     identity = _identity()
-    first = renderer.select_renderer(
-        identity, chain=("openui.plot", "text.markdown"), text=_text()
-    )
-    second = renderer.select_renderer(
-        identity,
-        chain=("openui.plot", "text.markdown"),
-        available=frozenset({renderer.TEXT_RENDERER}),
-        text=_text(),
-    )
-    third = renderer.select_renderer(
-        identity,
-        chain=("openui.plot", "text.markdown"),
-        failed=frozenset({renderer.OPENUI_RENDERER}),
-        text=_text(),
-    )
-    assert {first.renderer, second.renderer, third.renderer} == {
-        renderer.OPENUI_RENDERER,
-        renderer.TEXT_RENDERER,
+    selections = {
+        "openui": renderer.select_renderer(
+            identity, chain=("openui.plot", "text.markdown"), text=_text()
+        ),
+        "controlled_html": renderer.select_renderer(
+            identity, chain=("explainer.param_quadratic", "text.markdown"), text=_text()
+        ),
+        "static_svg": renderer.select_renderer(
+            identity, chain=("explainer.static_svg", "text.markdown"), text=_text()
+        ),
+        "text": renderer.select_renderer(
+            identity, chain=("text.markdown",), text=_text()
+        ),
     }
-    assert first.identity.record_keys() == second.identity.record_keys()
-    assert second.identity.record_keys() == third.identity.record_keys()
-    for selection in (first, second, third):
+    assert sorted(selection.renderer for selection in selections.values()) == sorted(
+        renderer.RENDERER_KINDS
+    )
+    record_keys = {
+        kind: document_record_keys(selection.document())
+        for kind, selection in selections.items()
+    }
+    assert len(set(record_keys.values())) == 1
+    assert set(next(iter(record_keys.values()))) == {
+        "act_1",
+        "obj_1",
+        "art_1",
+        3,
+    }
+    for selection in selections.values():
         document = selection.document()
         assert not NOT_RECORDS & set(document)
         assert selection.trace.activity_id == identity.activity.activity_id
@@ -231,6 +275,17 @@ def test_switching_renderer_mints_no_activity_and_no_observation() -> None:
         assert selection.trace.contract_revision == identity.revision.revision
     assert renderer_imports() == frozenset()
     assert renderer_write_attributes() == frozenset()
+
+
+def document_record_keys(document: dict[str, Any]) -> tuple[Any, ...]:
+    """The keys a stored learning record already carries, read off the document."""
+
+    return (
+        document["trace"]["activityId"],
+        document["activity"]["objectiveId"],
+        document["trace"]["artifactId"],
+        document["trace"]["contractRevision"],
+    )
 
 
 def renderer_imports() -> frozenset[str]:
@@ -323,6 +378,27 @@ def test_degradation_keeps_the_whole_chain_with_each_rung_its_own_reason() -> No
     assert selection.trace_document()["fallbackChain"] == list(CHAIN)
 
 
+def test_the_trace_names_why_it_degraded_from_the_trace_alone() -> None:
+    incomplete = renderer.select_renderer(
+        _identity(), chain=("text.markdown",), text=_text(complete=False)
+    )
+    assert incomplete.fallback is not None
+    assert incomplete.fallback.reason == renderer.TEXT_INCOMPLETE
+    document = incomplete.trace_document()
+    assert document["reasonCodes"] == [renderer.TEXT_INCOMPLETE]
+    assert set(document["reasonCodes"]) <= set(renderer.RENDERER_FALLBACK_REASONS)
+    degraded = renderer.select_renderer(
+        _identity(),
+        chain=CHAIN,
+        available=frozenset({renderer.TEXT_RENDERER}),
+        text=_text(),
+    )
+    reasons = degraded.trace_document()["reasonCodes"]
+    assert reasons.count(renderer.RENDERER_UNAVAILABLE) == 1
+    assert len(reasons) == len(set(reasons))
+    assert set(reasons) <= set(renderer.RENDERER_FALLBACK_REASONS)
+
+
 def test_a_failed_renderer_is_a_renderer_fact_not_a_capability_gap() -> None:
     selection = renderer.select_renderer(
         _identity(),
@@ -362,6 +438,7 @@ def test_the_contracts_own_text_capability_is_the_last_rung() -> None:
     )
     assert [step.capability_id for step in selection.steps] == [
         "openui.plot",
+        "openui.markdown",
         contract.TEXT_FALLBACK_ID,
     ]
     assert selection.renderer == renderer.TEXT_RENDERER
@@ -369,6 +446,31 @@ def test_the_contracts_own_text_capability_is_the_last_rung() -> None:
         renderer.select_renderer(_identity(), chain=(), text=_text())
     with pytest.raises(ValueError):
         renderer.select_renderer(_identity(), chain=("openui.missing",), text=_text())
+
+
+def test_the_registrys_own_fallback_ids_complete_the_chain() -> None:
+    capability = registry.capability_by_id("explainer.param_quadratic")
+    assert capability is not None
+    selection = renderer.select_renderer(
+        _identity(),
+        chain=("explainer.param_quadratic",),
+        available=frozenset({renderer.TEXT_RENDERER}),
+        text=_text(),
+    )
+    walked = [step.capability_id for step in selection.steps]
+    assert walked[:3] == [
+        "explainer.param_quadratic",
+        *capability.fallback_ids[:2],
+    ]
+    assert set(capability.fallback_ids) <= set(walked)
+    assert selection.trace_document()["fallbackChain"] == walked
+    assert walked[-1] == contract.TEXT_FALLBACK_ID
+    for rung in walked:
+        assert registry.capability_by_id(rung) is not None
+    narrowed = renderer.select_renderer(
+        _identity(), chain=("text.markdown",), text=_text()
+    )
+    assert [step.capability_id for step in narrowed.steps] == ["text.markdown"]
 
 
 def test_restore_names_each_mismatch_and_keeps_the_old_artifact() -> None:
@@ -440,49 +542,13 @@ def test_restore_names_each_mismatch_and_keeps_the_old_artifact() -> None:
     )
     assert other_source.reason == "provenance-mismatch"
     assert other_source.read_only is True
-
-
-def test_text_fallback_uses_the_owners_blocks_and_completeness_verdict() -> None:
-    complete = _text()
-    assert [dict(block) for block in complete.blocks] == (
-        explainer_fallback.build_fallback_blocks(
-            "二次函数开口向上，顶点在原点。",
-            ["a>0 时开口向上", "顶点在原点"],
-            text_alternative=None,
-        )
-    )
-    assert complete.complete is True
-    selection = renderer.select_renderer(
-        _identity(), chain=("text.markdown",), text=complete
-    )
-    assert selection.degraded is False
-    assert selection.document()["text"]["complete"] is True
-    assert selection.document()["activity"]["objectiveId"] == "obj_1"
-
-    incomplete = _text(complete=False)
-    weak = renderer.select_renderer(
-        _identity(), chain=("text.markdown",), text=incomplete
-    )
-    assert weak.degraded is True
-    assert weak.fallback is not None
-    assert weak.fallback.reason == "text-incomplete"
-    assert weak.fallback.diagnostic == incomplete.diagnostic
-    assert weak.document()["text"]["missingConcepts"] == incomplete.completeness[
-        "missingConcepts"
-    ]
-    assert incomplete.complete is False
-
-
-def test_text_fallback_refuses_to_measure_nothing() -> None:
-    with pytest.raises(ValueError):
-        renderer.text_fallback("只有摘要。", ["一步"])
-    measured = renderer.text_fallback(
-        "只有摘要。", ["一步"], text_alternative="只有摘要。一步"
-    )
-    assert measured.completeness["threshold"] == (
-        explainer_fallback.FALLBACK_COMPLETENESS_THRESHOLD
-    )
-    assert measured.completeness["textAlternative"] == "只有摘要。一步"
+    assert (
+        other_source.artifact_id,
+        other_source.revision,
+        other_source.renderer,
+    ) == ("art_1", 3, renderer.CONTROLLED_HTML_RENDERER)
+    assert other_source.document()["renderer"] == renderer.CONTROLLED_HTML_RENDERER
+    assert other_source.document()["provenance"] == []
 
 
 def test_provenance_accepts_exactly_the_source_owners_identity_entries() -> None:
@@ -552,6 +618,15 @@ def test_the_selection_document_is_closed_and_carries_no_markup() -> None:
     assert set(document["fallback"]) == {"reason", "capabilityReason", "diagnostic"}
 
 
+def frontend_mounts() -> dict[str, str]:
+    source = FRONTEND_PATH.read_text(encoding="utf-8")
+    block = re.search(
+        r"export const RENDERER_MOUNTS = \{(?P<body>.*?)\} as const", source, re.DOTALL
+    )
+    assert block is not None, "renderer-fallback.ts must declare RENDERER_MOUNTS"
+    return dict(re.findall(r"(\w+): '(\w+)'", block.group("body")))
+
+
 def frontend_vocabulary(name: str) -> tuple[str, ...]:
     source = FRONTEND_PATH.read_text(encoding="utf-8")
     block = re.search(
@@ -563,6 +638,8 @@ def frontend_vocabulary(name: str) -> tuple[str, ...]:
 
 def test_frontend_renderer_vocabulary_is_the_backends() -> None:
     assert frontend_vocabulary("RENDERER_KINDS") == renderer.RENDERER_KINDS
+    assert frontend_vocabulary("MOUNT_KINDS") == renderer.MOUNT_KINDS
+    assert frontend_mounts() == dict(renderer.RENDERER_MOUNTS)
     assert (
         frontend_vocabulary("RENDERER_FALLBACK_REASONS")
         == renderer.RENDERER_FALLBACK_REASONS

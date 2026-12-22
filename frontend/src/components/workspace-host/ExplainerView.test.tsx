@@ -664,6 +664,7 @@ describe('讲解标签页：模型显性 SVG 图解（#1017）', () => {
     expect(view).toHaveAttribute('data-renderer', 'controlled_html')
     expect(view).toHaveAttribute('data-renderer-chain', 'controlled_html')
     expect(view).not.toHaveAttribute('data-renderer-reason')
+    expect(view).not.toHaveAttribute('data-renderer-degradation-reason')
   })
 
   it('没有 HTML 的静态卡显示 OpenUI 块，并标出它跳过了受控 HTML', async () => {

@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import { createWorkspaceContentRegistry } from '@/components/workspace-host/registry'
 import {
-  EXPLAINER_RENDERER_ORDER,
+  EXPLAINER_MOUNT_ORDER,
+  MOUNT_KINDS,
   RENDERER_FALLBACK_REASONS,
   RENDERER_KINDS,
-  rendererChainLabel,
+  RENDERER_MOUNTS,
+  mountChainLabel,
   selectArtifactRenderer,
   type ArtifactRendererFacts,
 } from '@/lib/workspace/renderer-fallback'
@@ -23,23 +25,26 @@ const facts = (overrides: Partial<ArtifactRendererFacts> = {}): ArtifactRenderer
 })
 
 describe('统一 renderer 选择与降级链', () => {
-  it('受控 HTML 可用时选它，链上只有一级，不算降级', () => {
+  it('受控 HTML 可挂时挂它，链上只有一级，不算降级', () => {
     const selection = selectArtifactRenderer(facts())
 
-    expect(selection.renderer).toBe('controlled_html')
+    expect(selection.mount).toBe('controlled_html')
     expect(selection.degraded).toBe(false)
     expect(selection.reason).toBeNull()
-    expect(rendererChainLabel(selection)).toBe('controlled_html')
+    expect(selection.degradationReason).toBeNull()
+    expect(mountChainLabel(selection)).toBe('controlled_html')
   })
 
-  it('没有 HTML 时降级到 OpenUI 静态块，并保留服务端给的降级理由原文', () => {
+  it('没有 HTML 时降级到 OpenUI 静态块：reason 是闭集，服务端原文另放', () => {
     const selection = selectArtifactRenderer(
       facts({ html: '', degradationReason: 'demoFallbackReason:shape', degraded: true }),
     )
 
-    expect(selection.renderer).toBe('openui')
+    expect(selection.mount).toBe('openui')
     expect(selection.degraded).toBe(true)
-    expect(selection.reason).toBe('demoFallbackReason:shape')
+    expect(selection.reason).toBe('no-renderable-content')
+    expect(RENDERER_FALLBACK_REASONS).toContain(selection.reason)
+    expect(selection.degradationReason).toBe('demoFallbackReason:shape')
     expect(selection.chain.map((attempt) => attempt.reason)).toEqual([
       'no-renderable-content',
       null,
@@ -51,34 +56,34 @@ describe('统一 renderer 选择与降级链', () => {
       available: ['openui', 'text'],
     })
 
-    expect(selection.renderer).toBe('openui')
+    expect(selection.mount).toBe('openui')
     expect(selection.chain[0]).toEqual({
-      renderer: 'controlled_html',
+      mount: 'controlled_html',
       status: 'skipped',
       reason: 'renderer-unavailable',
     })
     expect(selection.reason).toBe('renderer-unavailable')
   })
 
-  it('三种 renderer 都不可用时报 no-renderable-content，不抛错', () => {
+  it('三种挂载方式都不可用时报 no-renderable-content，不抛错', () => {
     const selection = selectArtifactRenderer(facts({ html: '', blocks: [], summaryMarkdown: '' }))
 
-    expect(selection.renderer).toBeNull()
+    expect(selection.mount).toBeNull()
     expect(selection.degraded).toBe(true)
     expect(selection.reason).toBe('no-renderable-content')
-    expect(rendererChainLabel(selection)).toBe('controlled_html>openui>text')
+    expect(mountChainLabel(selection)).toBe('controlled_html>openui>text')
   })
 
-  it('只有摘要时直接落到文字 renderer', () => {
+  it('只有摘要时直接落到文字挂载', () => {
     const selection = selectArtifactRenderer(
       facts({ html: '', blocks: [], summaryMarkdown: '## 只有文字' }),
     )
 
-    expect(selection.renderer).toBe('text')
-    expect(rendererChainLabel(selection)).toBe('controlled_html>openui>text')
+    expect(selection.mount).toBe('text')
+    expect(mountChainLabel(selection)).toBe('controlled_html>openui>text')
   })
 
-  it('切换 renderer 不改身份：同一工件与 revision 原样带出', () => {
+  it('切换挂载方式不改身份：同一工件与 revision 原样带出', () => {
     const first = selectArtifactRenderer(facts())
     const second = selectArtifactRenderer(facts({ html: '' }))
     const third = selectArtifactRenderer(facts({ html: '', blocks: [], summaryMarkdown: '' }))
@@ -86,7 +91,7 @@ describe('统一 renderer 选择与降级链', () => {
     expect(second.identity).toEqual(first.identity)
     expect(third.identity).toEqual(first.identity)
     expect(identityKeys(first)).toEqual(identityKeys(third))
-    expect(first.renderer).not.toBe(third.renderer)
+    expect(first.mount).not.toBe(third.mount)
   })
 
   it('降级与失败都不产出完成状态：选择结果里没有这类字段', () => {
@@ -96,28 +101,36 @@ describe('统一 renderer 选择与降级链', () => {
 
     expect(Object.keys(selection).sort()).toEqual([
       'chain',
+      'degradationReason',
       'degraded',
       'identity',
+      'mount',
       'reason',
-      'renderer',
     ])
     expect(Object.keys(selection.identity).sort()).toEqual(['artifactId', 'revision'])
   })
 
-  it('renderer 种类与降级原因词表与后端逐项一致的长度', () => {
+  it('词表逐项：四种能力族 renderer 映射到三种挂载方式，SVG 挂在受控 HTML 外壳里', () => {
     expect([...RENDERER_KINDS]).toEqual(['openui', 'controlled_html', 'static_svg', 'text'])
+    expect([...MOUNT_KINDS]).toEqual(['openui', 'controlled_html', 'text'])
     expect([...RENDERER_FALLBACK_REASONS]).toEqual([
       'renderer-unavailable',
       'renderer-failed',
       'no-renderable-content',
       'text-incomplete',
     ])
-    for (const candidate of EXPLAINER_RENDERER_ORDER) {
-      expect(RENDERER_KINDS).toContain(candidate)
+    expect(RENDERER_MOUNTS).toEqual({
+      openui: 'openui',
+      controlled_html: 'controlled_html',
+      static_svg: 'controlled_html',
+      text: 'text',
+    })
+    for (const mount of EXPLAINER_MOUNT_ORDER) {
+      expect(MOUNT_KINDS).toContain(mount)
     }
   })
 
-  it('注册表为可登记的内容类型声明 renderer，不猜其它类型', () => {
+  it('注册表登记能力族 renderer，不猜其它类型', () => {
     const registry = createWorkspaceContentRegistry({
       openui: { resolveArtifact: async () => null },
     })

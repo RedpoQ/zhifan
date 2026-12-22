@@ -7,13 +7,16 @@ depends on: *which* renderer shows this activity now, *why* that changed when
 one failed, and *what* stays true while it changes. This module answers it once.
 
 It owns the family→renderer join (:data:`FAMILY_RENDERERS`, proved total over the
-registry's ``FAMILIES`` at import), the identity that survives a switch
-(:class:`RendererIdentity`: activity, Objective, artifact, revision, provenance,
-learner action — the records are the learning UI contract's, and the provenance
-keys are ``artifact_sources.identity_sources``' own), the selection with its
-whole chain (:func:`select_renderer`), the read-only verdict a restore produces
-(:func:`restore_renderer`) and the text fallback (:func:`text_fallback`), whose
-blocks and completeness verdict are ``explainer_fallback``'s called verbatim.
+registry's ``FAMILIES`` at import), the renderer→mount table
+(:data:`RENDERER_MOUNTS`: a capability family's renderer and the shell the client
+mounts are two facts — a static SVG renders inside the frozen iframe shell, so
+its renderer is ``static_svg`` and its mount is ``controlled_html`` — the
+identity that survives a switch (:class:`RendererIdentity`: activity, Objective,
+artifact, revision, provenance, learner action; the records are the learning UI
+contract's, the provenance keys are ``artifact_sources.identity_sources``' own),
+the selection with its whole chain (:func:`select_renderer`), and the read-only
+verdict a restore produces (:func:`restore_renderer`). The text renderer's
+content lives in :mod:`app.services.learning_ui_renderer_text`, re-exported here.
 
 It owns no capability (``visual_capability_routing`` is still the only registry),
 no completeness threshold, no artifact or activity row, and no capability-gap
@@ -33,15 +36,16 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
-from app.services.explainer_fallback import (
-    assess_fallback_completeness,
-    build_fallback_blocks,
-)
 from app.services.learning_ui_contract import (
     TEXT_FALLBACK_ID,
     ActivityIdentity,
     LearnerAction,
     RevisionBinding,
+)
+from app.services.learning_ui_renderer_text import (
+    LearningUIRendererError,
+    TextFallback,
+    text_fallback,
 )
 from app.services.learning_ui_runtime import LearningUIRuntimeTrace
 from app.services.visual_capability_routing import (
@@ -56,6 +60,34 @@ STATIC_SVG_RENDERER = "static_svg"
 TEXT_RENDERER = "text"
 RENDERER_KINDS: tuple[str, ...] = (
     OPENUI_RENDERER, CONTROLLED_HTML_RENDERER, STATIC_SVG_RENDERER, TEXT_RENDERER,
+)
+MOUNT_OPENUI = "openui"
+MOUNT_CONTROLLED_HTML = "controlled_html"
+MOUNT_TEXT = "text"
+MOUNT_KINDS: tuple[str, ...] = (MOUNT_OPENUI, MOUNT_CONTROLLED_HTML, MOUNT_TEXT)
+def validate_renderer_mounts(rows: Mapping[str, str]) -> Mapping[str, str]:
+    """Refuse a renderer→mount table that leaves a renderer or a mount unused."""
+
+    if not isinstance(rows, Mapping) or set(rows) != set(RENDERER_KINDS):
+        raise LearningUIRendererError("renderer mount table must cover every renderer")
+    for renderer, mount in rows.items():
+        if mount not in MOUNT_KINDS:
+            raise LearningUIRendererError(
+                f"renderer {renderer} names an unregistered mount: {mount}"
+            )
+    unused = sorted(kind for kind in MOUNT_KINDS if kind not in set(rows.values()))
+    if unused:
+        raise LearningUIRendererError(f"mount kinds nothing mounts: {unused}")
+    return MappingProxyType(dict(rows))
+
+
+RENDERER_MOUNTS: Mapping[str, str] = validate_renderer_mounts(
+    {
+        OPENUI_RENDERER: MOUNT_OPENUI,
+        CONTROLLED_HTML_RENDERER: MOUNT_CONTROLLED_HTML,
+        STATIC_SVG_RENDERER: MOUNT_CONTROLLED_HTML,
+        TEXT_RENDERER: MOUNT_TEXT,
+    }
 )
 RENDERER_UNAVAILABLE = "renderer-unavailable"
 RENDERER_FAILED = "renderer-failed"
@@ -73,19 +105,16 @@ SOURCE_KINDS: tuple[str, ...] = ("study_thread", "learning_unit")
 SOURCE_KEYS: tuple[str, ...] = ("kind", "id", "documentId", "contentRevisionId")
 ACTIVITY_EFFECT = "none"
 TRACE_RENDERER_KEYS: tuple[str, ...] = (
-    "renderer", "capabilityId", "rendererChain", "fallbackChain", "reasonCodes",
+    "renderer", "mount", "capabilityId",
+    "rendererChain", "mountChain", "fallbackChain", "reasonCodes",
 )
 SELECTION_DOCUMENT_KEYS: tuple[str, ...] = (
-    "rendererVersion", "activityEffect", "renderer", "capabilityId",
+    "rendererVersion", "activityEffect", "renderer", "mount", "capabilityId",
     "activity", "revision", "learnerAction", "provenance",
     "fallback", "steps", "text", "trace",
 )
 MAX_SOURCE_ID_LENGTH = 200
 MAX_REFERENCE_LENGTH = 80
-
-
-class LearningUIRendererError(ValueError):
-    """A renderer selection outside the closed renderer contract."""
 
 
 def _reference(value: Any, label: str, limit: int = MAX_REFERENCE_LENGTH) -> str:
@@ -302,90 +331,6 @@ class RendererIdentity:
 
 
 @dataclass(frozen=True, slots=True)
-class TextFallback:
-    """Text blocks plus the completeness verdict of their owner, unchanged."""
-
-    blocks: tuple[Mapping[str, Any], ...]
-    completeness: Mapping[str, Any]
-    text_alternative: str | None = None
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.blocks, tuple) or not self.blocks:
-            raise LearningUIRendererError("text fallback must carry at least one block")
-        for block in self.blocks:
-            if not isinstance(block, Mapping):
-                raise LearningUIRendererError("text fallback blocks must be mappings")
-        if not isinstance(self.completeness, Mapping):
-            raise LearningUIRendererError("text fallback needs the owner's verdict")
-        for key in ("complete", "recall", "diagnostic", "missingConcepts"):
-            if key not in self.completeness:
-                raise LearningUIRendererError(
-                    f"text fallback verdict is missing the owner's {key}"
-                )
-
-    @property
-    def complete(self) -> bool:
-        return self.completeness["complete"] is True
-
-    @property
-    def diagnostic(self) -> str:
-        return str(self.completeness["diagnostic"])
-
-    def document(self) -> dict[str, Any]:
-        return {
-            "blocks": [dict(block) for block in self.blocks],
-            "complete": self.complete,
-            "recall": self.completeness["recall"],
-            "threshold": self.completeness["threshold"],
-            "diagnostic": self.diagnostic,
-            "missingConcepts": list(self.completeness["missingConcepts"]),
-            "textAlternative": self.text_alternative,
-        }
-
-
-def text_fallback(
-    summary_markdown: str,
-    points: Sequence[str],
-    *,
-    text_alternative: str | None = None,
-    required_concepts: Sequence[str] | None = None,
-) -> TextFallback:
-    """The text renderer's content and its completeness, both from their owners.
-
-    ``build_fallback_blocks`` decides the blocks and
-    ``assess_fallback_completeness`` decides whether they still carry the
-    explanation's concepts. The caller gives the owner something to measure —
-    the text alternative or the concepts the visual would have shown — because
-    with neither the owner's answer means "nobody said what to keep".
-    """
-
-    if not isinstance(summary_markdown, str):
-        raise LearningUIRendererError("text fallback needs a summary string")
-    if required_concepts is None and not text_alternative:
-        raise LearningUIRendererError(
-            "text fallback needs concepts or a text alternative to measure"
-        )
-    blocks = build_fallback_blocks(
-        summary_markdown, list(points), text_alternative=text_alternative
-    )
-    rendered = "\n".join(
-        str(block["props"].get("text", ""))
-        for block in blocks
-        if block["component"] == "markdown"
-    )
-    completeness = assess_fallback_completeness(
-        rendered,
-        text_alternative=text_alternative,
-        required_concepts=required_concepts,
-    )
-    return TextFallback(
-        blocks=tuple(blocks),
-        completeness=completeness,
-        text_alternative=text_alternative,
-    )
-
-
-@dataclass(frozen=True, slots=True)
 class RendererFallback:
     """Why this activity is not on the renderer that was asked for first.
 
@@ -509,21 +454,40 @@ class RendererSelection:
     def degraded(self) -> bool:
         return self.fallback is not None
 
+    @property
+    def mount(self) -> str | None:
+        """How the client mounts this renderer; a family's shell, not its content."""
+
+        return None if self.renderer is None else RENDERER_MOUNTS[self.renderer]
+
     def trace_document(self) -> dict[str, Any]:
         """The runtime trace, with the renderer facts added beside its keys.
 
         Every key :meth:`LearningUIRuntimeTrace.to_document` emits is emitted
-        unchanged, so a runtime trace reader reads this one too.
+        unchanged, so a runtime trace reader reads this one too. ``renderer`` is
+        the capability family's renderer; ``mount`` is what the client actually
+        mounts, so a static SVG rendered inside the frozen iframe shell reads as
+        ``static_svg`` and ``controlled_html`` at once instead of two names for
+        one thing. ``reasonCodes`` is the whole answer to "why degraded": every
+        skipped rung plus the top-level fallback reason, deduplicated.
         """
 
         document = self.trace.to_document()
         document["renderer"] = self.renderer
+        document["mount"] = self.mount
         document["capabilityId"] = self.capability_id
         document["rendererChain"] = [step.renderer for step in self.steps]
-        document["fallbackChain"] = [step.capability_id for step in self.steps]
-        document["reasonCodes"] = [
-            step.reason for step in self.steps if step.reason is not None
+        document["mountChain"] = [
+            RENDERER_MOUNTS[step.renderer] for step in self.steps
         ]
+        document["fallbackChain"] = [step.capability_id for step in self.steps]
+        reasons: list[str] = []
+        for code in [step.reason for step in self.steps] + [
+            self.fallback.reason if self.fallback is not None else None
+        ]:
+            if code is not None and code not in reasons:
+                reasons.append(code)
+        document["reasonCodes"] = reasons
         return document
 
     def document(self) -> dict[str, Any]:
@@ -531,6 +495,7 @@ class RendererSelection:
             "rendererVersion": RENDERER_VERSION,
             "activityEffect": ACTIVITY_EFFECT,
             "renderer": self.renderer,
+            "mount": self.mount,
             "capabilityId": self.capability_id,
             "activity": self.identity.document(),
             "revision": {
@@ -624,9 +589,13 @@ class RendererRestore:
 
 
 def _candidate_chain(chain: Sequence[str]) -> tuple[str, ...]:
-    """The chain to walk, ending at the contract's own text capability.
+    """The chain to walk: the caller's rungs first, then the registry's own.
 
-    The registry supplies the order; the last resort is
+    The caller's ``chain`` picks where the walk starts and in what order those
+    rungs are tried; it cannot replace the registry's tail. Every rung's
+    :attr:`VisualCapability.fallback_ids` are appended breadth-first, so a
+    capability the registry already declares as a fallback is never dropped just
+    because the caller named only the first one. The last resort is
     :data:`app.services.learning_ui_contract.TEXT_FALLBACK_ID`, so "degrade to
     text" means the same entry no matter which renderer ran out.
     """
@@ -641,6 +610,17 @@ def _candidate_chain(chain: Sequence[str]) -> tuple[str, ...]:
             candidates.append(capability_id)
     if not candidates:
         raise LearningUIRendererError("chain must name at least one capability")
+    index = 0
+    while index < len(candidates):
+        capability = capability_by_id(candidates[index])
+        if capability is None:
+            raise LearningUIRendererError(
+                f"chain names an unregistered capability: {candidates[index]}"
+            )
+        for fallback_id in capability.fallback_ids:
+            if fallback_id not in candidates:
+                candidates.append(fallback_id)
+        index += 1
     if not any(
         renderer_for_capability(capability_id) == TEXT_RENDERER
         for capability_id in candidates
@@ -670,6 +650,8 @@ def select_renderer(
 
     if not isinstance(identity, RendererIdentity):
         raise LearningUIRendererError("selection needs a RendererIdentity")
+    if text is not None and not isinstance(text, TextFallback):
+        raise LearningUIRendererError("selection text must be a TextFallback")
     usable = _renderer_kinds(available, "available renderers")
     broken = _renderer_kinds(failed, "failed renderers")
     if capability_reason is not None:
@@ -766,9 +748,14 @@ __all__ = [
     "CONTROLLED_HTML_RENDERER",
     "FAMILY_RENDERERS",
     "LearningUIRendererError",
+    "MOUNT_CONTROLLED_HTML",
+    "MOUNT_KINDS",
+    "MOUNT_OPENUI",
+    "MOUNT_TEXT",
     "OPENUI_RENDERER",
     "RENDERER_FALLBACK_REASONS",
     "RENDERER_KINDS",
+    "RENDERER_MOUNTS",
     "RENDERER_VERSION",
     "RESTORE_REASONS",
     "SELECTION_DOCUMENT_KEYS",
@@ -791,4 +778,5 @@ __all__ = [
     "select_renderer",
     "text_fallback",
     "validate_family_renderers",
+    "validate_renderer_mounts",
 ]
