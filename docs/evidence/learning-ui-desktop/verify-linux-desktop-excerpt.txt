@@ -1,0 +1,46 @@
+# bash scripts/verify-linux.sh --desktop (log excerpt; full log .logs/verify-linux-iu07b.log)
+  ✔ console 汇总里带缺口条数 (0.168354ms)
+  ✔ evidence-capture 失败同样保留缺口（两个失败类别都不丢） (0.148971ms)
+  ✔ 没有缺口时也写 evidenceGaps: []，下游可以无条件读 (0.125613ms)
+  ✔ 失败前已经写下的缺口文件本身不被覆盖（只读它们，不重写） (0.462577ms)
+✔ #529 失败证据保留累计缺口 (2.402524ms)
+✔ resolveChromiumExecutable prefers CHROMIUM_BIN without probing PATH (0.141902ms)
+✔ resolveChromiumExecutable finds a PATH browser or the Playwright headless shell (0.116641ms)
+ℹ tests 144
+ℹ suites 24
+ℹ pass 144
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 660.802752
+PASS: doctor backend=3065374 port=3187 version=v0.2-alpha.2 browser_mode=1
+PASS: browser result (primary) result=PASS assertions={"passed":85,"failed":0,"skipped":0}
+PASS: doctor backend=3066625 port=3187 version=v0.2-alpha.2 browser_mode=1
+PASS: browser result (restart) result=PASS assertions={"passed":35,"failed":0,"skipped":0}
+PASS: Linux MyGo history readback (WebKitGTK, dev HTTP)
+backend_pid_before=3065374
+backend_pid_after=3066625
+data_root=/home/redpoq/code/wt-iu07b-desktop/.logs/verify-backend-flow/20261223-004133-3065340/repo/data
+browser_driver=playwright
+browser_profile_mode=clean
+browser_profile_isolated=NO
+NOTE: driver is playwright, so no per-phase profile evidence exists; this run cannot be counted as isolated ego evidence.
+result=PASS
+document_id=doc_0473566fb3024397af44830c0e977cbe
+learning_unit_id=doc_0473566fb3024397af44830c0e977cbe-initial_2a74c71d35cd4208a5b4750f51bacd77-lu-0001
+thread_id=thread-d023c861688b4f3d8d7d2a4ef05e7ac5
+note_id=note-b977fdcada964f0f8b1857642f71d847
+note_revision=2
+browser=PASS
+restart_recovery=PASS
+linux_history=PASS
+backend_pid_before=3065374
+backend_pid_after=3066625
+data_root=/home/redpoq/code/wt-iu07b-desktop/.logs/verify-backend-flow/20261223-004133-3065340/repo/data
+browser_driver=playwright
+browser_profile_mode=clean
+browser_profile_isolated=NO
+PASS
+evidence: /home/redpoq/code/wt-iu07b-desktop/.logs/verify-backend-flow/20261223-004133-3065340
+with-accept-port: released /home/redpoq/code/zhifan-learning/.git/zf-accept-pair.lock (pid 3062364), command exit 0

@@ -1,0 +1,5 @@
+{
+  "status": 200,
+  "contentType": "application/json",
+  "body": "{\"id\":\"activity-613129a6108e451dbbe11842b3d64ac4\",\"activityKind\":\"practice\",\"title\":\"IU-07b review desktop activity probe\",\"status\":\"completed\",\"startedAt\":\"2026-12-22T17:14:00+00:00\",\"endedAt\":\"2026-12-22T17:14:00+00:00\",\"durationSeconds\":null,\"timezone\":null,\"createdAt\":\"2026-12-22T17:14:00+00:00\",\"updatedAt\":\"2026-12-22T17:14:00+00:00\",\"resources\":[{\"kind\":\"document\",\"id\":\"doc_ae22b6601cc9496f946da9becd72dd1c\",\"revision\":null}],\"goalIds\":[]}"
+}

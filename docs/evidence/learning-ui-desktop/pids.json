@@ -1,0 +1,185 @@
+{
+  "run_id": "20261223-0119-review",
+  "started_at": "2026-12-22T17:13:58.651064+00:00",
+  "first_run": {
+    "host_pid": 3220392,
+    "pids_after_ready": [
+      {
+        "pid": 3220392,
+        "cmdline": "/home/redpoq/code/wt-iu07b-desktop/.logs/iu07b-build/zhifan-desktop"
+      },
+      {
+        "pid": 3220411,
+        "cmdline": "/usr/lib/webkitgtk-6.0/WebKitNetworkProcess 1 16"
+      },
+      {
+        "pid": 3220413,
+        "cmdline": "/usr/bin/bwrap --args 28 -- /usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220414,
+        "cmdline": "/usr/bin/bwrap --args 28 -- /usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220415,
+        "cmdline": "/usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220418,
+        "cmdline": "/usr/bin/bwrap --args 24 -- /usr/lib/webkitgtk-6.0/WebKitWebProcess 4 15"
+      },
+      {
+        "pid": 3220419,
+        "cmdline": "/usr/bin/bwrap --args 24 -- /usr/lib/webkitgtk-6.0/WebKitWebProcess 4 15"
+      },
+      {
+        "pid": 3220420,
+        "cmdline": "/usr/lib/webkitgtk-6.0/WebKitWebProcess 4 15"
+      },
+      {
+        "pid": 3220456,
+        "cmdline": "/home/redpoq/code/wt-iu07b-desktop/backend/.venv/bin/python -u -m app.ipc_worker"
+      }
+    ]
+  },
+  "ids": {
+    "documentId": "doc_ae22b6601cc9496f946da9becd72dd1c",
+    "threadId": "thread-92e4af3341284246a56c0ef0c5d7f2fc",
+    "unitId": "doc_ae22b6601cc9496f946da9becd72dd1c-initial_2fae39742e62434781f985a6083d57c0-lu-0001",
+    "activityId": "activity-613129a6108e451dbbe11842b3d64ac4"
+  },
+  "first_run_stop": {
+    "label": "first-run",
+    "host_pid": 3220392,
+    "pgid": 3220392,
+    "pids_before": [
+      {
+        "pid": 3220392,
+        "cmdline": "/home/redpoq/code/wt-iu07b-desktop/.logs/iu07b-build/zhifan-desktop"
+      },
+      {
+        "pid": 3220411,
+        "cmdline": "/usr/lib/webkitgtk-6.0/WebKitNetworkProcess 1 16"
+      },
+      {
+        "pid": 3220413,
+        "cmdline": "/usr/bin/bwrap --args 28 -- /usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220414,
+        "cmdline": "/usr/bin/bwrap --args 28 -- /usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220415,
+        "cmdline": "/usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220418,
+        "cmdline": "/usr/bin/bwrap --args 24 -- /usr/lib/webkitgtk-6.0/WebKitWebProcess 4 15"
+      },
+      {
+        "pid": 3220419,
+        "cmdline": "/usr/bin/bwrap --args 24 -- /usr/lib/webkitgtk-6.0/WebKitWebProcess 4 15"
+      },
+      {
+        "pid": 3220420,
+        "cmdline": "/usr/lib/webkitgtk-6.0/WebKitWebProcess 4 15"
+      },
+      {
+        "pid": 3220456,
+        "cmdline": "/home/redpoq/code/wt-iu07b-desktop/backend/.venv/bin/python -u -m app.ipc_worker"
+      }
+    ],
+    "remaining_after_stop": [],
+    "reserved_port_lines": [],
+    "host_exit": 0
+  },
+  "restart_run": {
+    "host_pid": 3220880,
+    "pids_after_ready": [
+      {
+        "pid": 3220880,
+        "cmdline": "/home/redpoq/code/wt-iu07b-desktop/.logs/iu07b-build/zhifan-desktop"
+      },
+      {
+        "pid": 3220896,
+        "cmdline": "/usr/lib/webkitgtk-6.0/WebKitNetworkProcess 1 16"
+      },
+      {
+        "pid": 3220898,
+        "cmdline": "/usr/bin/bwrap --args 28 -- /usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220899,
+        "cmdline": "/usr/bin/bwrap --args 28 -- /usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220900,
+        "cmdline": "/usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220903,
+        "cmdline": "/usr/bin/bwrap --args 24 -- /usr/lib/webkitgtk-6.0/WebKitWebProcess 4 18"
+      },
+      {
+        "pid": 3220904,
+        "cmdline": "/usr/bin/bwrap --args 24 -- /usr/lib/webkitgtk-6.0/WebKitWebProcess 4 18"
+      },
+      {
+        "pid": 3220905,
+        "cmdline": "/usr/lib/webkitgtk-6.0/WebKitWebProcess 4 18"
+      },
+      {
+        "pid": 3220943,
+        "cmdline": "/home/redpoq/code/wt-iu07b-desktop/backend/.venv/bin/python -u -m app.ipc_worker"
+      }
+    ]
+  },
+  "second_run_stop": {
+    "label": "restart-run",
+    "host_pid": 3220880,
+    "pgid": 3220880,
+    "pids_before": [
+      {
+        "pid": 3220880,
+        "cmdline": "/home/redpoq/code/wt-iu07b-desktop/.logs/iu07b-build/zhifan-desktop"
+      },
+      {
+        "pid": 3220896,
+        "cmdline": "/usr/lib/webkitgtk-6.0/WebKitNetworkProcess 1 16"
+      },
+      {
+        "pid": 3220898,
+        "cmdline": "/usr/bin/bwrap --args 28 -- /usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220899,
+        "cmdline": "/usr/bin/bwrap --args 28 -- /usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220900,
+        "cmdline": "/usr/bin/xdg-dbus-proxy --args=24"
+      },
+      {
+        "pid": 3220903,
+        "cmdline": "/usr/bin/bwrap --args 24 -- /usr/lib/webkitgtk-6.0/WebKitWebProcess 4 18"
+      },
+      {
+        "pid": 3220904,
+        "cmdline": "/usr/bin/bwrap --args 24 -- /usr/lib/webkitgtk-6.0/WebKitWebProcess 4 18"
+      },
+      {
+        "pid": 3220905,
+        "cmdline": "/usr/lib/webkitgtk-6.0/WebKitWebProcess 4 18"
+      },
+      {
+        "pid": 3220943,
+        "cmdline": "/home/redpoq/code/wt-iu07b-desktop/backend/.venv/bin/python -u -m app.ipc_worker"
+      }
+    ],
+    "remaining_after_stop": [],
+    "reserved_port_lines": [],
+    "host_exit": 0
+  },
+  "finished_at": "2026-12-22T17:14:10.901145+00:00"
+}

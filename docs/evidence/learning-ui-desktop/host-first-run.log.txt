@@ -1,0 +1,22 @@
+zhifan-desktop: serving /home/redpoq/code/wt-iu07b-desktop/frontend/dist at mygo://localhost/
+zhifan-desktop: navigated to mygo://localhost/ after 118ms
+zhifan-desktop: ready mode=release after 131ms
+zhifan-desktop: diag frontend.workspace_visible
+2026-12-23 01:13:59,570 INFO app.services.agent.runtime_assembly: agent runtime assembly started in background (business ready does not wait)
+2026-12-23 01:13:59,571 INFO app.services.agent.runtime_assembly: no bundled DSH runtime available: No module named 'deepseek_harness_runtime'
+2026-12-23 01:13:59,571 WARNING app.services.agent.runtime_assembly: agent runtime assembly rejected: no usable DSH executable (no_runtime)
+2026-12-23 01:13:59,580 INFO app.services.agent.legacy_provider_migration: legacy desktop llm was not imported: skipped_disabled
+2026-12-23 01:13:59,580 INFO app.main: legacy desktop llm migration: skipped_disabled
+zhifan-desktop: diag frontend.settled ok=true requests=6
+zhifan-desktop: navigated to mygo://localhost/threads/thread-92e4af3341284246a56c0ef0c5d7f2fc after 1.733s
+zhifan-desktop: ready mode=release after 1.734s
+zhifan-desktop: diag frontend.workspace_visible
+zhifan-desktop: diag frontend.settled ok=true requests=2
+zhifan-desktop: navigated to mygo://localhost/ after 3.225s
+zhifan-desktop: ready mode=release after 3.226s
+zhifan-desktop: diag frontend.workspace_visible
+zhifan-desktop: diag frontend.settled ok=true requests=7
+zhifan-desktop: navigated to mygo://localhost/ after 4.243s
+zhifan-desktop: ready mode=release after 4.247s
+zhifan-desktop: diag frontend.workspace_visible
+zhifan-desktop: diag frontend.settled ok=true requests=7

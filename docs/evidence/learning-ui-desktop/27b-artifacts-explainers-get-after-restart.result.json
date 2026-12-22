@@ -1,0 +1,5 @@
+{
+  "status": 404,
+  "contentType": "application/json",
+  "body": "{\"detail\":{\"code\":\"RESOURCE_NOT_FOUND\",\"message\":\"该章节还没有生成讲解。\"}}"
+}
