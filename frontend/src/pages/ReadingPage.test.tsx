@@ -1,11 +1,15 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReadingPage } from './ReadingPage'
-import { getLearningUnitReading } from '@/lib/api'
-import type { ReadingResponse } from '@/lib/api-types'
+import { getLearningUnitReading, getLearningUnits } from '@/lib/api'
+import type { LearningUnitResponse, ReadingResponse } from '@/lib/api-types'
+import { findOrCreateUnitThread } from '@/lib/study-thread/open-unit-thread'
 
-vi.mock('@/lib/api', () => ({ getLearningUnitReading: vi.fn() }))
+vi.mock('@/lib/api', () => ({ getLearningUnitReading: vi.fn(), getLearningUnits: vi.fn() }))
+
+vi.mock('@/lib/study-thread/open-unit-thread', () => ({ findOrCreateUnitThread: vi.fn() }))
 
 const text = `def f():\n    value = '<script>not executed</script>'\n\treturn value\n\n${'long paragraph '.repeat(300)}\nName | Value\nfile.png | 42`
 const fixture: ReadingResponse = {
@@ -28,7 +32,13 @@ function renderReader(chunk = 'old-chunk') {
     <Route path="/recall/:documentId/:unitId" element={<p>Recall page</p>} />
     <Route path="/history/:documentId" element={<p>History page</p>} />
     <Route path="/analysis/:documentId" element={<p>Analysis page</p>} />
+    <Route path="/threads/:threadId" element={<ThreadProbe />} />
   </Routes></MemoryRouter>)
+}
+
+function ThreadProbe() {
+  const location = useLocation()
+  return <p data-testid="thread">{location.pathname}</p>
 }
 
 beforeEach(() => {
@@ -125,5 +135,43 @@ describe('revision-scoped reader', () => {
 
     resolvePromise(fixture)
     await screen.findByRole('heading', { name: 'Reading document', level: 1 })
+  })
+})
+
+describe('learning here inside an organized chapter', () => {
+  const ORGANIZED_UNIT: LearningUnitResponse = {
+    id: 'old-unit',
+    documentId: 'doc',
+    title: 'Repeated chapter [markdown:10]',
+    summary: '摘要',
+    keyPoints: [],
+    difficulties: [],
+    sourceRefs: [{ page: 1, excerpt: '原文', chunkId: 'old-chunk' }],
+    status: 'active',
+    sectionKey: 'Repeated chapter [markdown:10]',
+  }
+
+  beforeEach(() => {
+    vi.mocked(getLearningUnitReading).mockResolvedValue(fixture)
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'doc', units: [ORGANIZED_UNIT], total: 1 })
+    vi.mocked(findOrCreateUnitThread).mockResolvedValue('thread-organized')
+  })
+
+  it('opens the existing thread of this unit and lands on it', async () => {
+    renderReader()
+    await userEvent.click(await screen.findByTestId('learn-here'))
+
+    expect(await screen.findByTestId('thread')).toHaveTextContent('/threads/thread-organized')
+    // 已组织资料不再组织一次，直接复用既有先找后建。
+    expect(getLearningUnits).toHaveBeenCalledWith('doc')
+    expect(vi.mocked(findOrCreateUnitThread).mock.calls[0][0].id).toBe('old-unit')
+  })
+
+  it('does not write anything until the action is clicked', async () => {
+    renderReader()
+    await screen.findByRole('heading', { name: 'Reading document', level: 1 })
+
+    expect(getLearningUnits).not.toHaveBeenCalled()
+    expect(findOrCreateUnitThread).not.toHaveBeenCalled()
   })
 })

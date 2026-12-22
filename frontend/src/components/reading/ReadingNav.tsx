@@ -1,4 +1,5 @@
 import { readingStatusLabel } from '@/lib/reading-status-labels'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -15,9 +16,11 @@ type ReadingNavProps = {
   documentId?: string
   unitId?: string
   reading: ReadingResponse | null
+  /** 阅读页自己的常驻主动作（「在此处学习」，#1185）；排在本行其他动作之前。 */
+  primaryAction?: ReactNode
 }
 
-export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
+export function ReadingNav({ documentId, unitId, reading, primaryAction }: ReadingNavProps) {
   const statusBadge = () => {
     if (!reading) return null
     switch (reading.status) {
@@ -68,6 +71,7 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {primaryAction}
           {documentId && (
             <Button variant="ghost" asChild className="gap-1.5">
               <Link to={`/history/${documentId}`}>
