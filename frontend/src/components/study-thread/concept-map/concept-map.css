@@ -33,8 +33,33 @@
   stroke: var(--warning-text, var(--secondary));
 }
 
-.concept-map-relation[data-selected="true"] .concept-map-relation-path,
+/* Stable tone per relation type; the data attribute is the assertion surface. */
+.concept-map-relation--prerequisite .concept-map-relation-path {
+  stroke: var(--primary);
+}
+
+.concept-map-relation--contrast .concept-map-relation-path {
+  stroke: var(--warning-text, var(--secondary));
+}
+
+.concept-map-relation--association .concept-map-relation-path {
+  stroke: var(--success-text);
+}
+
+.concept-map-relation--co_occurrence .concept-map-relation-path {
+  stroke: var(--field-border);
+}
+
+.concept-map-relation--other .concept-map-relation-path {
+  stroke: var(--border-strong, var(--field-border));
+}
+
 .concept-map-relation:focus-visible .concept-map-relation-path {
+  stroke: var(--primary);
+  stroke-width: 2.25;
+}
+
+.concept-map-relation[data-selected="true"] .concept-map-relation-path {
   stroke: var(--primary);
   stroke-width: 2.25;
 }
@@ -52,6 +77,27 @@
 
 .concept-map-relation--unconfirmed .concept-map-relation-meta {
   fill: var(--warning-text, var(--secondary));
+}
+
+.concept-map-relation-type {
+  fill: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 3px;
+}
+
+.concept-map-relation[data-relation-type-tone="prerequisite"] .concept-map-relation-type {
+  fill: var(--primary);
+}
+
+.concept-map-relation[data-relation-type-tone="contrast"] .concept-map-relation-type {
+  fill: var(--warning-text, var(--secondary));
+}
+
+.concept-map-relation[data-relation-type-tone="association"] .concept-map-relation-type {
+  fill: var(--success-text);
 }
 
 .concept-map-node {
@@ -81,6 +127,17 @@
 .concept-map-node:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+.concept-map-node[data-focused="true"] {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  box-shadow: var(--shadow-card, none);
+}
+
+.concept-map-node[data-uncertainty-tone="unknown"],
+.concept-map-node[data-uncertainty-tone="unavailable"] {
+  border-style: dotted;
 }
 
 .concept-map-node-label {
@@ -124,4 +181,47 @@
 .concept-map-node[data-overlay-state="untouched"] .concept-map-node-state {
   border-style: dashed;
   border-color: var(--border-strong, var(--field-border));
+}
+
+.concept-map-node[data-overlay-state="unavailable"] .concept-map-node-state {
+  border-style: dotted;
+  border-color: var(--border-strong, var(--field-border));
+  color: var(--secondary);
+}
+
+.concept-map-node-uncertainty {
+  align-self: flex-start;
+  border: 1px dotted var(--warning-text, var(--border));
+  border-radius: 999px;
+  padding: 1px 6px;
+  color: var(--warning-text, var(--secondary));
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.concept-map-relation-type-chip {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-bg);
+  padding: 1px 8px;
+}
+
+.concept-map-relation-type-chip--prerequisite {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.concept-map-relation-type-chip--contrast {
+  border-color: var(--warning-border);
+  color: var(--warning-text);
+}
+
+.concept-map-relation-type-chip--association {
+  border-color: var(--success-text);
+  color: var(--success-text);
+}
+
+.concept-map-relation-type-chip--co_occurrence {
+  border-color: var(--field-border);
+  color: var(--secondary);
 }

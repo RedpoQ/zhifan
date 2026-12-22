@@ -31,9 +31,7 @@ function zoom(camera: Camera, anchor: Point, factor: number, minimum: number): C
   return { scale, x: anchor.x + (camera.x - anchor.x) * ratio, y: anchor.y + (camera.y - anchor.y) * ratio }
 }
 
-function accentToneOf(node: MapNode, release: UnitRelease | null | undefined): string | null {
-  if (node.kind === 'difficulty') return 'difficulty'
-  if (node.kind !== 'unit') return null
+function accentToneOf(release: UnitRelease | null | undefined): string | null {
   if (release?.isBlindSpot) return 'blind_spot'
   if (release?.state === 'released') return 'released'
   if (release?.state === 'learning' || release?.state === 'consolidating') return 'active'
@@ -49,20 +47,16 @@ function MapNodeButton({ node, releases, currentUnitId, busy, onOpen, onFocus }:
   onFocus: (node: MapNode) => void
 }) {
   const release = releases.get(node.unit.id)
-  const isCurrent = node.kind === 'unit' && Boolean(currentUnitId) && node.unit.id === currentUnitId
-  const isBlindSpot = node.kind === 'unit' && Boolean(release?.isBlindSpot)
-  const accentTone = accentToneOf(node, release)
-  let status = ''
-  if (node.kind === 'unit') {
-    status = release
-      ? `${releaseStatePresentation(release.state).symbol} ${releaseStatePresentation(release.state).label}${release.isBlindSpot ? ' · 盲区' : ''}`
-      : releases.has(node.unit.id) ? RELEASE_UNAVAILABLE : '正在读取释放状态…'
-  }
+  const isCurrent = Boolean(currentUnitId) && node.unit.id === currentUnitId
+  const isBlindSpot = Boolean(release?.isBlindSpot)
+  const accentTone = accentToneOf(release)
+  const status = release
+    ? `${releaseStatePresentation(release.state).symbol} ${releaseStatePresentation(release.state).label}${release.isBlindSpot ? ' · 盲区' : ''}`
+    : releases.has(node.unit.id) ? RELEASE_UNAVAILABLE : '正在读取释放状态…'
   const activate = () => { if (!busy) onOpen(node.unit) }
   return (
     <g
       className="knowledge-map-node"
-      data-kind={node.kind}
       data-current={isCurrent ? 'true' : undefined}
       data-blind-spot={isBlindSpot ? 'true' : undefined}
       role="button"
@@ -113,7 +107,7 @@ const MapBranches = memo(function MapBranches({ page, releases, currentUnitId, o
   onOpen: (unit: LearningUnitResponse) => void
   onFocus: (node: MapNode) => void
 }) {
-  return page.branches.map(({ parent, children }) => {
+  return page.branches.map(({ parent }) => {
     const release = releases.get(parent.unit.id)
     const isCurrentBranch = Boolean(currentUnitId) && parent.unit.id === currentUnitId
     const dimmed = Boolean(onlyBlindSpots && !release?.isBlindSpot)
@@ -124,15 +118,7 @@ const MapBranches = memo(function MapBranches({ page, releases, currentUnitId, o
         data-current-branch={isCurrentBranch ? 'true' : undefined}
         data-dimmed={dimmed ? 'true' : undefined}
       >
-        {children.map((child) => {
-          const startY = parent.y + parent.height / 2
-          const endY = child.y + child.height / 2
-          return <path key={child.id} d={`M ${parent.width} ${startY} H ${parent.width + 32} V ${endY} H ${child.x}`} />
-        })}
         <MapNodeButton node={parent} {...{ releases, currentUnitId, busy, onOpen, onFocus }} />
-        {children.map((child) => (
-          <MapNodeButton key={child.id} node={child} {...{ releases, currentUnitId, busy, onOpen, onFocus }} />
-        ))}
       </g>
     )
   })
@@ -289,7 +275,7 @@ export function KnowledgeMapCanvas({ page, releases, currentUnitId, onlyBlindSpo
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="size-2.5 rounded-full bg-[var(--warning-text)]" aria-hidden="true" />
-            盲区/难点
+            盲区
           </span>
         </div>
       </div>
