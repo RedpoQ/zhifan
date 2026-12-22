@@ -13,6 +13,11 @@ external learning record, one confirmed note and their link; the transaction
 and the ordering live in ``external_capture_service``, so this module still only
 validates, calls the application layer and maps errors.
 
+``POST /notes/from-selection`` is the single command that turns one verified
+reading selection into a note with its frozen source location. The selection is
+re-verified by ``selection_context.resolve_selection``, so this layer declares the
+wire shape and maps that owner's frozen codes instead of repeating its checks.
+
 Body updates and saves with an external source require ``idempotencyKey``. It
 lets a retried save return the result without creating another revision.
 Organization writes (folder moves, tag and goal links) are set operations and
@@ -24,9 +29,14 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Path, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.services import external_capture_service as capture, note_service as service
+from app.services import (
+    external_capture_service as capture,
+    note_service as service,
+    note_source_anchor as anchor,
+)
+from app.services.agent.run_errors import AgentError
 
 router = APIRouter(tags=["notes"])
 
@@ -86,6 +96,41 @@ class AttachExternalSourceRequest(BaseModel):
     expectedRevision: int = Field(ge=1)
 
 
+class ReadingSelectionPayload(BaseModel):
+    """The reading location one excerpt names (wire shape only).
+
+    Every field is optional here on purpose: a descriptor without a revision or
+    with an out-of-range quote is a domain refusal, and the selection owner
+    (``selection_context.resolve_selection``) explains which field it refused. A
+    required field would answer with this layer's generic validation body and
+    lose that reason.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    documentId: str | None = Field(default=None, max_length=service.MAX_ID_LENGTH)
+    learningUnitId: str | None = Field(default=None, max_length=service.MAX_ID_LENGTH)
+    contentRevisionId: str | None = Field(
+        default=None, max_length=service.MAX_ID_LENGTH
+    )
+    blockId: str | None = Field(default=None, max_length=service.MAX_ID_LENGTH)
+    charStart: int | None = None
+    charEnd: int | None = None
+    quote: str | None = None
+
+
+class CreateExcerptNoteRequest(BaseModel):
+    """One reading selection becomes one note with its frozen source location.
+
+    ``bodyMarkdown`` is optional: omitted means the note starts from the verified
+    quote. The title is derived by the note domain, not sent by the client.
+    """
+
+    idempotencyKey: str = Field(min_length=1, max_length=200)
+    bodyMarkdown: str | None = None
+    selection: ReadingSelectionPayload
+
+
 class SaveExternalNoteRequest(BaseModel):
     """One pasted excerpt plus the note the learner confirms, saved together.
 
@@ -123,6 +168,30 @@ def _capture(fn, *args, **kwargs) -> Any:
         if exc.details:
             detail["details"] = exc.details
         raise HTTPException(status_code=exc.status, detail=detail) from exc
+
+
+_SELECTION_ERROR_STATUS: dict[str, int] = {
+    "VALIDATION_FAILED": 422,
+    "RESOURCE_NOT_FOUND": 404,
+    "STALE_CONTEXT": 409,
+    "REVISION_CONFLICT": 409,
+}
+
+
+def _excerpt(fn, *args, **kwargs) -> Any:
+    """A note write, plus the frozen codes the selection owner may refuse with.
+
+    ``_SELECTION_ERROR_STATUS`` is the Agent routes' code → status table narrowed
+    to those codes; an unknown code stays a server fault instead of a 4xx.
+    """
+    try:
+        return _call(fn, *args, **kwargs)
+    except AgentError as exc:
+        detail: dict[str, Any] = {"code": exc.code, "message": str(exc)}
+        detail.update(exc.detail)
+        raise HTTPException(
+            status_code=_SELECTION_ERROR_STATUS.get(exc.code, 500), detail=detail
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -217,6 +286,17 @@ def save_note_with_external_record(body: SaveExternalNoteRequest):
     )
 
 
+@router.post("/notes/from-selection")
+def create_note_excerpt(body: CreateExcerptNoteRequest):
+    """Excerpt one verified reading selection into a new note."""
+    return _excerpt(
+        anchor.create_note_excerpt,
+        selection=body.selection.model_dump(),
+        idempotency_key=body.idempotencyKey,
+        body_markdown=body.bodyMarkdown,
+    )
+
+
 @router.get("/notes")
 def list_notes(
     includeDeleted: bool = Query(default=False),
@@ -237,7 +317,11 @@ def list_notes(
 
 @router.get("/notes/{note_id}")
 def get_note(note_id: str, includeDeleted: bool = Query(default=False)):
-    return _call(service.get_note, note_id, include_deleted=includeDeleted)
+    return _call(
+        anchor.get_note_with_source_anchor,
+        note_id,
+        include_deleted=includeDeleted,
+    )
 
 
 @router.put("/notes/{note_id}")
