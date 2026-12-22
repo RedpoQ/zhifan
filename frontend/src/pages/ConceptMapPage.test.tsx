@@ -5,8 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   getLearningWorkspaceProjection,
   previewConceptCandidates,
+  type ConceptCandidate,
   type ConceptCandidateProjection,
   type ConceptMapOverlays,
+  type ConceptRelationCandidate,
   type LearningWorkspaceProjection,
 } from '@/lib/clients/study-threads'
 import { ConceptMapPage } from './ConceptMapPage'
@@ -329,6 +331,48 @@ function renderPage() {
       </Routes>
     </MemoryRouter>,
   )
+}
+
+function conceptNode(
+  id: string,
+  label: string,
+  overrides: Partial<ConceptCandidate> = {},
+): ConceptCandidate {
+  return {
+    id,
+    label,
+    description: null,
+    status: 'unconfirmed',
+    confirmed: false,
+    uncertainty: { state: 'unconfirmed', basis: 'candidate_only' },
+    origin: 'derived',
+    proposedBy: [],
+    sources: [{ sourceType: 'learning_unit', revision: 'rev-1', locator: { learningUnitId: 'unit-1' } }],
+    ...overrides,
+  }
+}
+
+function relationEdge(
+  id: string,
+  from: ConceptCandidate,
+  to: ConceptCandidate,
+  relationType = 'related_to',
+): ConceptRelationCandidate {
+  return {
+    id,
+    fromConceptId: from.id,
+    toConceptId: to.id,
+    fromLabel: from.label,
+    toLabel: to.label,
+    relationType,
+    expression: '',
+    status: 'unconfirmed',
+    confirmed: false,
+    uncertainty: { state: 'unconfirmed', basis: 'candidate_only' },
+    origin: 'derived',
+    proposedBy: [],
+    sources: [{ sourceType: 'learning_unit', revision: 'rev-1', locator: {} }],
+  }
 }
 
 describe('ConceptMapPage (#1158)', () => {
@@ -693,5 +737,247 @@ describe('ConceptMapPage (#1158)', () => {
     expect(screen.getByTestId('concept-map-stamp')).toHaveTextContent(
       '印章 sha256:unified',
     )
+  })
+
+  it('gives every relation type a stable tone on the default map', async () => {
+    const focus = conceptNode('c-focus', '中心')
+    const upstream = conceptNode('c-in', '上游')
+    const downstream = conceptNode('c-out', '下游')
+    getUnifiedMock.mockResolvedValue(
+      makeUnifiedProjection({
+        concepts: [focus, upstream, downstream],
+        relations: [
+          relationEdge('r-in', upstream, focus, 'prerequisite_for'),
+          relationEdge('r-out', focus, downstream, 'contrasts_with'),
+        ],
+      }),
+    )
+    renderPage()
+
+    const relations = await screen.findAllByTestId('concept-relation')
+    expect(relations.map((relation) => relation.getAttribute('data-relation-type'))).toEqual([
+      'prerequisite_for',
+      'contrasts_with',
+    ])
+    expect(relations.map((relation) => relation.getAttribute('data-relation-type-tone'))).toEqual([
+      'prerequisite',
+      'contrast',
+    ])
+    expect(relations[0]).toHaveClass('concept-map-relation--prerequisite')
+    expect(relations[1]).toHaveClass('concept-map-relation--contrast')
+    // The type badge belongs to the focused 1-hop view, not to the full map.
+    expect(screen.queryAllByTestId('concept-relation-type')).toHaveLength(0)
+  })
+
+  it('focuses the opened node and shows only its 1-hop in and out edges', async () => {
+    const focus = conceptNode('c-focus', '中心')
+    const upstream = conceptNode('c-in', '上游')
+    const downstream = conceptNode('c-out', '下游')
+    const faraway = conceptNode('c-far', '远端')
+    getUnifiedMock.mockResolvedValue(
+      makeUnifiedProjection({
+        concepts: [focus, upstream, downstream, faraway],
+        relations: [
+          relationEdge('r-in', upstream, focus, 'prerequisite_for'),
+          relationEdge('r-out', focus, downstream, 'contrasts_with'),
+          relationEdge('r-far', downstream, faraway, 'related_to'),
+        ],
+      }),
+    )
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: '中心，未确认，1 个来源' }))
+
+    const focusView = screen.getByTestId('concept-map-focus-view')
+    expect(focusView).toHaveAttribute('data-focus-concept-id', 'c-focus')
+    expect(screen.getByTestId('concept-map-focus-summary')).toHaveTextContent(
+      '聚焦「中心」：3 个 Concept · 2 条 1-hop 关系 · 相邻 Concept 2 个',
+    )
+    expect(screen.getByTestId('concept-map-canvas')).toHaveAttribute(
+      'data-focus-concept-id',
+      'c-focus',
+    )
+    const nodes = screen.getAllByTestId('concept-node')
+    expect(nodes.map((node) => node.getAttribute('data-concept-id'))).toEqual([
+      'c-focus',
+      'c-in',
+      'c-out',
+    ])
+    expect(nodes[0]).toHaveAttribute('data-focused', 'true')
+
+    // Only the edges that touch the focused node belong to the 1-hop view.
+    expect(screen.getAllByTestId('concept-relation')).toHaveLength(2)
+    const typeBadges = screen.getAllByTestId('concept-relation-type')
+    expect(typeBadges.map((badge) => badge.getAttribute('data-relation-type'))).toEqual([
+      'prerequisite_for',
+      'contrasts_with',
+    ])
+    expect(typeBadges.map((badge) => badge.getAttribute('data-relation-type-tone'))).toEqual([
+      'prerequisite',
+      'contrast',
+    ])
+    expect(typeBadges.map((badge) => badge.textContent)).toEqual(['前置', '对比'])
+    const legend = screen.getByTestId('concept-map-relation-type-legend')
+    expect(
+      within(legend)
+        .getAllByTestId('concept-map-relation-type-legend-item')
+        .map((item) => [item.getAttribute('data-relation-type'), item.getAttribute('data-relation-type-tone')]),
+    ).toEqual([
+      ['prerequisite_for', 'prerequisite'],
+      ['contrasts_with', 'contrast'],
+    ])
+  })
+
+  it('caps the 1-hop view at 12 concepts and can expand or return to the full map', async () => {
+    const focus = conceptNode('c-focus', '中心')
+    const neighbours = Array.from({ length: 14 }, (_, index) =>
+      conceptNode('n-' + index, '邻接 ' + index),
+    )
+    getUnifiedMock.mockResolvedValue(
+      makeUnifiedProjection({
+        concepts: [focus, ...neighbours],
+        relations: neighbours.map((neighbour, index) =>
+          relationEdge('r-' + index, focus, neighbour, 'related_to'),
+        ),
+      }),
+    )
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: '中心，未确认，1 个来源' }))
+    expect(screen.getAllByTestId('concept-node')).toHaveLength(12)
+    expect(screen.getByTestId('concept-map-focus-summary')).toHaveTextContent(
+      '相邻 Concept 14 个',
+    )
+
+    fireEvent.click(screen.getByTestId('concept-map-focus-expand'))
+    expect(screen.getAllByTestId('concept-node')).toHaveLength(15)
+    expect(screen.queryByTestId('concept-map-focus-expand')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('concept-map-focus-clear'))
+    expect(screen.queryByTestId('concept-map-focus-view')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('concept-node')).toHaveLength(15)
+    expect(screen.getByTestId('concept-map-canvas')).toHaveAttribute('data-focus-concept-id', '')
+  })
+
+  it('filters by the overlay difficulty state and by confirmed sources', async () => {
+    const difficult = conceptNode('c-difficult', '难点')
+    const inferred = conceptNode('c-model', '模型推断', {
+      sources: [{ sourceType: 'model_inference', revision: null, locator: {} }],
+    })
+    const plain = conceptNode('c-plain', '普通')
+    getUnifiedMock.mockResolvedValue(
+      makeUnifiedProjection({
+        concepts: [difficult, inferred, plain],
+        relations: [relationEdge('r-1', difficult, plain, 'related_to')],
+        evidenceOverlays: [
+          { ...OVERLAYS.concepts[0], conceptId: 'c-difficult', label: '难点', state: 'difficulty', stateLabel: '存在困难' },
+          { ...OVERLAYS.concepts[1], conceptId: 'c-plain', label: '普通' },
+        ],
+      }),
+    )
+    renderPage()
+
+    await screen.findAllByTestId('concept-node')
+    const difficulty = screen.getByTestId('concept-map-filter-difficulty')
+    expect(difficulty).toHaveTextContent('只看困难（1）')
+    expect(difficulty).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(difficulty)
+    expect(difficulty).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getAllByTestId('concept-node').map((node) => node.getAttribute('data-concept-id')),
+    ).toEqual(['c-difficult'])
+    expect(screen.queryAllByTestId('concept-relation')).toHaveLength(0)
+    fireEvent.click(difficulty)
+
+    const confirmed = screen.getByTestId('concept-map-filter-confirmed-source')
+    expect(confirmed).toHaveTextContent('只看已确认来源（2）')
+    fireEvent.click(confirmed)
+    expect(
+      screen.getAllByTestId('concept-node').map((node) => node.getAttribute('data-concept-id')),
+    ).toEqual(['c-difficult', 'c-plain'])
+    expect(screen.getAllByTestId('concept-relation')).toHaveLength(1)
+  })
+
+  it('renders unknown and unavailable states as explicit gaps instead of mastery', async () => {
+    const unknown = conceptNode('c-unknown', '未知概念', {
+      uncertainty: { state: 'unknown', basis: 'no_state_fact' },
+    })
+    const noOverlay = conceptNode('c-no-overlay', '无覆盖')
+    getUnifiedMock.mockResolvedValue(
+      makeUnifiedProjection({
+        concepts: [unknown, noOverlay],
+        relations: [],
+        activities: [],
+        evidenceOverlays: [],
+        objective: {
+          objectiveVersionId: null,
+          available: false,
+          actionText: null,
+          contentText: null,
+          criterionAcceptedTexts: [],
+          basis: 'thread.objectiveVersionId',
+        },
+      }),
+    )
+    renderPage()
+
+    expect(await screen.findByTestId('concept-map-overlay-objective-unavailable')).toHaveTextContent(
+      'Objective 关联不可用：当前投影没有可用的 ObjectiveVersion，不表示未对齐。',
+    )
+    expect(screen.getByTestId('concept-map-absent-state-note')).toHaveTextContent(
+      '状态未知与状态不可用只表示投影没有事实，不代表未掌握或已掌握。',
+    )
+
+    const unknownNode = await screen.findByRole('button', { name: '未知概念，状态未知，1 个来源' })
+    expect(unknownNode).toHaveAttribute('data-uncertainty-tone', 'unknown')
+    const unknownChip = within(unknownNode).getByTestId('concept-node-uncertainty')
+    expect(unknownChip).toHaveAttribute('data-uncertainty-tone', 'unknown')
+    expect(unknownChip).toHaveTextContent('状态未知 · 不表示未掌握')
+    expect(unknownNode.textContent ?? '').not.toMatch(/已掌握|未掌握$/)
+
+    const noOverlayNode = screen.getByRole('button', { name: '无覆盖，未确认，1 个来源' })
+    expect(noOverlayNode).toHaveAttribute('data-overlay-state', 'unavailable')
+    expect(within(noOverlayNode).getByTestId('concept-node-overlay-state')).toHaveTextContent(
+      '覆盖状态不可用',
+    )
+
+    fireEvent.click(noOverlayNode)
+    expect(await screen.findByTestId('concept-map-overlay-unavailable')).toHaveTextContent(
+      '覆盖状态不可用：当前投影没有该 Concept 的活动与观察事实，不表示未掌握。',
+    )
+  })
+
+  it('marks an unavailable overlay objective association as unavailable, not as unaligned', async () => {
+    getUnifiedMock.mockResolvedValue(
+      makeUnifiedProjection({
+        evidenceOverlays: [
+          {
+            ...OVERLAYS.concepts[0],
+            objective: {
+              ...OVERLAYS.concepts[0].objective,
+              objectiveVersionId: null,
+              associated: false,
+              match: 'unavailable',
+              matchedFields: [],
+              basis: 'no_objective_version',
+            },
+          },
+        ],
+      }),
+    )
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: '图 3，未确认，2 个来源' }))
+    expect(screen.getByTestId('concept-overlay-objective-unavailable')).toHaveTextContent(
+      'Objective 关联不可用：当前投影没有可关联的 ObjectiveVersion，不表示该 Concept 未对齐。',
+    )
+  })
+
+  it('keeps the blind-spot filter in the material unit map, not in the Concept Map', async () => {
+    renderPage()
+
+    await screen.findAllByTestId('concept-node')
+    expect(screen.queryByRole('button', { name: /盲区/ })).not.toBeInTheDocument()
+    expect(screen.getByTestId('concept-map-filters')).not.toHaveTextContent('盲区')
   })
 })

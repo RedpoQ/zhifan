@@ -5,6 +5,18 @@ import { ConceptCandidateComposer } from '@/components/study-thread/concept-map/
 import { ConceptMapCanvas, type ConceptMapSelection } from '@/components/study-thread/concept-map/ConceptMapCanvas'
 import { ConceptMapDetail } from '@/components/study-thread/concept-map/ConceptMapDetail'
 import { ConceptOverlaySummary } from '@/components/study-thread/concept-map/ConceptOverlaySummary'
+import {
+  FOCUS_NODE_LIMIT,
+  filterConceptMap,
+  focusViewOf,
+  hasConfirmedSource,
+  isDifficultyConcept,
+} from '@/components/study-thread/concept-map/concept-map-focus'
+import {
+  ABSENT_STATE_NOTE,
+  relationTypeLabel,
+  relationTypeTone,
+} from '@/components/study-thread/concept-map/concept-map-labels'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
@@ -46,6 +58,10 @@ export function ConceptMapPage() {
   const [reloadTick, setReloadTick] = useState(0)
   const [composerOpen, setComposerOpen] = useState(false)
   const [selection, setSelection] = useState<ConceptMapSelection>(null)
+  const [focusConceptId, setFocusConceptId] = useState<string | null>(null)
+  const [focusNodeLimit, setFocusNodeLimit] = useState(FOCUS_NODE_LIMIT)
+  const [onlyDifficulty, setOnlyDifficulty] = useState(false)
+  const [onlyConfirmedSource, setOnlyConfirmedSource] = useState(false)
   const [focusOverride, setFocusOverride] = useState<FocusOverride>(null)
   const [customFocusDraft, setCustomFocusDraft] = useState('')
 
@@ -58,6 +74,8 @@ export function ConceptMapPage() {
         setProjection(loaded)
         setPreviewProjection(null)
         setSelection(null)
+        setFocusConceptId(null)
+        setFocusNodeLimit(FOCUS_NODE_LIMIT)
         setLoading(false)
       })
       .catch((reason: unknown) => {
@@ -99,6 +117,77 @@ export function ConceptMapPage() {
     )
     return entries
   }, [projection])
+
+  const filteredMap = useMemo(() => {
+    if (!displayedProjection) return { concepts: [], relations: [] }
+    return filterConceptMap({
+      concepts: displayedProjection.concepts,
+      relations: displayedProjection.relations,
+      filters: { onlyDifficulty, onlyConfirmedSource },
+      overlayByConcept,
+    })
+  }, [displayedProjection, onlyDifficulty, onlyConfirmedSource, overlayByConcept])
+
+  const focusView = useMemo(
+    () =>
+      focusConceptId
+        ? focusViewOf({
+            focusId: focusConceptId,
+            concepts: filteredMap.concepts,
+            relations: filteredMap.relations,
+            nodeLimit: focusNodeLimit,
+          })
+        : null,
+    [focusConceptId, filteredMap, focusNodeLimit],
+  )
+
+  const visibleConcepts = focusView ? focusView.concepts : filteredMap.concepts
+  const visibleRelations = focusView ? focusView.relations : filteredMap.relations
+
+  const difficultyCount = useMemo(
+    () =>
+      (displayedProjection?.concepts ?? []).filter((concept) =>
+        isDifficultyConcept(concept, overlayByConcept),
+      ).length,
+    [displayedProjection, overlayByConcept],
+  )
+  const confirmedSourceCount = useMemo(
+    () => (displayedProjection?.concepts ?? []).filter(hasConfirmedSource).length,
+    [displayedProjection],
+  )
+
+  const focusedRelationTypes = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const relation of focusView?.relations ?? []) {
+      counts.set(relation.relationType, (counts.get(relation.relationType) ?? 0) + 1)
+    }
+    return Array.from(counts, ([relationType, count]) => ({ relationType, count }))
+  }, [focusView])
+
+  const selectConceptMap = useCallback((next: ConceptMapSelection) => {
+    setSelection(next)
+    if (next?.kind === 'concept') {
+      setFocusConceptId(next.id)
+      setFocusNodeLimit(FOCUS_NODE_LIMIT)
+    }
+  }, [])
+
+  const clearFocus = useCallback(() => {
+    setFocusConceptId(null)
+    setFocusNodeLimit(FOCUS_NODE_LIMIT)
+  }, [])
+
+  const toggleOnlyDifficulty = useCallback(() => {
+    setOnlyDifficulty((value) => !value)
+    clearFocus()
+    setSelection(null)
+  }, [clearFocus])
+
+  const toggleOnlyConfirmedSource = useCallback(() => {
+    setOnlyConfirmedSource((value) => !value)
+    clearFocus()
+    setSelection(null)
+  }, [clearFocus])
 
   const selectedConcept = useMemo(() => {
     if (!displayedProjection || selection?.kind !== 'concept') return null
@@ -296,6 +385,8 @@ export function ConceptMapPage() {
               onPreview={(nextProjection) => {
                 setPreviewProjection(nextProjection)
                 setSelection(null)
+                setFocusConceptId(null)
+                setFocusNodeLimit(FOCUS_NODE_LIMIT)
                 setComposerOpen(false)
               }}
               onCancel={() => setComposerOpen(false)}
@@ -335,13 +426,107 @@ export function ConceptMapPage() {
                   </span>
                   <span>节点来自 Concept 候选；Activity / 挑战 / 题包不画成 Concept。</span>
                 </div>
-                <ConceptMapCanvas
-                  concepts={displayedProjection.concepts}
-                  relations={displayedProjection.relations}
-                  selection={selection}
-                  onSelect={setSelection}
-                  overlayByConcept={overlayByConcept}
-                />
+                <div data-testid="concept-map-filters" className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant={onlyDifficulty ? 'primary' : 'secondary'}
+                    aria-pressed={onlyDifficulty}
+                    data-testid="concept-map-filter-difficulty"
+                    className="min-h-8 px-3 text-xs"
+                    onClick={toggleOnlyDifficulty}
+                  >
+                    只看困难（{difficultyCount}）
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={onlyConfirmedSource ? 'primary' : 'secondary'}
+                    aria-pressed={onlyConfirmedSource}
+                    data-testid="concept-map-filter-confirmed-source"
+                    className="min-h-8 px-3 text-xs"
+                    onClick={toggleOnlyConfirmedSource}
+                  >
+                    只看已确认来源（{confirmedSourceCount}）
+                  </Button>
+                </div>
+                <p data-testid="concept-map-absent-state-note" className="text-xs text-[var(--secondary)]">
+                  {ABSENT_STATE_NOTE}
+                </p>
+                {focusView ? (
+                  <div
+                    data-testid="concept-map-focus-view"
+                    data-focus-concept-id={focusView.focusId}
+                    className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--secondary)]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span data-testid="concept-map-focus-summary">
+                        聚焦「{focusView.concepts[0]?.label ?? ''}」：{focusView.concepts.length} 个 Concept ·{' '}
+                        {focusView.relations.length} 条 1-hop 关系 · 相邻 Concept{' '}
+                        {focusView.neighbourTotal} 个
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {focusView.hiddenNeighbourCount > 0 ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className="min-h-8 px-3 text-xs"
+                            data-testid="concept-map-focus-expand"
+                            onClick={() => setFocusNodeLimit((limit) => limit + FOCUS_NODE_LIMIT)}
+                          >
+                            继续展开（还有 {focusView.hiddenNeighbourCount} 个相邻 Concept）
+                          </Button>
+                        ) : null}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="min-h-8 px-3 text-xs"
+                          data-testid="concept-map-focus-clear"
+                          onClick={clearFocus}
+                        >
+                          返回全图
+                        </Button>
+                      </div>
+                    </div>
+                    {focusedRelationTypes.length > 0 ? (
+                      <ul
+                        data-testid="concept-map-relation-type-legend"
+                        aria-label="关系类型图例"
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        {focusedRelationTypes.map(({ relationType, count }) => {
+                          const tone = relationTypeTone(relationType)
+                          return (
+                            <li
+                              key={relationType}
+                              data-testid="concept-map-relation-type-legend-item"
+                              data-relation-type={relationType}
+                              data-relation-type-tone={tone}
+                              className={`concept-map-relation-type-chip concept-map-relation-type-chip--${tone}`}
+                            >
+                              {relationTypeLabel(relationType)}（{relationType}）· {count} 条
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    ) : null}
+                    <p>
+                      1-hop 视图最多 {FOCUS_NODE_LIMIT} 个 Concept；继续展开与返回全图都不改变候选或确认状态。
+                    </p>
+                  </div>
+                ) : null}
+                {visibleConcepts.length === 0 ? (
+                  <p data-testid="concept-map-filter-empty" className="text-xs text-[var(--secondary)]">
+                    当前筛选下没有匹配的 Concept；清除筛选后可以看到全部候选。
+                  </p>
+                ) : (
+                  <ConceptMapCanvas
+                    concepts={visibleConcepts}
+                    relations={visibleRelations}
+                    selection={selection}
+                    onSelect={selectConceptMap}
+                    overlayByConcept={overlayByConcept}
+                    focusConceptId={focusView?.focusId ?? null}
+                  />
+                )}
               </section>
               <ConceptMapDetail
                 concept={selectedConcept}

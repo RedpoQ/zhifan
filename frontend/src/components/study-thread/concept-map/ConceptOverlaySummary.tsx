@@ -47,6 +47,15 @@ export function ConceptOverlaySummary({
           </p>
         ) : null}
         <p data-testid="concept-map-overlay-objective-basis">依据：{objective.basis}</p>
+        {objective.available ? null : (
+          <p
+            data-testid="concept-map-overlay-objective-unavailable"
+            data-objective-available="false"
+            className="text-[var(--warning-text,var(--secondary))]"
+          >
+            Objective 关联不可用：当前投影没有可用的 ObjectiveVersion，不表示未对齐。
+          </p>
+        )}
       </div>
       <ul
         data-testid="concept-map-overlay-state-legend"

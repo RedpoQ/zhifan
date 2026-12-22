@@ -4,6 +4,7 @@ import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, BookOpen } from 'lucide-react'
 
 import {
+  LearnHereAction,
   ReadingBlocks,
   ReadingErrorAlert,
   ReadingSkeleton,
@@ -14,6 +15,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { getDocumentSectionReading } from '@/lib/api'
 import type { SectionReadingResponse } from '@/lib/api-types'
+import { learnHereFromSection } from '@/lib/study-thread/learn-here'
 
 /**
  * 资料自己那一段的正文：`/read/:documentId?section=<锚点>`（Issue #387）。
@@ -24,6 +26,9 @@ import type { SectionReadingResponse } from '@/lib/api-types'
  *
  * 学习单元阅读仍是 `ReadingPage`（`/read/:documentId/:unitId`），两条路径各自独立：
  * 旧链接、历史定位与「在工作区阅读」都不经过这里。
+ *
+ * 「在此处学习」（#1185）是这个页面上唯一的写入动作：用户点了才组织当前资料一次，
+ * 再从组织结果里找回这一章的单元，落到它的学习线程。打开、滚动、切章节都不写库。
  */
 export function SectionReadingPage() {
   const { documentId } = useParams()
@@ -99,6 +104,14 @@ export function SectionReadingPage() {
               资料学习历史
             </Link>
           </Button>
+          {reading && reading.status !== 'UNLOCATABLE' && (
+            <span className="ms-auto">
+              <LearnHereAction
+                busyLabel="正在组织教学…"
+                onActivate={(signal) => learnHereFromSection({ documentId, sectionKey }, signal)}
+              />
+            </span>
+          )}
         </nav>
 
         <div className="min-w-0 space-y-1">

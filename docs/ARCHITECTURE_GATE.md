@@ -24,7 +24,7 @@
 | G17 | 「这次读没有写库」的断言不得比较数据库文件的原始字节，必须用 `tests.support.database_bytes.checkpointed_bytes`（先把 WAL 折进来） | 已实现，棘轮 25 条（`backend/tests/test_architecture_gate_database_bytes.py`，只许收缩） |
 | LEARNER-PROJECTION | 面向学习者的下发投影（函数名以 `learner_delivery` 结尾）必须以显式字段清单构造返回值，不得用 `{**row}` / `dict(**row)` 展开；展开会把该行的每个列都带下去 | 已实现，基线为空 |
 | VISUALIZATION-CONTRACT | 脱敏 trace 回放可视化合同：OpenUI props（#1137）、SVG 受信外壳 ID/ARIA 隔离（#1138）、Vega-Lite 空白图（#1139）、Mermaid 非法语句（#1140）、fallback 假阴性（#1141）；失败信息必须包含能力、payload 与错误分类 | 已实现，基线为空（`backend/tests/test_architecture_gate_visualization_contract.py`） |
-| PROJECTION-CONSUMER-STRUCTURE | 呈现工作区的面不得从资料字段自拼学习结构。四个面：按引用 `LearningWorkspaceProjection` 发现的消费者（禁 `keyPoints`/`difficulties`/`LearningUnitResponse`）；侧栏面 `components/layout/`+`lib/study-thread/`（禁资料字段，允许 `LearningUnitResponse` 展示章节）；Concept Map 投影面 `pages/ConceptMapPage.tsx`+`concept-map/`（三者皆禁）；legacy 知识地图 `knowledge-map/`（禁资料字段，现存 2 条债务） | 已实现，2 条登记债务（`backend/tests/test_architecture_gate_projection_boundary.py`） |
+| PROJECTION-CONSUMER-STRUCTURE | 呈现工作区的面不得从资料字段自拼学习结构。四个面：按引用 `LearningWorkspaceProjection` 发现的消费者（禁 `keyPoints`/`difficulties`/`LearningUnitResponse`）；侧栏面 `components/layout/`+`lib/study-thread/`（禁资料字段，允许 `LearningUnitResponse` 展示章节）；Concept Map 投影面 `pages/ConceptMapPage.tsx`+`concept-map/`（三者皆禁）；legacy 知识地图 `knowledge-map/`（禁资料字段，旧 `keyPoints` 拼装已由 #1191 移除） | 已实现，基线为空（`backend/tests/test_architecture_gate_projection_boundary.py`） |
 | PROJECTION-AGENT-BYPASS | Agent 不得绕过统一投影读结构：`app/services/agent/**` 不得**导入**候选 / 覆盖层 / workspace 读取 owner，也不得读 `keyPoints` / `key_points` / `difficulties`（AST 导入与字符串常量判定，注释不算）；bridge `workspace_projection_context.py` 必须经 AST 证明仍**调用** `read_learning_workspace_projection` | 已实现，基线为空（同上模块） |
 | PROJECTION-UNCONFIRMED-FACTS | 只读投影不得断言事实：投影模块（含 `writesFormalFacts` 的模块）里不得出现真值 `confirmed`（`True`/非零/非空串）、`status` 为 `confirmed`/`validated`/`mastered`、`writesFormalFacts: True`，也不得声明已确认的 `*STATUS*` 常量；`None`/`0`/`""` 与透传 owner 标记仍合法 | 已实现，基线为空（`backend/tests/test_architecture_gate_projection_semantics.py`） |
 | PROJECTION-LEARNING-UNIT-ANCHOR | LearningUnit 保持资料章节锚点语义：检查构造器**实际构造**的键（字典字面量 + `for key in (...)` 索引写入），`_mounts_payload` 必须保留 `documentId`/`learningUnitId`/`chunkId`/`contentRevisionId`，`_add_learning_units` 必须保留 `documentId`/`learningUnitId`/`chunkIds` 并从单元自身绑定 `revision`；两者都不得挂 `title`/`summary`/`status`/`mastery`/`keyPoints` 等语义字段 | 已实现，基线为空（同上模块） |
@@ -265,8 +265,8 @@ main 之后才红（#617 修）。失效的不是判据而是文件名——定�
       不是学习结构；
     - **Concept Map projection view**：`pages/ConceptMapPage.tsx` 与 `concept-map/`，三者皆禁；
     - **legacy material knowledge map**：`components/study-thread/knowledge-map/`。它属于 Concept Map 面
-      （它确实在画 Concept），但早于统一投影，仍把 `unit.keyPoints` 铺成 `kind: 'concept'` 节点——这条现存
-      违规按稳定 key 登记为债务（见下），**只许收缩，新违规仍阻断**。
+      （它确实在画 Concept），早于统一投影；#1191 已移除把 `unit.keyPoints` 铺成 `kind: 'concept'` 节点的
+      旧拼装，只剩资料单元节点与盲区筛选，新违规仍阻断。
 
     命中 `keyPoints` / `difficulties` / `LearningUnitResponse` 即违规。前端注释先剥离，且剥离跳过字符串
     字面量：`const u = 'https://x'; unit.keyPoints` 里的 URL 不会把同行后面的代码当注释抹掉。
@@ -306,11 +306,11 @@ main 之后才红（#617 修）。失效的不是判据而是文件名——定�
 `path:line`（位置由 `Violation.render()` 拼一次，其它门禁的渲染行为不变）。两者都匹配
 `ARCH_GATE_PATTERNS`，`--list-arch-gates` 自动收集，`changed` 轨道因此会跑到。
 
-**债务**：`architecture_baseline.json` 的 `PROJECTION-CONSUMER-STRUCTURE` 只有两条，都指向
-`components/study-thread/knowledge-map/map-layout.ts` 的 `keyPoints` / `difficulties`，理由为
-`legacy material knowledge map, migrate to unified projection`。真实仓库测试既跑
-`assert_no_unexpected`（新站点失败 / 陈旧条目失败），又断言检出集合恰好等于这份债务；迁移到统一投影后
-必须删掉这两条，不允许改成「已知可接受」。其余五条 PROJECTION 规则基线为空。
+**债务**：`architecture_baseline.json` 的 `PROJECTION-CONSUMER-STRUCTURE` 已无债务——#1191 移除了 legacy
+知识地图从 `components/study-thread/knowledge-map/map-layout.ts` 的 `keyPoints` / `difficulties` 拼 Concept
+节点的旧拼装，原来登记的两条债务同步清零。真实仓库测试仍跑 `assert_no_unexpected`（新站点失败 / 陈旧条目
+失败），并断言检出集合恰好等于这份债务；新增违规直接阻断，不允许改成「已知可接受」。其余五条
+PROJECTION 规则基线为空。
 
 静态边界：这些是源码形状规则。
 
