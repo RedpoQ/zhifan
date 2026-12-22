@@ -313,8 +313,8 @@ export function readContractBindings(
  * 契约声明的每个参数的当前值，与渲染同源：都走 `sliderReading`。
  *
  * 顺序是「本地状态 → 卡片上的 value → min」，所以旋钮显示什么，条件就按什么判定。
- * 只有卡片里根本没有这个滑杆时才回落契约自己的初值，并让判定留在 `undetermined`，
- * 不由这里替它猜一个数。
+ * 卡片里根本没有这个滑杆时**不给值**：判定留在 `undetermined`，不拿契约初值替它
+ * 猜一个数。
  */
 export function contractParameterValues(
   contract: LearningUIContract,
@@ -327,7 +327,8 @@ export function contractParameterValues(
       (candidate) => candidate.id === parameter.componentId,
     )
     const reading = node ? sliderReading(node, state) : null
-    values[parameter.parameterId] = reading ? reading.value : parameter.value
+    // 卡片里没有这个滑杆就不给值：判定留在 `undetermined`，不拿契约初值替它猜。
+    if (reading) values[parameter.parameterId] = reading.value
   }
   return values
 }
@@ -568,9 +569,10 @@ function readConditions(
   if (!Array.isArray(value)) return null
   if (value.length > MAX_CONTRACT_CONDITIONS) return null
   // 与后端 `validate_condition_targets` 同两条作用面规则：disable 只能落在接收
-  // 作答的组件上，reveal 只能指向本契约声明过的组件（绑定目标或答案组件）。
+  // 作答的组件上，reveal 只能指向被绑定的展示组件。答案组件两样都不算：它不能被
+  // 整体隐藏（否则学习者无法提交），也只在需要时被禁用。
   const declaredComponents = new Set(
-    bindings.map((binding) => binding.targetComponentId).concat(answerComponentId),
+    bindings.map((binding) => binding.targetComponentId),
   )
   const conditions: LearningUIContractCondition[] = []
   const seen = new Set<string>()

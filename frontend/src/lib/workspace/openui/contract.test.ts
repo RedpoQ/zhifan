@@ -714,6 +714,8 @@ describe('条件的作用面与值来源', () => {
     for (const conditions of [
       [{ componentId: 'curve', effect: 'disable', parameterId: 'a', comparison: 'eq', operand: 0 }],
       [{ componentId: 'ghost', effect: 'reveal', parameterId: 'a', comparison: 'eq', operand: 0 }],
+      // 答案组件不能被整体隐藏：学习者会因此无法提交。
+      [{ componentId: 'answer', effect: 'reveal', parameterId: 'a', comparison: 'eq', operand: 0 }],
     ]) {
       const decoded = decodeLearningUIContract(contractInput({ conditions }))
       expect(decoded.status).toBe('invalid')
@@ -747,5 +749,27 @@ describe('条件的作用面与值来源', () => {
     const dragged = sliderState('a', 1.5)
     expect(contractParameterValues(contract, artifact, dragged.state).a).toBe(1.5)
     expect(evaluateContractConditions(contract, artifact, dragged.state).hidden).toEqual([])
+  })
+
+  it('卡片里没有该滑杆时条件判为未决，不拿契约初值顶替', () => {
+    const artifact = makeArtifact()
+    const contract = makeContract({
+      localState: [
+        { componentId: 'slider-gone', parameterId: 'a', minimum: -2, maximum: 2, value: 1, step: 0.1 },
+        { componentId: 'slider-h', parameterId: 'h', minimum: -4, maximum: 4, value: 0, step: 0.1 },
+        { componentId: 'slider-k', parameterId: 'k', minimum: -4, maximum: 4, value: 0, step: 0.1 },
+      ],
+      conditions: [
+        { componentId: 'answer', effect: 'disable', parameterId: 'a', comparison: 'gte', operand: 1 },
+      ],
+    })
+    const state = createOpenUIState(artifact)
+
+    expect(contractParameterValues(contract, artifact, state)).toEqual({ h: 0, k: 0 })
+    expect(evaluateContractConditions(contract, artifact, state)).toEqual({
+      hidden: [],
+      disabled: [],
+      undetermined: ['answer'],
+    })
   })
 })

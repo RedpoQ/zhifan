@@ -21,7 +21,11 @@ import { MicroBlank, StepCard } from './local-learning'
 import type { OpenUIAnswer, OpenUILocalAction } from '@/lib/workspace/openui/actions'
 import type { OpenUIResultStatus } from '@/lib/workspace/openui/catalog'
 import type { OpenUIPracticeChoice } from '@/lib/workspace/openui/practice'
-import { boundSliderReading, type OpenUIInteractiveState } from '@/lib/workspace/openui/state'
+import {
+  boundSliderReading,
+  sliderReading,
+  type OpenUIInteractiveState,
+} from '@/lib/workspace/openui/state'
 import { activeTraceStep, layoutDiagram, plotGeometry } from '@/lib/workspace/openui/visuals'
 import type { OpenUIDocumentNode, OpenUINormalizedNode } from '@/lib/workspace/openui/validate'
 
@@ -648,8 +652,8 @@ function SliderBlock({
   const step = numberProp(node, 'step') ?? 1
   const unit = textProp(node, 'unit')
   const examples = examplesProp(node, 'examples')
-  const stored = state.sliderValues[node.id]
-  const value = stored !== undefined && Number.isFinite(stored) ? stored : (numberProp(node, 'value') ?? min)
+  // 滑块位置与条件判定读同一个读数：实现只有 state.ts 的 `sliderReading` 一处。
+  const value = sliderReading(node, state)?.value ?? min
   const inputId = `${node.id}-slider`
 
   return (

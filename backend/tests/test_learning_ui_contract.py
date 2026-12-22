@@ -408,6 +408,16 @@ def test_param_alignment_covers_every_implemented_family() -> None:
 
     with pytest.raises(LearningUIContractError):
         param_contract_alignment("cubic")
+    with pytest.raises(LearningUIContractError, match="missing entry point"):
+        validate_param_contract_alignment(
+            (
+                ParamContractAlignment(
+                    family="quadratic",
+                    capability_id="explainer.param_quadratic",
+                    entry_point="quadratic_ghost",
+                ),
+            )
+        )
     with pytest.raises(LearningUIContractError):
         validate_param_contract_alignment(
             (

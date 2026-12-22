@@ -190,8 +190,10 @@ def validate_param_contract_alignment(
 ) -> Mapping[str, ParamContractAlignment]:
     """Refuse a join whose capability cannot carry a deterministic contract.
 
-    Runs while this module imports, so a renamed or demoted capability fails the
-    import instead of producing a contract that points at nothing.
+    Runs while this module imports, so a renamed or demoted capability, or an
+    entry point that no longer exists in its owner, fails the import instead of
+    producing a contract that points at nothing. This is the single place that
+    proves the entry point callable: derivations only name the capability.
     """
 
     aligned: dict[str, ParamContractAlignment] = {}
@@ -215,6 +217,7 @@ def validate_param_contract_alignment(
                 "it needs local interaction and a deterministic compute owner"
             )
         _reference(row.entry_point, "alignment entry point", MAX_COMPONENT_ID_LENGTH)
+        _callable_attribute(capability.compute_owner, row.entry_point)
         aligned[row.family] = row
     return MappingProxyType(aligned)
 
