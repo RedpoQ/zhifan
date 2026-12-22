@@ -1,8 +1,10 @@
 import type {
   ConceptCandidate,
   ConceptCandidateSource,
+  ConceptOverlay,
   ConceptRelationCandidate,
 } from '@/lib/clients/study-threads'
+import { ConceptOverlayDetail } from './ConceptOverlayDetail'
 import {
   formatLocator,
   formatRevision,
@@ -74,9 +76,13 @@ function UncertaintyBlock({
 export function ConceptMapDetail({
   concept,
   relation,
+  overlay,
+  threadId,
 }: {
   concept: ConceptCandidate | null
   relation: ConceptRelationCandidate | null
+  overlay?: ConceptOverlay | null
+  threadId?: string
 }) {
   if (concept) {
     const stateLabel = uncertaintyStateLabel(concept.uncertainty.state, concept.confirmed)
@@ -116,6 +122,9 @@ export function ConceptMapDetail({
           basis={concept.uncertainty.basis}
           confirmed={concept.confirmed}
         />
+        {overlay && threadId ? (
+          <ConceptOverlayDetail overlay={overlay} threadId={threadId} />
+        ) : null}
         <div className="space-y-1">
           <h4 className="text-xs font-medium text-[var(--ink)]">来源</h4>
           <SourceList sources={concept.sources} />

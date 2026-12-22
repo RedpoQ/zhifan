@@ -4,10 +4,18 @@ import { Link, useParams } from 'react-router-dom'
 import { ConceptCandidateComposer } from '@/components/study-thread/concept-map/ConceptCandidateComposer'
 import { ConceptMapCanvas, type ConceptMapSelection } from '@/components/study-thread/concept-map/ConceptMapCanvas'
 import { ConceptMapDetail } from '@/components/study-thread/concept-map/ConceptMapDetail'
+import { ConceptOverlaySummary } from '@/components/study-thread/concept-map/ConceptOverlaySummary'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
-import { getConceptCandidates, getStudyThreadBundle, type ConceptCandidateProjection, type StudyThreadBundle } from '@/lib/clients/study-threads'
+import {
+  getConceptCandidates,
+  getConceptMapOverlays,
+  getStudyThreadBundle,
+  type ConceptCandidateProjection,
+  type ConceptMapOverlays,
+  type StudyThreadBundle,
+} from '@/lib/clients/study-threads'
 import { studyThreadPath } from '@/lib/routes'
 
 type FocusOverride =
@@ -40,6 +48,8 @@ export function ConceptMapPage() {
   const { threadId } = useParams<{ threadId: string }>()
   const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
   const [projection, setProjection] = useState<ConceptCandidateProjection | null>(null)
+  const [overlays, setOverlays] = useState<ConceptMapOverlays | null>(null)
+  const [overlayError, setOverlayError] = useState<string | null>(null)
   const [previewProjection, setPreviewProjection] = useState<ConceptCandidateProjection | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -55,11 +65,19 @@ export function ConceptMapPage() {
     Promise.all([
       getStudyThreadBundle(threadId, { signal: controller.signal }),
       getConceptCandidates(threadId, controller.signal),
+      getConceptMapOverlays(threadId, controller.signal)
+        .then((value) => ({ value, error: null }))
+        .catch((reason: unknown) => ({
+          value: null,
+          error: reason instanceof Error ? reason.message : '读取学习覆盖层失败',
+        })),
     ])
-      .then(([loadedBundle, loadedProjection]) => {
+      .then(([loadedBundle, loadedProjection, loadedOverlays]) => {
         if (controller.signal.aborted) return
         setBundle(loadedBundle)
         setProjection(loadedProjection)
+        setOverlays(loadedOverlays.value)
+        setOverlayError(loadedOverlays.error)
         setPreviewProjection(null)
         setSelection(null)
         setLoading(false)
@@ -79,6 +97,12 @@ export function ConceptMapPage() {
   }, [])
 
   const displayedProjection = previewProjection ?? projection
+  const overlayByConcept = useMemo(() => {
+    const entries = new Map(
+      (overlays?.concepts ?? []).map((overlay) => [overlay.conceptId, overlay] as const),
+    )
+    return entries
+  }, [overlays])
 
   const selectedConcept = useMemo(() => {
     if (!displayedProjection || selection?.kind !== 'concept') return null
@@ -89,6 +113,11 @@ export function ConceptMapPage() {
     if (!displayedProjection || selection?.kind !== 'relation') return null
     return displayedProjection.relations.find((relation) => relation.id === selection.id) ?? null
   }, [displayedProjection, selection])
+
+  const selectedOverlay = useMemo(() => {
+    if (!selectedConcept) return null
+    return overlayByConcept.get(selectedConcept.id) ?? null
+  }, [overlayByConcept, selectedConcept])
 
   const focusQuestion = bundle ? readFocusQuestion(bundle, focusOverride) : null
   const workspaceProblem = bundle?.thread.problemStatement.trim() ?? ''
@@ -257,6 +286,18 @@ export function ConceptMapPage() {
             </div>
           </section>
 
+          {overlayError ? (
+            <div
+              role="alert"
+              data-testid="concept-map-overlay-failed"
+              className={`${SURFACE_BLOCK} px-4 py-3 text-xs text-[var(--secondary)]`}
+            >
+              学习覆盖层读取失败：{overlayError}
+            </div>
+          ) : null}
+
+          {overlays ? <ConceptOverlaySummary overlays={overlays} /> : null}
+
           {composerOpen && threadId ? (
             <ConceptCandidateComposer
               threadId={threadId}
@@ -308,9 +349,15 @@ export function ConceptMapPage() {
                   relations={displayedProjection.relations}
                   selection={selection}
                   onSelect={setSelection}
+                  overlayByConcept={overlayByConcept}
                 />
               </section>
-              <ConceptMapDetail concept={selectedConcept} relation={selectedRelation} />
+              <ConceptMapDetail
+                concept={selectedConcept}
+                relation={selectedRelation}
+                overlay={selectedOverlay}
+                threadId={threadId}
+              />
             </div>
           )}
 

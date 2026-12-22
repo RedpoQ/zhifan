@@ -4,9 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   getConceptCandidates,
+  getConceptMapOverlays,
   getStudyThreadBundle,
   previewConceptCandidates,
   type ConceptCandidateProjection,
+  type ConceptMapOverlays,
   type StudyThreadBundle,
 } from '@/lib/clients/study-threads'
 import { ConceptMapPage } from './ConceptMapPage'
@@ -16,6 +18,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   return {
     ...actual,
     getConceptCandidates: vi.fn(),
+    getConceptMapOverlays: vi.fn(),
     getStudyThreadBundle: vi.fn(),
     previewConceptCandidates: vi.fn(),
   }
@@ -23,6 +26,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
 
 const getBundleMock = vi.mocked(getStudyThreadBundle)
 const getCandidatesMock = vi.mocked(getConceptCandidates)
+const getOverlaysMock = vi.mocked(getConceptMapOverlays)
 const previewMock = vi.mocked(previewConceptCandidates)
 
 function makeBundle(overrides: Partial<StudyThreadBundle> = {}): StudyThreadBundle {
@@ -171,6 +175,153 @@ const PROJECTION: ConceptCandidateProjection = {
   ],
 }
 
+const OVERLAYS: ConceptMapOverlays = {
+  projectionVersion: 'concept_overlay_projection_v1',
+  workspace: { id: 't-1', revision: 3 },
+  stamp: 'sha256:overlay',
+  readOnly: true,
+  writesFormalFacts: false,
+  limitations: [
+    '覆盖层只读呈现现有 Objective、Activity 与 Observation 事实，不写入正式事实或掌握判定',
+    '状态区域仅由现有 Activity 与 Observation 事实派生，不代表掌握结论',
+  ],
+  objective: {
+    objectiveVersionId: 'ov-1',
+    available: true,
+    actionText: '整理实验报告',
+    contentText: '图 3 与摘要',
+    criterionAcceptedTexts: ['摘要'],
+    basis: 'thread.objectiveVersionId',
+  },
+  concepts: [
+    {
+      conceptId: 'concept-a',
+      label: '图 3',
+      state: 'difficulty',
+      stateLabel: '存在困难',
+      stateBasis: {
+        facts: [
+          { fact: 'hint_used', observationId: 'obs-1', occurredAt: '2026-01-02T00:00:00Z' },
+          { fact: 'result', value: 'wrong', observationId: 'obs-1' },
+        ],
+        basis: '已有观察记录显示使用了提示或作答结果为错误/部分正确',
+        limitations: ['状态区域仅由现有 Activity 与 Observation 事实派生，不代表掌握结论'],
+      },
+      objective: {
+        objectiveVersionId: 'ov-1',
+        associated: true,
+        match: 'definition',
+        matchedFields: ['contentText'],
+        basis: '概念标签出现在 Objective 定义字段：contentText',
+      },
+      activities: [
+        {
+          activityId: 'act-question',
+          title: '题目图 3',
+          activityKind: 'practice',
+          activityType: 'question',
+          activityTypeLabel: '题目',
+          activityTypeBasis: {
+            activityKind: 'practice',
+            resourceKinds: ['practice'],
+            rule: 'activity_kind_or_resource_practice',
+          },
+          status: 'completed',
+          startedAt: '2026-01-02T00:00:00Z',
+          endedAt: '2026-01-02T00:10:00Z',
+          resources: [{ kind: 'practice', id: 'pack-1', revision: null }],
+          goalIds: [],
+          matchBasis: ['activity_title_label'],
+        },
+        {
+          activityId: 'act-diagram',
+          title: '图解图 3',
+          activityKind: 'reading',
+          activityType: 'diagram',
+          activityTypeLabel: '图解',
+          activityTypeBasis: {
+            activityKind: 'reading',
+            resourceKinds: ['openui'],
+            rule: 'resource_openui',
+          },
+          status: 'completed',
+          startedAt: '2026-01-01T23:00:00Z',
+          endedAt: '2026-01-01T23:10:00Z',
+          resources: [{ kind: 'openui', id: 'openui-1', revision: null }],
+          goalIds: [],
+          matchBasis: ['activity_title_label'],
+        },
+      ],
+      recentEvidence: [
+        {
+          observationId: 'obs-1',
+          activityId: 'act-question',
+          occurredAt: '2026-01-02T00:00:00Z',
+          sourceType: 'app_observed',
+          method: 'self_check',
+          hintUsed: true,
+          result: 'wrong',
+          judged: true,
+          resourceRef: { kind: 'practice', id: 'pack-1', revision: null },
+          observedRevision: null,
+          body: '图 3 作答错误',
+          bodyTruncated: false,
+          matchBasis: ['observation_prompt_label'],
+          capabilityConclusion: null,
+        },
+      ],
+      nextActivity: {
+        activityKind: 'review',
+        activityType: 'review',
+        activityTypeLabel: '复习',
+        title: '复习「图 3」',
+        objectiveVersionId: 'ov-1',
+        objectiveAligned: true,
+        resource: { kind: 'lesson', id: 'unit-1', revision: 'rev-1' },
+        basis: 'state=difficulty; objective=ov-1; objective_match=definition',
+        limitations: [
+          '下一步 Activity 入口只是由当前状态与 Objective 指针派生的建议，不写入活动或掌握结论',
+        ],
+      },
+      limitations: ['近期表现只列观察记录事实，不直接给出掌握结论'],
+    },
+    {
+      conceptId: 'concept-b',
+      label: '摘要',
+      state: 'learning',
+      stateLabel: '正在学习',
+      stateBasis: {
+        facts: [{ fact: 'active_activity', activityId: 'act-active', status: 'active' }],
+        basis: '已有与该 Concept 相关的进行中 Activity',
+        limitations: ['状态区域仅由现有 Activity 与 Observation 事实派生，不代表掌握结论'],
+      },
+      objective: {
+        objectiveVersionId: 'ov-1',
+        associated: true,
+        match: 'workspace_pointer',
+        matchedFields: [],
+        basis: '当前工作区的 objectiveVersionId 指向该 ObjectiveVersion；概念定义未直接命中',
+      },
+      activities: [],
+      recentEvidence: [],
+      nextActivity: {
+        activityKind: 'practice',
+        activityType: 'question',
+        activityTypeLabel: '题目',
+        title: '练习「摘要」',
+        objectiveVersionId: 'ov-1',
+        objectiveAligned: true,
+        resource: null,
+        basis: 'state=learning; objective=ov-1; objective_match=workspace_pointer',
+        limitations: [
+          '下一步 Activity 入口只是由当前状态与 Objective 指针派生的建议，不写入活动或掌握结论',
+        ],
+      },
+      limitations: ['近期表现只列观察记录事实，不直接给出掌握结论'],
+    },
+  ],
+}
+
 const EMPTY_PROJECTION: ConceptCandidateProjection = {
   ...PROJECTION,
   limitations: [],
@@ -193,6 +344,7 @@ describe('ConceptMapPage (#1158)', () => {
     vi.clearAllMocks()
     getBundleMock.mockResolvedValue(makeBundle())
     getCandidatesMock.mockResolvedValue(PROJECTION)
+    getOverlaysMock.mockResolvedValue(OVERLAYS)
   })
 
   it('shows an explicit Focus Question from the workspace and lets the user switch it', async () => {
@@ -424,5 +576,108 @@ describe('ConceptMapPage (#1158)', () => {
     expect(
       await screen.findByRole('button', { name: '图 3，未确认，2 个来源' }),
     ).toBeInTheDocument()
+  })
+
+  it('shows the read-only overlay summary with four deterministic state regions', async () => {
+    renderPage()
+
+    const summary = await screen.findByTestId('concept-map-overlay-summary')
+    expect(summary).toHaveTextContent('学习覆盖层（只读）')
+    expect(screen.getByTestId('concept-map-overlay-objective-version')).toHaveTextContent(
+      'ObjectiveVersion ov-1',
+    )
+    expect(screen.getByTestId('concept-map-overlay-objective')).toHaveTextContent(
+      '整理实验报告 · 图 3 与摘要',
+    )
+    const legend = screen.getByTestId('concept-map-overlay-state-legend')
+    const items = within(legend).getAllByTestId('concept-map-overlay-state-legend-item')
+    expect(items.map((item) => [item.getAttribute('data-overlay-state'), item.textContent])).toEqual([
+      ['touched', '已接触 0'],
+      ['learning', '正在学习 1'],
+      ['difficulty', '存在困难 1'],
+      ['untouched', '待学习 0'],
+    ])
+    expect(screen.getByTestId('concept-map-overlay-limitations')).toHaveTextContent(
+      '不写入正式事实或掌握判定',
+    )
+
+    const nodes = await screen.findAllByTestId('concept-node')
+    expect(nodes[0]).toHaveAttribute('data-overlay-state', 'difficulty')
+    expect(within(nodes[0]).getByTestId('concept-node-overlay-state')).toHaveTextContent(
+      '存在困难',
+    )
+    expect(nodes[1]).toHaveAttribute('data-overlay-state', 'learning')
+    expect(within(nodes[1]).getByTestId('concept-node-overlay-state')).toHaveTextContent(
+      '正在学习',
+    )
+  })
+
+  it('shows objective association, activity types, evidence facts and next activity entry', async () => {
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: '图 3，未确认，2 个来源' }))
+    const detail = screen.getByRole('region', { name: '概念节点详情' })
+    const overlay = within(detail).getByTestId('concept-overlay-detail')
+    expect(within(overlay).getByTestId('concept-overlay-state')).toHaveTextContent('存在困难')
+    expect(within(overlay).getByTestId('concept-overlay-state-basis')).toHaveTextContent(
+      '使用了提示或作答结果为错误/部分正确',
+    )
+    expect(within(overlay).getByTestId('concept-overlay-state-facts')).toHaveTextContent(
+      'hint_used',
+    )
+
+    const objective = within(overlay).getByTestId('concept-overlay-objective-version')
+    expect(objective).toHaveAttribute('data-objective-version-id', 'ov-1')
+    expect(objective).toHaveAttribute('data-objective-match', 'definition')
+    expect(objective).toHaveTextContent('ObjectiveVersion ov-1')
+    expect(within(overlay).getByTestId('concept-overlay-objective-basis')).toHaveTextContent(
+      'contentText',
+    )
+
+    const activities = within(overlay).getAllByTestId('concept-overlay-activity')
+    expect(activities).toHaveLength(2)
+    expect(activities.map((item) => item.getAttribute('data-activity-type'))).toEqual([
+      'question',
+      'diagram',
+    ])
+    expect(activities[0]).toHaveTextContent('题目')
+    expect(activities[0]).toHaveTextContent('practice · completed'.replace('completed', '已完成'))
+    expect(activities[1]).toHaveTextContent('图解')
+
+    const evidence = within(overlay).getByTestId('concept-overlay-evidence-item')
+    expect(evidence).toHaveAttribute('data-observation-id', 'obs-1')
+    expect(evidence).toHaveAttribute('data-hint-used', 'true')
+    expect(evidence).toHaveAttribute('data-result', 'wrong')
+    expect(evidence).toHaveTextContent('使用了提示')
+    expect(evidence).toHaveTextContent('错误（wrong）')
+    expect(evidence).toHaveTextContent('不判定掌握')
+    expect(evidence).not.toHaveTextContent('已掌握')
+    expect(within(overlay).getByTestId('concept-overlay-evidence-note')).toHaveTextContent(
+      '只显示表现事实，不给出掌握结论',
+    )
+
+    const next = within(overlay).getByTestId('concept-overlay-next-activity')
+    expect(next).toHaveAttribute('data-activity-kind', 'review')
+    expect(next).toHaveAttribute('data-activity-type', 'review')
+    expect(next).toHaveAttribute('data-objective-version-id', 'ov-1')
+    expect(next).toHaveAttribute('data-objective-aligned', 'true')
+    expect(within(next).getByTestId('concept-overlay-next-activity-objective')).toHaveTextContent(
+      '与当前 Objective ov-1 对齐',
+    )
+    expect(within(next).getByTestId('concept-overlay-next-activity-link')).toHaveAttribute(
+      'href',
+      '/threads/t-1?tab=challenge&objective=ov-1',
+    )
+  })
+
+  it('keeps the concept map available when overlay reading fails', async () => {
+    getOverlaysMock.mockRejectedValueOnce(new Error('覆盖层暂不可用'))
+    renderPage()
+
+    expect(await screen.findByTestId('concept-map-overlay-failed')).toHaveTextContent(
+      '覆盖层暂不可用',
+    )
+    expect(await screen.findAllByTestId('concept-node')).toHaveLength(2)
+    expect(screen.queryByTestId('concept-map-overlay-summary')).not.toBeInTheDocument()
   })
 })

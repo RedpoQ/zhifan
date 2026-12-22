@@ -538,6 +538,117 @@ export type ConceptCandidatesPreviewInput = {
   proposedRelations?: ProposedRelationCandidateInput[]
 }
 
+export type ConceptOverlayResourceRef = {
+  kind: string
+  id: string
+  revision: number | string | null
+}
+
+export type ConceptOverlayStateFact = {
+  fact: string
+  observationId?: string
+  activityId?: string
+  occurredAt?: string | null
+  status?: string
+  activityKind?: string
+  value?: string
+}
+
+export type ConceptOverlayObjectiveAssociation = {
+  objectiveVersionId: string | null
+  associated: boolean
+  match: string
+  matchedFields: string[]
+  basis: string
+}
+
+export type ConceptOverlayActivityTypeBasis = {
+  activityKind: string | null
+  resourceKinds: string[]
+  rule: string
+}
+
+export type ConceptOverlayActivity = {
+  activityId: string
+  title: string | null
+  activityKind: string
+  activityType: string
+  activityTypeLabel: string
+  activityTypeBasis: ConceptOverlayActivityTypeBasis
+  status: string
+  startedAt: string | null
+  endedAt: string | null
+  resources: ConceptOverlayResourceRef[]
+  goalIds: string[]
+  matchBasis: string[]
+}
+
+export type ConceptOverlayEvidenceFact = {
+  observationId: string
+  activityId: string
+  occurredAt: string | null
+  sourceType: string
+  method: string
+  hintUsed: boolean | null
+  result: string | null
+  judged: boolean | null
+  resourceRef: ConceptOverlayResourceRef
+  observedRevision: string | null
+  body: string
+  bodyTruncated: boolean
+  matchBasis: string[]
+  capabilityConclusion: null
+}
+
+export type ConceptOverlayNextActivity = {
+  activityKind: string
+  activityType: string
+  activityTypeLabel: string
+  title: string
+  objectiveVersionId: string | null
+  objectiveAligned: boolean
+  resource: ConceptOverlayResourceRef | null
+  basis: string
+  limitations: string[]
+}
+
+export type ConceptOverlay = {
+  conceptId: string
+  label: string
+  state: string
+  stateLabel: string
+  stateBasis: {
+    facts: ConceptOverlayStateFact[]
+    basis: string
+    limitations: string[]
+  }
+  objective: ConceptOverlayObjectiveAssociation
+  activities: ConceptOverlayActivity[]
+  recentEvidence: ConceptOverlayEvidenceFact[]
+  nextActivity: ConceptOverlayNextActivity
+  limitations: string[]
+}
+
+export type ConceptMapOverlayObjective = {
+  objectiveVersionId: string | null
+  available: boolean
+  actionText: string | null
+  contentText: string | null
+  criterionAcceptedTexts: string[]
+  basis: string
+}
+
+export type ConceptMapOverlays = {
+  projectionVersion: string
+  workspace: { id: string; revision: number }
+  stamp: string
+  readOnly: boolean
+  writesFormalFacts: boolean
+  limitations: string[]
+  objective: ConceptMapOverlayObjective
+  concepts: ConceptOverlay[]
+}
+
 export type SubmitChallengeResult = {
   status: WriteReceiptStatus
   submission: ChallengeSubmission
@@ -724,6 +835,17 @@ export function getConceptCandidates(
   return request<ConceptCandidateProjection>({
     method: 'GET',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/concept-candidates`,
+    signal,
+  })
+}
+
+export function getConceptMapOverlays(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<ConceptMapOverlays> {
+  return request<ConceptMapOverlays>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/concept-map-overlays`,
     signal,
   })
 }

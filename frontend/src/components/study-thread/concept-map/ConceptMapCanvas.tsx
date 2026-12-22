@@ -2,9 +2,10 @@ import type { KeyboardEvent } from 'react'
 
 import type {
   ConceptCandidate,
+  ConceptOverlay,
   ConceptRelationCandidate,
 } from '@/lib/clients/study-threads'
-import { uncertaintyStateLabel } from './concept-map-labels'
+import { overlayStateLabel, uncertaintyStateLabel } from './concept-map-labels'
 import {
   CONCEPT_MAP_HEIGHT,
   CONCEPT_MAP_WIDTH,
@@ -62,11 +63,13 @@ export function ConceptMapCanvas({
   relations,
   selection,
   onSelect,
+  overlayByConcept,
 }: {
   concepts: readonly ConceptCandidate[]
   relations: readonly ConceptRelationCandidate[]
   selection: ConceptMapSelection
   onSelect: (selection: ConceptMapSelection) => void
+  overlayByConcept?: ReadonlyMap<string, ConceptOverlay>
 }) {
   const positions = layoutConceptMap(concepts)
 
@@ -141,6 +144,7 @@ export function ConceptMapCanvas({
         if (!position) return null
         const selected = selection?.kind === 'concept' && selection.id === concept.id
         const stateLabel = uncertaintyStateLabel(concept.uncertainty.state, concept.confirmed)
+        const overlay = overlayByConcept?.get(concept.id)
         return (
           <button
             key={concept.id}
@@ -151,6 +155,7 @@ export function ConceptMapCanvas({
             data-confirmed={String(concept.confirmed)}
             data-selected={selected ? 'true' : 'false'}
             data-source-count={concept.sources.length}
+            data-overlay-state={overlay?.state}
             aria-pressed={selected}
             aria-label={`${concept.label}，${stateLabel}，${concept.sources.length} 个来源`}
             className="concept-map-node"
@@ -161,6 +166,15 @@ export function ConceptMapCanvas({
             onClick={() => onSelect({ kind: 'concept', id: concept.id })}
           >
             <span className="concept-map-node-label">{concept.label}</span>
+            {overlay ? (
+              <span
+                data-testid="concept-node-overlay-state"
+                data-overlay-state={overlay.state}
+                className="concept-map-node-state"
+              >
+                {overlayStateLabel(overlay.state, overlay.stateLabel)}
+              </span>
+            ) : null}
             <span className="concept-map-node-meta">
               <span data-testid="concept-node-status">{stateLabel}</span>
               {' · '}

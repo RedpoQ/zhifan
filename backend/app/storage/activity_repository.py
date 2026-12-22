@@ -100,6 +100,41 @@ def list_activity_resources(conn: sqlite3.Connection, activity_id: str) -> list[
     )
 
 
+def list_activity_ids_for_scope(
+    conn: sqlite3.Connection,
+    *,
+    resources: Sequence[tuple[str, str]] = (),
+    activity_ids: Sequence[str] = (),
+    limit: int = 200,
+) -> list[str]:
+    """Return activity ids linked to any supplied resource or explicit id."""
+    clauses: list[str] = []
+    params: list[object] = []
+    for kind, identifier in resources:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM activity_resources ar"
+            " WHERE ar.activity_id = a.id"
+            " AND ar.resource_kind = ? AND ar.resource_id = ?)"
+        )
+        params.extend((kind, identifier))
+    if activity_ids:
+        placeholders = ", ".join("?" for _ in activity_ids)
+        clauses.append(f"a.id IN ({placeholders})")
+        params.extend(activity_ids)
+    if not clauses or limit <= 0:
+        return []
+    rows = conn.execute(
+        f"""
+        SELECT a.id FROM learning_activities a
+        WHERE {' OR '.join(clauses)}
+        ORDER BY a.started_at DESC, a.rowid DESC
+        LIMIT ?;
+        """,
+        (*params, limit),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
 def link_activity_resource(
     conn: sqlite3.Connection,
     *,

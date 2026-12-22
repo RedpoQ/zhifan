@@ -94,3 +94,34 @@
   font-size: 12px;
   line-height: 1.4;
 }
+
+.concept-map-node-state {
+  align-self: flex-start;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  padding: 1px 6px;
+  color: var(--secondary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.concept-map-node[data-overlay-state="touched"] .concept-map-node-state {
+  border-color: var(--success-text);
+  color: var(--success-text);
+}
+
+.concept-map-node[data-overlay-state="learning"] .concept-map-node-state {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.concept-map-node[data-overlay-state="difficulty"] .concept-map-node-state {
+  border-color: var(--error-text);
+  color: var(--error-text);
+}
+
+.concept-map-node[data-overlay-state="untouched"] .concept-map-node-state {
+  border-style: dashed;
+  border-color: var(--border-strong, var(--field-border));
+}
