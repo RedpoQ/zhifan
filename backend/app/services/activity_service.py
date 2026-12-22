@@ -33,6 +33,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.services.activity_errors import ActivityError as ActivityError
+from app.services.external_record_provenance import (
+    normalize_platform,
+    normalize_source_url,
+    require_calendar_day,
+)
 from app.services.hint_state_projection import observation_hint_state
 from app.storage import database as storage_database
 from app.storage.activity_repository import (
@@ -71,23 +77,6 @@ ALREADY_APPLIED = "already_applied"
 
 #: Resource kinds whose current revision the server can verify today.
 REVISION_VERIFIABLE_KINDS = frozenset({"document", "reading"})
-
-#: Provenance fields of one external record (#118). These bounds are the same
-#: numbers the column CHECKs in ``m0118_external_record_source_fields`` enforce:
-#: the Service owns the rule, the column refuses a writer that bypasses it.
-PLATFORM_MAX_LENGTH = 80
-SOURCE_URL_MAX_LENGTH = 2048
-SOURCE_URL_PREFIXES = ("http://", "https://")
-
-
-class ActivityError(ValueError):
-    """Domain error carrying a frozen contract code and an HTTP status."""
-
-    def __init__(self, code: str, message: str, status: int = 422) -> None:
-        self.code = code
-        self.status = status
-        super().__init__(message)
-
 
 @dataclass(frozen=True, slots=True)
 class ObservationWrite:
@@ -183,54 +172,6 @@ def _require_expected_revision(
             "资源已在别处更新，请保留本地草稿并重新读取。",
             409,
         )
-
-
-def _optional_platform(value: object) -> str | None:
-    """The learner's own platform label, or ``None`` when they did not say.
-
-    Blank is not a value: whitespace would render as an empty label and is
-    normalised to ``None`` instead. Free text, no closed vocabulary, bounded so
-    the field stays a label rather than a second copy of the record.
-    """
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ActivityError("INVALID_EXTERNAL_RECORD", "平台必须是文本。")
-    text = value.strip()
-    if not text:
-        return None
-    if len(text) > PLATFORM_MAX_LENGTH:
-        raise ActivityError(
-            "INVALID_EXTERNAL_RECORD", f"平台不能超过 {PLATFORM_MAX_LENGTH} 个字符。"
-        )
-    return text
-
-
-def _optional_source_url(value: object) -> str | None:
-    """The original page, or ``None`` when they did not say.
-
-    Coarse scheme check only (#118): the value must start with ``http://`` or
-    ``https://`` so a reader can open it. It is deliberately *not* validated as a
-    URL — no ``pattern``/``format`` claim (#479). The check is here, not in the
-    API layer, because every entry point (HTTP routes and the agent tool) writes
-    through this function.
-    """
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ActivityError("INVALID_EXTERNAL_RECORD", "原始链接必须是文本。")
-    text = value.strip()
-    if not text:
-        return None
-    if len(text) > SOURCE_URL_MAX_LENGTH:
-        raise ActivityError(
-            "INVALID_EXTERNAL_RECORD", f"原始链接不能超过 {SOURCE_URL_MAX_LENGTH} 个字符。"
-        )
-    if not text.lower().startswith(SOURCE_URL_PREFIXES):
-        raise ActivityError(
-            "INVALID_EXTERNAL_RECORD", "原始链接必须以 http:// 或 https:// 开头。"
-        )
-    return text
 
 
 def _activity_dict(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
@@ -632,14 +573,61 @@ def record_external_learning(
     content, so the same dedupe key with a different platform or link is refused
     as a conflict instead of silently replaying the old row.
     """
+    with connection(Path(db_path)) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            write = record_external_learning_in_connection(
+                conn,
+                raw_text=raw_text,
+                dedupe_key=dedupe_key,
+                parsed=parsed,
+                occurred_on=occurred_on,
+                timezone=timezone,
+                reported_at=reported_at,
+                resource=resource,
+                activity_id=activity_id,
+                platform=platform,
+                source_url=source_url,
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return write
+
+
+def record_external_learning_in_connection(
+    conn: sqlite3.Connection,
+    *,
+    raw_text: str,
+    dedupe_key: str,
+    parsed: Mapping[str, Any] | None = None,
+    occurred_on: str | None = None,
+    timezone: str | None = None,
+    reported_at: str | None = None,
+    resource: Mapping[str, Any] | None = None,
+    activity_id: str | None = None,
+    platform: str | None = None,
+    source_url: str | None = None,
+    timestamp: str | None = None,
+) -> ExternalRecordWrite:
+    """Store one external record on the caller's connection.
+
+    Same validation, normalisation, dedupe and fingerprint rules as
+    ``record_external_learning``; the caller owns the transaction, so nothing is
+    begun, committed or rolled back here. A stored fingerprint computed from the
+    trimmed input still replays, so rows written before the exact-text
+    fingerprint stay readable while a whitespace change on a new record is a
+    conflict.
+    """
     trimmed_text = _require_text(
         raw_text, code="INVALID_EXTERNAL_RECORD", message="外部学习记录不能为空。"
     )
     key = _require_text(dedupe_key, code="INVALID_DEDUPE_KEY", message="去重键不能为空。")
     if occurred_on is not None:
-        _validate_calendar_date(occurred_on)
-    platform_label = _optional_platform(platform)
-    source = _optional_source_url(source_url)
+        require_calendar_day(occurred_on)
+    platform_label = normalize_platform(platform)
+    source = normalize_source_url(source_url)
     normalized = _normalize_resource(resource)
     detail_payload = dict(parsed or {})
     fingerprint_payload = {
@@ -661,89 +649,70 @@ def record_external_learning(
     if source is not None:
         fingerprint_payload["sourceUrl"] = source
     fingerprint = _fingerprint({**fingerprint_payload, "rawTextPreserved": True})
-    timestamp = _now()
+    resolved_timestamp = timestamp or _now()
 
-    with connection(Path(db_path)) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        prior = find_external_record_by_dedupe_key(conn, key)
-        if prior is not None:
-            # Older records fingerprinted the trimmed input. Keep those replays
-            # working while detecting whitespace changes on new records.
-            prior_fingerprint = prior["request_fingerprint"]
-            if prior_fingerprint != fingerprint and prior_fingerprint != _fingerprint(
-                {**fingerprint_payload, "rawText": trimmed_text}
-            ):
-                raise ActivityError(
-                    "IDEMPOTENCY_CONFLICT", "同一去重键不能提交不同的外部学习记录。", 409
-                )
-            activity = _activity_dict(conn, _require_activity(conn, prior["activity_id"]))
-            replay = ExternalRecordWrite(activity, _external_record_dict(prior), ALREADY_APPLIED)
-            conn.commit()
-            return replay
-
-        if activity_id is None:
-            identifier = f"activity-{uuid.uuid4().hex}"
-            insert_activity(
-                conn,
-                id=identifier,
-                activity_kind="external",
-                title=None,
-                status="completed",
-                started_at=reported_at or timestamp,
-                ended_at=reported_at or timestamp,
-                duration_seconds=None,
-                timezone=timezone,
-                created_at=timestamp,
-                updated_at=timestamp,
+    prior = find_external_record_by_dedupe_key(conn, key)
+    if prior is not None:
+        prior_fingerprint = prior["request_fingerprint"]
+        if prior_fingerprint != fingerprint and prior_fingerprint != _fingerprint(
+            {**fingerprint_payload, "rawText": trimmed_text}
+        ):
+            raise ActivityError(
+                "IDEMPOTENCY_CONFLICT", "同一去重键不能提交不同的外部学习记录。", 409
             )
-        else:
-            identifier = activity_id
-            _require_activity(conn, identifier)
-        if normalized is not None:
-            link_activity_resource(
-                conn,
-                activity_id=identifier,
-                resource_kind=normalized["kind"],
-                resource_id=normalized["id"],
-                resource_revision=normalized["revision"],
-                created_at=timestamp,
-            )
-        record_id = f"external-{uuid.uuid4().hex}"
-        try:
-            insert_external_learning_record(
-                conn,
-                id=record_id,
-                activity_id=identifier,
-                raw_text=raw_text,
-                parsed_json=json.dumps(detail_payload, ensure_ascii=False, sort_keys=True),
-                occurred_on=occurred_on,
-                timezone=timezone,
-                reported_at=reported_at or timestamp,
-                dedupe_key=key,
-                request_fingerprint=fingerprint,
-                created_at=timestamp,
-                platform=platform_label,
-                source_url=source,
-            )
-        except sqlite3.IntegrityError as exc:
-            raise _translate_integrity_error(exc) from exc
-        row = _get_external_record_row(conn, record_id)
-        activity = _activity_dict(conn, _require_activity(conn, identifier))
-        record = _external_record_dict(row)
-        conn.commit()
-    return ExternalRecordWrite(activity, record, APPLIED)
+        activity = _activity_dict(conn, _require_activity(conn, prior["activity_id"]))
+        return ExternalRecordWrite(activity, _external_record_dict(prior), ALREADY_APPLIED)
 
-
-def _validate_calendar_date(value: str) -> None:
-    text = str(value)
+    if activity_id is None:
+        identifier = f"activity-{uuid.uuid4().hex}"
+        insert_activity(
+            conn,
+            id=identifier,
+            activity_kind="external",
+            title=None,
+            status="completed",
+            started_at=reported_at or resolved_timestamp,
+            ended_at=reported_at or resolved_timestamp,
+            duration_seconds=None,
+            timezone=timezone,
+            created_at=resolved_timestamp,
+            updated_at=resolved_timestamp,
+        )
+    else:
+        identifier = activity_id
+        _require_activity(conn, identifier)
+    if normalized is not None:
+        link_activity_resource(
+            conn,
+            activity_id=identifier,
+            resource_kind=normalized["kind"],
+            resource_id=normalized["id"],
+            resource_revision=normalized["revision"],
+            created_at=resolved_timestamp,
+        )
+    record_id = f"external-{uuid.uuid4().hex}"
     try:
-        if len(text) != 10 or text[4] != "-" or text[7] != "-":
-            raise ValueError("shape")
-        datetime.fromisoformat(text)
-    except ValueError as exc:
-        raise ActivityError(
-            "INVALID_EXTERNAL_RECORD", "日期必须是本地日历日 YYYY-MM-DD。", 422
-        ) from exc
+        insert_external_learning_record(
+            conn,
+            id=record_id,
+            activity_id=identifier,
+            raw_text=raw_text,
+            parsed_json=json.dumps(detail_payload, ensure_ascii=False, sort_keys=True),
+            occurred_on=occurred_on,
+            timezone=timezone,
+            reported_at=reported_at or resolved_timestamp,
+            dedupe_key=key,
+            request_fingerprint=fingerprint,
+            created_at=resolved_timestamp,
+            platform=platform_label,
+            source_url=source,
+        )
+    except sqlite3.IntegrityError as exc:
+        raise _translate_integrity_error(exc) from exc
+    row = _get_external_record_row(conn, record_id)
+    activity = _activity_dict(conn, _require_activity(conn, identifier))
+    record = _external_record_dict(row)
+    return ExternalRecordWrite(activity, record, APPLIED)
 
 
 def _translate_integrity_error(exc: sqlite3.IntegrityError) -> ActivityError:

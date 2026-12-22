@@ -15,6 +15,7 @@
  *   `mode` 说明答案来自 FTS 还是短查询的子串匹配。
  */
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
+import type { ExternalReportRecord } from '@/lib/clients/goals'
 
 /** 笔记上的标签引用（只读投影，不含标签的笔记计数）。 */
 export type NoteTagRef = { id: string; name: string }
@@ -217,6 +218,31 @@ export type UpdateNoteInput = {
   externalRecordId?: string | null
 }
 
+/**
+ * 「保存为笔记」单条命令的请求体（#1184）。
+ *
+ * 后端在同一个事务内写外部学习记录、写用户确认的笔记并建立来源关联；
+ * 同一个 `idempotencyKey` 重放返回同一组事实，任一步失败整体回滚。
+ */
+export type SaveNoteWithExternalRecordInput = {
+  rawText: string
+  idempotencyKey: string
+  title: string
+  /** 可选：不传时后端用 rawText 作为笔记初始正文（原样保留换行与首尾空白）。 */
+  bodyMarkdown?: string
+  /** 可选来源名称；留空即「未知」，不推断。 */
+  platform?: string | null
+  /** 可选原文链接；留空即「未知」，不推断。 */
+  sourceUrl?: string | null
+}
+
+/** 单条命令的结果：一条外部学习记录 + 一条已关联的笔记。 */
+export type SaveNoteWithExternalRecordResult = {
+  status: 'applied' | 'already_applied'
+  record: ExternalReportRecord
+  note: NoteRecord
+}
+
 type ErrorEnvelope = {
   detail?: string | { code?: string; message?: string; details?: NoteErrorDetails }
   code?: string
@@ -316,6 +342,24 @@ export async function createNote(input: CreateNoteInput): Promise<NoteWriteResul
       ...(input.idempotencyKey !== undefined ? { idempotencyKey: input.idempotencyKey } : {}),
       ...(input.noteId !== undefined ? { noteId: input.noteId } : {}),
       ...(input.externalRecordId !== undefined ? { externalRecordId: input.externalRecordId } : {}),
+    },
+  })
+}
+
+/** 「保存为笔记」：一条命令同时写原文记录、写笔记并关联（#1184）。 */
+export async function saveNoteWithExternalRecord(
+  input: SaveNoteWithExternalRecordInput,
+): Promise<SaveNoteWithExternalRecordResult> {
+  return request<SaveNoteWithExternalRecordResult>({
+    method: 'POST',
+    path: `${BASE}/with-external-record`,
+    json: {
+      rawText: input.rawText,
+      idempotencyKey: input.idempotencyKey,
+      title: input.title,
+      ...(input.bodyMarkdown !== undefined ? { bodyMarkdown: input.bodyMarkdown } : {}),
+      ...(input.platform !== undefined ? { platform: input.platform } : {}),
+      ...(input.sourceUrl !== undefined ? { sourceUrl: input.sourceUrl } : {}),
     },
   })
 }

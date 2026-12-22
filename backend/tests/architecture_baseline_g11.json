@@ -12,7 +12,7 @@
   "app/services/goal_intent_service.py": 1468,
   "app/services/interactive_explainer_service.py": 1408,
   "app/services/learning_unit_service.py": 1060,
-  "app/services/note_service.py": 1390,
+  "app/services/note_service.py": 1372,
   "app/services/question_service.py": 819,
   "app/services/review_session_service.py": 1616,
   "app/services/study_thread_service.py": 882,

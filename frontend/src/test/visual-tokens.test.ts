@@ -179,7 +179,6 @@ const SPACING_ALLOWED_GROUPS: Array<{ reason: string; files: Record<string, numb
   {
     reason: '布局、导航与设置组件存量半步间距（后续随改随清）',
     files: {
-      'components/goals/ExternalLearningForm.tsx': 2,
       'components/layout/AgentLearningContext.tsx': 1,
       'components/layout/CoachPanelHeader.tsx': 2,
       'components/layout/CoachRecommendations.tsx': 6,
