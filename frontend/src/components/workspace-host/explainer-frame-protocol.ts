@@ -238,6 +238,13 @@ export function describeExplainerDegradedReason(reason: string): DegradedReasonC
       detail: '当前保留可读讲解；可以稍后重新生成再试。',
     }
   }
+  if (normalized.startsWith('circuit:')) {
+    return {
+      headline: '电路状态不支持读数，已降级为文字与静态状态卡。',
+      detail:
+        '非法、断开或奇异的网络不给出节点电势、电流或功率；请按处理步骤修正电路后重试。',
+    }
+  }
   return {
     headline: '这次演示形态没能完整渲染，已降级为可读内容。',
     detail: '可以重新生成再试。',
