@@ -362,6 +362,25 @@ def test_confirm_enter_reuses_existing_identity_and_refuses_ambiguous_writes(
     assert _workspace_counts(db_path) == before
 
 
+def test_legacy_document_source_without_unit_reads_without_breaking_bundle(
+    api: TestClient, db_path: Path
+) -> None:
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "INSERT INTO study_threads (id, title, problem_statement, revision,"
+            " source_json, created_at, updated_at)"
+            " VALUES ('thread-legacy', NULL, '旧课题', 1, '{\"documentId\":\"doc-1\"}', ?, ?)",
+            (TIMESTAMP, TIMESTAMP),
+        )
+        conn.commit()
+
+    response = api.get("/api/study-threads/thread-legacy")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["thread"]["sourceRef"] == {"documentId": "doc-1"}
+    assert body["workspace"]["mounts"]["learningUnits"] == []
+
+
 def test_objective_and_activity_mounts_are_visible_on_the_same_workspace(
     api: TestClient, db_path: Path
 ) -> None:

@@ -71,9 +71,18 @@ def _pending_challenge(conn: sqlite3.Connection, thread_id: str) -> sqlite3.Row 
 def _learning_unit_mounts(source: Any) -> list[dict[str, Any]]:
     if source_kind(source) != SOURCE_KIND_DOCUMENT:
         return []
+    document_id = source.get("documentId")
+    unit_id = source.get("learningUnitId")
+    if not (
+        isinstance(document_id, str)
+        and document_id.strip()
+        and isinstance(unit_id, str)
+        and unit_id.strip()
+    ):
+        return []
     mount: dict[str, Any] = {
-        "documentId": str(source["documentId"]),
-        "learningUnitId": str(source["learningUnitId"]),
+        "documentId": document_id.strip(),
+        "learningUnitId": unit_id.strip(),
     }
     if source.get("chunkId") is not None:
         mount["chunkId"] = str(source["chunkId"])
