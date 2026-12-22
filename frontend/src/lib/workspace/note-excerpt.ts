@@ -65,18 +65,30 @@ const FAILURE_REASONS: Record<string, string> = {
   quote_mismatch: '原文该位置的内容已经变了。',
 }
 
+/** 来源修订已失效时的状态与原因；Concept Map 复用同一套措辞。 */
+export const STALE_REVISION_STATUS_LABEL = FAILURE_LABELS['stale-revision']
+export const STALE_REVISION_NOT_LINKABLE = `${FAILURE_REASONS.document_revision_changed}来源已失效，不做跳转。`
+
+/** 既有单元阅读路由的路径形状：`/read/:documentId/:unitId` 加可选 `chunkId`。 */
+export function unitReadingPath(
+  documentId: string,
+  learningUnitId: string,
+  chunkId?: string | null,
+): string {
+  const base = `/read/${encodeURIComponent(documentId)}/${encodeURIComponent(
+    learningUnitId,
+  )}`
+  if (!chunkId) return base
+  return `${base}?chunkId=${encodeURIComponent(chunkId)}`
+}
+
 function locationText(anchor: NoteSourceAnchor): string {
   if (anchor.pageNumber !== null) return `第 ${anchor.pageNumber} 页`
   return anchor.section ?? `段落 ${anchor.blockId}`
 }
 
 function readingPath(anchor: NoteSourceAnchor): string {
-  const base = `/read/${encodeURIComponent(anchor.documentId)}/${encodeURIComponent(
-    anchor.learningUnitId,
-  )}`
-  const chunkId = anchor.chunkIds[0]
-  if (!chunkId) return base
-  return `${base}?chunkId=${encodeURIComponent(chunkId)}`
+  return unitReadingPath(anchor.documentId, anchor.learningUnitId, anchor.chunkIds[0])
 }
 
 /**

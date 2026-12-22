@@ -529,10 +529,12 @@ export function ConceptMapPage() {
                 )}
               </section>
               <ConceptMapDetail
+                key={selectedConcept?.id ?? selectedRelation?.id ?? 'empty'}
                 concept={selectedConcept}
                 relation={selectedRelation}
                 overlay={selectedOverlay}
                 threadId={threadId}
+                mounts={projection.workspace.mounts.learningUnits}
               />
             </div>
           )}
