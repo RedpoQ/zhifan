@@ -1,0 +1,137 @@
+{
+  "schema": "learning_ui_trace_v1",
+  "id": "renderer-fallback",
+  "scenario": "renderer_fallback",
+  "synthetic": true,
+  "notEvaluation": true,
+  "provenance": "synthetic replay fixture (合成回放数据，不是评测结果); no live model output, no real learner data",
+  "context": {
+    "workspaceId": "workspace-trace-fallback",
+    "workspaceRevision": 2,
+    "objectiveId": "objective-trace-fallback",
+    "activityId": "activity-trace-fallback",
+    "activityTitle": "合成降级活动",
+    "activityKind": "reading",
+    "activityStatus": "active",
+    "source": {
+      "documentId": "document-trace-fallback",
+      "learningUnitId": "unit-trace-fallback",
+      "contentRevisionId": "content-rev-trace-fallback"
+    }
+  },
+  "selection": {
+    "intent": "stepwise_explanation"
+  },
+  "artifact": {
+    "artifactId": "art_00000000000000000000000000000004",
+    "kind": "openui",
+    "title": "合成步骤卡",
+    "raw": "synthetic-fallback-card",
+    "catalogVersion": 2,
+    "schemaVersion": 1,
+    "sources": [
+      {"kind": "study_thread", "id": "thread-trace-fallback"},
+      {
+        "kind": "learning_unit",
+        "id": "unit-trace-fallback",
+        "documentId": "document-trace-fallback",
+        "contentRevisionId": "content-rev-trace-fallback"
+      }
+    ],
+    "document": [
+      {
+        "id": "slider-a",
+        "component": "slider",
+        "props": {"label": "二次项系数 a", "min": -2, "max": 2, "step": 0.1, "value": 1}
+      },
+      {
+        "id": "slider-h",
+        "component": "slider",
+        "props": {"label": "横向偏移 h", "min": -4, "max": 4, "step": 0.1, "value": 0}
+      },
+      {
+        "id": "slider-k",
+        "component": "slider",
+        "props": {"label": "纵向偏移 k", "min": -4, "max": 4, "step": 0.1, "value": 0}
+      },
+      {
+        "id": "curve",
+        "component": "plot",
+        "props": {
+          "title": "合成曲线",
+          "xLabel": "x",
+          "yLabel": "y",
+          "xMin": -2,
+          "xMax": 2,
+          "yMin": -4,
+          "yMax": 4,
+          "seriesLabel": "合成序列",
+          "points": [{"x": -2, "y": 4}, {"x": 0, "y": 0}, {"x": 2, "y": 4}],
+          "bindSliderId": "slider-a"
+        }
+      },
+      {
+        "id": "answer-q1",
+        "component": "shortAnswer",
+        "props": {"prompt": "合成问题一：写出一个步骤。", "maxLength": 200}
+      }
+    ]
+  },
+  "contract": {
+    "localState": [
+      {"componentId": "slider-a", "parameterId": "a", "minimum": -2.0, "maximum": 2.0, "value": 1.0, "step": 0.1},
+      {"componentId": "slider-h", "parameterId": "h", "minimum": -4.0, "maximum": 4.0, "value": 0.0, "step": 0.1},
+      {"componentId": "slider-k", "parameterId": "k", "minimum": -4.0, "maximum": 4.0, "value": 0.0, "step": 0.1}
+    ],
+    "bindings": [
+      {"sourceComponentId": "slider-a", "targetComponentId": "curve", "targetSchemaRef": "openui:catalog_v2:plot"}
+    ],
+    "derivations": [
+      {"derivationId": "quadratic.readings", "componentId": "curve"}
+    ],
+    "conditions": [],
+    "answerComponentId": "answer-q1"
+  },
+  "events": [
+    {
+      "kind": "renderer-degrade",
+      "failed": ["openui"],
+      "available": ["openui", "text"]
+    }
+  ],
+  "renderer": {
+    "chain": ["openui.steps"],
+    "failed": ["openui"],
+    "available": ["openui", "text"],
+    "capabilityReason": "capability:capability_unavailable",
+    "textFallback": {
+      "summaryMarkdown": "把参数变化写成两步：先看开口方向，再看顶点位置。",
+      "points": ["开口方向由 a 决定", "顶点位置由 h 与 k 决定"],
+      "requiredConcepts": ["开口方向", "顶点位置"],
+      "textAlternative": "开口方向由 a 决定，顶点位置由 h 与 k 决定。"
+    }
+  },
+  "expect": {
+    "workspaceRevision": 2,
+    "objectiveVersionId": "objective-trace-fallback",
+    "activityId": "activity-trace-fallback",
+    "sourceRevisionId": "content-rev-trace-fallback",
+    "selectedCapability": "openui.steps",
+    "selectionRenderer": "openui",
+    "capabilityFamily": "openui_component",
+    "selectionFallbackUsed": false,
+    "renderer": "text",
+    "rendererMount": "text",
+    "rendererCapabilityId": "text.markdown",
+    "rendererFallbackReason": "renderer-failed",
+    "rendererFallbackUsed": true,
+    "artifactRevision": 1,
+    "artifactKind": "openui",
+    "contractRevision": 1,
+    "contractActivityId": "activity-trace-fallback",
+    "contractObjectiveId": "objective-trace-fallback",
+    "observationStatus": "none",
+    "observationCount": 0,
+    "eventCodes": ["degraded"]
+  }
+}

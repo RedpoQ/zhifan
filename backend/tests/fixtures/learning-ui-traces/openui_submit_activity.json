@@ -1,0 +1,134 @@
+{
+  "schema": "learning_ui_trace_v1",
+  "id": "openui-submit-activity",
+  "scenario": "openui_submit_activity",
+  "synthetic": true,
+  "notEvaluation": true,
+  "provenance": "synthetic replay fixture (合成回放数据，不是评测结果); no live model output, no real learner data",
+  "context": {
+    "workspaceId": "workspace-trace-submit",
+    "workspaceRevision": 1,
+    "objectiveId": "objective-trace-submit",
+    "activityId": "activity-trace-submit",
+    "activityTitle": "合成提交活动",
+    "activityKind": "practice",
+    "activityStatus": "active",
+    "source": {
+      "documentId": "document-trace-submit",
+      "learningUnitId": "unit-trace-submit",
+      "contentRevisionId": "content-rev-trace-submit"
+    }
+  },
+  "selection": {
+    "intent": "plain_explanation"
+  },
+  "artifact": {
+    "artifactId": "art_00000000000000000000000000000002",
+    "kind": "openui",
+    "title": "合成提交卡",
+    "raw": "synthetic-submit-card",
+    "catalogVersion": 2,
+    "schemaVersion": 1,
+    "sources": [
+      {"kind": "study_thread", "id": "thread-trace-submit"},
+      {
+        "kind": "learning_unit",
+        "id": "unit-trace-submit",
+        "documentId": "document-trace-submit",
+        "contentRevisionId": "content-rev-trace-submit"
+      }
+    ],
+    "document": [
+      {
+        "id": "slider-a",
+        "component": "slider",
+        "props": {"label": "二次项系数 a", "min": -2, "max": 2, "step": 0.1, "value": 1}
+      },
+      {
+        "id": "slider-h",
+        "component": "slider",
+        "props": {"label": "横向偏移 h", "min": -4, "max": 4, "step": 0.1, "value": 0}
+      },
+      {
+        "id": "slider-k",
+        "component": "slider",
+        "props": {"label": "纵向偏移 k", "min": -4, "max": 4, "step": 0.1, "value": 0}
+      },
+      {
+        "id": "curve",
+        "component": "plot",
+        "props": {
+          "title": "合成抛物线",
+          "xLabel": "x",
+          "yLabel": "y",
+          "xMin": -2,
+          "xMax": 2,
+          "yMin": -4,
+          "yMax": 4,
+          "seriesLabel": "合成序列",
+          "points": [{"x": -2, "y": 4}, {"x": 0, "y": 0}, {"x": 2, "y": 4}],
+          "bindSliderId": "slider-a"
+        }
+      },
+      {
+        "id": "answer-q1",
+        "component": "shortAnswer",
+        "props": {"prompt": "合成问题一：解释参数如何影响曲线。", "maxLength": 200}
+      }
+    ]
+  },
+  "contract": {
+    "localState": [
+      {"componentId": "slider-a", "parameterId": "a", "minimum": -2.0, "maximum": 2.0, "value": 1.0, "step": 0.1},
+      {"componentId": "slider-h", "parameterId": "h", "minimum": -4.0, "maximum": 4.0, "value": 0.0, "step": 0.1},
+      {"componentId": "slider-k", "parameterId": "k", "minimum": -4.0, "maximum": 4.0, "value": 0.0, "step": 0.1}
+    ],
+    "bindings": [
+      {"sourceComponentId": "slider-a", "targetComponentId": "curve", "targetSchemaRef": "openui:catalog_v2:plot"}
+    ],
+    "derivations": [
+      {"derivationId": "quadratic.readings", "componentId": "curve"}
+    ],
+    "conditions": [],
+    "answerComponentId": "answer-q1"
+  },
+  "events": [
+    {
+      "kind": "submit-answer",
+      "revision": 1,
+      "componentId": "answer-q1",
+      "answer": {"kind": "short-answer", "text": "合成回答：a 的符号决定开口方向，h 与 k 决定顶点位置。"},
+      "hintUsed": false,
+      "submittedAt": "2026-01-01T10:00:00+00:00"
+    }
+  ],
+  "renderer": {
+    "chain": ["openui.markdown"]
+  },
+  "expect": {
+    "workspaceRevision": 1,
+    "objectiveVersionId": "objective-trace-submit",
+    "activityId": "activity-trace-submit",
+    "sourceRevisionId": "content-rev-trace-submit",
+    "selectedCapability": "openui.markdown",
+    "selectionRenderer": "openui",
+    "capabilityFamily": "openui_component",
+    "selectionFallbackUsed": false,
+    "renderer": "openui",
+    "rendererMount": "openui",
+    "rendererCapabilityId": "openui.markdown",
+    "rendererFallbackReason": null,
+    "rendererFallbackUsed": false,
+    "artifactRevision": 1,
+    "artifactKind": "openui",
+    "contractRevision": 1,
+    "contractActivityId": "activity-trace-submit",
+    "contractObjectiveId": "objective-trace-submit",
+    "submissionActivityId": "activity-openui-art_00000000000000000000000000000002-r1",
+    "submissionObservationCount": 1,
+    "contractActivityObservationCount": 0,
+    "observationStatus": "applied",
+    "observationCount": 1,
+    "eventCodes": ["applied"]
+  }
+}

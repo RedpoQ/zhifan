@@ -29,6 +29,13 @@
 | PROJECTION-UNCONFIRMED-FACTS | 只读投影不得断言事实：投影模块（含 `writesFormalFacts` 的模块）里不得出现真值 `confirmed`（`True`/非零/非空串）、`status` 为 `confirmed`/`validated`/`mastered`、`writesFormalFacts: True`，也不得声明已确认的 `*STATUS*` 常量；`None`/`0`/`""` 与透传 owner 标记仍合法 | 已实现，基线为空（`backend/tests/test_architecture_gate_projection_semantics.py`） |
 | PROJECTION-LEARNING-UNIT-ANCHOR | LearningUnit 保持资料章节锚点语义：检查构造器**实际构造**的键（字典字面量 + `for key in (...)` 索引写入），`_mounts_payload` 必须保留 `documentId`/`learningUnitId`/`chunkId`/`contentRevisionId`，`_add_learning_units` 必须保留 `documentId`/`learningUnitId`/`chunkIds` 并从单元自身绑定 `revision`；两者都不得挂 `title`/`summary`/`status`/`mastery`/`keyPoints` 等语义字段 | 已实现，基线为空（同上模块） |
 | PROJECTION-STAMP | 三个消费者在**各自锚点函数体内**读同一投影身份：TS 侧 `buildSidebarWorkspaceSummary`/`ConceptMapPage` 必须读 `stamp` 与 `revision`（解构、改名均可），Python 侧 `stamp_fields` 的每个返回字典都必须含 `workspaceProjectionStamp`/`workspaceProjectionRevision`；不得自算摘要 | 已实现，基线为空（同上模块） |
+| LEARNING-UI-FORMAL-STRUCTURE | 页面/组件/工作区库不得从资料字段（`keyPoints`/`difficulties`/`explanation`/`summary`/`rawText`）拼正式学习结构（`objectives`/`learningSteps`/`learningStructure`/`studyPlan`/`reviewQueue`）；后端字典字面量同样不得从 `key_points`/`difficulties` 构造这些键 | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_formal_structure.py`） |
+| LEARNING-UI-PROJECTION-READ | Learning UI 只能经统一投影 reader 读取：投影消费者不得直接 `fetch`/`getTransport`/`@/lib/api`；除投影 owner 外不得调用 `build_learning_workspace_projection`；Learning UI owner 不得导入 `app.storage`/`sqlite3` 或执行 SQL；`learning_ui_selection` 与 `api/study_threads` 必须引用 `read_learning_workspace_projection` | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_projection_read.py`） |
+| LEARNING-UI-RENDERER-CAPABILITY | renderer/capability 选择必须经 `app/services/visual_capability_routing.py`：`renderer_for_capability`/`select_learning_ui`/`build_learning_ui_contract`/circuit `_capability` 必须分别调用 `capability_by_id`/`route_visual`；前端 renderer 层不得硬编码 capability id，`ExplainerView` 必须调用 `selectArtifactRenderer` | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_renderer_capability.py`） |
+| LEARNING-UI-HTML-SANDBOX | 受控 HTML 只能经冻结沙箱：唯一 `<iframe>` 属于 `ExplainerSandboxFrame` 且 `sandbox` 必须恰好是 `allow-scripts`；`ExplainerView`/`ThreadExplainPane` 必须使用该组件；后端 `validate_interactive_html`→`_validate_csp_meta`、编辑校验→`validate_explainer_document`、`project_known_script`→`validate_interactive_html`、`_render_html`→`CONTENT_SECURITY_POLICY` 均须保留 | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_html_sandbox.py`） |
+| LEARNING-UI-EVENT-EVIDENCE | UI 事件不得直接写 Evidence：OpenUI/讲解组件不得直连 `fetch`/`getTransport`/goals/objectives/evidence client 或 `/evidence` 写入口；提交路径不得含 observation/evidence 表 DML，`submit_artifact_answer` 必须先调用 `record_observation` 且不得直调 `submit_answer` 等 evidence/answer writer | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_event_evidence.py`） |
+| LEARNING-UI-ACTIVITY-MASTERY | Activity 完成不得被当作掌握：后端字典/关键字/赋值不得把 `mastered`/`mastery`/`masteryClaim` 等设为真值或 `mastered`/`activity_completed` 推导值；前端不得由 `completed` 计算掌握、写非中性 `mastery*` 字段或渲染「已掌握」标签 | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_activity_mastery.py`） |
+| LEARNING-UI-FACT-OWNERSHIP | OpenUI 与 HTML 共用一份学习事实合同：`learning_ui_contract.py` 必须保有唯一共享常量与 `RevisionBinding`/`ActivityIdentity`/`LearnerAction`，其他模块不得复制事实字面量；circuit/renderer 必须从合同导入；模板/renderer 不得导入 storage 或调用写入 owner；前端 HTML decoder 不得声明学习事实字段，OpenUI adapter 不得自行提交 | 已实现，基线为空（`backend/tests/test_architecture_gate_learning_ui_fact_ownership.py`） |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
 | G5 | `app/api/**` 的 GET 处理器不得直接打开可写连接或初始化数据库 | 已实现，基线为空 |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
@@ -322,6 +329,39 @@ PROJECTION 规则基线为空。
 - stamp 在消费者调用的 helper 里读取、或在声明文件之外重算，都看不见；TS 花括号扫描不建模模板字符串
   里的 `${...}`，可能提前结束函数体；
 - 消费者、锚点构造器与 stamp 消费者的范围是**声明**而非发现，所以改名会让门禁变红，而不是让它静默失守。
+
+### LEARNING-UI-* 检测语义
+
+这组门禁来自 IU-06（#1177），覆盖 Learning UI 的六类重复退化，并额外保留统一投影读取的反绕过检查。
+每条规则都由独立模块导出 `detect_<rule>(root)`，负向测试在 `tmp_path` 合成树里注入违规，断言失败信息带文件、
+行号/符号和违反的语义；真实仓库测试仍跑 `assert_no_unexpected` 且基线为空（只许收缩，当前无债务）。
+
+- `backend/tests/test_architecture_gate_learning_ui_formal_structure.py`：`LEARNING-UI-FORMAL-STRUCTURE`。
+  前端注释剥离后扫 `pages`/`components`/`lib/workspace`/`lib/study-thread`，发现正式结构键直接取资料字段
+  即报；后端 AST 扫 `app/**/*.py` 的字典字面量，正式结构键的值引用 `key_points`/`difficulties` 即报。
+- `backend/tests/test_architecture_gate_learning_ui_projection_read.py`：`LEARNING-UI-PROJECTION-READ`。
+  只检查声明/消费统一投影的前端文件与 Learning UI owner：不得绕过 typed client/transport，不得在投影
+  owner 外调用 builder，不得导入 storage/SQL，选择器与 thread API 必须引用统一 reader。
+- `backend/tests/test_architecture_gate_learning_ui_renderer_capability.py`：
+  `LEARNING-UI-RENDERER-CAPABILITY`。AST 检查四个关键函数的 registry 调用仍在；前端 renderer 层禁止
+  硬编码 `openui.*`/`explainer.*`/`text.*` 等 capability id，并要求 `ExplainerView` 调用共同降级链。
+- `backend/tests/test_architecture_gate_learning_ui_html_sandbox.py`：`LEARNING-UI-HTML-SANDBOX`。
+  前端只允许 `ExplainerSandboxFrame` 出现 `<iframe>` 且 `sandbox` 精确等于 `allow-scripts`；后端 AST
+  检查 CSP 校验、持久化校验、脚本投影校验与 circuit HTML 渲染的 CSP 嵌入调用。
+- `backend/tests/test_architecture_gate_learning_ui_event_evidence.py`：`LEARNING-UI-EVENT-EVIDENCE`。
+  前端 UI 事件路径禁止直接网络/transport/evidence 写入口；后端提交路径禁止直接写 evidence/observation
+  表的 SQL，并要求 `submit_artifact_answer` 调用 `record_observation` 且不直调 `submit_answer`。
+- `backend/tests/test_architecture_gate_learning_ui_activity_mastery.py`：
+  `LEARNING-UI-ACTIVITY-MASTERY`。后端 AST 检查 `mastery*`/`mastered` 键与赋值不为真值、不由
+  `completed`/`activity_completed` 推导；前端禁止由 `completed` 计算掌握或渲染「已掌握」标签。
+- `backend/tests/test_architecture_gate_learning_ui_fact_ownership.py`：
+  `LEARNING-UI-FACT-OWNERSHIP`。共享合同常量/类型必须存在于 `learning_ui_contract.py` 且唯一；
+  circuit/renderer 必须导入共享定义；模板/renderer 不得导入 storage 或调用 artifact/activity 写入；
+  前端 HTML decoder 不得声明学习事实字段，OpenUI adapter 不得自行提交或调用 observation writer。
+
+静态边界：这些规则只看源码形状。运行期拼接的 URL/表名、经 `importlib`/`getattr`/别名隐藏的调用、
+另一个 helper 里重命名的字段、计算属性键、以及浏览器运行时注入的 DOM/iframe 都不可见；
+真实模型质量、真实学习者效果与浏览器实际渲染不在这些门禁的证明范围内（夹具是合成回放数据，不是评测结果）。
 
 ### G13 检测语义
 
