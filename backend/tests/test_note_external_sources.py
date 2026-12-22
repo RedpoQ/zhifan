@@ -15,6 +15,10 @@ from app.storage import database, migrations
 
 VERSION = "0024_note_external_sources"
 PROVENANCE_VERSION = "0118_external_record_source_fields"
+#: Steps a note *read* needs regardless of the note-source step under test: the
+#: reading anchor (#1186) is read on every note detail, so it is registered on
+#: both sides of the upgrade the same way the #118 provenance step is.
+ALSO_REQUIRED = (PROVENANCE_VERSION, "1186_note_source_anchors")
 RECORDS = "/api/external-learning-records"
 
 
@@ -418,14 +422,14 @@ def test_fresh_schema_enforces_both_foreign_keys_and_restricts_source_deletion(a
 
 def test_upgrade_preserves_old_notes_and_does_not_infer_activity_links(db_path, monkeypatch):
     # The external-record write and read use the #118 provenance columns, which
-    # only exist from ``0118_external_record_source_fields`` on. This test is
-    # about the *note source* step, so the #118 step is registered on both sides
-    # of the upgrade: the only difference the test creates stays "note_external_
-    # sources is missing".
+    # only exist from ``0118_external_record_source_fields`` on, and a note detail
+    # reads the #1186 anchor table. This test is about the *note source* step, so
+    # those steps are registered on both sides of the upgrade: the only difference
+    # the test creates stays "note_external_sources is missing".
     upgrade_steps = tuple(
         step
         for step in migrations.registered()
-        if step.version <= VERSION or step.version == PROVENANCE_VERSION
+        if step.version <= VERSION or step.version in ALSO_REQUIRED
     )
     prior_steps = tuple(step for step in upgrade_steps if step.version != VERSION)
     monkeypatch.setattr(migrations, "registered", lambda: upgrade_steps)
@@ -446,7 +450,13 @@ def test_upgrade_preserves_old_notes_and_does_not_infer_activity_links(db_path, 
 
         database.init_database(db_path)
         database.init_database(db_path)
-        assert client.get(_detail_url(note)).json() == {**note, "tags": [], "goalIds": [], "externalSources": []}
+        assert client.get(_detail_url(note)).json() == {
+            **note,
+            "tags": [],
+            "goalIds": [],
+            "externalSources": [],
+            "sourceAnchor": None,
+        }
         assert client.get(f"{_detail_url(note)}/links").json() == old_links
         assert client.get(f"{RECORDS}/{record['id']}").json() == record
         with database.readonly_connection(db_path) as conn:

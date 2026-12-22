@@ -59,6 +59,7 @@ import {
 } from '@/lib/notes/editor-adapter'
 import { readDraftStepSelection } from '@/lib/notes/draft-step'
 import type { NoteContentRef } from '@/lib/workspace/content-ref'
+import { sourceAnchorView } from '@/lib/workspace/note-excerpt'
 import { openContent } from '@/lib/workspace/open-content'
 import { noteReviewSteps } from '@/lib/workspace/next-step'
 
@@ -380,6 +381,11 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
     setSave({ status: 'idle' })
   }, [content])
 
+  // 来源条只读已加载事实：摘录笔记带冻结的来源位置，普通笔记仍然“没有关联资料”。
+  const sourceAnchorBar =
+    view.status === 'ready' && view.note.sourceAnchor
+      ? sourceAnchorView(view.note.sourceAnchor)
+      : null
   return (
     <section
       data-testid="note-view"
@@ -426,15 +432,22 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
       {view.status === 'ready' ? (
         <SourceBar
           label="笔记来源"
-          notLinkableReason="这篇笔记独立保存，暂未关联资料阅读位置"
           segments={[
-            { key: 'source', text: '独立笔记（未关联资料）' },
+            ...(sourceAnchorBar?.segments ?? [
+              { key: 'source', text: '独立笔记（未关联资料）' },
+            ]),
             {
               key: 'savedAt',
               text: formatSavedAt(view.note.updatedAt),
               testId: 'note-meta',
             },
           ]}
+          status={sourceAnchorBar?.status ?? null}
+          to={sourceAnchorBar?.to ?? null}
+          notLinkableReason={
+            sourceAnchorBar?.notLinkableReason ??
+            '这篇笔记独立保存，暂未关联资料阅读位置'
+          }
         />
       ) : null}
 
