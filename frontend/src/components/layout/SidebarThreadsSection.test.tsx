@@ -18,6 +18,7 @@ const {
   listStudyThreadsMock,
   createStudyThreadMock,
   getLearningUnitsReleaseMock,
+  getLearningWorkspaceProjectionMock,
 } = vi.hoisted(() => ({
   getDocumentsMock: vi.fn(),
   getLearningUnitsMock: vi.fn(),
@@ -27,6 +28,7 @@ const {
   listStudyThreadsMock: vi.fn(),
   createStudyThreadMock: vi.fn(),
   getLearningUnitsReleaseMock: vi.fn(),
+  getLearningWorkspaceProjectionMock: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -44,6 +46,7 @@ vi.mock('@/lib/clients/release', async (importOriginal) => {
 
 vi.mock('@/lib/clients/study-threads', () => ({
   createStudyThread: createStudyThreadMock,
+  getLearningWorkspaceProjection: getLearningWorkspaceProjectionMock,
   listStudyThreads: listStudyThreadsMock,
   nextIdempotencyKey: vi.fn(() => 'idem-1'),
   notifyStudyThreadsChanged: vi.fn(),
@@ -156,6 +159,83 @@ beforeEach(() => {
     ],
     nextCursor: null,
   })
+  getLearningWorkspaceProjectionMock.mockImplementation(
+    async (threadId: string) => ({
+      projectionVersion: 'learning_workspace_projection_v1',
+      workspace: {
+        id: threadId,
+        revision: 1,
+        identity: { id: threadId, revision: 1 },
+        title: '第一章 向量空间',
+        problemStatement: '向量空间基础',
+        objectiveVersionId: null,
+        sourceState: { status: 'none', source: null, detail: null },
+        mounts: {
+          learningUnits: [],
+          objectiveVersionId: null,
+          activities: {
+            noteId: null,
+            conversationId: null,
+            reviewSessionId: null,
+            activeChallengeId: null,
+            checkpointCount: 0,
+          },
+          sources: [],
+        },
+      },
+      focusQuestion: {
+        text: '向量空间基础',
+        source: '来自学习工作区 · 核心问题',
+        basis: 'problemStatement',
+        alternatives: { problemStatement: '向量空间基础', title: '第一章 向量空间' },
+      },
+      revision: 1,
+      stamp: `sha256:${threadId}`,
+      readOnly: true,
+      writesFormalFacts: false,
+      limitations: [],
+      concepts: [],
+      relations: [],
+      sources: [],
+      objective: {
+        objectiveVersionId: null,
+        available: false,
+        actionText: null,
+        contentText: null,
+        criterionAcceptedTexts: [],
+        basis: 'workspace_has_no_objective_version',
+      },
+      activities: [],
+      evidenceOverlays: [],
+      overlayLimitations: [],
+      recordSummary: {
+        version: 'thread_record_summary_v1',
+        threadId,
+        state: 'no_records',
+        items: [],
+        progress: [],
+        needsHelp: [],
+        toVerify: [],
+        withdrawnCount: 0,
+        counts: { progress: 0, needsHelp: 0, toVerify: 0 },
+        limitations: [],
+      },
+      checkpointSummary: null,
+      nextAction: null,
+      subProjections: {
+        conceptCandidates: {
+          projectionVersion: 'concept_candidate_projection_v1',
+          stamp: 'sha256:candidates',
+        },
+        conceptOverlays: {
+          projectionVersion: 'concept_overlay_projection_v1',
+          stamp: 'sha256:overlays',
+        },
+        recordSummary: null,
+        workspace: { id: threadId, revision: 1 },
+      },
+    }),
+  )
 })
 
 it('reads documents, threads, units and releases only while expanded', async () => {

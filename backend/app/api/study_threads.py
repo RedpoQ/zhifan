@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from app.api.objectives import INVALID_OBJECTIVE
 from app.models.schemas import CreateObjectiveRequest
 from app.services import (
+    learning_workspace_projection as workspace_projection,
     learning_workspace_service as workspace,
     study_thread_challenge as challenge,
     study_thread_challenge_projection as challenge_projection,
@@ -334,6 +335,11 @@ def get_study_thread(
 @router.get("/study-threads/{thread_id}/source-recovery")
 def get_study_thread_source_recovery(thread_id: str):
     return _call(source_recovery.read_source_recovery, thread_id)
+
+
+@router.get("/study-threads/{thread_id}/workspace-projection")
+def get_study_thread_workspace_projection(thread_id: str):
+    return _call(workspace_projection.read_learning_workspace_projection, thread_id)
 
 
 @router.get("/study-threads/{thread_id}/concept-candidates")

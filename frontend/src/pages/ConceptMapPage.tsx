@@ -9,12 +9,9 @@ import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import {
-  getConceptCandidates,
-  getConceptMapOverlays,
-  getStudyThreadBundle,
+  getLearningWorkspaceProjection,
   type ConceptCandidateProjection,
-  type ConceptMapOverlays,
-  type StudyThreadBundle,
+  type LearningWorkspaceProjection,
 } from '@/lib/clients/study-threads'
 import { studyThreadPath } from '@/lib/routes'
 
@@ -24,32 +21,25 @@ type FocusOverride =
   | null
 
 function readFocusQuestion(
-  bundle: StudyThreadBundle,
+  projection: LearningWorkspaceProjection,
   override: FocusOverride,
 ): { text: string; source: string } {
-  const problem = bundle.thread.problemStatement.trim()
-  const title = (bundle.thread.title ?? '').trim()
+  const title = (projection.workspace.title ?? '').trim()
   if (override?.mode === 'custom') {
     return { text: override.text, source: '用户自定义 Focus Question' }
   }
   if (override?.mode === 'title' && title) {
     return { text: title, source: '来自学习工作区 · 标题' }
   }
-  if (problem) {
-    return { text: problem, source: '来自学习工作区 · 核心问题' }
+  return {
+    text: projection.focusQuestion.text,
+    source: projection.focusQuestion.source,
   }
-  if (title) {
-    return { text: title, source: '来自学习工作区 · 标题' }
-  }
-  return { text: '尚未设置聚焦问题', source: '来源未指定' }
 }
 
 export function ConceptMapPage() {
   const { threadId } = useParams<{ threadId: string }>()
-  const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
-  const [projection, setProjection] = useState<ConceptCandidateProjection | null>(null)
-  const [overlays, setOverlays] = useState<ConceptMapOverlays | null>(null)
-  const [overlayError, setOverlayError] = useState<string | null>(null)
+  const [projection, setProjection] = useState<LearningWorkspaceProjection | null>(null)
   const [previewProjection, setPreviewProjection] = useState<ConceptCandidateProjection | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -62,22 +52,10 @@ export function ConceptMapPage() {
   useEffect(() => {
     if (!threadId) return
     const controller = new AbortController()
-    Promise.all([
-      getStudyThreadBundle(threadId, { signal: controller.signal }),
-      getConceptCandidates(threadId, controller.signal),
-      getConceptMapOverlays(threadId, controller.signal)
-        .then((value) => ({ value, error: null }))
-        .catch((reason: unknown) => ({
-          value: null,
-          error: reason instanceof Error ? reason.message : '读取学习覆盖层失败',
-        })),
-    ])
-      .then(([loadedBundle, loadedProjection, loadedOverlays]) => {
+    getLearningWorkspaceProjection(threadId, { signal: controller.signal })
+      .then((loaded) => {
         if (controller.signal.aborted) return
-        setBundle(loadedBundle)
-        setProjection(loadedProjection)
-        setOverlays(loadedOverlays.value)
-        setOverlayError(loadedOverlays.error)
+        setProjection(loaded)
         setPreviewProjection(null)
         setSelection(null)
         setLoading(false)
@@ -96,13 +74,31 @@ export function ConceptMapPage() {
     setReloadTick((tick) => tick + 1)
   }, [])
 
-  const displayedProjection = previewProjection ?? projection
+  const displayedProjection = useMemo<ConceptCandidateProjection | null>(() => {
+    if (previewProjection) return previewProjection
+    if (!projection) return null
+    return {
+      projectionVersion: projection.subProjections.conceptCandidates.projectionVersion,
+      workspace: {
+        id: projection.workspace.id,
+        revision: projection.workspace.revision,
+      },
+      stamp: projection.stamp,
+      readOnly: projection.readOnly,
+      writesFormalFacts: projection.writesFormalFacts,
+      limitations: projection.limitations,
+      concepts: projection.concepts,
+      relations: projection.relations,
+    }
+  }, [previewProjection, projection])
   const overlayByConcept = useMemo(() => {
     const entries = new Map(
-      (overlays?.concepts ?? []).map((overlay) => [overlay.conceptId, overlay] as const),
+      (projection?.evidenceOverlays ?? []).map(
+        (overlay) => [overlay.conceptId, overlay] as const,
+      ),
     )
     return entries
-  }, [overlays])
+  }, [projection])
 
   const selectedConcept = useMemo(() => {
     if (!displayedProjection || selection?.kind !== 'concept') return null
@@ -119,10 +115,10 @@ export function ConceptMapPage() {
     return overlayByConcept.get(selectedConcept.id) ?? null
   }, [overlayByConcept, selectedConcept])
 
-  const focusQuestion = bundle ? readFocusQuestion(bundle, focusOverride) : null
-  const workspaceProblem = bundle?.thread.problemStatement.trim() ?? ''
-  const workspaceTitle = (bundle?.thread.title ?? '').trim()
-  const hasMaterial = bundle ? bundle.sourceState.status !== 'none' : false
+  const focusQuestion = projection ? readFocusQuestion(projection, focusOverride) : null
+  const workspaceProblem = projection?.workspace.problemStatement.trim() ?? ''
+  const workspaceTitle = (projection?.workspace.title ?? '').trim()
+  const hasMaterial = projection ? projection.workspace.sourceState.status !== 'none' : false
 
   function applyCustomFocus(event: FormEvent) {
     event.preventDefault()
@@ -169,7 +165,7 @@ export function ConceptMapPage() {
         </div>
       ) : null}
 
-      {bundle && displayedProjection && focusQuestion ? (
+      {projection && displayedProjection && focusQuestion ? (
         <>
           <section
             aria-label="Focus Question"
@@ -286,17 +282,12 @@ export function ConceptMapPage() {
             </div>
           </section>
 
-          {overlayError ? (
-            <div
-              role="alert"
-              data-testid="concept-map-overlay-failed"
-              className={`${SURFACE_BLOCK} px-4 py-3 text-xs text-[var(--secondary)]`}
-            >
-              学习覆盖层读取失败：{overlayError}
-            </div>
-          ) : null}
-
-          {overlays ? <ConceptOverlaySummary overlays={overlays} /> : null}
+          <ConceptOverlaySummary
+            objective={projection.objective}
+            concepts={projection.evidenceOverlays}
+            limitations={projection.overlayLimitations}
+            stamp={projection.subProjections.conceptOverlays.stamp}
+          />
 
           {composerOpen && threadId ? (
             <ConceptCandidateComposer

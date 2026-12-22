@@ -649,6 +649,71 @@ export type ConceptMapOverlays = {
   concepts: ConceptOverlay[]
 }
 
+export type LearningWorkspaceMounts = {
+  learningUnits: Array<{
+    documentId: string
+    learningUnitId: string
+    chunkId?: string
+    contentRevisionId?: string
+  }>
+  objectiveVersionId: string | null
+  activities: {
+    noteId: string | null
+    conversationId: string | null
+    reviewSessionId: string | null
+    activeChallengeId: string | null
+    checkpointCount: number
+  }
+  sources: StudyThreadSourceRef[]
+}
+
+export type LearningWorkspaceFocusQuestion = {
+  text: string
+  source: string
+  basis: 'problemStatement' | 'title' | 'none' | string
+  alternatives: { problemStatement: string | null; title: string | null }
+}
+
+export type LearningWorkspaceProjection = {
+  projectionVersion: string
+  workspace: {
+    id: string
+    revision: number
+    identity: { id: string; revision: number }
+    title: string | null
+    problemStatement: string
+    objectiveVersionId: string | null
+    sourceState: SourceState
+    mounts: LearningWorkspaceMounts
+  }
+  focusQuestion: LearningWorkspaceFocusQuestion
+  revision: number
+  stamp: string
+  readOnly: boolean
+  writesFormalFacts: boolean
+  limitations: string[]
+  concepts: ConceptCandidate[]
+  relations: ConceptRelationCandidate[]
+  sources: ConceptCandidateSource[]
+  objective: ConceptMapOverlayObjective
+  activities: ConceptOverlayActivity[]
+  evidenceOverlays: ConceptOverlay[]
+  overlayLimitations: string[]
+  recordSummary: ThreadRecordSummary | null
+  checkpointSummary: string | null
+  nextAction: string | null
+  subProjections: {
+    conceptCandidates: { projectionVersion: string; stamp: string }
+    conceptOverlays: { projectionVersion: string; stamp: string }
+    recordSummary: {
+      version: string
+      state: string
+      counts: Record<string, number>
+    } | null
+    workspace: { id: string; revision: number }
+  }
+}
+
 export type SubmitChallengeResult = {
   status: WriteReceiptStatus
   submission: ChallengeSubmission
@@ -847,6 +912,17 @@ export function getConceptMapOverlays(
     method: 'GET',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/concept-map-overlays`,
     signal,
+  })
+}
+
+export function getLearningWorkspaceProjection(
+  threadId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<LearningWorkspaceProjection> {
+  return request<LearningWorkspaceProjection>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/workspace-projection`,
+    signal: options.signal,
   })
 }
 

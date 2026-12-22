@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SidebarThreadsSection } from '@/components/layout/SidebarThreadsSection'
 import type { ReleaseState, UnitRelease } from '@/lib/clients/release'
 import type {
+  LearningWorkspaceProjection,
   StudyThreadSummary,
   ThreadRecordBucket,
   ThreadRecordSummary,
@@ -26,6 +27,7 @@ const {
   listStudyThreadsMock,
   createStudyThreadMock,
   getLearningUnitsReleaseMock,
+  getLearningWorkspaceProjectionMock,
 } = vi.hoisted(() => ({
   getDocumentsMock: vi.fn(),
   getLearningUnitsMock: vi.fn(),
@@ -35,6 +37,7 @@ const {
   listStudyThreadsMock: vi.fn(),
   createStudyThreadMock: vi.fn(),
   getLearningUnitsReleaseMock: vi.fn(),
+  getLearningWorkspaceProjectionMock: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -52,6 +55,7 @@ vi.mock('@/lib/clients/release', async (importOriginal) => {
 
 vi.mock('@/lib/clients/study-threads', () => ({
   createStudyThread: createStudyThreadMock,
+  getLearningWorkspaceProjection: getLearningWorkspaceProjectionMock,
   listStudyThreads: listStudyThreadsMock,
   nextIdempotencyKey: vi.fn(() => 'idem-1'),
   notifyStudyThreadsChanged: vi.fn(),
@@ -168,6 +172,102 @@ function threadFixture(
   }
 }
 
+function projectionFixture(thread: StudyThreadSummary): LearningWorkspaceProjection {
+  const problem = thread.problemStatement.trim()
+  const title = (thread.title ?? '').trim()
+  const focus = problem
+    ? { text: problem, source: '来自学习工作区 · 核心问题', basis: 'problemStatement' }
+    : title
+      ? { text: title, source: '来自学习工作区 · 标题', basis: 'title' }
+      : { text: '尚未设置聚焦问题', source: '来源未指定', basis: 'none' }
+  return {
+    projectionVersion: 'learning_workspace_projection_v1',
+    workspace: {
+      id: thread.id,
+      revision: thread.revision,
+      identity: { id: thread.id, revision: thread.revision },
+      title: thread.title,
+      problemStatement: thread.problemStatement,
+      objectiveVersionId: thread.objectiveVersionId,
+      sourceState: { status: 'none', source: null, detail: null },
+      mounts: {
+        learningUnits: [],
+        objectiveVersionId: thread.objectiveVersionId,
+        activities: {
+          noteId: thread.noteId,
+          conversationId: thread.conversationId,
+          reviewSessionId: thread.reviewSessionId,
+          activeChallengeId: null,
+          checkpointCount: 0,
+        },
+        sources: [],
+      },
+    },
+    focusQuestion: {
+      text: focus.text,
+      source: focus.source,
+      basis: focus.basis,
+      alternatives: {
+        problemStatement: problem || null,
+        title: title || null,
+      },
+    },
+    revision: thread.revision,
+    stamp: `sha256:${thread.id}`,
+    readOnly: true,
+    writesFormalFacts: false,
+    limitations: [],
+    concepts: [],
+    relations: [],
+    sources: [],
+    objective: {
+      objectiveVersionId: thread.objectiveVersionId,
+      available: Boolean(thread.objectiveVersionId),
+      actionText: null,
+      contentText: null,
+      criterionAcceptedTexts: [],
+      basis: thread.objectiveVersionId
+        ? 'thread.objectiveVersionId'
+        : 'workspace_has_no_objective_version',
+    },
+    activities: [],
+    evidenceOverlays: [],
+    overlayLimitations: [],
+    recordSummary: thread.recordSummary ?? null,
+    checkpointSummary: thread.checkpointSummary,
+    nextAction: thread.nextAction,
+    subProjections: {
+      conceptCandidates: {
+        projectionVersion: 'concept_candidate_projection_v1',
+        stamp: 'sha256:candidates',
+      },
+      conceptOverlays: {
+        projectionVersion: 'concept_overlay_projection_v1',
+        stamp: 'sha256:overlays',
+      },
+      recordSummary: thread.recordSummary
+        ? {
+            version: thread.recordSummary.version,
+            state: thread.recordSummary.state,
+            counts: thread.recordSummary.counts,
+          }
+        : null,
+      workspace: { id: thread.id, revision: thread.revision },
+    },
+  }
+}
+
+function mockThreads(threads: StudyThreadSummary[]) {
+  listStudyThreadsMock.mockResolvedValue({ threads, nextCursor: null })
+  getLearningWorkspaceProjectionMock.mockImplementation(
+    async (threadId: string) => {
+      const thread = threads.find((item) => item.id === threadId)
+      if (!thread) throw new Error(`unknown thread ${threadId}`)
+      return projectionFixture(thread)
+    },
+  )
+}
+
 function LocationProbe() {
   const location = useLocation()
   return <div data-testid="location-path">{location.pathname}{location.search}</div>
@@ -207,27 +307,24 @@ beforeEach(() => {
 
 describe('侧栏学习空间摘要', () => {
   it('展示名称、学习问题、目标指针、当前困难与上次位置，并从继续入口进入巩固测验', async () => {
-    listStudyThreadsMock.mockResolvedValue({
-      threads: [
-        threadFixture({
-          id: 'thread-9',
-          title: '线性代数期中',
-          problemStatement: '为什么行列式等于体积缩放',
-          objectiveVersionId: 'objective-v1',
-          nextAction: '先复习特征值定义',
-          recordSummary: recordSummary([
-            recordItem({
-              kind: 'challenge',
-              recordId: 'challenge-1',
-              taskLabel: '判断特征值定义',
-              bucket: 'needs_help',
-              basis: '正式作答结果错误，仍需帮助或再次验证',
-            }),
-          ]),
-        }),
-      ],
-      nextCursor: null,
-    })
+    mockThreads([
+      threadFixture({
+        id: 'thread-9',
+        title: '线性代数期中',
+        problemStatement: '为什么行列式等于体积缩放',
+        objectiveVersionId: 'objective-v1',
+        nextAction: '先复习特征值定义',
+        recordSummary: recordSummary([
+          recordItem({
+            kind: 'challenge',
+            recordId: 'challenge-1',
+            taskLabel: '判断特征值定义',
+            bucket: 'needs_help',
+            basis: '正式作答结果错误，仍需帮助或再次验证',
+          }),
+        ]),
+      }),
+    ])
     const user = userEvent.setup()
     renderSection()
 
@@ -256,25 +353,22 @@ describe('侧栏学习空间摘要', () => {
   })
 
   it('上次位置是学习记录时回到线程页，而不是凭空跳到测验', async () => {
-    listStudyThreadsMock.mockResolvedValue({
-      threads: [
-        threadFixture({
-          id: 'thread-record',
-          title: '实验报告',
-          problemStatement: '梳理图 3 的因果链',
-          recordSummary: recordSummary([
-            recordItem({
-              kind: 'checkpoint',
-              recordId: 'checkpoint-1',
-              taskLabel: '先讲图 3 的因果链',
-              bucket: 'to_verify',
-              basis: '学习者自述记录，没有对应正式判定',
-            }),
-          ]),
-        }),
-      ],
-      nextCursor: null,
-    })
+    mockThreads([
+      threadFixture({
+        id: 'thread-record',
+        title: '实验报告',
+        problemStatement: '梳理图 3 的因果链',
+        recordSummary: recordSummary([
+          recordItem({
+            kind: 'checkpoint',
+            recordId: 'checkpoint-1',
+            taskLabel: '先讲图 3 的因果链',
+            bucket: 'to_verify',
+            basis: '学习者自述记录，没有对应正式判定',
+          }),
+        ]),
+      }),
+    ])
     const user = userEvent.setup()
     renderSection()
 
@@ -292,18 +386,15 @@ describe('侧栏学习空间摘要', () => {
   })
 
   it('没有近期活动时给出初始入口，不把派生占位当成已完成步骤', async () => {
-    listStudyThreadsMock.mockResolvedValue({
-      threads: [
-        threadFixture({
-          id: 'thread-new',
-          problemStatement: '准备线性代数期中',
-          checkpointSummary: '待开始：准备线性代数期中',
-          nextAction: '进入「准备线性代数期中」继续下一步',
-          recordSummary: recordSummary([], 'no_records'),
-        }),
-      ],
-      nextCursor: null,
-    })
+    mockThreads([
+      threadFixture({
+        id: 'thread-new',
+        problemStatement: '准备线性代数期中',
+        checkpointSummary: '待开始：准备线性代数期中',
+        nextAction: '进入「准备线性代数期中」继续下一步',
+        recordSummary: recordSummary([], 'no_records'),
+      }),
+    ])
     renderSection()
 
     const card = await screen.findByTestId('workspace-summary-thread-new')
@@ -320,25 +411,22 @@ describe('侧栏学习空间摘要', () => {
   })
 
   it('如实展示单次正确记录，不把模型推断或单次作答写成掌握结论', async () => {
-    listStudyThreadsMock.mockResolvedValue({
-      threads: [
-        threadFixture({
-          id: 'thread-progress',
-          title: '特征值练习',
-          problemStatement: '判断特征值定义',
-          recordSummary: recordSummary([
-            recordItem({
-              kind: 'challenge',
-              recordId: 'challenge-2',
-              taskLabel: '判断特征值定义',
-              bucket: 'progress',
-              basis: '正式作答结果正确，作答前应用内未展示提示',
-            }),
-          ]),
-        }),
-      ],
-      nextCursor: null,
-    })
+    mockThreads([
+      threadFixture({
+        id: 'thread-progress',
+        title: '特征值练习',
+        problemStatement: '判断特征值定义',
+        recordSummary: recordSummary([
+          recordItem({
+            kind: 'challenge',
+            recordId: 'challenge-2',
+            taskLabel: '判断特征值定义',
+            bucket: 'progress',
+            basis: '正式作答结果正确，作答前应用内未展示提示',
+          }),
+        ]),
+      }),
+    ])
     renderSection()
 
     const card = await screen.findByTestId('workspace-summary-thread-progress')
@@ -352,18 +440,15 @@ describe('侧栏学习空间摘要', () => {
   it('保留原有资料章节入口，且不从资料要点/难点自行拼学习结构', async () => {
     getDocumentsMock.mockResolvedValue({ documents: [DOC], total: 1 })
     getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-1', units: [UNIT], total: 1 })
-    listStudyThreadsMock.mockResolvedValue({
-      threads: [
-        threadFixture({
-          id: 'thread-1',
-          title: '图 3 汇报',
-          problemStatement: '完成图 3 的因果链汇报',
-          sourceRef: { documentId: 'doc-1', learningUnitId: 'unit-1' },
-          recordSummary: recordSummary([], 'no_records'),
-        }),
-      ],
-      nextCursor: null,
-    })
+    mockThreads([
+      threadFixture({
+        id: 'thread-1',
+        title: '图 3 汇报',
+        problemStatement: '完成图 3 的因果链汇报',
+        sourceRef: { documentId: 'doc-1', learningUnitId: 'unit-1' },
+        recordSummary: recordSummary([], 'no_records'),
+      }),
+    ])
     const user = userEvent.setup()
     renderSection()
 
@@ -381,17 +466,14 @@ describe('侧栏学习空间摘要', () => {
   })
 
   it('资料章节树隐藏自由课题时也不把独立课题摘要塞进树里', async () => {
-    listStudyThreadsMock.mockResolvedValue({
-      threads: [
-        threadFixture({
-          id: 'thread-free',
-          title: '独立提问：为什么行列式等于体积缩放',
-          problemStatement: '行列式几何含义',
-          recordSummary: recordSummary([], 'no_records'),
-        }),
-      ],
-      nextCursor: null,
-    })
+    mockThreads([
+      threadFixture({
+        id: 'thread-free',
+        title: '独立提问：为什么行列式等于体积缩放',
+        problemStatement: '行列式几何含义',
+        recordSummary: recordSummary([], 'no_records'),
+      }),
+    ])
     render(
       <MemoryRouter initialEntries={['/materials']}>
         <SidebarThreadsSection collapsed={false} showStandalone={false} />
@@ -400,5 +482,25 @@ describe('侧栏学习空间摘要', () => {
 
     expect(await screen.findByRole('region', { name: '我的学习' })).toBeInTheDocument()
     expect(screen.queryByTestId('sidebar-workspace-summary')).toBeNull()
+  })
+
+  it('从统一投影派生摘要并携带同一 workspace revision 与 stamp', async () => {
+    mockThreads([
+      threadFixture({
+        id: 'thread-shared',
+        title: '同源学习空间',
+        problemStatement: '侧栏与地图读同一份投影',
+        recordSummary: recordSummary([], 'no_records'),
+      }),
+    ])
+    renderSection()
+
+    const card = await screen.findByTestId('workspace-summary-thread-shared')
+    expect(card).toHaveAttribute('data-workspace-id', 'thread-shared')
+    expect(card).toHaveAttribute('data-workspace-revision', '1')
+    expect(card).toHaveAttribute('data-projection-stamp', 'sha256:thread-shared')
+    expect(within(card).getByTestId('workspace-summary-status')).toHaveTextContent(
+      '还没有学习记录，先从这个学习问题开始。',
+    )
   })
 })

@@ -5,6 +5,7 @@ import { type Transport } from '@/lib/transport'
 import {
   getConceptCandidates,
   getConceptMapOverlays,
+  getLearningWorkspaceProjection,
   previewConceptCandidates,
   type ConceptCandidateProjection,
   type ConceptMapOverlays,
@@ -156,5 +157,28 @@ describe('study-threads concept candidates client (#1158)', () => {
       }),
     )
     expect(result).toEqual(overlays)
+  })
+
+  it('reads the unified workspace projection from the workspace-projection endpoint', async () => {
+    const projection = {
+      projectionVersion: 'learning_workspace_projection_v1',
+      workspace: { id: 't/1', revision: 4 },
+      stamp: 'sha256:unified',
+    }
+    sendMock.mockResolvedValue({
+      status: 200,
+      contentType: 'application/json',
+      text: JSON.stringify(projection),
+    })
+
+    const result = await getLearningWorkspaceProjection('t/1')
+
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'GET',
+        path: '/api/study-threads/t%2F1/workspace-projection',
+      }),
+    )
+    expect(result).toEqual(projection)
   })
 })

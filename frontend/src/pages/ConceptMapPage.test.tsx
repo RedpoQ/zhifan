@@ -3,13 +3,11 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  getConceptCandidates,
-  getConceptMapOverlays,
-  getStudyThreadBundle,
+  getLearningWorkspaceProjection,
   previewConceptCandidates,
   type ConceptCandidateProjection,
   type ConceptMapOverlays,
-  type StudyThreadBundle,
+  type LearningWorkspaceProjection,
 } from '@/lib/clients/study-threads'
 import { ConceptMapPage } from './ConceptMapPage'
 
@@ -17,75 +15,13 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
   return {
     ...actual,
-    getConceptCandidates: vi.fn(),
-    getConceptMapOverlays: vi.fn(),
-    getStudyThreadBundle: vi.fn(),
+    getLearningWorkspaceProjection: vi.fn(),
     previewConceptCandidates: vi.fn(),
   }
 })
 
-const getBundleMock = vi.mocked(getStudyThreadBundle)
-const getCandidatesMock = vi.mocked(getConceptCandidates)
-const getOverlaysMock = vi.mocked(getConceptMapOverlays)
+const getUnifiedMock = vi.mocked(getLearningWorkspaceProjection)
 const previewMock = vi.mocked(previewConceptCandidates)
-
-function makeBundle(overrides: Partial<StudyThreadBundle> = {}): StudyThreadBundle {
-  return {
-    thread: {
-      id: 't-1',
-      title: '图 3 汇报',
-      problemStatement: '整理实验报告',
-      checkpointSummary: null,
-      nextAction: null,
-      revision: 3,
-      sourceRef: null,
-      noteId: 'note-1',
-      conversationId: null,
-      reviewSessionId: null,
-      objectiveVersionId: null,
-      createdAt: '2026-01-01T00:00:00Z',
-      updatedAt: '2026-01-01T00:00:00Z',
-    },
-    artifactNoteState: { status: 'missing', note: null },
-    sourceState: { status: 'none', source: null, detail: null },
-    checkpoints: [
-      {
-        id: 'checkpoint-1',
-        threadId: 't-1',
-        sequence: 1,
-        entryKind: 'learning_record',
-        learnerQuote: '断点里记录的挑战回顾',
-        source: null,
-        evidenceQuote: null,
-        checkpointSummary: '复盘摘要',
-        nextAction: null,
-        noteId: 'note-1',
-        noteRevision: 1,
-        reviewSessionId: null,
-        promptId: null,
-        responseId: null,
-        createdAt: '2026-01-01T00:00:00Z',
-      },
-    ],
-    activeChallenge: {
-      id: 'challenge-1',
-      threadId: 't-1',
-      reviewSessionId: 'review-session-1',
-      promptId: 'prompt-1',
-      promptBody: '挑战题：计算子网掩码',
-      interaction: 'text',
-      origin: 'user',
-      mode: 'manual',
-      state: 'active',
-      targetSource: null,
-      createdAt: '2026-01-01T00:00:00Z',
-      updatedAt: '2026-01-01T00:00:00Z',
-    },
-    latestSubmission: null,
-    schedule: null,
-    ...overrides,
-  }
-}
 
 const PROJECTION: ConceptCandidateProjection = {
   projectionVersion: 'concept_candidate_projection_v1',
@@ -322,11 +258,67 @@ const OVERLAYS: ConceptMapOverlays = {
   ],
 }
 
-const EMPTY_PROJECTION: ConceptCandidateProjection = {
-  ...PROJECTION,
-  limitations: [],
-  concepts: [],
-  relations: [],
+function makeUnifiedProjection(
+  overrides: Partial<LearningWorkspaceProjection> = {},
+): LearningWorkspaceProjection {
+  return {
+    projectionVersion: 'learning_workspace_projection_v1',
+    workspace: {
+      id: 't-1',
+      revision: 3,
+      identity: { id: 't-1', revision: 3 },
+      title: '图 3 汇报',
+      problemStatement: '整理实验报告',
+      objectiveVersionId: null,
+      sourceState: { status: 'none', source: null, detail: null },
+      mounts: {
+        learningUnits: [],
+        objectiveVersionId: null,
+        activities: {
+          noteId: 'note-1',
+          conversationId: null,
+          reviewSessionId: null,
+          activeChallengeId: null,
+          checkpointCount: 1,
+        },
+        sources: [],
+      },
+    },
+    focusQuestion: {
+      text: '整理实验报告',
+      source: '来自学习工作区 · 核心问题',
+      basis: 'problemStatement',
+      alternatives: { problemStatement: '整理实验报告', title: '图 3 汇报' },
+    },
+    revision: 3,
+    stamp: 'sha256:unified',
+    readOnly: true,
+    writesFormalFacts: false,
+    limitations: ['所有候选保持未确认，不写入正式事实。'],
+    concepts: PROJECTION.concepts,
+    relations: PROJECTION.relations,
+    sources: PROJECTION.concepts.flatMap((concept) => concept.sources),
+    objective: OVERLAYS.objective,
+    activities: OVERLAYS.concepts.flatMap((concept) => concept.activities),
+    evidenceOverlays: OVERLAYS.concepts,
+    overlayLimitations: OVERLAYS.limitations,
+    recordSummary: null,
+    checkpointSummary: null,
+    nextAction: null,
+    subProjections: {
+      conceptCandidates: {
+        projectionVersion: PROJECTION.projectionVersion,
+        stamp: PROJECTION.stamp,
+      },
+      conceptOverlays: {
+        projectionVersion: OVERLAYS.projectionVersion,
+        stamp: OVERLAYS.stamp,
+      },
+      recordSummary: null,
+      workspace: { id: 't-1', revision: 3 },
+    },
+    ...overrides,
+  }
 }
 
 function renderPage() {
@@ -342,9 +334,7 @@ function renderPage() {
 describe('ConceptMapPage (#1158)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    getBundleMock.mockResolvedValue(makeBundle())
-    getCandidatesMock.mockResolvedValue(PROJECTION)
-    getOverlaysMock.mockResolvedValue(OVERLAYS)
+    getUnifiedMock.mockResolvedValue(makeUnifiedProjection())
   })
 
   it('shows an explicit Focus Question from the workspace and lets the user switch it', async () => {
@@ -449,7 +439,9 @@ describe('ConceptMapPage (#1158)', () => {
   })
 
   it('keeps the structure visible with an empty state and creation entry when no material exists', async () => {
-    getCandidatesMock.mockResolvedValue(EMPTY_PROJECTION)
+    getUnifiedMock.mockResolvedValue(
+      makeUnifiedProjection({ concepts: [], relations: [] }),
+    )
     renderPage()
 
     expect(await screen.findByTestId('concept-map-focus-question')).toHaveTextContent(
@@ -466,9 +458,12 @@ describe('ConceptMapPage (#1158)', () => {
   })
 
   it('previews proposed concepts and relations without mutating the formal projection', async () => {
-    getCandidatesMock.mockResolvedValue(EMPTY_PROJECTION)
+    getUnifiedMock.mockResolvedValue(
+      makeUnifiedProjection({ concepts: [], relations: [] }),
+    )
     const preview: ConceptCandidateProjection = {
-      ...EMPTY_PROJECTION,
+      ...PROJECTION,
+      limitations: [],
       concepts: [
         {
           id: 'concept-proposed-1',
@@ -563,7 +558,9 @@ describe('ConceptMapPage (#1158)', () => {
   })
 
   it('reports a load failure with retry', async () => {
-    getCandidatesMock.mockRejectedValueOnce(new Error('网络中断')).mockResolvedValue(PROJECTION)
+    getUnifiedMock
+      .mockRejectedValueOnce(new Error('网络中断'))
+      .mockResolvedValue(makeUnifiedProjection())
     renderPage()
 
     const failed = await screen.findByTestId('concept-map-load-failed')
@@ -670,14 +667,31 @@ describe('ConceptMapPage (#1158)', () => {
     )
   })
 
-  it('keeps the concept map available when overlay reading fails', async () => {
-    getOverlaysMock.mockRejectedValueOnce(new Error('覆盖层暂不可用'))
+  it('reads the unified workspace projection once instead of stitching separate endpoints', async () => {
+    getUnifiedMock.mockRejectedValueOnce(new Error('统一投影暂不可用'))
     renderPage()
 
-    expect(await screen.findByTestId('concept-map-overlay-failed')).toHaveTextContent(
-      '覆盖层暂不可用',
+    expect(await screen.findByTestId('concept-map-load-failed')).toHaveTextContent(
+      '统一投影暂不可用',
     )
+    expect(getUnifiedMock).toHaveBeenCalledTimes(1)
+    expect(getUnifiedMock).toHaveBeenCalledWith('t-1', expect.objectContaining({
+      signal: expect.any(AbortSignal),
+    }))
+    expect(screen.queryByTestId('concept-map-overlay-failed')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
     expect(await screen.findAllByTestId('concept-node')).toHaveLength(2)
-    expect(screen.queryByTestId('concept-map-overlay-summary')).not.toBeInTheDocument()
+    expect(getUnifiedMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows the unified workspace revision and rollup stamp from the shared projection', async () => {
+    renderPage()
+
+    expect(await screen.findByTestId('concept-map-workspace-revision')).toHaveTextContent(
+      '工作区 revision 3',
+    )
+    expect(screen.getByTestId('concept-map-stamp')).toHaveTextContent(
+      '印章 sha256:unified',
+    )
   })
 })
