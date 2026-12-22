@@ -41,12 +41,14 @@ import {
   type PaneContentFailure,
 } from '@/lib/study-thread/pane-content-state'
 import {
+  artifactRendererFacts,
   decodeExplainerArtifact,
   isDeterministicFallback,
   isExplainerTextCovered,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
 } from '@/lib/workspace/explainer-artifact'
+import { mountChainLabel, selectArtifactRenderer } from '@/lib/workspace/renderer-fallback'
 import {
   ExplainerDegradedNotice,
   ExplainerSummaryDegradedHint,
@@ -231,7 +233,8 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
 
   const { artifact, servedRevisionMismatch } = state
 
-  const isInteractive = artifact.complexity === 'interactive' && Boolean(artifact.html.trim())
+  const rendering = selectArtifactRenderer(artifactRendererFacts(artifact))
+  const isInteractive = rendering.mount === 'controlled_html'
   const isRegenerating = regeneratingKey === key
   const activeStep = currentStep && currentStep.key === key ? currentStep.state : null
   const activeSnapshotNotice =
@@ -357,6 +360,10 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
       data-artifact-id={artifact.artifactId}
       data-revision={artifact.revision}
       data-complexity={artifact.complexity}
+      data-renderer={rendering.mount ?? 'none'}
+      data-renderer-chain={mountChainLabel(rendering)}
+      data-renderer-reason={rendering.reason ?? undefined}
+      data-renderer-degradation-reason={rendering.degradationReason ?? undefined}
       data-degraded={artifact.degraded ? 'true' : 'false'}
       data-visualization-needed={
         artifact.visualization ? String(artifact.visualization.needed) : undefined

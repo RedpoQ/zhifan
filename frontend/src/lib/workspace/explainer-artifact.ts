@@ -12,6 +12,8 @@
  * - 不推断学习结论。讲解是内容，不是掌握度判定。
  */
 
+import type { ArtifactRendererFacts } from './renderer-fallback'
+
 /** 可用于触发「重新生成讲解」的服务端身份来源（来自 `artifact.sources`）。 */
 export type ExplainerRegenerateTarget =
   | { studyThreadId: string }
@@ -305,5 +307,24 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
       visualization: decodeVisualizationPlan(document.visualization),
       regenerateTarget: decodeRegenerateTarget(raw.sources),
     },
+  }
+}
+
+/**
+ * 解码后的讲解投影成 renderer 选择要吃的事实。
+ *
+ * 只挑字段，不判定：选哪条 renderer、为什么降级、整条链归
+ * `renderer-fallback.ts`，那里的词表由后端 `learning_ui_renderer.py` 机检对齐。
+ */
+export function artifactRendererFacts(artifact: ExplainerArtifact): ArtifactRendererFacts {
+  return {
+    artifactId: artifact.artifactId,
+    revision: artifact.revision,
+    html: artifact.html,
+    summaryMarkdown: artifact.summaryMarkdown,
+    blocks: artifact.fallbackBlocks,
+    degraded: artifact.degraded,
+    degradationReason: artifact.degradationReason,
+    textAlternative: artifact.textAlternative,
   }
 }
