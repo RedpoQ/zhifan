@@ -223,6 +223,17 @@ def _derive_text_alternative(answer: Mapping[str, Any]) -> str | None:
     return text
 
 
+def answer_fallback_text(answer: Mapping[str, Any]) -> str:
+    """The words a fallback answer carries: its summary and its steps.
+
+    The same composition ``apply_fallback_fields`` measures, exposed so another
+    owner can ask the completeness question of the same text instead of
+    re-joining it (``_answer_fallback_text`` stays the one composition rule).
+    """
+
+    return _answer_fallback_text(answer)
+
+
 def extract_concepts(text: str) -> list[str]:
     """Split a text alternative into ordered, deduplicated concept fragments."""
     normalized = unicodedata.normalize("NFKC", text)
@@ -452,6 +463,7 @@ def apply_fallback_fields(
 __all__ = [
     "FALLBACK_COMPLETENESS_THRESHOLD",
     "MAX_TEXT_ALTERNATIVE_LENGTH",
+    "answer_fallback_text",
     "apply_fallback_fields",
     "assess_fallback_completeness",
     "build_fallback_blocks",

@@ -656,4 +656,38 @@ describe('讲解标签页：模型显性 SVG 图解（#1017）', () => {
       '未关联学习线程笔记',
     )
   })
+
+  it('把选中的 renderer 与整条降级链写成可断言的值（受控 HTML）', async () => {
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 3 })
+
+    const view = await screen.findByTestId('explainer-view')
+    expect(view).toHaveAttribute('data-renderer', 'controlled_html')
+    expect(view).toHaveAttribute('data-renderer-chain', 'controlled_html')
+    expect(view).not.toHaveAttribute('data-renderer-reason')
+    expect(view).not.toHaveAttribute('data-renderer-degradation-reason')
+  })
+
+  it('没有 HTML 的静态卡显示 OpenUI 块，并标出它跳过了受控 HTML', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      document: {
+        ...ARTIFACT.document,
+        complexity: 'static_card',
+        html: '',
+        summaryMarkdown: '每次把区间折半。',
+        fallbackBlocks: [{ kind: 'steps', text: '折半后区间长度减半' }],
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 3 })
+
+    const view = await screen.findByTestId('explainer-view')
+    expect(view).toHaveAttribute('data-renderer', 'openui')
+    expect(view).toHaveAttribute('data-renderer-chain', 'controlled_html>openui')
+    expect(view).toHaveAttribute('data-renderer-reason', 'no-renderable-content')
+    expect(screen.queryByTestId('explainer-view-frame')).not.toBeInTheDocument()
+    expect(screen.getByTestId('explainer-view-blocks')).toHaveTextContent(
+      '折半后区间长度减半',
+    )
+  })
 })
