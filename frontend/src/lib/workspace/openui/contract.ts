@@ -69,6 +69,8 @@ export type LearningUIContractComputation = {
 export type LearningUIContractLearnerAction = {
   action: string
   componentId: string
+  /** catalog v2 里 capability 为 submit 的组件（后端按 `OPENUI_CATALOG_V2_SPEC` 校验）。 */
+  componentSchemaRef: string
   submissionOwner: string
   submissionEntry: string
 }
@@ -368,10 +370,12 @@ function readLearnerAction(value: unknown): LearningUIContractLearnerAction | nu
   if (!isRecord(value)) return null
   const action = readReference(value.action, MAX_COMPONENT_ID_LENGTH)
   const componentId = readReference(value.componentId, MAX_COMPONENT_ID_LENGTH)
+  const componentSchemaRef = readReference(value.componentSchemaRef, MAX_COMPONENT_ID_LENGTH)
   const submissionOwner = readReference(value.submissionOwner)
   const submissionEntry = readReference(value.submissionEntry, MAX_COMPONENT_ID_LENGTH)
-  if (!action || !componentId || !submissionOwner || !submissionEntry) return null
-  return { action, componentId, submissionOwner, submissionEntry }
+  if (!action || !componentId || !componentSchemaRef) return null
+  if (!submissionOwner || !submissionEntry) return null
+  return { action, componentId, componentSchemaRef, submissionOwner, submissionEntry }
 }
 
 function readRevision(value: unknown): LearningUIContractRevision | null {

@@ -99,6 +99,7 @@ function contractInput(overrides: Record<string, unknown> = {}) {
     learnerAction: {
       action: 'submit-answer',
       componentId: 'answer',
+      componentSchemaRef: 'openui:catalog_v2:shortAnswer',
       submissionOwner: 'app.services.artifact_service',
       submissionEntry: 'submit_artifact_answer',
     },
@@ -129,6 +130,9 @@ describe('契约解码', () => {
     expect(decoded.contract.localState.map((entry) => entry.parameterId)).toEqual(['a', 'h', 'k'])
     expect(decoded.contract.binding.bindProp).toBe(OPENUI_BIND_SLIDER_PROP)
     expect(decoded.contract.computation.computeOwner).toBe('app.services.explainer_param_demo')
+    expect(decoded.contract.learnerAction.componentSchemaRef).toBe(
+      'openui:catalog_v2:shortAnswer',
+    )
     expect(decoded.contract.learnerAction.submissionEntry).toBe('submit_artifact_answer')
     expect(decoded.contract.revision).toEqual({ artifactId: 'art_1', revision: 3 })
     expect(decoded.contract.fallback.capabilityIds).toEqual([
@@ -158,6 +162,19 @@ describe('契约解码', () => {
         'invalid-binding',
       ],
       [{ ...contractInput(), computation: { family: 'cubic' } }, 'invalid-computation'],
+      [
+        {
+          ...contractInput(),
+          learnerAction: {
+            action: 'submit-answer',
+            componentId: 'answer',
+            componentSchemaRef: '',
+            submissionOwner: 'app.services.artifact_service',
+            submissionEntry: 'submit_artifact_answer',
+          },
+        },
+        'invalid-learner-action',
+      ],
       [{ ...contractInput(), revision: { artifactId: 'art_1', revision: 1.5 } }, 'invalid-revision'],
       [
         { ...contractInput(), fallback: { capabilityIds: [], textCapabilityId: 'text.markdown' } },

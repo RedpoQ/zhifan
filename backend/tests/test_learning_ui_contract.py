@@ -35,6 +35,7 @@ from app.services.artifact_service import submit_artifact_answer
 from app.services.explainer_demo_contract import FAMILY_PARAM_IDS
 from app.services.explainer_param_demo import quadratic_readings
 from app.services.learning_ui_contract import (
+    ANSWER_SCHEMA_REF,
     BIND_PROP,
     CONTRACT_DOCUMENT_KEYS,
     CONTRACT_VERSION,
@@ -54,6 +55,7 @@ from app.services.learning_ui_contract import (
     build_learning_ui_contract,
     contract_document,
     param_contract_alignment,
+    submit_component_schemas,
     validate_learning_ui_contract,
     validate_param_contract_alignment,
 )
@@ -156,6 +158,7 @@ def test_document_carries_the_eight_contract_facts() -> None:
     assert document["learnerAction"] == {
         "action": SUBMIT_ACTION,
         "componentId": "answer",
+        "componentSchemaRef": ANSWER_SCHEMA_REF,
         "submissionOwner": SUBMISSION_OWNER,
         "submissionEntry": SUBMISSION_ENTRY,
     }
@@ -315,11 +318,30 @@ def test_binding_source_must_be_a_declared_parameter() -> None:
         )
 
 
-def test_answer_component_cannot_be_the_bound_slider_or_display() -> None:
+def test_answer_component_cannot_be_a_slider_or_the_bound_display() -> None:
     with pytest.raises(LearningUIContractError):
         build_contract(answer_component_id="curve")
-    with pytest.raises(LearningUIContractError):
-        build_contract(answer_component_id="slider-a")
+    for parameter_id in ("slider-a", "slider-h", "slider-k"):
+        with pytest.raises(LearningUIContractError):
+            build_contract(answer_component_id=parameter_id)
+
+
+def test_answer_component_kind_must_be_a_catalog_v2_submit_component() -> None:
+    assert submit_component_schemas() == {
+        "openui:catalog_v2:shortAnswer",
+        "openui:catalog_v2:choice",
+    }
+    assert build_contract().learner_action.component_schema_ref == ANSWER_SCHEMA_REF
+    chosen = build_contract(answer_schema_ref="openui:catalog_v2:choice")
+    assert chosen.learner_action.component_schema_ref == "openui:catalog_v2:choice"
+
+    for moved in (
+        "openui:catalog_v2:slider",
+        "openui:catalog_v2:plot",
+        "openui:catalog_v2:notRegistered",
+    ):
+        with pytest.raises(LearningUIContractError):
+            build_contract(answer_schema_ref=moved)
 
 
 def test_activity_kind_must_be_a_registered_activity_kind() -> None:
@@ -373,7 +395,8 @@ def test_frontend_contract_declares_the_same_document_keys() -> None:
         ("LearningUIContractFallback", set(document["fallback"])),
     )
 
-    assert _declared_type_keys(source, "LearningUIContract") == set(CONTRACT_DOCUMENT_KEYS)
+    declared = _declared_type_keys(source, "LearningUIContract")
+    assert declared == set(CONTRACT_DOCUMENT_KEYS)
     for type_name, expected in nested:
         assert _declared_type_keys(source, type_name) == expected, type_name
     assert "LEARNING_UI_CONTRACT_VERSION = 'learning_ui_contract_v1'" in source
@@ -449,7 +472,9 @@ def test_validation_refuses_a_contract_that_repoints_an_owner() -> None:
     )
     foreign_submit = replace(
         contract,
-        learner_action=replace(contract.learner_action, submission_owner="app.api.artifacts"),
+        learner_action=replace(
+            contract.learner_action, submission_owner="app.api.artifacts"
+        ),
     )
     unsupported_version = replace(contract, contract_version="learning_ui_contract_v0")
 

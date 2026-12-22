@@ -51,6 +51,7 @@ from typing import Any
 
 from app.services.explainer_demo_contract import FAMILY_PARAM_IDS
 from app.services.visual_capability_routing import (
+    VisualCapabilityError,
     capability_by_id,
     resolve_schema_ref,
 )
@@ -62,6 +63,8 @@ DISPLAY_SCHEMA_REF = "openui:catalog_v2:plot"
 SUBMIT_ACTION = "submit-answer"
 SUBMISSION_OWNER = "app.services.artifact_service"
 SUBMISSION_ENTRY = "submit_artifact_answer"
+SUBMIT_CAPABILITY = "submit"
+ANSWER_SCHEMA_REF = "openui:catalog_v2:shortAnswer"
 TEXT_FALLBACK_ID = "text.markdown"
 TEXT_FAMILY = "text"
 MAX_REFERENCE_LENGTH = 80
@@ -108,6 +111,40 @@ def _callable_attribute(module: str, attribute: str) -> None:
         raise LearningUIContractError(
             f"contract references a missing entry point: {module}.{attribute}"
         )
+
+
+def submit_component_schemas() -> frozenset[str]:
+    """The catalog v2 components whose own capability is ``submit``.
+
+    Derived from :data:`OPENUI_CATALOG_V2_SPEC` on every call instead of being
+    restated here: adding a submittable component or demoting one is the
+    catalog's decision, and this contract must follow it without a second list.
+    """
+
+    from app.services.agent.openui_catalog import OPENUI_CATALOG_V2_SPEC
+
+    return frozenset(
+        f"openui:catalog_v2:{name}"
+        for name, spec in OPENUI_CATALOG_V2_SPEC.items()
+        if spec.capability == SUBMIT_CAPABILITY
+    )
+
+
+def _submit_schema_ref(schema_ref: str) -> str:
+    """Resolve a learner action's component to a real, submittable catalog entry."""
+
+    try:
+        target = resolve_schema_ref(schema_ref)
+    except VisualCapabilityError as error:
+        raise LearningUIContractError(
+            f"learner action component is not a catalog v2 component: {schema_ref}"
+        ) from error
+    if schema_ref not in submit_component_schemas():
+        raise LearningUIContractError(
+            f"learner action component cannot submit: {schema_ref} "
+            f"(catalog kind {target.variant})"
+        )
+    return schema_ref
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,6 +305,7 @@ class LearnerAction:
 
     action: str
     component_id: str
+    component_schema_ref: str
     submission_owner: str
     submission_entry: str
 
@@ -275,6 +313,11 @@ class LearnerAction:
         _reference(self.action, "learner action", MAX_COMPONENT_ID_LENGTH)
         _reference(
             self.component_id, "learner action component", MAX_COMPONENT_ID_LENGTH
+        )
+        _reference(
+            self.component_schema_ref,
+            "learner action component schema",
+            MAX_COMPONENT_ID_LENGTH,
         )
         _reference(self.submission_owner, "submission owner")
         _reference(self.submission_entry, "submission entry", MAX_COMPONENT_ID_LENGTH)
@@ -407,13 +450,15 @@ def validate_learning_ui_contract(contract: LearningUIContract) -> LearningUICon
     if contract.learner_action.component_id in (
         contract.binding.source_component_id,
         contract.binding.target_component_id,
+        *component_ids,
     ):
         raise LearningUIContractError(
-            "the answer component cannot be the slider or the display it binds"
+            "the answer component cannot be a slider or the display it binds"
         )
 
     if contract.learner_action.action != SUBMIT_ACTION:
         raise LearningUIContractError("learner action must be the submission action")
+    _submit_schema_ref(contract.learner_action.component_schema_ref)
     if contract.learner_action.submission_owner != SUBMISSION_OWNER:
         raise LearningUIContractError("submission must go through the existing writer")
     if contract.learner_action.submission_entry != SUBMISSION_ENTRY:
@@ -441,6 +486,7 @@ def build_learning_ui_contract(
     local_state: Sequence[LocalParameter],
     binding: ComponentBinding,
     answer_component_id: str,
+    answer_schema_ref: str = ANSWER_SCHEMA_REF,
 ) -> LearningUIContract:
     """Assemble one contract and prove it against every owner it references.
 
@@ -471,6 +517,7 @@ def build_learning_ui_contract(
         learner_action=LearnerAction(
             action=SUBMIT_ACTION,
             component_id=answer_component_id,
+            component_schema_ref=answer_schema_ref,
             submission_owner=SUBMISSION_OWNER,
             submission_entry=SUBMISSION_ENTRY,
         ),
@@ -527,6 +574,7 @@ def contract_document(contract: LearningUIContract) -> dict[str, Any]:
         "learnerAction": {
             "action": checked.learner_action.action,
             "componentId": checked.learner_action.component_id,
+            "componentSchemaRef": checked.learner_action.component_schema_ref,
             "submissionOwner": checked.learner_action.submission_owner,
             "submissionEntry": checked.learner_action.submission_entry,
         },
@@ -544,6 +592,7 @@ def contract_document(contract: LearningUIContract) -> dict[str, Any]:
 __all__ = [
     "BIND_PROP",
     "CONTRACT_DOCUMENT_KEYS",
+    "ANSWER_SCHEMA_REF",
     "CONTRACT_VERSION",
     "CONTROL_SCHEMA_REF",
     "DISPLAY_SCHEMA_REF",
@@ -565,6 +614,7 @@ __all__ = [
     "build_learning_ui_contract",
     "contract_document",
     "param_contract_alignment",
+    "submit_component_schemas",
     "validate_learning_ui_contract",
     "validate_param_contract_alignment",
 ]
