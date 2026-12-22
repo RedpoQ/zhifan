@@ -124,7 +124,15 @@ export function ConceptMapDetail({
         />
         {overlay && threadId ? (
           <ConceptOverlayDetail overlay={overlay} threadId={threadId} />
-        ) : null}
+        ) : (
+          <p
+            data-testid="concept-map-overlay-unavailable"
+            data-overlay-state="unavailable"
+            className="rounded-control border border-dotted border-[var(--border)] px-2 py-1 text-xs leading-relaxed text-[var(--secondary)]"
+          >
+            覆盖状态不可用：当前投影没有该 Concept 的活动与观察事实，不表示未掌握。
+          </p>
+        )}
         <div className="space-y-1">
           <h4 className="text-xs font-medium text-[var(--ink)]">来源</h4>
           <SourceList sources={concept.sources} />

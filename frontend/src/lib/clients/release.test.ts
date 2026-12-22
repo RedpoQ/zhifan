@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   getDueReviewTarget,
+  getStudySelection,
   getTodayReviews,
   decodeReleaseSummary,
   decodeUnitRelease,
@@ -300,5 +301,95 @@ describe('release client（B0 只读投影）', () => {
 
     transport.send.mockResolvedValueOnce(respond(500, 'not json'))
     await expect(getThreadReleaseSummary('t1')).rejects.toThrow(/HTTP 500/)
+  })
+})
+
+const SELECTION_WIRE = {
+  selection_version: 'zhifan_study_selection_v1',
+  read_only: true,
+  status: 'known',
+  mode: 'backlog_recovery',
+  choice: 'retention',
+  reason_codes: ['interruption_backlog_recovery', 'retention_preferred'],
+  basis: {
+    goal: null,
+    due_count: 1,
+    remaining_today: 0,
+    deferred_reason: null,
+    backlog_deferred: false,
+    oldest_overdue_days: 14,
+    interruption_days: 14,
+    exam_window_days: 7,
+    daily_review_limit: 5,
+    recoverable_count: 0,
+  },
+  items: [{
+    card_id: 'card-1', target_kind: 'unit', learning_unit_id: 'u1',
+    objective_version_id: null, unit_title: '已释放单元',
+    due_at: '2026-01-02T00:00:00Z', coverage: null, material_state: 'current',
+    activity_kind: 'retention', reason_codes: ['released_retention_review'],
+  }],
+  limitations: ['no_new_schedule_or_history_write'],
+}
+
+describe('getStudySelection（#1183 只读学习选择）', () => {
+  it('GET 走传输层，把后端的判定与队列顺序原样解析出来', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, SELECTION_WIRE))
+
+    const selection = await getStudySelection()
+
+    expect(transport.send).toHaveBeenCalledWith({ method: 'GET', path: '/api/review/selection' })
+    expect(selection).toEqual({
+      selectionVersion: 'zhifan_study_selection_v1',
+      readOnly: true,
+      status: 'known',
+      mode: 'backlog_recovery',
+      choice: 'retention',
+      reasonCodes: ['interruption_backlog_recovery', 'retention_preferred'],
+      items: [{
+        cardId: 'card-1',
+        unitTitle: '已释放单元',
+        dueAt: '2026-01-02T00:00:00Z',
+        activityKind: 'retention',
+        reasonCodes: ['released_retention_review'],
+      }],
+      limitations: ['no_new_schedule_or_history_write'],
+    })
+  })
+
+  it('没有依据时 choice 为空、status 为 unknown，不补一个默认优先级', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, {
+      ...SELECTION_WIRE,
+      status: 'unknown',
+      mode: 'unknown',
+      choice: null,
+      reason_codes: ['insufficient_basis'],
+      items: [],
+    }))
+
+    const selection = await getStudySelection()
+
+    expect(selection.status).toBe('unknown')
+    expect(selection.choice).toBeNull()
+    expect(selection.items).toEqual([])
+  })
+
+  it('形状漂移时抛错，不当成「今天没有可选的卡」', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, { ...SELECTION_WIRE, read_only: false }))
+    await expect(getStudySelection()).rejects.toThrow(/read_only/)
+
+    transport.send.mockResolvedValueOnce(respond(200, {
+      ...SELECTION_WIRE,
+      items: [{ ...SELECTION_WIRE.items[0], activity_kind: 'cramming' }],
+    }))
+    await expect(getStudySelection()).rejects.toThrow(/activity_kind/)
+
+    transport.send.mockResolvedValueOnce(respond(200, { ...SELECTION_WIRE, mode: 'exam?' }))
+    await expect(getStudySelection()).rejects.toThrow(/mode/)
+  })
+
+  it('读取失败说出是哪一次请求失败，不复用释放投影的 404 文案', async () => {
+    transport.send.mockResolvedValueOnce(respond(404, 'not json'))
+    await expect(getStudySelection()).rejects.toThrow('读取学习选择失败（HTTP 404）')
   })
 })

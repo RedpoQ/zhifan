@@ -12,12 +12,18 @@ import {
   type ExternalReportParse,
   type ExternalReportWrite,
 } from '@/lib/clients/goals'
-import { createIdempotencyKey, createNote, type NoteRecord } from '@/lib/clients/notes'
+import {
+  saveNoteWithExternalRecord,
+  type SaveNoteWithExternalRecordResult,
+} from '@/lib/clients/notes'
 import { openContent } from '@/lib/workspace/open-content'
 
 function normalizeLineEndings(text: string): string {
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
 }
+
+/** 「保存为笔记」创建的笔记标题；正文默认为空，不自动复制原文。 */
+const NOTE_TITLE = '外部学习笔记'
 
 /** 可选来源字段：留空即「未填写」，不向上送空字符串。 */
 function optionalField(value: string): string | null {
@@ -72,13 +78,13 @@ function applyDisplayEditToExact(exact: string, nextDisplay: string): string {
 export function ExternalLearningForm({
   onSaved,
   onOpenRecord,
-  onLinkedNoteCreated,
+  onNoteSaved,
   saveVariant = 'primary',
   mode = 'report',
 }: {
   onSaved?: (write: ExternalLearningRecordWrite | ExternalReportWrite) => void
   onOpenRecord?: (recordId: string) => void
-  onLinkedNoteCreated?: (note: NoteRecord) => void
+  onNoteSaved?: (write: SaveNoteWithExternalRecordResult) => void
   saveVariant?: 'primary' | 'secondary'
   mode?: 'report' | 'record'
 }) {
@@ -93,10 +99,11 @@ export function ExternalLearningForm({
   const [saved, setSaved] = useState<ExternalLearningRecordWrite | ExternalReportWrite | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [creatingNote, setCreatingNote] = useState(false)
-  const [noteCreateError, setNoteCreateError] = useState('')
+  const [savingNote, setSavingNote] = useState(false)
+  const [noteError, setNoteError] = useState('')
+  const [noteSaved, setNoteSaved] = useState<SaveNoteWithExternalRecordResult | null>(null)
   const dedupeKey = useRef(crypto.randomUUID())
-  const noteKeyRef = useRef<{ recordId: string; key: string } | null>(null)
+  const noteKey = useRef(crypto.randomUUID())
 
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
     const pasted = event.clipboardData?.getData('text/plain')
@@ -116,6 +123,7 @@ export function ExternalLearningForm({
     setHasCrlf(nextExact.includes('\r\n'))
     setRawText(normalizeLineEndings(nextExact))
     dedupeKey.current = crypto.randomUUID()
+    noteKey.current = crypto.randomUUID()
   }
 
   function handleRawTextChange(nextDisplay: string) {
@@ -124,11 +132,13 @@ export function ExternalLearningForm({
     setHasCrlf(nextExact.includes('\r\n'))
     setRawText(nextDisplay)
     dedupeKey.current = crypto.randomUUID()
+    noteKey.current = crypto.randomUUID()
   }
 
   function handleFieldChange(setter: (value: string) => void, value: string) {
     setter(value)
     dedupeKey.current = crypto.randomUUID()
+    noteKey.current = crypto.randomUUID()
   }
 
   async function preview() {
@@ -154,7 +164,7 @@ export function ExternalLearningForm({
     const submittedSourceUrl = optionalField(sourceUrl)
     setBusy(true)
     setError('')
-    setNoteCreateError('')
+    setNoteError('')
     try {
       const write =
         mode === 'record'
@@ -173,6 +183,7 @@ export function ExternalLearningForm({
               sourceUrl: submittedSourceUrl,
             })
       setSaved(write)
+      setNoteSaved(null)
       // 仅当在途请求期间用户未修改任何输入时才清空；若已输入新内容则保留新内容与新键。
       // 任一字段的改动都会刷新 dedupeKey，所以它还等于提交时的键，就说明没有任何编辑。
       const currentExact = exactRawTextRef.current || rawText
@@ -193,30 +204,27 @@ export function ExternalLearningForm({
     }
   }
 
-  async function createLinkedNote(recordId: string) {
-    if (creatingNote) return
-    setCreatingNote(true)
-    setNoteCreateError('')
-    if (!noteKeyRef.current || noteKeyRef.current.recordId !== recordId) {
-      noteKeyRef.current = { recordId, key: createIdempotencyKey() }
-    }
+  async function saveAsNote() {
+    const payloadText = exactRawTextRef.current || rawText
+    if (!payloadText.trim() || savingNote) return
+    const submittedKey = noteKey.current
+    setSavingNote(true)
+    setNoteError('')
     try {
-      const result = await createNote({
-        title: '外部学习笔记',
-        bodyMarkdown: '',
-        externalRecordId: recordId,
-        idempotencyKey: noteKeyRef.current.key,
+      const write = await saveNoteWithExternalRecord({
+        rawText: payloadText,
+        idempotencyKey: submittedKey,
+        title: NOTE_TITLE,
+        platform: optionalField(platform),
+        sourceUrl: optionalField(sourceUrl),
       })
-      noteKeyRef.current = null
-      if (onLinkedNoteCreated) {
-        onLinkedNoteCreated(result.note)
-      } else {
-        openContent({ kind: 'note', id: result.note.id, revision: result.note.revision })
-      }
+      setNoteSaved(write)
+      setSaved(null)
+      onNoteSaved?.(write)
     } catch (reason) {
-      setNoteCreateError(reason instanceof Error ? reason.message : '创建关联笔记失败')
+      setNoteError(reason instanceof Error ? reason.message : '保存为笔记失败')
     } finally {
-      setCreatingNote(false)
+      setSavingNote(false)
     }
   }
 
@@ -238,7 +246,9 @@ export function ExternalLearningForm({
         <Badge variant="outline">本人自报 · 不算掌握证明</Badge>
       </div>
       <p className="text-sm text-[var(--secondary)]">
-        会原样保留你的记录内容；日期、时长、主题会按固定规则自动提取，识别不到的会留空。这是你自己记录的内容，不算掌握证明。
+        {mode === 'record'
+          ? '会原样保留你的记录内容（含换行与 Unicode）；来源与链接可留空，留空就显示为「未知」。两个保存动作都在本地写入，不需要模型。'
+          : '会原样保留你的记录内容；日期、时长、主题会按固定规则自动提取，识别不到的会留空。这是你自己记录的内容，不算掌握证明。'}
       </p>
 
       <label className="block space-y-1 text-sm">
@@ -313,11 +323,22 @@ export function ExternalLearningForm({
           variant={saveVariant}
           type="button"
           data-testid="external-learning-save"
-          disabled={busy || !rawText.trim()}
+          disabled={busy || savingNote || !rawText.trim()}
           onClick={() => void save()}
         >
-          保存记录
+          {mode === 'record' ? '保存原文' : '保存记录'}
         </Button>
+        {mode === 'record' ? (
+          <Button
+            type="button"
+            variant="secondary"
+            data-testid="external-learning-save-note"
+            disabled={busy || savingNote || !rawText.trim()}
+            onClick={() => void saveAsNote()}
+          >
+            {savingNote ? '正在保存原文与笔记…' : '保存为笔记'}
+          </Button>
+        ) : null}
       </div>
 
       {error ? <p role="alert">{error}</p> : null}
@@ -369,12 +390,15 @@ export function ExternalLearningForm({
           <p className="font-mono text-xs text-[var(--muted)]" title={`Record ID: ${saved.record.id}`}>
             记录编号：{saved.record.id}
           </p>
+          <p className="text-xs text-[var(--secondary)]" data-testid="external-saved-provenance">
+            来源：{saved.record.platform ?? '未知'} · 链接：{saved.record.sourceUrl ?? '未知'}
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="secondary"
               data-testid="external-saved-open-source"
-              className="h-7 px-2.5 text-xs"
+              className="h-7 px-2 text-xs"
               onClick={() => {
                 if (onOpenRecord) {
                   onOpenRecord(saved.record.id)
@@ -385,22 +409,71 @@ export function ExternalLearningForm({
             >
               在工作区查看原文
             </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {noteSaved ? (
+        <div
+          className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3 text-sm"
+          data-testid="external-capture-saved"
+          data-record-id={noteSaved.record.id}
+          data-note-id={noteSaved.note.id}
+          data-capture-status={noteSaved.status}
+        >
+          <p role="status">
+            已保存原文与笔记（{noteSaved.status === 'already_applied' ? '已保存过，保留原记录与笔记' : '新增'}）
+            · 本人自报 · 未核验（不算掌握证明）
+          </p>
+          <p className="font-mono text-xs text-[var(--muted)]">记录编号：{noteSaved.record.id}</p>
+          <p className="text-xs text-[var(--secondary)]" data-testid="external-capture-provenance">
+            来源：{noteSaved.record.platform ?? '未知'} · 链接：{noteSaved.record.sourceUrl ?? '未知'}
+          </p>
+          <p className="text-xs text-[var(--secondary)]">
+            笔记「{noteSaved.note.title}」revision {noteSaved.note.revision}：初始正文就是这段原文（换行与首尾空白原样保留），
+            打开后可以继续编辑；它不会自动成为证据或掌握结论。
+          </p>
+          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="secondary"
-              data-testid="external-saved-create-note"
-              className="h-7 px-2.5 text-xs"
-              disabled={creatingNote}
-              onClick={() => void createLinkedNote(saved.record.id)}
+              data-testid="external-capture-open-note"
+              className="h-7 px-2 text-xs"
+              onClick={() => openContent({
+                kind: 'note',
+                id: noteSaved.note.id,
+                revision: noteSaved.note.revision,
+              })}
             >
-              {creatingNote ? '正在创建关联笔记…' : '创建关联笔记'}
+              打开笔记
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="external-capture-open-source"
+              className="h-7 px-2 text-xs"
+              onClick={() => {
+                if (onOpenRecord) {
+                  onOpenRecord(noteSaved.record.id)
+                } else {
+                  openContent({ kind: 'external', id: noteSaved.record.id })
+                }
+              }}
+            >
+              在工作区查看原文
             </Button>
           </div>
-          {noteCreateError ? (
-            <p role="alert" className="text-xs text-[var(--error-text)]">
-              {noteCreateError}
-            </p>
-          ) : null}
+        </div>
+      ) : null}
+
+      {noteError ? (
+        <div className="space-y-1 text-xs" data-testid="external-capture-error">
+          <p role="alert" className="text-[var(--error-text)]">
+            保存为笔记失败：{noteError}
+          </p>
+          <p className="text-[var(--secondary)]">
+            原文与笔记都没有写入（不会出现只存了原文的中间状态）；原文仍在这里，重试会用同一个请求标识。
+          </p>
         </div>
       ) : null}
     </section>

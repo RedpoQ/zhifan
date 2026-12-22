@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { PageHeader } from '@/components/ui/page-header'
 import { CARD_TITLE } from '@/components/ui/typography'
-import { getTodayReviews } from '@/lib/clients/release'
+import { getStudySelection, getTodayReviews } from '@/lib/clients/release'
 import { listTodayChecks } from '@/lib/clients/review'
 import { listStudyThreads } from '@/lib/clients/study-threads'
 import {
@@ -38,14 +38,17 @@ import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-sto
  *   的入口，聚焦那张已经开着的标签。
  *
  * 读不到的来源被点名，而不是被当成「今天没有事项」：部分失败时计划只包含读到的
- * 那部分，并在页面上说明缺了哪一块。
+ * 那部分，并在页面上说明缺了哪一块。学习选择投影是一个**并列的只读来源**
+ * （#1183）：它决定到期卡的先后与这一行的解释，读不到时计划就用各来源自己的
+ * 顺序，不编一个「优先」。
  */
-type FactsSource = 'due' | 'checks' | 'threads'
+type FactsSource = 'due' | 'checks' | 'threads' | 'selection'
 
 const SOURCE_LABELS: Record<FactsSource, string> = {
   due: '到期复查',
   checks: '今天的手动复查',
   threads: '学习线程',
+  selection: '学习选择',
 }
 
 type FactsState =
@@ -103,6 +106,15 @@ export function CoachNowPage() {
         nextAction: thread.nextAction,
       }))
     })
+    const selection = getStudySelection(signal).then((value) => {
+      facts.selection = {
+        status: value.status,
+        mode: value.mode,
+        choice: value.choice,
+        reasonCodes: value.reasonCodes,
+        cardIds: value.items.map((item) => item.cardId),
+      }
+    })
 
     return Promise.allSettled([
       due.catch(() => {
@@ -114,9 +126,12 @@ export function CoachNowPage() {
       threads.catch(() => {
         missing.push('threads')
       }),
+      selection.catch(() => {
+        missing.push('selection')
+      }),
     ]).then(() => {
       if (signal.aborted) return
-      if (missing.length === 3) {
+      if (missing.length === 4) {
         setState({ status: 'error', message: '读不到今天的学习事项，请稍后重试。' })
         return
       }
@@ -203,6 +218,15 @@ export function CoachNowPage() {
         >
           这次没读到{missing.map((source) => SOURCE_LABELS[source]).join('、')}
           ，计划只包含读到的部分。
+        </p>
+      )}
+
+      {plan?.selectionBasis && (
+        <p
+          data-testid="coach-now-selection-basis"
+          className="border-l-2 border-[var(--border)] pl-3 text-xs leading-relaxed text-[var(--secondary)]"
+        >
+          优先依据：{plan.selectionBasis}
         </p>
       )}
 

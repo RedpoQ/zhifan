@@ -18,8 +18,21 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => ({
   openUnitThread: vi.fn(),
 }))
 
-function unit(id: string, title: string, keyPoints: string[] = []): LearningUnitResponse {
-  return { id, documentId: 'project', title, summary: '', sourceRefs: [], keyPoints, difficulties: [], status: 'active' }
+function unit(
+  id: string,
+  title: string,
+  material: { keyPoints?: string[]; difficulties?: string[] } = {},
+): LearningUnitResponse {
+  return {
+    id,
+    documentId: 'project',
+    title,
+    summary: '',
+    sourceRefs: [],
+    keyPoints: material.keyPoints ?? [],
+    difficulties: material.difficulties ?? [],
+    status: 'active',
+  }
 }
 
 function projected(learningUnitId: string, state: ReleaseState, isBlindSpot = false) {
@@ -74,7 +87,7 @@ afterEach(() => {
 
 describe('project knowledge map', () => {
   it('uses the unit projection, preserves verified blind spots, and keeps missing state explicit', async () => {
-    const units = [unit('current', '基础', ['概念甲']), unit('active', '练习'), unit('done', '复查'), unit('missing', '旧单元')]
+    const units = [unit('current', '基础', { keyPoints: ['概念甲'] }), unit('active', '练习'), unit('done', '复查'), unit('missing', '旧单元')]
     vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units, total: units.length })
     vi.mocked(getLearningUnitRelease)
       .mockResolvedValueOnce(projected('current', 'not_started'))
@@ -87,7 +100,8 @@ describe('project knowledge map', () => {
     expect(screen.getByRole('button', { name: '练习，◐ 学习中 · 盲区' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '复查，● 已释放' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '旧单元，释放状态不可用' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '概念甲，打开基础工作台' })).toBeInTheDocument()
+    // A unit's key points are reading support, not map nodes (#1191).
+    expect(screen.queryByRole('button', { name: /概念甲/ })).not.toBeInTheDocument()
     expect(getLearningUnitRelease).toHaveBeenCalledTimes(4)
   })
 
@@ -123,7 +137,7 @@ describe('project knowledge map', () => {
   })
 
   it('opens the matching workbench by Enter through the server-side unit open', async () => {
-    const units = [unit('target', '目标单元', ['目标概念'])]
+    const units = [unit('target', '目标单元', { keyPoints: ['目标概念'] })]
     vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units, total: 1 })
     vi.mocked(getLearningUnitRelease).mockResolvedValue(projected('target', 'consolidating'))
     const sourceRef = { documentId: 'project', learningUnitId: 'target' }
@@ -154,9 +168,9 @@ describe('project knowledge map', () => {
       },
     })
     const { onOpenThread, onClose } = renderDialog()
-    const concept = await screen.findByRole('button', { name: '目标概念，打开目标单元工作台' })
-    expect(concept).toHaveAttribute('tabindex', '0')
-    fireEvent.keyDown(concept, { key: 'Enter' })
+    const node = await screen.findByRole('button', { name: '目标单元，◐ 巩固中' })
+    expect(node).toHaveAttribute('tabindex', '0')
+    fireEvent.keyDown(node, { key: 'Enter' })
     await waitFor(() => expect(onOpenThread).toHaveBeenCalledWith('existing'))
     // One request decides the unit's thread, server-side: the client neither
     // lists threads first nor creates one itself (#389).
@@ -180,12 +194,36 @@ describe('project knowledge map', () => {
     expect(within(screen.getByRole('group', { name: '知识导图画布' })).getAllByRole('button')).toHaveLength(1)
   })
 
-  it('keeps the parent on each continuation page of a single oversized branch', () => {
-    const labels = Array.from({ length: MAP_NODE_LIMIT + 1 }, (_, index) => '概念 ' + index)
-    const pages = layoutKnowledgeMap([unit('big', '长单元', labels)])
-    expect(pages.map(({ branches }) => branches[0].parent.label)).toEqual(['长单元', '长单元'])
-    expect(pages.flatMap(({ branches }) => branches[0].children.map(({ label }) => label))).toEqual(labels)
-    expect(pages.every(({ branches }) => branches[0].children.length + 1 <= MAP_NODE_LIMIT)).toBe(true)
+  it('never turns material key points or difficulties into map nodes', async () => {
+    const units = [unit('only', '唯一单元', { keyPoints: ['要点甲', '要点乙'], difficulties: ['难点甲'] })]
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units, total: 1 })
+    vi.mocked(getLearningUnitRelease).mockResolvedValue(projected('only', 'learning', true))
+    renderDialog()
+
+    const canvas = await screen.findByRole('group', { name: '知识导图画布' })
+    expect(within(canvas).getAllByRole('button')).toHaveLength(1)
+    expect(await screen.findByRole('button', { name: '唯一单元，◐ 学习中 · 盲区' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /要点甲/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /难点甲/ })).not.toBeInTheDocument()
+  })
+
+  it('pages one unit node per unit and keeps every unit in order', () => {
+    const units = Array.from({ length: MAP_NODE_LIMIT + 1 }, (_, index) => unit(String(index), '单元 ' + index, {
+      keyPoints: ['要点 ' + index],
+      difficulties: ['难点 ' + index],
+    }))
+    const pages = layoutKnowledgeMap(units)
+
+    expect(pages).toHaveLength(2)
+    expect(pages[0].branches.map(({ parent }) => parent.label)).toEqual(
+      units.slice(0, MAP_NODE_LIMIT).map(({ title }) => title),
+    )
+    expect(pages[1].branches.map(({ parent }) => parent.label)).toEqual([
+      '单元 ' + MAP_NODE_LIMIT,
+    ])
+    expect(pages.flatMap(({ branches }) => branches.map(({ parent }) => parent.unit.id))).toEqual(
+      units.map(({ id }) => id),
+    )
   })
 
   it('zooms with the wheel, pans the background, resets, and opens a clicked node', () => {
@@ -212,7 +250,7 @@ describe('project knowledge map', () => {
   })
 
   it('marks the current unit, offers blind-spot filter toggle, and retries after load failure', async () => {
-    const units = [unit('current', '当前单元', ['核心概念']), unit('blind', '盲区单元')]
+    const units = [unit('current', '当前单元', { keyPoints: ['核心概念'] }), unit('blind', '盲区单元')]
     vi.mocked(getLearningUnits)
       .mockRejectedValueOnce(new Error('network'))
       .mockResolvedValueOnce({ documentId: 'project', units, total: units.length })
@@ -242,7 +280,11 @@ describe('project knowledge map', () => {
   })
 
   it('keeps the blind-spot filter visible and closable when a page has no blind spots', async () => {
-    const units = [unit('p1', '第一页', Array.from({ length: MAP_NODE_LIMIT - 1 }, (_, index) => '概念 ' + index)), unit('p2', '第二页')]
+    const units = [
+      unit('p1', '第一页'),
+      ...Array.from({ length: MAP_NODE_LIMIT - 1 }, (_, index) => unit('filler-' + index, '填充单元 ' + index)),
+      unit('p2', '第二页'),
+    ]
     vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units, total: units.length })
     vi.mocked(getLearningUnitRelease).mockImplementation(async (id) => projected(id, 'learning', id === 'p1'))
     renderDialog()

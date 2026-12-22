@@ -504,3 +504,24 @@ describe('NotesPage 行内删除', () => {
     expect(screen.getByTestId('notes-list')).not.toHaveTextContent('二分查找要点')
   })
 })
+
+// ---------------------------------------------------------------------------
+// #1184：粘贴保存与两个动作在笔记区高频位置；按记录编号关联留在「更多」折叠。
+// ---------------------------------------------------------------------------
+describe('NotesPage external capture entry', () => {
+  it('keeps paste-and-save above the list and the record-id linking inside 更多', async () => {
+    renderNotes()
+
+    const capture = await screen.findByTestId('notes-external-capture')
+    expect(capture.closest('details')).toBeNull()
+    expect(within(capture).getByTestId('external-learning-save')).toHaveTextContent('保存原文')
+    expect(within(capture).getByTestId('external-learning-save-note')).toHaveTextContent('保存为笔记')
+
+    const manual = screen.getByTestId('create-linked-note-section')
+    const fold = manual.closest('details')
+    expect(fold).not.toBeNull()
+    expect(fold).not.toHaveAttribute('open')
+    expect(screen.getByText('更多：按记录编号关联外部记录')).toBeInTheDocument()
+    expect(screen.getByTestId('linked-note-record-id-input')).toBeInTheDocument()
+  })
+})
