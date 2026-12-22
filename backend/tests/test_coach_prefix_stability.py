@@ -68,6 +68,10 @@ from app.services.agent.runtime_adapter import (
 )
 from app.services.agent.skills.loader import skill_body
 from app.services.agent.skills.routing import IN_RUN_SELECTION
+from app.services.learning_ui_selection_skill import (
+    SKILL_ID as SELECTION_SKILL_ID,
+    render_learning_ui_selection_guidance,
+)
 from tests.agent_support import default_profile, make_services
 
 PROMPT_MODULE = Path(__file__).resolve().parents[1] / "app" / "services" / "agent" / "prompt.py"
@@ -181,10 +185,14 @@ def test_the_card_catalog_is_never_in_the_prefix() -> None:
     assert render_openui_catalog_v2_guidance() not in prefix
     assert "交互卡 Catalog v2" not in prefix
     assert f"`{CATALOG_SKILL_ID}`" not in prefix
+    assert render_learning_ui_selection_guidance() not in prefix
+    assert f"`{SELECTION_SKILL_ID}`" not in prefix
 
 
-def test_turning_the_card_tool_on_adds_only_one_directory_line(tmp_path: Path) -> None:
-    """能力开关只增加可加载目录的一行，不改写稳定前缀，缓存照样命中。"""
+def test_turning_the_card_tool_on_adds_only_the_on_demand_directory_lines(
+    tmp_path: Path,
+) -> None:
+    """能力开关只增加可加载目录的两行，不改写稳定前缀，缓存照样命中。"""
 
     card_policy = ToolPolicySnapshot(frozenset({"artifact.create"}), (), "test", "dsh")
     chat_request = _request(
@@ -212,8 +220,9 @@ def test_turning_the_card_tool_on_adds_only_one_directory_line(tmp_path: Path) -
     )
 
     added = set(cards_prompt.splitlines()) - set(chat_prompt.splitlines())
-    assert len(added) == 1, added
-    assert CATALOG_SKILL_ID in added.pop()
+    assert len(added) == 2, added
+    assert any(CATALOG_SKILL_ID in line for line in added)
+    assert any(SELECTION_SKILL_ID in line for line in added)
     assert set(chat_prompt.splitlines()) <= set(cards_prompt.splitlines())
     assert build_system_prompt() == build_system_prompt()
 
@@ -348,7 +357,9 @@ def test_every_directory_id_names_a_file_this_run_can_load(tmp_path: Path) -> No
         )
         plan = _launch(tmp_path, request)
         published = {path.stem for path in (plan.home / "skills").glob("*.md")}
-        expected = set(candidates) | ({CATALOG_SKILL_ID} if with_cards else set())
+        expected = set(candidates) | (
+            {CATALOG_SKILL_ID, SELECTION_SKILL_ID} if with_cards else set()
+        )
         assert published == expected
 
         visible = build_prompt(request, published_skills=plan.published_skills)
@@ -375,7 +386,10 @@ def test_direct_answer_loads_every_directory_skill(tmp_path: Path) -> None:
     plan = _launch(tmp_path, request)
     visible = build_prompt(request, published_skills=plan.published_skills)
     named = set(re.findall(r"- `([a-z-]+)`：", visible))
-    assert named == {"guided-explanation", "learning-reflection", CATALOG_SKILL_ID}
+    assert named == {
+        "guided-explanation", "learning-reflection",
+        CATALOG_SKILL_ID, SELECTION_SKILL_ID,
+    }
     assert "retrieval-practice" not in named
     assert {path.stem for path in (plan.home / "skills").glob("*.md")} == named
     for skill_id in named:
@@ -383,6 +397,8 @@ def test_direct_answer_loads_every_directory_skill(tmp_path: Path) -> None:
         assert f"name: {skill_id}\n" in text
         if skill_id == CATALOG_SKILL_ID:
             assert render_openui_catalog_v2_guidance() in text
+        elif skill_id == SELECTION_SKILL_ID:
+            assert render_learning_ui_selection_guidance() in text
         else:
             assert skill_body(skill_id) in text
 

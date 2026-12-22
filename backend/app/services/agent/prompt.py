@@ -32,6 +32,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
+from app.services import learning_ui_selection_skill
 from app.services.agent import teaching_decision
 from app.services.agent.central_workbench import (
     SECTION_CENTRAL_WORKBENCH,
@@ -389,11 +390,12 @@ def render_procedure_directory(skill_ids: Sequence[str]) -> str:
 
     lines = [PROCEDURE_DIRECTORY_HEADER]
     for skill_id in skill_ids:
-        description = (
-            OPENUI_CATALOG_SKILL_SUMMARY
-            if skill_id == OPENUI_CATALOG_SKILL_ID
-            else spec_for(skill_id).summary
-        )
+        if skill_id == OPENUI_CATALOG_SKILL_ID:
+            description = OPENUI_CATALOG_SKILL_SUMMARY
+        elif skill_id == learning_ui_selection_skill.SKILL_ID:
+            description = learning_ui_selection_skill.SKILL_SUMMARY
+        else:
+            description = spec_for(skill_id).summary
         lines.append(f"- `{skill_id}`：{description}")
     return "\n".join(lines)
 
