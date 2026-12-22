@@ -94,6 +94,7 @@ ERROR_OBJECTIVE_MISMATCH = "objective_mismatch"
 ERROR_REVISION_MISMATCH = "revision_mismatch"
 ERROR_SOURCE_REVISION_MISMATCH = "source_revision_mismatch"
 ERROR_ACTIVITY_NOT_IN_PROJECTION = "activity_not_in_projection"
+ERROR_ACTIVITY_AMBIGUOUS = "activity_ambiguous"
 ERROR_THREAD_MISMATCH = "thread_mismatch"
 ERROR_INVALID_THREAD = "invalid_thread"
 
@@ -506,7 +507,18 @@ def _activity_binding(
             )
         )
     if activity_id is None:
-        return activities[0] if activities else None
+        if not activities:
+            return None
+        if len(activities) > 1:
+            identifiers = "、".join(
+                activity.activity_id for activity in activities
+            )
+            raise LearningUISelectionError(
+                ERROR_ACTIVITY_AMBIGUOUS,
+                "projection has multiple activities; pass activity_id to choose "
+                f"one of: {identifiers}",
+            )
+        return activities[0]
     for activity in activities:
         if activity.activity_id == activity_id:
             return activity
@@ -531,6 +543,28 @@ def _source_revision_ids(projection: Mapping[str, object]) -> tuple[str, ...]:
         if revision_id is not None and revision_id not in revisions:
             revisions.append(revision_id)
     return tuple(revisions)
+
+
+def _preferred_chain(preferred: tuple[str, ...]) -> tuple[str, ...]:
+    """Preferred order plus each preferred capability's registry fallbacks.
+
+    A capability that is unavailable never reaches ``route_visual``'s
+    available list, so its own ``fallback_ids`` would otherwise be dropped from
+    the chain. Reading them from the registry entry keeps the chain driven by
+    the one capability registry instead of this module's hints.
+    """
+
+    chain: list[str] = []
+    for capability_id in preferred:
+        if capability_id not in chain:
+            chain.append(capability_id)
+        capability = capability_by_id(capability_id)
+        if capability is None:
+            continue
+        for fallback_id in capability.fallback_ids:
+            if fallback_id not in chain:
+                chain.append(fallback_id)
+    return tuple(chain)
 
 
 def _selection_reason(
@@ -562,7 +596,8 @@ def select_learning_ui(
     ``route_visual``; this function never picks a capability on its own. A
     request that names another Objective version, workspace revision, stamp or
     source content revision is refused instead of silently selecting across
-    them.
+    them. A projection with more than one Activity requires ``activity_id``;
+    no first Activity is picked silently.
     """
 
     request = EXPRESSION_REQUESTS.get(intent) if isinstance(intent, str) else None
@@ -600,7 +635,7 @@ def select_learning_ui(
     visual_request = VisualRequest(
         need=request.need,
         available=available,
-        preferred=request.preferred,
+        preferred=_preferred_chain(request.preferred),
         requires_deterministic_compute=request.requires_deterministic_compute,
     )
     decision = route_visual(visual_request)
@@ -682,6 +717,7 @@ def select_learning_ui_for_thread(
 
 __all__ = [
     "ActivityBinding",
+    "ERROR_ACTIVITY_AMBIGUOUS",
     "ERROR_ACTIVITY_NOT_IN_PROJECTION",
     "ERROR_INVALID_INTENT",
     "ERROR_INVALID_PROJECTION",

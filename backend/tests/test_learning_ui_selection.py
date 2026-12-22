@@ -57,6 +57,7 @@ def _projection(
     objective_id: str = "objective-1",
     activity_status: str = "completed",
     overlay_state: str = "validated",
+    activity_ids: tuple[str, ...] = ("activity-1",),
 ) -> dict[str, object]:
     workspace = {
         "id": "thread-1",
@@ -117,12 +118,21 @@ def _projection(
                 "state": overlay_state,
                 "activities": [
                     {
-                        "activityId": "activity-1",
-                        "title": "解释特征值",
+                        "activityId": identifier,
+                        "title": (
+                            "解释特征值"
+                            if identifier == "activity-1"
+                            else "回顾特征向量"
+                        ),
                         "activityKind": "explain",
                         "activityType": "concept_explanation",
-                        "status": activity_status,
+                        "status": (
+                            activity_status
+                            if identifier == "activity-1"
+                            else "active"
+                        ),
                     }
+                    for identifier in activity_ids
                 ],
             }
         ],
@@ -279,17 +289,24 @@ def test_unmet_requirements_are_recorded_when_no_capability_is_available() -> No
 
 
 def test_fallback_chain_is_recorded_from_registered_fallbacks() -> None:
+    primary = capability_by_id("explainer.param_quadratic")
+    assert primary is not None
+    assert primary.fallback_ids == ("explainer.generic_relation", "openui.plot")
     record = selection.select_learning_ui(
         _projection(),
-        selection.EXPRESSION_STRUCTURE,
-        available=frozenset({"text.markdown"}),
+        selection.EXPRESSION_PARAMETER,
+        available=frozenset({"explainer.generic_relation"}),
     )
-    assert record.selected_capability == "text.markdown"
-    assert record.renderer == "text"
+    assert record.selected_capability == "explainer.generic_relation"
+    assert record.renderer == "controlled_html"
+    assert record.capability_family == "explainer_template"
     assert record.fallback_used is True
     assert record.unmet_requirements == ("capability_unavailable",)
-    assert record.fallback_chain[:2] == ("mermaid.diagram", "openui.diagram")
-    assert "explainer.steps" in record.fallback_chain
+    assert record.fallback_chain[:3] == (
+        "explainer.param_quadratic",
+        "explainer.generic_relation",
+        "openui.plot",
+    )
     assert "text.markdown" in record.fallback_chain
     assert "fallback_applied" in record.reason_codes
     assert record.selected_capability in record.fallback_chain
@@ -355,6 +372,23 @@ def test_activity_outside_the_projection_is_refused() -> None:
             activity_id="activity-other",
         )
     assert excinfo.value.code == selection.ERROR_ACTIVITY_NOT_IN_PROJECTION
+
+
+def test_multiple_projection_activities_require_an_explicit_activity_id() -> None:
+    projection = _projection(activity_ids=("activity-1", "activity-2"))
+    with pytest.raises(selection.LearningUISelectionError) as excinfo:
+        selection.select_learning_ui(projection, selection.EXPRESSION_PLAIN)
+    assert excinfo.value.code == selection.ERROR_ACTIVITY_AMBIGUOUS
+    assert "activity-1" in str(excinfo.value)
+    assert "activity-2" in str(excinfo.value)
+    chosen = selection.select_learning_ui(
+        projection,
+        selection.EXPRESSION_PLAIN,
+        activity_id="activity-2",
+    )
+    assert chosen.activity is not None
+    assert chosen.activity.activity_id == "activity-2"
+    assert chosen.activity.title == "回顾特征向量"
 
 
 def test_thread_entry_reads_the_public_projection_reader(
