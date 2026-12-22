@@ -8,25 +8,34 @@ keep one owner and no second fact store is introduced.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
 from app.services import (
+    concept_candidate_projection as candidates,
     learning_workspace_matching as matching,
+    note_service,
     study_thread_service as thread_service,
 )
 from app.services.study_thread_common import (
     REUSED,
     StudyThreadError,
+    load_json,
     optional_text,
     readable_thread_connection,
     require_id,
     require_text,
+    require_thread,
     thread_dict,
 )
-from app.services.study_thread_scope import require_source
-from app.storage.study_thread_repository import list_live_threads
+from app.services.study_thread_scope import (
+    SOURCE_KIND_DOCUMENT,
+    require_source,
+    source_kind,
+)
+from app.storage.repositories import get_document, get_learning_unit
+from app.storage.study_thread_repository import list_checkpoints, list_live_threads
 
 MAX_CANDIDATE_LIMIT = 50
 DEFAULT_CANDIDATE_LIMIT = 20
@@ -134,3 +143,126 @@ def confirm_workspace_entry(
     raise StudyThreadError(
         "INVALID_STUDY_THREAD_INPUT", "确认动作必须是创建或进入既有空间。"
     )
+
+
+def _text_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [
+        item.strip()
+        for item in value
+        if isinstance(item, str) and item.strip()
+    ]
+
+
+def _chunk_ids(source_refs: object) -> list[str]:
+    if not isinstance(source_refs, list):
+        return []
+    result: list[str] = []
+    for item in source_refs:
+        if not isinstance(item, Mapping):
+            continue
+        chunk_id = item.get("chunkId")
+        if isinstance(chunk_id, str) and chunk_id.strip():
+            cleaned = chunk_id.strip()
+            if cleaned not in result:
+                result.append(cleaned)
+    return result
+
+
+def _workspace_learning_units(
+    conn, source: object
+) -> list[dict[str, Any]]:
+    if source_kind(source) != SOURCE_KIND_DOCUMENT or not isinstance(source, Mapping):
+        return []
+    document_id = source.get("documentId")
+    unit_id = source.get("learningUnitId")
+    if not (
+        isinstance(document_id, str)
+        and document_id.strip()
+        and isinstance(unit_id, str)
+        and unit_id.strip()
+    ):
+        return []
+    clean_document_id = document_id.strip()
+    unit = get_learning_unit(conn, unit_id.strip())
+    if unit is None or str(unit["document_id"]) != clean_document_id:
+        return []
+    revision = unit["content_revision_id"]
+    if revision is None:
+        document = get_document(conn, clean_document_id)
+        if document is not None:
+            revision = document["current_content_revision_id"]
+    return [
+        {
+            "documentId": clean_document_id,
+            "learningUnitId": str(unit["id"]),
+            "revision": None if revision is None else str(revision),
+            "title": unit["title"],
+            "keyPoints": _text_list(load_json(unit["key_points_json"], [])),
+            "difficulties": _text_list(load_json(unit["difficulties_json"], [])),
+            "chunkIds": _chunk_ids(load_json(unit["source_refs_json"], [])),
+        }
+    ]
+
+
+def _workspace_notes(conn, thread) -> list[dict[str, Any]]:
+    note_id = thread["note_id"]
+    if note_id is None:
+        return []
+    note = note_service.get_note_in_tx(conn, str(note_id))
+    if note is None:
+        return []
+    return [
+        {
+            "noteId": note["id"],
+            "revision": note["revision"],
+            "title": note["title"],
+            "bodyMarkdown": note["bodyMarkdown"],
+            "deleted": note["deletedAt"] is not None,
+        }
+    ]
+
+
+def _workspace_checkpoints(conn, thread_id: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "checkpointId": str(row["id"]),
+            "sequence": int(row["sequence"]),
+            "entryKind": row["entry_kind"],
+            "learnerQuote": row["learner_quote"],
+            "checkpointSummary": row["checkpoint_summary"],
+        }
+        for row in list_checkpoints(conn, thread_id)
+    ]
+
+
+def read_workspace_concept_candidates(
+    thread_id: str,
+    *,
+    db_path: Path | str,
+    proposed_concepts: Sequence[Mapping[str, Any]] | None = None,
+    proposed_relations: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Read the workspace's unconfirmed Concept / Relation candidates."""
+    identifier = require_id(thread_id, what="学习空间标识")
+    try:
+        with readable_thread_connection(db_path) as conn:
+            thread = require_thread(conn, identifier)
+            source = load_json(thread["source_json"], None)
+            workspace_payload = {
+                "id": str(thread["id"]),
+                "revision": int(thread["revision"]),
+                "title": thread["title"],
+                "problemStatement": thread["problem_statement"],
+            }
+            return candidates.build_concept_candidate_projection(
+                workspace=workspace_payload,
+                learning_units=_workspace_learning_units(conn, source),
+                notes=_workspace_notes(conn, thread),
+                checkpoints=_workspace_checkpoints(conn, identifier),
+                proposed_concepts=proposed_concepts,
+                proposed_relations=proposed_relations,
+            )
+    except candidates.ConceptCandidateError as exc:
+        raise StudyThreadError(exc.code, str(exc), exc.status) from exc
