@@ -598,8 +598,10 @@ def resolve_learning_context(
             and (thread is None or thread.source_state == "ready")
         ):
             material = _resolve_material(document_id, learning_unit_id, db_path=db_path)
-        verified = None if selection is None else selection_context.resolve_selection(
-            selection, db_path=db_path
+        verified = (
+            None
+            if selection is None
+            else selection_context.resolve_selection(selection, db_path=db_path)
         )
         if verified is not None:
             selection_context.check_selection_scope(verified, thread=thread, material=material)
@@ -728,9 +730,11 @@ def _resolve_thread(
             hint_state=note_status,
         )
     )
-    note_state = "none"
-    if note_pointer is not None:
-        note_state = note.state if note is not None else _note_state_hint(note_status)
+    note_state = (
+        "none"
+        if note_pointer is None
+        else (note.state if note is not None else _note_state_hint(note_status))
+    )
     from app.services.agent.memory_control import read_global_revoked_refs
     revoked_refs = read_global_revoked_refs(db_path=db_path)
     owner_thread_id = str(raw_thread.get("id") or thread_id)
@@ -1154,7 +1158,9 @@ def _resolve_goal(goal_id: str, *, db_path: Path | str) -> GoalContext:
         raise ContextUnavailable(str(exc), detail={"reason": exc.code}) from exc
     intent = detail.get("intent")
     if not isinstance(intent, Mapping):
-        raise ContextUnavailable("选择的学习目标还没有意图版本，无法作为学习目标发送。")
+        raise ContextUnavailable(
+            "选择的学习目标还没有意图版本，无法作为学习目标发送。"
+        )
     description = intent.get("description")
     truncated = False
     if isinstance(description, str) and description.strip():
