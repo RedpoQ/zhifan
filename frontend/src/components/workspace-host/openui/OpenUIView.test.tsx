@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { OpenUIView } from './OpenUIView'
 import { createOpenUIAdapter, type OpenUIHostOptions } from './openui-adapter'
 import { OPENUI_ARTIFACT_SCHEMA_VERSION } from '@/lib/workspace/openui/artifact'
-import { OPENUI_CATALOG_VERSION } from '@/lib/workspace/openui/catalog'
+import { OPENUI_BIND_SLIDER_PROP, OPENUI_CATALOG_VERSION } from '@/lib/workspace/openui/catalog'
 import type { OpenUISubmission } from '@/lib/workspace/openui/actions'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 
@@ -838,5 +838,157 @@ describe('生命周期', () => {
       tabId: 'tab_1',
       resource: { kind: 'openui', id: 'art_1' },
     })
+  })
+})
+
+/**
+ * 受控联动接线：契约由宿主注入，视图只消费。
+ *
+ * 这些用例断言的是**接线**：条件显示/禁用真的来自契约 + local state，契约不可用时
+ * 真的退回文字说明。把 OpenUIView 里的 `feedback` 或 adapter 里的契约注入删掉，
+ * 这些用例会红。
+ */
+const CONTRACT_ART = {
+  sliderLabel: '阈值',
+  hiddenLabel: '结论',
+  hiddenText: '只在阈值够大时出现',
+  answerPrompt: '写下你的判断',
+  curveTitle: '联动曲线',
+}
+
+function contractArtifactInput() {
+  return artifactInput({
+    document: {
+      components: [
+        {
+          id: 'slider',
+          component: 'slider',
+          props: { label: CONTRACT_ART.sliderLabel, min: 0, max: 10, step: 1, value: 0 },
+        },
+        {
+          id: 'curve',
+          component: 'plot',
+          props: {
+            title: CONTRACT_ART.curveTitle,
+            xMin: 0,
+            xMax: 10,
+            yMin: 0,
+            yMax: 10,
+            points: [
+              { x: 0, y: 0 },
+              { x: 10, y: 10 },
+            ],
+            bindSliderId: 'slider',
+          },
+        },
+        { id: 'conclusion', component: 'markdown', props: { text: CONTRACT_ART.hiddenText } },
+        { id: 'answer', component: 'shortAnswer', props: { prompt: CONTRACT_ART.answerPrompt, maxLength: 50 } },
+      ],
+    },
+  })
+}
+
+function contractInput(overrides: Record<string, unknown> = {}) {
+  return {
+    contractVersion: 'learning_ui_contract_v1',
+    capabilityId: 'explainer.param_quadratic',
+    activity: { activityId: 'act_1', activityKind: 'practice', objectiveId: 'obj_1' },
+    localState: [
+      { componentId: 'slider', parameterId: 'n', minimum: 0, maximum: 10, value: 0, step: 1 },
+    ],
+    bindings: [
+      {
+        sourceComponentId: 'slider',
+        targetComponentId: 'curve',
+        targetSchemaRef: 'openui:catalog_v2:plot',
+        bindProp: OPENUI_BIND_SLIDER_PROP,
+      },
+    ],
+    derivations: [],
+    conditions: [
+      { componentId: 'conclusion', effect: 'reveal', parameterId: 'n', comparison: 'gte', operand: 5 },
+      { componentId: 'answer', effect: 'disable', parameterId: 'n', comparison: 'gte', operand: 5 },
+    ],
+    computation: {
+      family: 'quadratic',
+      computeOwner: 'app.services.explainer_param_demo',
+      entryPoint: 'quadratic_readings',
+    },
+    learnerAction: {
+      action: 'submit-answer',
+      componentId: 'answer',
+      componentSchemaRef: 'openui:catalog_v2:shortAnswer',
+      submissionOwner: 'app.services.artifact_service',
+      submissionEntry: 'submit_artifact_answer',
+    },
+    revision: { artifactId: 'art_1', revision: 3 },
+    fallback: { capabilityIds: ['explainer.generic_relation'], textCapabilityId: 'text.markdown' },
+    ...overrides,
+  }
+}
+
+async function mountWithContract(resolveContract: () => unknown) {
+  const adapter = createOpenUIAdapter(INIT, {
+    resolveArtifact: async () => contractArtifactInput(),
+    resolveContract,
+    onSubmit: vi.fn(),
+    now: () => '2026-11-05T12:00:00.000Z',
+  })
+  render(
+    <OpenUIView content={CONTENT} paneId={INIT.paneId} tabId={INIT.tabId} active adapter={adapter} />,
+  )
+  await adapter.load(CONTENT)
+  await waitFor(() => expect(screen.getByTestId('openui-view')).toBeInTheDocument())
+  return adapter
+}
+
+describe('受控联动接线（Learning UI Contract）', () => {
+  it('契约不可用时退回静态内容与文字说明，组件照常渲染', async () => {
+    await mountWithContract(async () => ({ contractVersion: 'learning_ui_contract_v0' }))
+
+    const note = screen.getByTestId('openui-contract-degraded')
+    expect(note).toHaveAttribute('data-contract-fault', 'unsupported-version')
+    expect(screen.getByRole('slider', { name: CONTRACT_ART.sliderLabel })).toBeVisible()
+    expect(screen.getByRole('textbox', { name: CONTRACT_ART.answerPrompt })).toBeVisible()
+  })
+
+  it('条件显示与条件禁用跟随 local state 变化，拖动即可切换', async () => {
+    await mountWithContract(async () => contractInput())
+
+    expect(screen.queryByText(CONTRACT_ART.hiddenText)).not.toBeInTheDocument()
+    const answer = screen.getByRole('textbox', { name: CONTRACT_ART.answerPrompt })
+    expect(answer).not.toBeDisabled()
+
+    fireEvent.change(screen.getByRole('slider', { name: CONTRACT_ART.sliderLabel }), {
+      target: { value: '7' },
+    })
+
+    await waitFor(() => expect(screen.getByText(CONTRACT_ART.hiddenText)).toBeVisible())
+    expect(screen.getByRole('textbox', { name: CONTRACT_ART.answerPrompt })).toBeDisabled()
+  })
+
+  it('被契约禁用的组件即使被程序化派发也不会改状态', async () => {
+    const adapter = await mountWithContract(async () => contractInput())
+
+    fireEvent.change(screen.getByRole('slider', { name: CONTRACT_ART.sliderLabel }), {
+      target: { value: '7' },
+    })
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: CONTRACT_ART.answerPrompt })).toBeDisabled(),
+    )
+
+    adapter.openui.dispatch({
+      type: 'set-draft',
+      componentId: 'answer',
+      text: '绕过 UI 直接写',
+      artifactId: 'art_1',
+      revision: 3,
+    })
+
+    const snapshot = adapter.openui.getSnapshot()
+    expect(snapshot.status).toBe('ready')
+    if (snapshot.status !== 'ready') return
+    expect(snapshot.interactive.drafts).toEqual({})
+    expect(snapshot.lastIgnoredReason).toBe('contract-disabled')
   })
 })

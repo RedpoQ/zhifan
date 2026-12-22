@@ -28,6 +28,12 @@ import {
   type OpenUIInteractiveState,
 } from '@/lib/workspace/openui/state'
 import {
+  decodeLearningUIContract,
+  evaluateContractConditions,
+  type LearningUIContract,
+  type LearningUIContractFault,
+} from '@/lib/workspace/openui/contract'
+import {
   decodePracticeFeedback,
   type OpenUIPracticeFeedback,
 } from '@/lib/workspace/openui/feedback'
@@ -39,6 +45,13 @@ export type OpenUIHostOptions = {
   resolveArtifact: (artifactId: string, revision?: number) => Promise<unknown>
   /** 读取指定修订的正式作答历史（只读回看用）；不传则视图不展示历史。 */
   resolveSubmissions?: (artifactId: string, revision: number) => Promise<unknown>
+  /**
+   * 读取这份 artifact 的 Learning UI 契约（不可信输入）。
+   *
+   * 不传则视图完全按老路径渲染；传了而契约不可用时，快照会带一个
+   * `contractFault`，视图退回静态内容与文字说明，不猜。
+   */
+  resolveContract?: (artifactId: string, revision: number) => unknown | Promise<unknown>
   /**
    * 提交回调：由宿主交给领域服务；不在这里写 Attempt。
    *
@@ -70,6 +83,9 @@ export type OpenUISnapshot =
       submitError: string | null
       submitFeedback: OpenUISubmitFeedback | null
       readOnly: boolean
+      /** 写在快照里的契约；`null` 表示宿主没给或给了但不可用（见 `contractFault`）。 */
+      contract: LearningUIContract | null
+      contractFault: LearningUIContractFault | null
       historyStatus: OpenUIHistoryStatus
       historySubmissions: ArtifactHistorySubmission[]
       historyError: string | null
@@ -181,6 +197,15 @@ export function createOpenUIAdapter(
       if (snapshot.status !== 'ready') return
       if (snapshot.readOnly) {
         recordIgnored('read-only')
+        return
+      }
+      const blocked = blockedByContract(
+        snapshot.contract,
+        snapshot.interactive,
+        interaction.componentId,
+      )
+      if (blocked) {
+        recordIgnored(`contract-${blocked}`)
         return
       }
       const result = applyOpenUIInteraction(snapshot.interactive, interaction, snapshot.artifact, now)
@@ -306,6 +331,8 @@ export function createOpenUIAdapter(
       const restored = restoreFor(decoded.artifact)
       const readOnly = typeof ref.revision === 'number'
       const loadHistory = readOnly && Boolean(options.resolveSubmissions)
+      const contract = await resolveContractFor(decoded.artifact, options)
+      if (currentRequest !== requestId) return
       snapshot = {
         status: 'ready',
         artifact: decoded.artifact,
@@ -314,6 +341,8 @@ export function createOpenUIAdapter(
         submitError: null,
         submitFeedback: restored.submitFeedback,
         readOnly,
+        contract: contract.contract,
+        contractFault: contract.fault,
         historyStatus: loadHistory ? 'loading' : 'idle',
         historySubmissions: [],
         historyError: null,
@@ -397,6 +426,52 @@ export function createOpenUIAdapter(
       requestId += 1
     },
   }
+}
+
+/**
+ * 契约声明的条件现在是否禁止这个组件。
+ *
+ * 只做一件事：把本地状态交给 `evaluateContractConditions`（闭集比较 + local
+ * state，纯函数）。它不解析模型给的表达式，也不改状态；这里只是拿结果拒绝一次
+ * 已经不成立的交互，渲染层另有它自己的禁用展示。
+ */
+function blockedByContract(
+  contract: LearningUIContract | null,
+  state: OpenUIInteractiveState,
+  componentId: string,
+): 'hidden' | 'disabled' | null {
+  if (!contract) return null
+  const feedback = evaluateContractConditions(contract, state)
+  if (feedback.hidden.includes(componentId)) return 'hidden'
+  if (feedback.disabled.includes(componentId)) return 'disabled'
+  return null
+}
+
+async function resolveContractFor(
+  artifact: OpenUIArtifact,
+  options: OpenUIHostOptions,
+): Promise<{ contract: LearningUIContract | null; fault: LearningUIContractFault | null }> {
+  if (!options.resolveContract) return { contract: null, fault: null }
+  let raw: unknown
+  try {
+    raw = await options.resolveContract(artifact.artifactId, artifact.revision)
+  } catch {
+    return { contract: null, fault: 'invalid-document' }
+  }
+  const decoded = decodeLearningUIContract(raw)
+  if (decoded.status !== 'ok') {
+    return {
+      contract: null,
+      fault: decoded.issue === 'unsupported-version' ? 'unsupported-version' : 'invalid-document',
+    }
+  }
+  if (
+    decoded.contract.revision.artifactId !== artifact.artifactId ||
+    decoded.contract.revision.revision !== artifact.revision
+  ) {
+    return { contract: null, fault: 'contract-revision-mismatch' }
+  }
+  return { contract: decoded.contract, fault: null }
 }
 
 function decodeSavedSubmitFeedback(

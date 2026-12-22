@@ -42,14 +42,20 @@ from app.services.learning_ui_contract import (
     CONTRACT_VERSION,
     CONTROL_SCHEMA_REF,
     DISPLAY_SCHEMA_REF,
+    MAX_BINDINGS,
+    MAX_CONDITIONAL_RULES,
+    MAX_DERIVATIONS,
+    MAX_LOCAL_PARAMETERS,
     PARAM_CONTRACT_ALIGNMENT,
     SUBMISSION_ENTRY,
     SUBMISSION_OWNER,
     SUBMIT_ACTION,
     ActivityIdentity,
     ComponentBinding,
+    DerivedComputation,
     DeterministicComputation,
     FallbackPlan,
+    LearningUIContract,
     LearningUIContractError,
     LocalParameter,
     ParamContractAlignment,
@@ -60,10 +66,26 @@ from app.services.learning_ui_contract import (
     validate_learning_ui_contract,
     validate_param_contract_alignment,
 )
+from app.services.learning_ui_runtime import (
+    CONDITION_COMPARISONS,
+    DERIVED_COMPUTATION_REGISTRY,
+    RUNTIME_FAULT_REASONS,
+    RUNTIME_VERSION,
+    TRACE_DOCUMENT_KEYS,
+    ConditionalRule,
+    DerivedComputationRegistration,
+    LearningUIRuntimeError,
+    LearningUIRuntimeTrace,
+    StateCondition,
+    bindable_display_kind,
+    evaluate_conditional_rules,
+    validate_derivation_registry,
+)
 from app.services.visual_capability_routing import capability_by_id, resolve_schema_ref
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODULE_PATH = REPO_ROOT / "backend" / "app" / "services" / "learning_ui_contract.py"
+RUNTIME_PATH = REPO_ROOT / "backend" / "app" / "services" / "learning_ui_runtime.py"
 FRONTEND_CONTRACT = (
     REPO_ROOT / "frontend" / "src" / "lib" / "workspace" / "openui" / "contract.ts"
 )
@@ -117,8 +139,10 @@ def build_contract(**overrides: object):
         "artifact_id": "art_1",
         "revision": 3,
         "local_state": local_parameters(),
-        "binding": ComponentBinding(
-            source_component_id="slider-a", target_component_id="curve"
+        "bindings": (
+            ComponentBinding(
+                source_component_id="slider-a", target_component_id="curve"
+            ),
         ),
         "answer_component_id": "answer",
     }
@@ -126,8 +150,43 @@ def build_contract(**overrides: object):
     return build_learning_ui_contract(**values)  # type: ignore[arg-type]
 
 
-def test_document_carries_the_eight_contract_facts() -> None:
-    document = contract_document(build_contract())
+def two_bindings() -> tuple[ComponentBinding, ...]:
+    return (
+        ComponentBinding(source_component_id="slider-a", target_component_id="curve"),
+        ComponentBinding(source_component_id="slider-a", target_component_id="roots"),
+    )
+
+
+def quadratic_derivations() -> tuple[DerivedComputation, ...]:
+    return (
+        DerivedComputation(derivation_id="quadratic.readings", component_id="curve"),
+        DerivedComputation(derivation_id="quadratic.roots", component_id="roots"),
+    )
+
+
+def gated_answer() -> tuple[ConditionalRule, ...]:
+    return (
+        ConditionalRule(
+            component_id="answer",
+            effect="disable",
+            when=StateCondition(parameter_id="a", comparison="eq", operand=0.0),
+        ),
+        ConditionalRule(
+            component_id="curve",
+            effect="reveal",
+            when=StateCondition(parameter_id="h", comparison="ne", operand=0.0),
+        ),
+    )
+
+
+def test_document_carries_every_contract_fact() -> None:
+    document = contract_document(
+        build_contract(
+            bindings=two_bindings(),
+            derivations=quadratic_derivations(),
+            conditions=gated_answer(),
+        )
+    )
 
     assert tuple(document) == CONTRACT_DOCUMENT_KEYS
     assert document["contractVersion"] == CONTRACT_VERSION
@@ -146,11 +205,40 @@ def test_document_carries_the_eight_contract_facts() -> None:
         "value": 1.0,
         "step": 0.1,
     }
-    assert document["binding"] == {
-        "sourceComponentId": "slider-a",
-        "targetComponentId": "curve",
-        "bindProp": BIND_PROP,
-    }
+    assert document["bindings"] == [
+        {
+            "sourceComponentId": "slider-a",
+            "targetComponentId": "curve",
+            "targetSchemaRef": DISPLAY_SCHEMA_REF,
+            "bindProp": BIND_PROP,
+        },
+        {
+            "sourceComponentId": "slider-a",
+            "targetComponentId": "roots",
+            "targetSchemaRef": DISPLAY_SCHEMA_REF,
+            "bindProp": BIND_PROP,
+        },
+    ]
+    assert document["derivations"] == [
+        {"derivationId": "quadratic.readings", "componentId": "curve"},
+        {"derivationId": "quadratic.roots", "componentId": "roots"},
+    ]
+    assert document["conditions"] == [
+        {
+            "componentId": "answer",
+            "effect": "disable",
+            "parameterId": "a",
+            "comparison": "eq",
+            "operand": 0.0,
+        },
+        {
+            "componentId": "curve",
+            "effect": "reveal",
+            "parameterId": "h",
+            "comparison": "ne",
+            "operand": 0.0,
+        },
+    ]
     assert document["computation"] == {
         "family": "quadratic",
         "computeOwner": "app.services.explainer_param_demo",
@@ -170,18 +258,118 @@ def test_document_carries_the_eight_contract_facts() -> None:
     }
 
 
-def test_one_binding_is_the_only_binding_that_can_be_expressed() -> None:
+def test_one_link_is_still_one_record_inside_a_bounded_collection() -> None:
     assert [field.name for field in fields(ComponentBinding)] == [
         "source_component_id",
         "target_component_id",
+        "target_schema_ref",
     ]
-    document = contract_document(build_contract())
+    assert len(two_bindings()) <= MAX_BINDINGS
+    document = contract_document(build_contract(bindings=two_bindings()))
 
-    assert "bindings" not in document
-    assert isinstance(document["binding"], dict)
+    assert isinstance(document["bindings"], list)
+    assert len(document["bindings"]) == 2
+    assert all(isinstance(entry, dict) for entry in document["bindings"])
 
     with pytest.raises(LearningUIContractError):
         ComponentBinding(source_component_id="slider-a", target_component_id="slider-a")
+
+
+def test_binding_collection_ceiling_is_refused_not_trimmed() -> None:
+    targets = tuple(f"display-{index}" for index in range(MAX_BINDINGS + 1))
+    too_many = tuple(
+        ComponentBinding(
+            source_component_id="slider-a",
+            target_component_id=target,
+            target_schema_ref="openui:catalog_v2:codeTrace",
+        )
+        for target in targets
+    )
+    with pytest.raises(LearningUIContractError, match="bindings"):
+        build_contract(bindings=too_many)
+
+    with pytest.raises(LearningUIContractError, match="display component"):
+        build_contract(
+            bindings=(
+                ComponentBinding(
+                    source_component_id="slider-a", target_component_id="readout"
+                ),
+                ComponentBinding(
+                    source_component_id="slider-h", target_component_id="readout"
+                ),
+            )
+        )
+
+    with pytest.raises(LearningUIContractError, match="local parameter"):
+        build_contract(
+            bindings=(
+                ComponentBinding(
+                    source_component_id="slider-ghost", target_component_id="curve"
+                ),
+            )
+        )
+
+    with pytest.raises(LearningUIContractError, match="slider cannot also"):
+        build_contract(
+            bindings=(
+                ComponentBinding(
+                    source_component_id="slider-a", target_component_id="slider-h"
+                ),
+            )
+        )
+
+
+def test_binding_target_must_be_a_display_that_follows_a_slider() -> None:
+    assert bindable_display_kind(DISPLAY_SCHEMA_REF) == "plot"
+    assert bindable_display_kind("openui:catalog_v2:codeTrace") == "codeTrace"
+
+    for moved in (
+        "openui:catalog_v2:slider",
+        "openui:catalog_v2:shortAnswer",
+        "openui:catalog_v2:markdown",
+        "openui:catalog_v2:notRegistered",
+    ):
+        with pytest.raises(LearningUIContractError):
+            ComponentBinding(
+                source_component_id="slider-a",
+                target_component_id="curve",
+                target_schema_ref=moved,
+            )
+    with pytest.raises(LearningUIRuntimeError, match="follow a slider"):
+        bindable_display_kind("openui:catalog_v2:markdown")
+
+
+def test_local_state_ceiling_is_refused_not_trimmed() -> None:
+    assert len(local_parameters()) <= MAX_LOCAL_PARAMETERS
+    overflowing = tuple(
+        LocalParameter(
+            component_id=f"slider-{index}",
+            parameter_id=f"p{index}",
+            minimum=-1.0,
+            maximum=1.0,
+            value=0.0,
+            step=0.1,
+        )
+        for index in range(MAX_LOCAL_PARAMETERS + 1)
+    )
+    with pytest.raises(LearningUIContractError, match="local parameters"):
+        LearningUIContract(
+            contract_version=CONTRACT_VERSION,
+            capability_id="explainer.param_quadratic",
+            activity=activity_identity(),
+            local_state=overflowing,
+            bindings=(ComponentBinding("slider-a", "curve"),),
+            derivations=(),
+            conditions=(),
+            computation=DeterministicComputation(
+                family="quadratic",
+                compute_owner="app.services.explainer_param_demo",
+                entry_point="quadratic_readings",
+            ),
+            learner_action=build_contract().learner_action,
+            revision=build_contract().revision,
+            fallback=build_contract().fallback,
+        )
 
 
 def test_registry_owns_the_computation_and_the_fallback_chain() -> None:
@@ -313,8 +501,10 @@ def test_local_parameter_range_is_enforced() -> None:
 def test_binding_source_must_be_a_declared_parameter() -> None:
     with pytest.raises(LearningUIContractError):
         build_contract(
-            binding=ComponentBinding(
-                source_component_id="slider-ghost", target_component_id="curve"
+            bindings=(
+                ComponentBinding(
+                    source_component_id="slider-ghost", target_component_id="curve"
+                ),
             )
         )
 
@@ -401,15 +591,27 @@ def test_contract_module_cannot_reach_storage_api_or_a_model() -> None:
 
 def test_frontend_contract_declares_the_same_document_keys() -> None:
     source = FRONTEND_CONTRACT.read_text(encoding="utf-8")
-    document = contract_document(build_contract())
+    document = contract_document(
+        build_contract(
+            bindings=two_bindings(),
+            derivations=quadratic_derivations(),
+            conditions=gated_answer(),
+        )
+    )
     nested = (
         ("LearningUIContractActivity", set(document["activity"])),
         ("LearningUIContractLocalParameter", set(document["localState"][0])),
-        ("LearningUIContractBinding", set(document["binding"])),
+        ("LearningUIContractBinding", set(document["bindings"][0])),
+        ("LearningUIContractDerivation", set(document["derivations"][0])),
+        ("LearningUIContractCondition", set(document["conditions"][0])),
         ("LearningUIContractComputation", set(document["computation"])),
         ("LearningUIContractLearnerAction", set(document["learnerAction"])),
         ("LearningUIContractRevision", set(document["revision"])),
         ("LearningUIContractFallback", set(document["fallback"])),
+        (
+            "LearningUIContractTrace",
+            set(LearningUIRuntimeTrace("act_1", "art_1", 3, 3, None).to_document()),
+        ),
     )
 
     declared = _declared_type_keys(source, "LearningUIContract")
@@ -417,6 +619,9 @@ def test_frontend_contract_declares_the_same_document_keys() -> None:
     for type_name, expected in nested:
         assert _declared_type_keys(source, type_name) == expected, type_name
     assert "LEARNING_UI_CONTRACT_VERSION = 'learning_ui_contract_v1'" in source
+    trace = LearningUIRuntimeTrace("act_1", "art_1", 3, 3, None).to_document()
+    assert tuple(trace) == TRACE_DOCUMENT_KEYS
+    assert document["conditions"][0]["comparison"] in CONDITION_COMPARISONS
 
 
 def _declared_type_keys(source: str, type_name: str) -> set[str]:
@@ -447,8 +652,11 @@ def test_frontend_consumes_the_state_owner_instead_of_restating_it() -> None:
 
 
 def test_bind_prop_matches_the_catalog_v2_property_name() -> None:
+    from app.services.learning_ui_runtime import CATALOG_BIND_PROP
+
     catalog = FRONTEND_CATALOG.read_text(encoding="utf-8")
 
+    assert CATALOG_BIND_PROP == BIND_PROP
     assert f"OPENUI_BIND_SLIDER_PROP = '{BIND_PROP}'" in catalog
     assert f'"{BIND_PROP}":' in (
         REPO_ROOT / "backend" / "app" / "services" / "agent" / "openui_catalog.py"
@@ -506,3 +714,263 @@ def test_validation_refuses_a_contract_that_repoints_an_owner() -> None:
     ):
         with pytest.raises(LearningUIContractError):
             validate_learning_ui_contract(candidate)
+
+
+def test_derivations_come_from_the_registered_registry() -> None:
+    assert {"quadratic.readings", "quadratic.roots"} <= set(
+        DERIVED_COMPUTATION_REGISTRY
+    )
+    document = contract_document(
+        build_contract(bindings=two_bindings(), derivations=quadratic_derivations())
+    )
+    assert [entry["derivationId"] for entry in document["derivations"]] == [
+        "quadratic.readings",
+        "quadratic.roots",
+    ]
+
+    with pytest.raises(LearningUIContractError, match="not registered"):
+        build_contract(derivations=(DerivedComputation("quadratic.ghost", "curve"),))
+    with pytest.raises(LearningUIContractError, match="role"):
+        build_contract(
+            bindings=(
+                ComponentBinding(
+                    source_component_id="slider-a",
+                    target_component_id="trace",
+                    target_schema_ref="openui:catalog_v2:codeTrace",
+                ),
+            ),
+            derivations=(DerivedComputation("quadratic.readings", "trace"),),
+        )
+    with pytest.raises(LearningUIContractError, match="unbound"):
+        build_contract(
+            derivations=(DerivedComputation("quadratic.readings", "answer"),)
+        )
+    with pytest.raises(LearningUIContractError, match="two derivations"):
+        build_contract(
+            derivations=(
+                DerivedComputation("quadratic.readings", "curve"),
+                DerivedComputation("quadratic.readings", "curve"),
+            )
+        )
+    with pytest.raises(LearningUIContractError, match="two derivations"):
+        build_contract(
+            bindings=two_bindings(),
+            derivations=(
+                DerivedComputation("quadratic.readings", "curve"),
+                DerivedComputation("quadratic.roots", "curve"),
+            ),
+        )
+
+
+def test_derivation_registry_proves_every_owner_and_kernel() -> None:
+    from app.services.compute_kernel_registry import kernel_by_id
+
+    kernel_rows = [
+        row
+        for row in DERIVED_COMPUTATION_REGISTRY.values()
+        if row.source == "kernel"
+    ]
+    assert len(kernel_rows) >= 1
+    for row in kernel_rows:
+        assert kernel_by_id(str(row.kernel_id)) is not None
+        assert row.compute_owner is None and row.entry_point is None
+    for row in DERIVED_COMPUTATION_REGISTRY.values():
+        if row.source != "capability":
+            continue
+        owner = importlib.import_module(str(row.compute_owner))
+        assert callable(getattr(owner, str(row.entry_point)))
+
+    with pytest.raises(LearningUIRuntimeError, match="unregistered kernel"):
+        validate_derivation_registry(
+            (
+                DerivedComputationRegistration(
+                    "ghost.kernel", "kernel", "plot", kernel_id="numeric.ghost"
+                ),
+            )
+        )
+    with pytest.raises(LearningUIRuntimeError, match="no owner"):
+        validate_derivation_registry(
+            (
+                DerivedComputationRegistration(
+                    "ghost.capability",
+                    "capability",
+                    "plot",
+                    capability_id="openui.plot",
+                    compute_owner="app.services.explainer_param_demo",
+                    entry_point="quadratic_readings",
+                ),
+            )
+        )
+    with pytest.raises(LearningUIRuntimeError, match="missing entry point"):
+        validate_derivation_registry(
+            (
+                DerivedComputationRegistration(
+                    "ghost.entry",
+                    "capability",
+                    "plot",
+                    capability_id="explainer.param_quadratic",
+                    compute_owner="app.services.explainer_param_demo",
+                    entry_point="quadratic_ghost",
+                ),
+            )
+        )
+    with pytest.raises(LearningUIRuntimeError, match="catalog"):
+        validate_derivation_registry(
+            (
+                DerivedComputationRegistration(
+                    "ghost.kind", "kernel", "notAComponent", kernel_id="symbolic.solve"
+                ),
+            )
+        )
+    with pytest.raises(LearningUIRuntimeError, match="also name a kernel"):
+        validate_derivation_registry(
+            (
+                DerivedComputationRegistration(
+                    "ghost.mixed",
+                    "capability",
+                    "plot",
+                    capability_id="explainer.param_quadratic",
+                    compute_owner="app.services.explainer_param_demo",
+                    entry_point="quadratic_readings",
+                    kernel_id="symbolic.solve",
+                ),
+            )
+        )
+
+
+def test_conditions_are_decided_from_local_state_alone() -> None:
+    means_zero = ConditionalRule(
+        component_id="answer",
+        effect="disable",
+        when=StateCondition(parameter_id="a", comparison="eq", operand=0.0),
+    )
+    reveal_offset = ConditionalRule(
+        component_id="curve",
+        effect="reveal",
+        when=StateCondition(parameter_id="h", comparison="ne", operand=0.0),
+    )
+
+    assert evaluate_conditional_rules((means_zero,), {"a": 0.0}).disabled == ("answer",)
+    assert evaluate_conditional_rules((means_zero,), {"a": 1.0}).disabled == ()
+    undecided = evaluate_conditional_rules((means_zero,), {})
+    assert undecided.disabled == () and undecided.undetermined == ("answer",)
+    assert evaluate_conditional_rules((reveal_offset,), {"h": 0.0}).hidden == ("curve",)
+    assert evaluate_conditional_rules((reveal_offset,), {"h": -1.0}).hidden == ()
+
+    table = (
+        ("eq", 0.0, 0.0, True),
+        ("eq", 0.0, 1.0, False),
+        ("ne", 0.0, 1.0, True),
+        ("lt", 0.0, -1.0, True),
+        ("lte", 0.0, 0.0, True),
+        ("gt", 0.0, 1.0, True),
+        ("gte", 0.0, 0.0, True),
+        ("gte", 0.0, -0.1, False),
+    )
+    for comparison, operand, value, expected in table:
+        condition = StateCondition("a", comparison, operand)
+        assert condition.holds(value) is expected, comparison
+    assert set(CONDITION_COMPARISONS) == {row[0] for row in table}
+
+
+def test_a_condition_cannot_carry_an_expression() -> None:
+    for comparison in ("a > 0", "eval", "", "__import__", "eq "):
+        with pytest.raises(LearningUIRuntimeError, match="not registered"):
+            StateCondition(parameter_id="a", comparison=comparison, operand=0.0)
+    with pytest.raises(LearningUIRuntimeError, match="operand"):
+        StateCondition(parameter_id="a", comparison="eq", operand=float("nan"))
+    with pytest.raises(LearningUIRuntimeError, match="effect"):
+        ConditionalRule(
+            component_id="answer", effect="call", when=StateCondition("a", "eq", 0.0)
+        )
+    for path in (MODULE_PATH, RUNTIME_PATH):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        assert not used & {"eval", "exec", "compile"}, path.name
+
+
+def test_conditions_may_only_name_what_the_document_declares() -> None:
+    assert len(gated_answer()) <= MAX_CONDITIONAL_RULES
+    answer_rule = ConditionalRule(
+        component_id="answer",
+        effect="disable",
+        when=StateCondition(parameter_id="a", comparison="eq", operand=0.0),
+    )
+
+    with pytest.raises(LearningUIContractError, match="accepts the answer"):
+        build_contract(
+            conditions=(
+                ConditionalRule(
+                    component_id="curve",
+                    effect="disable",
+                    when=StateCondition("a", "eq", 0.0),
+                ),
+            )
+        )
+    with pytest.raises(LearningUIContractError, match="declares"):
+        build_contract(
+            conditions=(
+                ConditionalRule(
+                    component_id="ghost",
+                    effect="reveal",
+                    when=StateCondition("a", "eq", 0.0),
+                ),
+            )
+        )
+    with pytest.raises(LearningUIContractError, match="parameter"):
+        build_contract(
+            conditions=(
+                ConditionalRule(
+                    component_id="answer",
+                    effect="disable",
+                    when=StateCondition("b", "eq", 0.0),
+                ),
+            )
+        )
+    with pytest.raises(LearningUIContractError, match="one component and effect"):
+        build_contract(conditions=(answer_rule, answer_rule))
+    with pytest.raises(LearningUIContractError, match="conditions"):
+        build_contract(conditions=(answer_rule,) * (MAX_CONDITIONAL_RULES + 1))
+
+
+def test_runtime_trace_carries_both_revisions_and_a_registered_fault() -> None:
+    contract = build_contract()
+    trace = LearningUIRuntimeTrace(
+        activity_id=contract.activity.activity_id,
+        artifact_id=contract.revision.artifact_id,
+        contract_revision=contract.revision.revision,
+        state_revision=None,
+        fault="contract-revision-mismatch",
+    )
+    document = trace.to_document()
+    assert tuple(document) == TRACE_DOCUMENT_KEYS
+    assert document["traceVersion"] == RUNTIME_VERSION
+    assert document["stateRevision"] is None
+    assert document["fault"] in RUNTIME_FAULT_REASONS
+
+    for fault in RUNTIME_FAULT_REASONS:
+        assert LearningUIRuntimeTrace("act_1", "art_1", 3, 3, fault).fault == fault
+    with pytest.raises(LearningUIRuntimeError, match="not registered"):
+        LearningUIRuntimeTrace("act_1", "art_1", 3, 3, "renderer crashed")
+    with pytest.raises(LearningUIRuntimeError, match="state revision"):
+        LearningUIRuntimeTrace("act_1", "art_1", 3, -1, None)
+
+
+def test_frontend_declares_the_same_runtime_faults_and_bounds() -> None:
+    source = FRONTEND_CONTRACT.read_text(encoding="utf-8")
+    faults = re.search(
+        r"export const LEARNING_UI_RUNTIME_FAULTS = \[(?P<body>.*?)\] as const",
+        source,
+        re.DOTALL,
+    )
+    assert faults is not None, "contract.ts must declare LEARNING_UI_RUNTIME_FAULTS"
+    declared = set(re.findall(r"'([a-z-]+)'", faults.group("body")))
+    assert declared == set(RUNTIME_FAULT_REASONS)
+    assert f"export const LEARNING_UI_RUNTIME_VERSION = '{RUNTIME_VERSION}'" in source
+    for name, value in (
+        ("MAX_CONTRACT_LOCAL_PARAMETERS", MAX_LOCAL_PARAMETERS),
+        ("MAX_CONTRACT_BINDINGS", MAX_BINDINGS),
+        ("MAX_CONTRACT_DERIVATIONS", MAX_DERIVATIONS),
+        ("MAX_CONTRACT_CONDITIONS", MAX_CONDITIONAL_RULES),
+    ):
+        assert f"export const {name} = {value}" in source, name

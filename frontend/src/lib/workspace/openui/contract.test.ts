@@ -4,9 +4,15 @@ import { decodeOpenUIArtifact, OPENUI_ARTIFACT_SCHEMA_VERSION } from './artifact
 import { OPENUI_BIND_SLIDER_PROP, OPENUI_CATALOG_VERSION } from './catalog'
 import {
   applyContractParameter,
+  contractTrace,
   decodeLearningUIContract,
+  evaluateContractConditions,
   LEARNING_UI_CONTRACT_VERSION,
+  LEARNING_UI_RUNTIME_VERSION,
+  MAX_CONTRACT_BINDINGS,
+  MAX_CONTRACT_CONDITIONS,
   readContractBinding,
+  readContractBindings,
   restoreContractState,
   type LearningUIContract,
 } from './contract'
@@ -64,6 +70,22 @@ function artifactInput(
             bindSliderId: plotBind,
           },
         },
+        {
+          id: 'roots',
+          component: 'plot',
+          props: {
+            title: '两根',
+            xMin: -2,
+            xMax: 2,
+            yMin: -2,
+            yMax: 2,
+            points: [
+              { x: -1, y: 0 },
+              { x: 1, y: 0 },
+            ],
+            bindSliderId: plotBind,
+          },
+        },
         { id: 'answer', component: 'shortAnswer', props: { prompt: '曲线怎么变？', maxLength: 200 } },
       ],
     },
@@ -86,11 +108,16 @@ function contractInput(overrides: Record<string, unknown> = {}) {
       { componentId: 'slider-h', parameterId: 'h', minimum: -4, maximum: 4, value: 0, step: 0.1 },
       { componentId: 'slider-k', parameterId: 'k', minimum: -4, maximum: 4, value: 0, step: 0.1 },
     ],
-    binding: {
-      sourceComponentId: 'slider-a',
-      targetComponentId: 'curve',
-      bindProp: OPENUI_BIND_SLIDER_PROP,
-    },
+    bindings: [
+      {
+        sourceComponentId: 'slider-a',
+        targetComponentId: 'curve',
+        targetSchemaRef: 'openui:catalog_v2:plot',
+        bindProp: OPENUI_BIND_SLIDER_PROP,
+      },
+    ],
+    derivations: [{ derivationId: 'quadratic.readings', componentId: 'curve' }],
+    conditions: [],
     computation: {
       family: 'quadratic',
       computeOwner: 'app.services.explainer_param_demo',
@@ -128,7 +155,13 @@ describe('契约解码', () => {
     expect(decoded.contract.capabilityId).toBe('explainer.param_quadratic')
     expect(decoded.contract.activity.objectiveId).toBe('obj_1')
     expect(decoded.contract.localState.map((entry) => entry.parameterId)).toEqual(['a', 'h', 'k'])
-    expect(decoded.contract.binding.bindProp).toBe(OPENUI_BIND_SLIDER_PROP)
+    expect(decoded.contract.bindings.map((entry) => entry.targetComponentId)).toEqual(['curve'])
+    expect(decoded.contract.bindings[0].bindProp).toBe(OPENUI_BIND_SLIDER_PROP)
+    expect(decoded.contract.bindings[0].targetSchemaRef).toBe('openui:catalog_v2:plot')
+    expect(decoded.contract.derivations).toEqual([
+      { derivationId: 'quadratic.readings', componentId: 'curve' },
+    ])
+    expect(decoded.contract.conditions).toEqual([])
     expect(decoded.contract.computation.computeOwner).toBe('app.services.explainer_param_demo')
     expect(decoded.contract.learnerAction.componentSchemaRef).toBe(
       'openui:catalog_v2:shortAnswer',
@@ -158,8 +191,64 @@ describe('契约解码', () => {
         'invalid-local-state',
       ],
       [
-        { ...contractInput(), binding: { sourceComponentId: 'x', targetComponentId: 'y', bindProp: 'bindSlider' } },
-        'invalid-binding',
+        {
+          ...contractInput(),
+          bindings: [
+            { sourceComponentId: 'x', targetComponentId: 'y', targetSchemaRef: 'openui:catalog_v2:plot', bindProp: 'bindSlider' },
+          ],
+        },
+        'invalid-bindings',
+      ],
+      [{ ...contractInput(), bindings: [] }, 'invalid-bindings'],
+      [
+        {
+          ...contractInput(),
+          bindings: Array.from({ length: MAX_CONTRACT_BINDINGS + 1 }, (_, index) => ({
+            sourceComponentId: 'slider-a',
+            targetComponentId: `display-${index}`,
+            targetSchemaRef: 'openui:catalog_v2:plot',
+            bindProp: OPENUI_BIND_SLIDER_PROP,
+          })),
+        },
+        'invalid-bindings',
+      ],
+      [
+        {
+          ...contractInput(),
+          derivations: [{ derivationId: 'quadratic.readings', componentId: '' }],
+        },
+        'invalid-derivations',
+      ],
+      [
+        {
+          ...contractInput(),
+          conditions: Array.from({ length: MAX_CONTRACT_CONDITIONS + 1 }, () => ({
+            componentId: 'answer',
+            effect: 'disable',
+            parameterId: 'a',
+            comparison: 'eq',
+            operand: 0,
+          })),
+        },
+        'invalid-conditions',
+      ],
+      [
+        {
+          ...contractInput(),
+          conditions: [
+            { componentId: 'answer', effect: 'call', parameterId: 'a', comparison: 'eq', operand: 0 },
+          ],
+        },
+        'invalid-conditions',
+      ],
+      [
+        {
+          ...contractInput(),
+          conditions: [
+            { componentId: 'answer', effect: 'disable', parameterId: 'a', comparison: 'a > 0', operand: 0 },
+          ],
+        },
+        'invalid-conditions',
       ],
       [{ ...contractInput(), computation: { family: 'cubic' } }, 'invalid-computation'],
       [
@@ -298,11 +387,14 @@ describe('单一 slider → plot 闭环', () => {
   it('联动目标不存在时退化为不联动', () => {
     const artifact = makeArtifact()
     const contract = makeContract({
-      binding: {
-        sourceComponentId: 'slider-a',
-        targetComponentId: 'curve-gone',
-        bindProp: OPENUI_BIND_SLIDER_PROP,
-      },
+      bindings: [
+        {
+          sourceComponentId: 'slider-a',
+          targetComponentId: 'curve-gone',
+          targetSchemaRef: 'openui:catalog_v2:plot',
+          bindProp: OPENUI_BIND_SLIDER_PROP,
+        },
+      ],
     })
     const state = createOpenUIState(artifact)
 
@@ -359,5 +451,204 @@ describe('artifact revision 失效与恢复', () => {
     })
     const restored = restoreContractState(contract, artifact, state)
     expect(restored.contractCurrent).toBe(false)
+  })
+})
+
+function twoPlots() {
+  return [
+    {
+      sourceComponentId: 'slider-a',
+      targetComponentId: 'curve',
+      targetSchemaRef: 'openui:catalog_v2:plot',
+      bindProp: OPENUI_BIND_SLIDER_PROP,
+    },
+    {
+      sourceComponentId: 'slider-a',
+      targetComponentId: 'roots',
+      targetSchemaRef: 'openui:catalog_v2:plot',
+      bindProp: OPENUI_BIND_SLIDER_PROP,
+    },
+  ]
+}
+
+function gateAnswerWhenComparison(comparison: string, operand: number, effect = 'disable') {
+  return [
+    {
+      componentId: 'answer',
+      effect,
+      parameterId: 'a',
+      comparison,
+      operand,
+    },
+  ]
+}
+
+function sliderState(parameterId: string, value: number) {
+  const artifact = makeArtifact()
+  const contract = makeContract()
+  const applied = applyContractParameter(contract, artifact, createOpenUIState(artifact), {
+    parameterId,
+    value,
+  })
+  if (applied.status !== 'applied') throw new Error('fixture drag rejected')
+  return { artifact, contract, state: applied.result.state }
+}
+
+describe('多绑定：同一活动更新多个已有组件', () => {
+  it('两条联动各自读值，拖动一个参数两条都动', () => {
+    const artifact = makeArtifact()
+    const contract = makeContract({ bindings: twoPlots() })
+    const before = createOpenUIState(artifact)
+
+    const initial = readContractBindings(contract, artifact, before)
+    expect(initial.map((entry) => entry.reading.status)).toEqual(['ok', 'ok'])
+    expect(initial.map((entry) => entry.binding.targetComponentId)).toEqual(['curve', 'roots'])
+
+    const dragged = sliderState('a', 0.25)
+    const after = readContractBindings(contract, artifact, dragged.state)
+    expect(after.map((entry) => entry.reading.status)).toEqual(['ok', 'ok'])
+    for (const { reading } of after) {
+      if (reading.status !== 'ok') throw new Error('unexpected reading')
+      expect(reading.slider.value).toBe(0.25)
+    }
+  })
+
+  it('一条联动目标缺失只让那一条退化，另一条照常', () => {
+    const artifact = makeArtifact()
+    const contract = makeContract({
+      bindings: [
+        twoPlots()[0],
+        { ...twoPlots()[1], targetComponentId: 'roots-gone' },
+      ],
+    })
+
+    const readings = readContractBindings(contract, artifact, createOpenUIState(artifact))
+    expect(readings[0].reading.status).toBe('ok')
+    expect(readings[1].reading).toEqual({
+      status: 'invalid',
+      reason: 'binding-target-missing',
+    })
+  })
+
+  it('重复驱动同一展示组件、或超过上限的绑定被拒绝', () => {
+    const shared = twoPlots()[0]
+    const duplicate = decodeLearningUIContract(
+      contractInput({ bindings: [shared, { ...shared, sourceComponentId: 'slider-h' }] }),
+    )
+    expect(duplicate.status).toBe('invalid')
+    if (duplicate.status !== 'invalid') return
+    expect(duplicate.issue).toBe('invalid-bindings')
+  })
+})
+
+describe('条件显示与条件禁用', () => {
+  it('禁用由 local state 纯函数决定：同一份契约，拖到 0 就禁用', () => {
+    const contract = makeContract({ conditions: gateAnswerWhenComparison('eq', 0) })
+    const artifact = makeArtifact()
+
+    const initial = evaluateContractConditions(contract, createOpenUIState(artifact))
+    expect(initial.disabled).toEqual([])
+
+    const atZero = sliderState('a', 0)
+    expect(evaluateContractConditions(contract, atZero.state).disabled).toEqual(['answer'])
+
+    const away = sliderState('a', 1.5)
+    expect(evaluateContractConditions(contract, away.state).disabled).toEqual([])
+  })
+
+  it('条件显示：谓词不成立时隐藏目标组件', () => {
+    const contract = makeContract({
+      conditions: [
+        {
+          componentId: 'curve',
+          effect: 'reveal',
+          parameterId: 'h',
+          comparison: 'gte',
+          operand: 0,
+        },
+      ],
+    })
+    const below = sliderState('h', -1)
+    expect(evaluateContractConditions(contract, below.state).hidden).toEqual(['curve'])
+
+    const atZero = sliderState('h', 0)
+    expect(evaluateContractConditions(contract, atZero.state).hidden).toEqual([])
+  })
+
+  it('谓词读到契约没声明的参数时判为未决，不猜', () => {
+    const contract = makeContract({
+      conditions: gateAnswerWhenComparison('eq', 0).map((rule) => ({
+        ...rule,
+        parameterId: 'b',
+      })),
+    })
+    const feedback = evaluateContractConditions(contract, createOpenUIState(makeArtifact()))
+    expect(feedback.undetermined).toEqual(['answer'])
+    expect(feedback.disabled).toEqual([])
+  })
+
+  it('没有条件声明时什么都不隐藏、不禁用', () => {
+    const contract = makeContract()
+    const feedback = evaluateContractConditions(contract, createOpenUIState(makeArtifact()))
+    expect(feedback).toEqual({ hidden: [], disabled: [], undetermined: [] })
+  })
+})
+
+describe('运行时 trace 与受控恢复', () => {
+  it('trace 带两个 revision、当前性与登记过的失败原因', () => {
+    const artifact = makeArtifact()
+    const contract = makeContract()
+    const state = createOpenUIState(artifact)
+
+    expect(contractTrace(contract, artifact, state)).toEqual({
+      traceVersion: LEARNING_UI_RUNTIME_VERSION,
+      activityId: 'act_1',
+      artifactId: 'art_1',
+      contractRevision: 3,
+      stateRevision: 3,
+      fault: null,
+    })
+    expect(contractTrace(contract, artifact, state, 'binding-target-missing').fault).toBe(
+      'binding-target-missing',
+    )
+
+    const revised = makeArtifact({ revision: 4 })
+    const stale = contractTrace(contract, revised, state, 'contract-revision-mismatch')
+    expect(stale.stateRevision).toBeNull()
+    expect(stale.contractRevision).toBe(3)
+  })
+
+  it('恢复只交出契约声明过的参数，契约外的组件不会混进来', () => {
+    const artifact = makeArtifact()
+    const contract = makeContract()
+    const applied = applyContractParameter(contract, artifact, createOpenUIState(artifact), {
+      parameterId: 'a',
+      value: 0.5,
+    })
+    if (applied.status !== 'applied') throw new Error('fixture drag rejected')
+
+    const snapshot = {
+      interactive: {
+        ...applied.result.state,
+        sliderValues: { ...applied.result.state.sliderValues, 'slider-extra': 9 },
+      },
+    }
+    const restored = restoreContractState(contract, artifact, snapshot)
+    expect(restored.invalidation).toBeNull()
+    expect(restored.parameters).toEqual({ a: 0.5, h: 0, k: 0 })
+    expect(restored.parameters['slider-extra']).toBeUndefined()
+  })
+
+  it('revision 变了时恢复回落契约初值，条件照常可判', () => {
+    const contract = makeContract({ conditions: gateAnswerWhenComparison('eq', 1) })
+    const revised = makeArtifact({ revision: 4 })
+    const restored = restoreContractState(contract, revised, {
+      interactive: { artifactId: 'art_1', revision: 3, sliderValues: { 'slider-a': 0 } },
+    })
+
+    expect(restored.invalidation).toBe('revision-mismatch')
+    expect(restored.contractCurrent).toBe(false)
+    expect(restored.parameters).toEqual({ a: 1, h: 0, k: 0 })
+    expect(evaluateContractConditions(contract, restored.state).disabled).toEqual(['answer'])
   })
 })
