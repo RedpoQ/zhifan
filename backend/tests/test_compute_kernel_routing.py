@@ -54,7 +54,7 @@ def test_registry_registers_five_compute_capabilities() -> None:
     ]
     assert len(compute) == 5
     assert {capability.id for capability in compute} == set(CAPABILITY_KERNELS)
-    assert len(DEFAULT_REGISTRY) == 25
+    assert len(DEFAULT_REGISTRY) == 26
     for capability in compute:
         assert capability.compute_owner == "app.services.compute_kernel_registry"
         assert capability.interaction == "none"
