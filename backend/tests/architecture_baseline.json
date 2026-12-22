@@ -31,5 +31,10 @@
     "app/api/weakness.py -> app.storage.repositories": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): weakness primitives."
   },
   "G13": {},
-  "LEARNER-PROJECTION": {}
+  "LEARNER-PROJECTION": {},
+  "PROJECTION-CONSUMER-STRUCTURE": {},
+  "PROJECTION-AGENT-BYPASS": {},
+  "PROJECTION-UNCONFIRMED-FACTS": {},
+  "PROJECTION-LEARNING-UNIT-ANCHOR": {},
+  "PROJECTION-STAMP": {}
 }
