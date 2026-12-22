@@ -27,6 +27,7 @@ import type { ComponentType } from 'react'
 import { createNoteViewEntry } from '@/components/notes'
 import { REVIEW_RENDERER_KEY, ReviewSessionAdapter } from '@/components/review/review-session-adapter'
 import type { ContentKind, ContentRef } from '@/lib/workspace/content-ref'
+import type { RendererKind } from '@/lib/workspace/renderer-fallback'
 import type { ViewAdapter, ViewAdapterInit } from '@/lib/workspace/view-adapter'
 
 import { createReadingViewEntry } from './adapters/reading'
@@ -58,6 +59,11 @@ export type TabRendererProps = {
 export type ViewRegistryEntry = {
   /** 诊断与测试用的稳定标识。 */
   rendererKey: string
+  /**
+   * 这类内容由哪一个 renderer 显示（词表在 `lib/workspace/renderer-fallback.ts`）。
+   * 只有确实唯一的内容类型才登记，其余保持 `undefined` 而不是猜一个。
+   */
+  rendererKind?: RendererKind
   renderer: ComponentType<TabRendererProps>
   /** 可选：需要 ContentEnvelope / 恢复状态的内容提供 adapter。 */
   createAdapter?: (init: ViewAdapterInit) => ViewAdapter
@@ -130,7 +136,10 @@ export function createWorkspaceContentRegistry(
     renderer: ReviewTabContent,
     createAdapter: (init) => new ReviewSessionAdapter(init),
   })
-  registry.register('openui', createOpenUIViewEntry(options.openui))
+  registry.register('openui', {
+    ...createOpenUIViewEntry(options.openui),
+    rendererKind: 'openui',
+  })
   registry.register('lesson', {
     rendererKey: 'study-thread:lesson',
     renderer: LessonTabContent,
@@ -146,6 +155,7 @@ export function createWorkspaceContentRegistry(
   registry.register('explainer', {
     rendererKey: 'explainer:interactive_html',
     renderer: ExplainerView,
+    rendererKind: 'controlled_html',
   })
 
   for (const kind of PENDING_CONTENT_KINDS) {
