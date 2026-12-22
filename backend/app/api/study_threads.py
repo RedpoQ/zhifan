@@ -15,7 +15,7 @@ an unknown, empty or mixed shape is refused by ``study_thread_scope`` with
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from app.api.objectives import INVALID_OBJECTIVE
 from app.models.schemas import CreateObjectiveRequest
 from app.services import (
+    learning_workspace_service as workspace,
     study_thread_challenge as challenge,
     study_thread_challenge_projection as challenge_projection,
     study_thread_continuity as continuity,
@@ -71,6 +72,28 @@ class OpenUnitThreadRequest(BaseModel):
     title: str | None = Field(default=None, max_length=MAX_TITLE)
     # Required by the service: a document range naming one learning unit.
     sourceRef: dict[str, Any] | None = None
+
+
+class WorkspaceCandidatesRequest(BaseModel):
+    problemStatement: str = Field(min_length=1, max_length=MAX_PROBLEM)
+    title: str | None = Field(default=None, max_length=MAX_TITLE)
+    sourceRef: dict[str, Any] | None = None
+    limit: int = Field(
+        default=workspace.DEFAULT_CANDIDATE_LIMIT,
+        ge=1,
+        le=workspace.MAX_CANDIDATE_LIMIT,
+    )
+
+
+class ConfirmWorkspaceRequest(BaseModel):
+    confirmed: bool
+    decision: Literal["create", "enter"]
+    idempotencyKey: str | None = Field(default=None, max_length=MAX_ID)
+    threadId: str | None = Field(default=None, max_length=MAX_ID)
+    problemStatement: str | None = Field(default=None, max_length=MAX_PROBLEM)
+    title: str | None = Field(default=None, max_length=MAX_TITLE)
+    sourceRef: dict[str, Any] | None = None
+    noteId: str | None = Field(default=None, max_length=MAX_ID)
 
 
 class UpdateThreadRequest(BaseModel):
@@ -227,6 +250,35 @@ def open_unit_thread(body: OpenUnitThreadRequest, response: Response):
     )
     # Only an actual creation is a new resource; a reused thread is a read of it.
     response.status_code = 201 if result["status"] == service.APPLIED else 200
+    return result
+
+
+@router.post("/study-threads/candidates")
+def find_study_thread_candidates(body: WorkspaceCandidatesRequest):
+    return _call(
+        workspace.find_workspace_candidates,
+        problem_statement=body.problemStatement,
+        title=body.title,
+        source=body.sourceRef,
+        limit=body.limit,
+    )
+
+
+@router.post("/study-threads/confirm")
+def confirm_study_thread_workspace(body: ConfirmWorkspaceRequest, response: Response):
+    result = _call(
+        workspace.confirm_workspace_entry,
+        confirmed=body.confirmed,
+        decision=body.decision,
+        idempotency_key=body.idempotencyKey,
+        thread_id=body.threadId,
+        problem_statement=body.problemStatement,
+        title=body.title,
+        source=body.sourceRef,
+        note_id=body.noteId,
+    )
+    if result["decision"] == workspace.DECISION_CREATE:
+        response.status_code = 201 if result["status"] == service.APPLIED else 200
     return result
 
 
