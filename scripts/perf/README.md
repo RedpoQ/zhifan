@@ -109,3 +109,48 @@ reuses the #827 isolated stage, controlled replay and cleanup helpers and keeps
 raw per-run arrays plus evidence burst screenshots. L1 checks:
 `bash scripts/backend-python.sh -m pytest tests/test_desktop_joint_measurement.py -q`.
 Definitions and boundaries are in `desktop-first-body/README.md`.
+
+## Learning paths (#1225)
+
+`learning-paths/bench.py` is the repeatable entry for the three learning path
+baselines: 开始学习, 生成本节讲解 and 巩固测试. Each run builds its own data root
+under `--workdir`, refuses a non-empty data root, blocks outbound HTTP, and never
+reads the checked-out `data/` root or a configured provider. Use one command per
+path (or `--path all`) from the repository root; replace `<run-id>` with a fresh
+directory name for each run:
+
+```bash
+RUN=.logs/perf/learning-paths/<run-id>
+for PATH_NAME in start-learning generate-explainer consolidation-test; do
+  bash scripts/backend-python.sh "$PWD/scripts/perf/learning-paths/bench.py" \
+    --path "$PATH_NAME" --runs 5 --workdir "$PWD/$RUN/$PATH_NAME" \
+    --output "$PWD/$RUN/$PATH_NAME-result.json"
+done
+```
+
+Each result is validated by `scripts/perf/learning-paths/schema.json`; the consumer test is
+`bash scripts/backend-python.sh -m pytest tests/test_learning_path_perf_baseline.py -q`.
+Every scenario records `runs`, `p50Ms`, `p95Ms`, `minMs`, `maxMs`, `rangeMs`,
+`errors`, `cacheState`, `modelCalls`, `retries` and `machineLoad` at each stage:
+`total`, `pageRequestOrchestration` (client sequencing/payload overhead excluding
+HTTP and JSON encode/decode), `serialization` (client request/response JSON plus
+server request parse and JSON response render), `modelCall`, `retry` (calls
+after the first attempt), `persistence` (writable-connection SQL and commit time;
+cache reads and reuses may write zero rows while still paying transaction
+overhead) and `httpRoundTrip`. `p50Ms` is the median; `p95Ms` is nearest-rank.
+
+Scenarios are kept apart so a failure, a cache hit or a fake model is never
+reported as product speed:
+
+- `no_model_miss` expects `503 MODEL_NOT_CONFIGURED` with zero model calls and
+  zero writes; it is `EXPECTED_UNAVAILABLE` and makes no performance claim.
+- `cache_hit` measures cache read/replay only, with a cache row seeded outside
+the timed window and no model calls; it is `CACHE_HIT_MEASURED`, not generation
+speed.
+- `isolated_fake_model_*` uses a deterministic fake at the existing
+  `model_access.require_client` / `study_thread_coaching.require_client` seams to
+  cover the full backend request path, model-call and retry accounting and
+  persistence; it excludes provider network/model latency and is
+  `ISOLATED_MEASURED`, not real provider performance.
+- `real_provider` is `NOT RUN` / `BLOCKED`: paid provider calls are forbidden by
+  the task and outbound HTTP is guarded.
