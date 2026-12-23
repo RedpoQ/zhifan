@@ -25,6 +25,7 @@ SCHEMA = ROOT / "scripts" / "perf" / "learning-paths" / "schema.json"
 
 REQUIRED_METRIC_FIELDS = {
     "runs",
+    "excludedSamples",
     "p50Ms",
     "p95Ms",
     "minMs",
@@ -36,6 +37,10 @@ REQUIRED_METRIC_FIELDS = {
     "retries",
     "machineLoad",
 }
+NETWORK_GUARD_SCOPE = (
+    "sync_httpx_http_transport_blocked_in_process_asgi_allowed; "
+    "other_protocols_not_intercepted"
+)
 REQUIRED_STAGES = {
     "total",
     "pageRequestOrchestration",
@@ -110,7 +115,9 @@ def _validate(instance: Any, schema: dict[str, Any], root: dict[str, Any], path:
         raise AssertionError(f"{path} matches none of anyOf: {last_error}")
 
 
-def _run_bench(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], dict[str, Any], Path]:
+def _run_bench(
+    tmp_path: Path, *args: str, expect_success: bool = True
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Any], Path]:
     workdir = tmp_path / "bench-data"
     output = tmp_path / "result.json"
     command = [
@@ -123,11 +130,18 @@ def _run_bench(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[
         str(output),
     ]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180)
-    assert result.returncode == 0, (
-        f"command failed ({result.returncode})\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    )
+    if expect_success:
+        assert result.returncode == 0, (
+            f"command failed ({result.returncode})\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        )
+    else:
+        assert result.returncode != 0, (
+            f"command unexpectedly succeeded\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        )
+    assert output.exists(), f"result was not written\nstderr:\n{result.stderr}"
     payload = json.loads(output.read_text(encoding="utf-8"))
-    _validate(payload, _load_schema(), _load_schema())
+    schema = _load_schema()
+    _validate(payload, schema, schema)
     return result, payload, workdir
 
 
@@ -140,11 +154,14 @@ def _assert_metric_block(block: dict[str, Any]) -> None:
             block["rangeMs"] - (block["maxMs"] - block["minMs"])
         ) <= 0.01
         assert block["errors"] >= 0
+        assert block["excludedSamples"] >= 0
         assert block["modelCalls"] >= 0
         assert block["retries"] >= 0
         load = block["machineLoad"]
         assert load["start"]["cpuCount"] >= 1
         assert "load1" in load["start"] and "load1" in load["end"]
+        assert load["start"]["availability"] in ("available", "partial", "unavailable")
+        assert load["end"]["availability"] in ("available", "partial", "unavailable")
 
 
 def test_start_learning_baseline_records_required_evidence(tmp_path: Path) -> None:
@@ -154,7 +171,7 @@ def test_start_learning_baseline_records_required_evidence(tmp_path: Path) -> No
     assert payload["schemaVersion"] == 1
     assert payload["issue"] == 1225
     assert payload["settings"]["paidProviderCallsAllowed"] is False
-    assert payload["guards"]["network"] == "blocked_except_in_process_asgi"
+    assert payload["guards"]["network"] == NETWORK_GUARD_SCOPE
     assert Path(payload["environment"]["dataRoot"]).resolve() == (workdir / "data").resolve()
     assert Path(payload["environment"]["dataRoot"]).resolve().is_relative_to(tmp_path.resolve())
     assert payload["limitations"]
@@ -166,6 +183,8 @@ def test_start_learning_baseline_records_required_evidence(tmp_path: Path) -> No
     for name in ("fresh_thread_create", "existing_thread_reuse"):
         scenario = scenarios[name]
         assert scenario["runs"] == 2
+        assert scenario["validRuns"] == 2
+        assert scenario["failedRuns"] == 0
         assert scenario["errors"] == 0
         assert scenario["modelCalls"] == 0
         assert scenario["retries"] == 0
@@ -182,6 +201,7 @@ def test_start_learning_baseline_records_required_evidence(tmp_path: Path) -> No
         assert len(scenario["samples"]) == 2
         for sample in scenario["samples"]:
             assert sample["cacheState"] == scenario["cacheState"]
+            assert sample["excludedFromStatistics"] is False
             assert sample["modelCalls"] == 0
             assert sample["retries"] == 0
     assert scenarios["fresh_thread_create"]["cacheState"] == "fresh_thread_create"
@@ -212,6 +232,7 @@ def test_explainer_baseline_separates_no_model_cache_and_fake(tmp_path: Path) ->
     assert no_model["performanceClaim"] is False
     assert no_model["modelCalls"] == 0 and no_model["retries"] == 0
     assert no_model["errors"] == 0
+    assert no_model["validRuns"] == 2 and no_model["failedRuns"] == 0
     assert no_model["successfulRuns"] == 0 and no_model["expectedUnavailableRuns"] == 2
     assert all(sample["writeStatements"] == 0 for sample in no_model["samples"])
     assert no_model["stageMetrics"]["modelCall"]["p50Ms"] == 0
@@ -279,6 +300,7 @@ def test_consolidation_baseline_records_retries_and_persistence(tmp_path: Path) 
     assert no_model["performanceClaim"] is False
     assert no_model["modelCalls"] == 0 and no_model["retries"] == 0
     assert no_model["errors"] == 0
+    assert no_model["validRuns"] == 2 and no_model["failedRuns"] == 0
     assert no_model["successfulRuns"] == 0 and no_model["expectedUnavailableRuns"] == 2
     assert all(sample["writeStatements"] == 0 for sample in no_model["samples"])
     assert no_model["stageMetrics"]["modelCall"]["p50Ms"] == 0
@@ -324,3 +346,134 @@ def test_consolidation_baseline_records_retries_and_persistence(tmp_path: Path) 
         assert REQUIRED_STAGES <= set(scenario["stageMetrics"])
         for block in scenario["stageMetrics"].values():
             _assert_metric_block(block)
+
+
+def test_single_run_failure_fails_scenario_cli_and_excludes_sample(tmp_path: Path) -> None:
+    result, payload, _ = _run_bench(
+        tmp_path,
+        "--path",
+        "start-learning",
+        "--runs",
+        "2",
+        "--simulate-failure",
+        "fresh_thread_create:1:2",
+        expect_success=False,
+    )
+    assert result.returncode != 0
+    scenarios = payload["paths"]["start-learning"]["scenarios"]
+
+    failed = scenarios["fresh_thread_create"]
+    assert failed["status"] == "FAILED"
+    assert failed["performanceClaim"] is False
+    assert failed["runs"] == 2
+    assert failed["validRuns"] == 1
+    assert failed["failedRuns"] == 1
+    assert failed["errors"] == 1
+    failed_sample, valid_sample = failed["samples"]
+    assert failed_sample["status"] == "error"
+    assert failed_sample["errors"] == 1
+    assert failed_sample["excludedFromStatistics"] is True
+    assert failed_sample["error"]
+    assert valid_sample["status"] == "MEASURED"
+    assert valid_sample["errors"] == 0
+    assert valid_sample["excludedFromStatistics"] is False
+
+    assert REQUIRED_STAGES <= set(failed["stageMetrics"])
+    for block in failed["stageMetrics"].values():
+        _assert_metric_block(block)
+        assert block["runs"] == 1
+        assert block["excludedSamples"] == 1
+        assert block["errors"] == 1
+    total = failed["stageMetrics"]["total"]
+    assert (
+        total["p50Ms"]
+        == total["p95Ms"]
+        == total["minMs"]
+        == total["maxMs"]
+        == valid_sample["totalMs"]
+    )
+    assert failed["stageMetrics"]["total"]["runs"] == 1
+    assert all(
+        block["runs"] == 1 for block in failed["stageMetrics"].values()
+    )
+
+    unaffected = scenarios["existing_thread_reuse"]
+    assert unaffected["status"] == "MEASURED"
+    assert unaffected["performanceClaim"] is True
+    assert unaffected["validRuns"] == 2
+    assert unaffected["failedRuns"] == 0
+
+
+def test_all_run_failures_leave_no_percentiles_and_fail_cli(tmp_path: Path) -> None:
+    result, payload, _ = _run_bench(
+        tmp_path,
+        "--path",
+        "start-learning",
+        "--runs",
+        "2",
+        "--simulate-failure",
+        "fresh_thread_create:1:2",
+        "--simulate-failure",
+        "fresh_thread_create:2:2",
+        expect_success=False,
+    )
+    assert result.returncode != 0
+    failed = payload["paths"]["start-learning"]["scenarios"]["fresh_thread_create"]
+    assert failed["status"] == "FAILED"
+    assert failed["performanceClaim"] is False
+    assert failed["runs"] == 2
+    assert failed["validRuns"] == 0
+    assert failed["failedRuns"] == 2
+    assert failed["errors"] == 2
+    assert "stageMetrics" not in failed
+    assert len(failed["samples"]) == 2
+    assert all(sample["errors"] == 1 for sample in failed["samples"])
+    assert all(
+        sample["excludedFromStatistics"] is True for sample in failed["samples"]
+    )
+    assert all(sample["status"] == "error" for sample in failed["samples"])
+
+
+def _load_bench_module() -> Any:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("zhifan_learning_path_bench_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_machine_load_marks_unknown_values_null(tmp_path: Path) -> None:
+    module = _load_bench_module()
+
+    def unsupported() -> tuple[float, float, float]:
+        raise OSError("loadavg unsupported")
+
+    schema = _load_schema()
+    root = {"$ref": "#/$defs/loadSnapshot"}
+    snapshot_schema = {"$ref": "#/$defs/loadSnapshot"}
+    missing = module.load_snapshot(
+        proc_root=tmp_path / "missing-proc", loadavg_reader=unsupported
+    )
+    _validate(missing, snapshot_schema, schema)
+    assert missing["availability"] == "unavailable"
+    assert missing["load1"] is None
+    assert missing["load5"] is None
+    assert missing["load15"] is None
+    assert missing["memAvailableKiB"] is None
+    assert missing["memTotalKiB"] is None
+
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    (proc / "meminfo").write_text(
+        "MemTotal:       2048 kB\nMemAvailable:   1024 kB\n", encoding="utf-8"
+    )
+    partial = module.load_snapshot(proc_root=proc, loadavg_reader=unsupported)
+    _validate(partial, root, schema)
+    assert partial["availability"] == "partial"
+    assert partial["load1"] is None and partial["load5"] is None and partial["load15"] is None
+    assert partial["memAvailableKiB"] == 1024.0
+    assert partial["memTotalKiB"] == 2048.0
+

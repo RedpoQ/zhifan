@@ -3,9 +3,10 @@
 
 Paths: start-learning, generate-explainer, consolidation-test. Each invocation
 uses a private data root under ``--workdir``; the checked-out ``data/`` root and
-any configured provider are never read or written. Network calls outside the
-in-process ASGI client are blocked. Real-provider measurements are reported as
-``NOT RUN`` unless a future run supplies an explicitly authorized provider.
+any configured provider are never read or written. The network guard hooks the
+synchronous httpx transport used by the current model client; it is not a
+general all-protocol outbound sandbox. Real-provider measurements are reported
+as ``NOT RUN`` unless a future run supplies an explicitly authorized provider.
 """
 from __future__ import annotations
 
@@ -47,6 +48,20 @@ if not Path(_app.__file__).resolve().is_relative_to(BACKEND):
     )
 
 PATHS = ("start-learning", "generate-explainer", "consolidation-test")
+KNOWN_SCENARIOS = {
+    "fresh_thread_create",
+    "existing_thread_reuse",
+    "no_model_miss",
+    "cache_hit",
+    "isolated_fake_model_generate",
+    "isolated_fake_model_retry",
+    "isolated_fake_model_generate_and_submit",
+    "real_provider",
+}
+NETWORK_GUARD_SCOPE = (
+    "sync_httpx_http_transport_blocked_in_process_asgi_allowed; "
+    "other_protocols_not_intercepted"
+)
 STAGES = {
     "total": "totalMs",
     "pageRequestOrchestration": "orchestrationMs",
@@ -187,29 +202,42 @@ def _cpu_model() -> str:
     return platform.processor() or platform.machine()
 
 
-def _meminfo() -> tuple[float, float]:
+def _meminfo(proc_root: Path = Path("/proc")) -> tuple[float | None, float | None]:
     values: dict[str, float] = {}
     try:
-        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+        for line in (proc_root / "meminfo").read_text(encoding="utf-8").splitlines():
             key, _, rest = line.partition(":")
             parts = rest.split()
             if parts:
                 values[key] = float(parts[0])
     except OSError:
         pass
-    return values.get("MemAvailable", 0.0), values.get("MemTotal", 0.0)
+    return values.get("MemAvailable"), values.get("MemTotal")
 
 
-def load_snapshot() -> dict[str, Any]:
+def load_snapshot(
+    *,
+    proc_root: Path = Path("/proc"),
+    loadavg_reader: Callable[[], tuple[float, float, float]] | None = None,
+) -> dict[str, Any]:
     try:
-        load1, load5, load15 = os.getloadavg()
-    except OSError:
-        load1 = load5 = load15 = 0.0
-    available, total = _meminfo()
+        load1, load5, load15 = (loadavg_reader or os.getloadavg)()
+    except (OSError, AttributeError, NotImplementedError):
+        load1 = load5 = load15 = None
+    available, total = _meminfo(proc_root)
+    load_available = load1 is not None and load5 is not None and load15 is not None
+    memory_available = available is not None and total is not None
+    if load_available and memory_available:
+        availability = "available"
+    elif load_available or memory_available:
+        availability = "partial"
+    else:
+        availability = "unavailable"
     return {
-        "load1": round(load1, 3),
-        "load5": round(load5, 3),
-        "load15": round(load15, 3),
+        "availability": availability,
+        "load1": round(load1, 3) if load1 is not None else None,
+        "load5": round(load5, 3) if load5 is not None else None,
+        "load15": round(load15, 3) if load15 is not None else None,
         "cpuCount": os.cpu_count() or 1,
         "memAvailableKiB": available,
         "memTotalKiB": total,
@@ -699,39 +727,46 @@ def _scenario_result(
     machine_end: dict[str, Any],
 ) -> dict[str, Any]:
     errors = sum(sample["errors"] for sample in samples)
+    valid_samples = [sample for sample in samples if sample["errors"] == 0]
+    failed_runs = len(samples) - len(valid_samples)
+    failed = failed_runs > 0
     model_calls = sum(sample["modelCalls"] for sample in samples)
     retries = sum(sample["retries"] for sample in samples)
     successful = (
-        0
-        if spec.status == "EXPECTED_UNAVAILABLE"
-        else sum(1 for sample in samples if sample["errors"] == 0)
+        0 if spec.status == "EXPECTED_UNAVAILABLE" else len(valid_samples)
     )
     result: dict[str, Any] = {
-        "status": spec.status,
+        "status": "FAILED" if failed else spec.status,
         "description": spec.description,
         "measurementKind": spec.measurement_kind,
-        "performanceClaim": spec.performance_claim,
+        "performanceClaim": bool(spec.performance_claim and not failed),
         "cacheState": spec.cache_state,
         "modelMode": spec.model_mode,
         "runs": len(samples),
+        "validRuns": len(valid_samples),
+        "failedRuns": failed_runs,
         "errors": errors,
         "modelCalls": model_calls,
         "retries": retries,
         "successfulRuns": successful,
         "expectedUnavailableRuns": (
-            len(samples) if spec.status == "EXPECTED_UNAVAILABLE" else 0
+            len(samples)
+            if spec.status == "EXPECTED_UNAVAILABLE" and not failed
+            else 0
         ),
         "samples": samples,
         "limitations": spec.limitations,
     }
-    if samples:
+    if valid_samples:
         result["stageMetrics"] = {
             stage_name: _metric_block(
-                samples,
+                valid_samples,
                 key,
                 spec.cache_state,
                 machine_start,
                 machine_end,
+                excluded_samples=failed_runs,
+                errors=errors,
             )
             for stage_name, key in STAGES.items()
         }
@@ -744,6 +779,9 @@ def _metric_block(
     cache_state: str,
     machine_start: dict[str, Any],
     machine_end: dict[str, Any],
+    *,
+    excluded_samples: int = 0,
+    errors: int = 0,
 ) -> dict[str, Any]:
     values = [float(sample[key]) for sample in samples]
     ordered = sorted(values)
@@ -753,12 +791,13 @@ def _metric_block(
     maximum = round(ordered[-1], 4)
     return {
         "runs": len(samples),
+        "excludedSamples": excluded_samples,
         "p50Ms": p50,
         "p95Ms": p95,
         "minMs": minimum,
         "maxMs": maximum,
         "rangeMs": round(maximum - minimum, 4),
-        "errors": sum(sample["errors"] for sample in samples),
+        "errors": errors,
         "cacheState": cache_state,
         "modelCalls": sum(sample["modelCalls"] for sample in samples),
         "retries": sum(sample["retries"] for sample in samples),
@@ -766,13 +805,17 @@ def _metric_block(
     }
 
 
-def run_scenario(client: Any, spec: ScenarioSpec, runs: int) -> dict[str, Any]:
+def run_scenario(
+    client: Any,
+    spec: ScenarioSpec,
+    runs: int,
+    *,
+    simulate_failures: Mapping[int, int] | None = None,
+) -> dict[str, Any]:
     machine_start = load_snapshot()
     samples: list[dict[str, Any]] = []
     for run_index in range(1, runs + 1):
         context: dict[str, Any] = {"steps": [], "last": None, "run": run_index}
-        if spec.setup is not None:
-            spec.setup(context)
         run_load = load_snapshot()
         totals: dict[str, Any] = {
             "modelCalls": 0,
@@ -791,15 +834,26 @@ def run_scenario(client: Any, spec: ScenarioSpec, runs: int) -> dict[str, Any]:
         }
         run_errors = 0
         error_text: str | None = None
-        started = time.perf_counter()
+        started: float | None = None
         try:
+            if spec.setup is not None:
+                spec.setup(context)
             steps = spec.steps_for_run(run_index, context)
+            started = time.perf_counter()
             fake_context: Any = None
             if spec.model_mode == "isolated_fake":
                 fake_context = FakeModelPatch(FakeModel(retry=spec.fake_retry))
                 fake_context.__enter__()
             try:
-                for step in steps:
+                for step_index, step in enumerate(steps, start=1):
+                    if (
+                        simulate_failures is not None
+                        and simulate_failures.get(run_index) == step_index
+                    ):
+                        raise RuntimeError(
+                            "injected benchmark failure at run "
+                            f"{run_index} step {step_index}"
+                        )
                     _run_step(client, step, context, totals)
             finally:
                 if fake_context is not None:
@@ -821,7 +875,7 @@ def run_scenario(client: Any, spec: ScenarioSpec, runs: int) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 - one failed run is evidence
             run_errors = 1
             error_text = f"{type(exc).__name__}: {exc}"
-        total_s = time.perf_counter() - started
+        total_s = time.perf_counter() - started if started is not None else 0.0
         total_ms = total_s * 1000.0
         http_ms = totals["httpMs"]
         client_serialization_ms = (
@@ -838,6 +892,7 @@ def run_scenario(client: Any, spec: ScenarioSpec, runs: int) -> dict[str, Any]:
             "cacheState": spec.cache_state,
             "status": "error" if run_errors else spec.status,
             "errors": run_errors,
+            "excludedFromStatistics": bool(run_errors),
             "totalMs": round(total_ms, 4),
             "httpMs": round(http_ms, 4),
             "orchestrationMs": round(orchestration_ms, 4),
@@ -876,6 +931,8 @@ def _not_run_scenario(name: str, description: str, reason: str) -> dict[str, Any
         "cacheState": "not_run",
         "modelMode": "none",
         "runs": 0,
+        "validRuns": 0,
+        "failedRuns": 0,
         "errors": 0,
         "modelCalls": 0,
         "retries": 0,
@@ -931,7 +988,11 @@ def _validate_bundle(expected_thread: str | None = None):
 
 
 def build_start_learning_path(
-    client: Any, fixture: Fixture, runs: int
+    client: Any,
+    fixture: Fixture,
+    runs: int,
+    *,
+    faults: Mapping[str, Mapping[int, int]] | None = None,
 ) -> dict[str, Any]:
     fresh_spec = ScenarioSpec(
         name="fresh_thread_create",
@@ -1024,8 +1085,18 @@ def build_start_learning_path(
             "GET /api/study-threads/{thread_id}",
         ],
         "scenarios": {
-            fresh_spec.name: run_scenario(client, fresh_spec, runs),
-            reuse_spec.name: run_scenario(client, reuse_spec, runs),
+            fresh_spec.name: run_scenario(
+                client,
+                fresh_spec,
+                runs,
+                simulate_failures=(faults or {}).get(fresh_spec.name),
+            ),
+            reuse_spec.name: run_scenario(
+                client,
+                reuse_spec,
+                runs,
+                simulate_failures=(faults or {}).get(reuse_spec.name),
+            ),
         },
         "realProvider": {
             "status": "NOT APPLICABLE",
@@ -1069,7 +1140,11 @@ def _explainer_get_path(context: dict[str, Any]) -> str:
 
 
 def build_generate_explainer_path(
-    client: Any, fixture: Fixture, runs: int
+    client: Any,
+    fixture: Fixture,
+    runs: int,
+    *,
+    faults: Mapping[str, Mapping[int, int]] | None = None,
 ) -> dict[str, Any]:
     no_model_unit = fixture.next_unit()
     no_model_thread = fixture.open_thread(no_model_unit)
@@ -1236,10 +1311,30 @@ def build_generate_explainer_path(
             "GET /api/study-threads/{thread_id}",
         ],
         "scenarios": {
-            no_model_spec.name: run_scenario(client, no_model_spec, runs),
-            cache_spec.name: run_scenario(client, cache_spec, runs),
-            generate_spec.name: run_scenario(client, generate_spec, runs),
-            retry_spec.name: run_scenario(client, retry_spec, runs),
+            no_model_spec.name: run_scenario(
+                client,
+                no_model_spec,
+                runs,
+                simulate_failures=(faults or {}).get(no_model_spec.name),
+            ),
+            cache_spec.name: run_scenario(
+                client,
+                cache_spec,
+                runs,
+                simulate_failures=(faults or {}).get(cache_spec.name),
+            ),
+            generate_spec.name: run_scenario(
+                client,
+                generate_spec,
+                runs,
+                simulate_failures=(faults or {}).get(generate_spec.name),
+            ),
+            retry_spec.name: run_scenario(
+                client,
+                retry_spec,
+                runs,
+                simulate_failures=(faults or {}).get(retry_spec.name),
+            ),
             "real_provider": _not_run_scenario(
                 "real_provider", "真实 Provider 生成本节讲解", real_reason
             ),
@@ -1267,7 +1362,11 @@ def _validate_submit_correct(payload: Any, status_code: int) -> None:
 
 
 def build_consolidation_path(
-    client: Any, fixture: Fixture, runs: int
+    client: Any,
+    fixture: Fixture,
+    runs: int,
+    *,
+    faults: Mapping[str, Mapping[int, int]] | None = None,
 ) -> dict[str, Any]:
     no_model_unit = fixture.next_unit()
     no_model_thread = fixture.open_thread(no_model_unit)
@@ -1436,10 +1535,30 @@ def build_consolidation_path(
             "POST /api/study-threads/{thread_id}/practice-pack/items/{item_id}/submit",
         ],
         "scenarios": {
-            no_model_spec.name: run_scenario(client, no_model_spec, runs),
-            cache_spec.name: run_scenario(client, cache_spec, runs),
-            generate_spec.name: run_scenario(client, generate_spec, runs),
-            retry_spec.name: run_scenario(client, retry_spec, runs),
+            no_model_spec.name: run_scenario(
+                client,
+                no_model_spec,
+                runs,
+                simulate_failures=(faults or {}).get(no_model_spec.name),
+            ),
+            cache_spec.name: run_scenario(
+                client,
+                cache_spec,
+                runs,
+                simulate_failures=(faults or {}).get(cache_spec.name),
+            ),
+            generate_spec.name: run_scenario(
+                client,
+                generate_spec,
+                runs,
+                simulate_failures=(faults or {}).get(generate_spec.name),
+            ),
+            retry_spec.name: run_scenario(
+                client,
+                retry_spec,
+                runs,
+                simulate_failures=(faults or {}).get(retry_spec.name),
+            ),
             "real_provider": _not_run_scenario(
                 "real_provider", "真实 Provider 生成巩固题包", real_reason
             ),
@@ -1454,13 +1573,54 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--workdir", required=True)
     parser.add_argument("--output", default="")
+    parser.add_argument(
+        "--simulate-failure",
+        action="append",
+        default=[],
+        metavar="SCENARIO:RUN:STEP",
+        help=(
+            "test-only fault injection: raise before the 1-based STEP of the "
+            "1-based RUN in SCENARIO (repeatable)"
+        ),
+    )
     return parser.parse_args(argv)
+
+
+def _parse_simulated_failures(
+    values: list[str], *, runs: int
+) -> dict[str, dict[int, int]]:
+    failures: dict[str, dict[int, int]] = {}
+    for raw in values:
+        parts = raw.split(":")
+        if len(parts) != 3:
+            raise SystemExit(
+                f"--simulate-failure must be SCENARIO:RUN:STEP, got {raw!r}"
+            )
+        scenario, run_text, step_text = parts
+        if scenario not in KNOWN_SCENARIOS:
+            raise SystemExit(f"unknown scenario in --simulate-failure: {scenario!r}")
+        try:
+            run_number = int(run_text)
+            step_number = int(step_text)
+        except ValueError as exc:
+            raise SystemExit(
+                f"--simulate-failure must use integers, got {raw!r}"
+            ) from exc
+        if not 1 <= run_number <= runs:
+            raise SystemExit(
+                f"--simulate-failure run {run_number} is outside 1..{runs}"
+            )
+        if step_number < 1:
+            raise SystemExit("--simulate-failure step must be >= 1")
+        failures.setdefault(scenario, {})[run_number] = step_number
+    return failures
 
 
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
     if args.runs < 1:
         raise SystemExit("--runs must be >= 1")
+    failures = _parse_simulated_failures(args.simulate_failure, runs=args.runs)
     workdir = Path(args.workdir).resolve()
     if (workdir / "data").exists() and any((workdir / "data").iterdir()):
         raise SystemExit(
@@ -1498,7 +1658,9 @@ def main(argv: list[str]) -> int:
         }
         paths: dict[str, Any] = {}
         for path_name in selected:
-            paths[path_name] = builders[path_name](client, fixture, args.runs)
+            paths[path_name] = builders[path_name](
+                client, fixture, args.runs, faults=failures
+            )
     finally:
         instrumentation.restore()
 
@@ -1508,6 +1670,9 @@ def main(argv: list[str]) -> int:
         "隔离 fake model 只覆盖本机后端请求编排、序列化、重试与正式持久化，"
         "不包含真实 Provider 网络/生成耗时。",
         "缓存命中只代表缓存读取/回放成本，不代表模型生成速度。",
+        "网络守卫仅拦截同步 httpx.HTTPTransport（当前模型客户端路径），"
+        "不拦截 asyncio/urllib/socket 等其它协议；未调用付费 Provider 同时依赖"
+        "未配置 Provider 与隔离数据根，不能把该守卫当作全协议出站沙箱。",
         COMMON_LIMITATION,
     ]
     result = {
@@ -1523,7 +1688,7 @@ def main(argv: list[str]) -> int:
         },
         "guards": {
             "paidProvider": "disabled; no provider configured and fake seam only",
-            "network": "blocked_except_in_process_asgi",
+            "network": NETWORK_GUARD_SCOPE,
             "formalUserData": "untouched; private ZHIFAN_IPC_DATA_DIR under --workdir",
         },
         "paths": paths,
@@ -1535,6 +1700,18 @@ def main(argv: list[str]) -> int:
     output.write_text(payload + "\n", encoding="utf-8")
     print(f"wrote {output}", file=sys.stderr)
     print(payload)
+    failed_scenarios = [
+        f"{path_name}.{scenario_name}"
+        for path_name, path_entry in paths.items()
+        for scenario_name, scenario in path_entry["scenarios"].items()
+        if scenario.get("status") == "FAILED" or scenario.get("failedRuns", 0) > 0
+    ]
+    if failed_scenarios:
+        print(
+            "benchmark FAILED: " + ", ".join(failed_scenarios),
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

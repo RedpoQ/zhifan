@@ -114,8 +114,10 @@ Definitions and boundaries are in `desktop-first-body/README.md`.
 
 `learning-paths/bench.py` is the repeatable entry for the three learning path
 baselines: 开始学习, 生成本节讲解 and 巩固测试. Each run builds its own data root
-under `--workdir`, refuses a non-empty data root, blocks outbound HTTP, and never
-reads the checked-out `data/` root or a configured provider. Use one command per
+under `--workdir`, refuses a non-empty data root, installs a synchronous
+`httpx.HTTPTransport` network guard, and never reads the checked-out `data/`
+root or a configured provider. The guard covers only that client transport; it
+is not an all-protocol outbound sandbox. Use one command per
 path (or `--path all`) from the repository root; replace `<run-id>` with a fresh
 directory name for each run:
 
@@ -130,14 +132,34 @@ done
 
 Each result is validated by `scripts/perf/learning-paths/schema.json`; the consumer test is
 `bash scripts/backend-python.sh -m pytest tests/test_learning_path_perf_baseline.py -q`.
-Every scenario records `runs`, `p50Ms`, `p95Ms`, `minMs`, `maxMs`, `rangeMs`,
-`errors`, `cacheState`, `modelCalls`, `retries` and `machineLoad` at each stage:
-`total`, `pageRequestOrchestration` (client sequencing/payload overhead excluding
-HTTP and JSON encode/decode), `serialization` (client request/response JSON plus
-server request parse and JSON response render), `modelCall`, `retry` (calls
-after the first attempt), `persistence` (writable-connection SQL and commit time;
-cache reads and reuses may write zero rows while still paying transaction
-overhead) and `httpRoundTrip`. `p50Ms` is the median; `p95Ms` is nearest-rank.
+Every scenario records `runs`, `excludedSamples`, `p50Ms`, `p95Ms`, `minMs`,
+`maxMs`, `rangeMs`, `errors`, `cacheState`, `modelCalls`, `retries` and
+`machineLoad` at each stage: `total`, `pageRequestOrchestration` (client
+sequencing/payload overhead excluding HTTP and JSON encode/decode),
+`serialization` (client request/response JSON plus server request parse and JSON
+response render), `modelCall`, `retry` (calls after the first attempt),
+`persistence` (writable-connection SQL and commit time; cache reads and reuses
+may write zero rows while still paying transaction overhead) and `httpRoundTrip`.
+`p50Ms` is the median; `p95Ms` is nearest-rank.
+
+These stages are non-mutually-exclusive observations, not an additive
+breakdown: `modelCall`, `retry`, `persistence` and `serialization` occur inside
+`httpRoundTrip`, and `pageRequestOrchestration` is residual client time after
+subtracting HTTP and serialize/decode, so the stage durations must not be summed
+to obtain `total`.
+
+A failed run is recorded with its partial evidence in `samples`, marked
+`excludedFromStatistics: true`, and excluded from every percentile block;
+`stageMetrics` cover only valid runs and carry `excludedSamples`/`errors`. Any
+failed run makes the scenario `FAILED` with `performanceClaim: false`; when all
+runs fail, `stageMetrics` is omitted rather than reporting an empty or partial
+statistic, and the CLI exits non-zero after writing the result. The test-only
+`--simulate-failure SCENARIO:RUN:STEP` option injects a failure to verify this
+accounting; normal measurement runs must not pass it.
+
+`machineLoad.load1/load5/load15` and `memAvailableKiB/memTotalKiB` are `null`
+when the platform cannot provide them (`availability` is `available`, `partial`
+or `unavailable`); unknown values are never reported as `0`.
 
 Scenarios are kept apart so a failure, a cache hit or a fake model is never
 reported as product speed:
@@ -153,4 +175,12 @@ speed.
   persistence; it excludes provider network/model latency and is
   `ISOLATED_MEASURED`, not real provider performance.
 - `real_provider` is `NOT RUN` / `BLOCKED`: paid provider calls are forbidden by
-  the task and outbound HTTP is guarded.
+  the task, no provider is configured, and the synchronous `httpx` transport
+  used by the current model client is guarded.
+
+Guard scope limitation: the network hook does not intercept other protocols
+such as `asyncio`, `urllib` or raw sockets. Not calling a paid provider here
+also relies on the unconfigured provider and isolated data root; do not cite
+this benchmark as proof of a general outbound network sandbox. Results are
+in-process TestClient/ASGI measurements and exclude real provider network or
+generation latency, browser rendering and desktop IPC.

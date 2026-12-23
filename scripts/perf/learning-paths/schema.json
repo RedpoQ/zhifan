@@ -34,6 +34,7 @@
     "loadSnapshot": {
       "type": "object",
       "required": [
+        "availability",
         "load1",
         "load5",
         "load15",
@@ -42,12 +43,31 @@
         "memTotalKiB"
       ],
       "properties": {
-        "load1": { "type": "number" },
-        "load5": { "type": "number" },
-        "load15": { "type": "number" },
+        "availability": {
+          "enum": ["available", "partial", "unavailable"]
+        },
+        "load1": {
+          "anyOf": [{ "type": "number" }, { "type": "null" }]
+        },
+        "load5": {
+          "anyOf": [{ "type": "number" }, { "type": "null" }]
+        },
+        "load15": {
+          "anyOf": [{ "type": "number" }, { "type": "null" }]
+        },
         "cpuCount": { "type": "integer", "minimum": 1 },
-        "memAvailableKiB": { "type": "number", "minimum": 0 },
-        "memTotalKiB": { "type": "number", "minimum": 0 }
+        "memAvailableKiB": {
+          "anyOf": [
+            { "type": "number", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "memTotalKiB": {
+          "anyOf": [
+            { "type": "number", "minimum": 0 },
+            { "type": "null" }
+          ]
+        }
       }
     },
     "machineLoad": {
@@ -113,7 +133,9 @@
       "required": ["paidProvider", "network", "formalUserData"],
       "properties": {
         "paidProvider": { "type": "string" },
-        "network": { "const": "blocked_except_in_process_asgi" },
+        "network": {
+          "const": "sync_httpx_http_transport_blocked_in_process_asgi_allowed; other_protocols_not_intercepted"
+        },
         "formalUserData": { "type": "string" }
       }
     },
@@ -121,6 +143,7 @@
       "type": "object",
       "required": [
         "runs",
+        "excludedSamples",
         "p50Ms",
         "p95Ms",
         "minMs",
@@ -134,6 +157,7 @@
       ],
       "properties": {
         "runs": { "type": "integer", "minimum": 0 },
+        "excludedSamples": { "type": "integer", "minimum": 0 },
         "p50Ms": { "type": "number", "minimum": 0 },
         "p95Ms": { "type": "number", "minimum": 0 },
         "minMs": { "type": "number", "minimum": 0 },
@@ -153,6 +177,7 @@
         "cacheState",
         "status",
         "errors",
+        "excludedFromStatistics",
         "totalMs",
         "httpMs",
         "orchestrationMs",
@@ -172,6 +197,7 @@
         "cacheState": { "type": "string" },
         "status": { "type": "string" },
         "errors": { "type": "integer", "minimum": 0 },
+        "excludedFromStatistics": { "type": "boolean" },
         "totalMs": { "type": "number", "minimum": 0 },
         "httpMs": { "type": "number", "minimum": 0 },
         "orchestrationMs": { "type": "number", "minimum": 0 },
@@ -198,6 +224,8 @@
         "cacheState",
         "modelMode",
         "runs",
+        "validRuns",
+        "failedRuns",
         "errors",
         "modelCalls",
         "retries",
@@ -210,6 +238,7 @@
             "EXPECTED_UNAVAILABLE",
             "CACHE_HIT_MEASURED",
             "ISOLATED_MEASURED",
+            "FAILED",
             "NOT RUN"
           ]
         },
@@ -229,6 +258,8 @@
           "enum": ["none", "no_provider", "isolated_fake"]
         },
         "runs": { "type": "integer", "minimum": 0 },
+        "validRuns": { "type": "integer", "minimum": 0 },
+        "failedRuns": { "type": "integer", "minimum": 0 },
         "errors": { "type": "integer", "minimum": 0 },
         "modelCalls": { "type": "integer", "minimum": 0 },
         "retries": { "type": "integer", "minimum": 0 },
