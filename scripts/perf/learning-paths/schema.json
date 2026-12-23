@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "zhifan/scripts/perf/learning-paths/schema.json",
+  "title": "Learning path performance baseline result (#1225)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "issue",
+    "generatedAt",
+    "environment",
+    "settings",
+    "guards",
+    "paths",
+    "limitations"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "issue": { "type": "integer", "const": 1225 },
+    "generatedAt": { "type": "string" },
+    "environment": { "$ref": "#/$defs/environment" },
+    "settings": { "$ref": "#/$defs/settings" },
+    "guards": { "$ref": "#/$defs/guards" },
+    "paths": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/pathEntry" }
+    },
+    "limitations": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "loadSnapshot": {
+      "type": "object",
+      "required": [
+        "availability",
+        "load1",
+        "load5",
+        "load15",
+        "cpuCount",
+        "memAvailableKiB",
+        "memTotalKiB"
+      ],
+      "properties": {
+        "availability": {
+          "enum": ["available", "partial", "unavailable"]
+        },
+        "load1": {
+          "anyOf": [{ "type": "number" }, { "type": "null" }]
+        },
+        "load5": {
+          "anyOf": [{ "type": "number" }, { "type": "null" }]
+        },
+        "load15": {
+          "anyOf": [{ "type": "number" }, { "type": "null" }]
+        },
+        "cpuCount": { "type": "integer", "minimum": 1 },
+        "memAvailableKiB": {
+          "anyOf": [
+            { "type": "number", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "memTotalKiB": {
+          "anyOf": [
+            { "type": "number", "minimum": 0 },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "machineLoad": {
+      "type": "object",
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "$ref": "#/$defs/loadSnapshot" },
+        "end": { "$ref": "#/$defs/loadSnapshot" }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "required": [
+        "gitHead",
+        "gitTree",
+        "worktreeDirty",
+        "python",
+        "sqlite",
+        "platform",
+        "cpu",
+        "cpuCount",
+        "dbPath",
+        "dataRoot",
+        "benchmarkScript",
+        "networkGuarded"
+      ],
+      "properties": {
+        "gitHead": { "type": "string" },
+        "gitTree": { "type": "string" },
+        "worktreeDirty": { "type": "boolean" },
+        "python": { "type": "string" },
+        "sqlite": { "type": "string" },
+        "platform": { "type": "string" },
+        "cpu": { "type": "string" },
+        "cpuCount": { "type": "integer", "minimum": 1 },
+        "dbPath": { "type": "string" },
+        "dataRoot": { "type": "string" },
+        "benchmarkScript": { "type": "string" },
+        "networkGuarded": { "type": "boolean" }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "required": [
+        "paths",
+        "runs",
+        "paidProviderCallsAllowed",
+        "database"
+      ],
+      "properties": {
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "runs": { "type": "integer", "minimum": 1 },
+        "paidProviderCallsAllowed": { "const": false },
+        "database": { "type": "string" }
+      }
+    },
+    "guards": {
+      "type": "object",
+      "required": ["paidProvider", "network", "formalUserData"],
+      "properties": {
+        "paidProvider": { "type": "string" },
+        "network": {
+          "const": "sync_httpx_http_transport_blocked_in_process_asgi_allowed; other_protocols_not_intercepted"
+        },
+        "formalUserData": { "type": "string" }
+      }
+    },
+    "metricBlock": {
+      "type": "object",
+      "required": [
+        "runs",
+        "excludedSamples",
+        "p50Ms",
+        "p95Ms",
+        "minMs",
+        "maxMs",
+        "rangeMs",
+        "errors",
+        "cacheState",
+        "modelCalls",
+        "retries",
+        "machineLoad"
+      ],
+      "properties": {
+        "runs": { "type": "integer", "minimum": 0 },
+        "excludedSamples": { "type": "integer", "minimum": 0 },
+        "p50Ms": { "type": "number", "minimum": 0 },
+        "p95Ms": { "type": "number", "minimum": 0 },
+        "minMs": { "type": "number", "minimum": 0 },
+        "maxMs": { "type": "number", "minimum": 0 },
+        "rangeMs": { "type": "number", "minimum": 0 },
+        "errors": { "type": "integer", "minimum": 0 },
+        "cacheState": { "type": "string" },
+        "modelCalls": { "type": "integer", "minimum": 0 },
+        "retries": { "type": "integer", "minimum": 0 },
+        "machineLoad": { "$ref": "#/$defs/machineLoad" }
+      }
+    },
+    "sample": {
+      "type": "object",
+      "required": [
+        "run",
+        "cacheState",
+        "status",
+        "errors",
+        "excludedFromStatistics",
+        "totalMs",
+        "httpMs",
+        "orchestrationMs",
+        "serializationMs",
+        "modelCallMs",
+        "retryMs",
+        "persistenceMs",
+        "modelCalls",
+        "retries",
+        "writeStatements",
+        "requestBytes",
+        "responseBytes",
+        "machineLoad"
+      ],
+      "properties": {
+        "run": { "type": "integer", "minimum": 1 },
+        "cacheState": { "type": "string" },
+        "status": { "type": "string" },
+        "errors": { "type": "integer", "minimum": 0 },
+        "excludedFromStatistics": { "type": "boolean" },
+        "totalMs": { "type": "number", "minimum": 0 },
+        "httpMs": { "type": "number", "minimum": 0 },
+        "orchestrationMs": { "type": "number", "minimum": 0 },
+        "serializationMs": { "type": "number", "minimum": 0 },
+        "modelCallMs": { "type": "number", "minimum": 0 },
+        "retryMs": { "type": "number", "minimum": 0 },
+        "persistenceMs": { "type": "number", "minimum": 0 },
+        "modelCalls": { "type": "integer", "minimum": 0 },
+        "retries": { "type": "integer", "minimum": 0 },
+        "writeStatements": { "type": "integer", "minimum": 0 },
+        "requestBytes": { "type": "integer", "minimum": 0 },
+        "responseBytes": { "type": "integer", "minimum": 0 },
+        "error": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "machineLoad": { "$ref": "#/$defs/loadSnapshot" }
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "required": [
+        "status",
+        "description",
+        "measurementKind",
+        "performanceClaim",
+        "cacheState",
+        "modelMode",
+        "runs",
+        "validRuns",
+        "failedRuns",
+        "errors",
+        "modelCalls",
+        "retries",
+        "limitations"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "MEASURED",
+            "EXPECTED_UNAVAILABLE",
+            "CACHE_HIT_MEASURED",
+            "ISOLATED_MEASURED",
+            "FAILED",
+            "NOT RUN"
+          ]
+        },
+        "description": { "type": "string" },
+        "measurementKind": {
+          "enum": [
+            "deterministic",
+            "error_path",
+            "cache_read",
+            "isolated_fake_model",
+            "not_run"
+          ]
+        },
+        "performanceClaim": { "type": "boolean" },
+        "cacheState": { "type": "string" },
+        "modelMode": {
+          "enum": ["none", "no_provider", "isolated_fake"]
+        },
+        "runs": { "type": "integer", "minimum": 0 },
+        "validRuns": { "type": "integer", "minimum": 0 },
+        "failedRuns": { "type": "integer", "minimum": 0 },
+        "errors": { "type": "integer", "minimum": 0 },
+        "modelCalls": { "type": "integer", "minimum": 0 },
+        "retries": { "type": "integer", "minimum": 0 },
+        "successfulRuns": { "type": "integer", "minimum": 0 },
+        "expectedUnavailableRuns": { "type": "integer", "minimum": 0 },
+        "stageMetrics": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/metricBlock" }
+        },
+        "samples": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/sample" }
+        },
+        "limitations": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "realProvider": {
+      "type": "object",
+      "required": ["status", "reason"],
+      "properties": {
+        "status": { "enum": ["NOT RUN", "NOT APPLICABLE", "RUN"] },
+        "reason": { "type": "string" }
+      }
+    },
+    "pathEntry": {
+      "type": "object",
+      "required": ["title", "entry", "scenarios", "realProvider"],
+      "properties": {
+        "title": { "type": "string" },
+        "entry": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "scenarios": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/scenario" }
+        },
+        "realProvider": { "$ref": "#/$defs/realProvider" }
+      }
+    }
+  }
+}
