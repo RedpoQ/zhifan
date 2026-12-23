@@ -13,11 +13,14 @@ import {
 } from '@/components/workspace-host/explainer-frame-protocol'
 import {
   ArtifactApiError,
-  generateUnitExplanation,
   getArtifact,
   getUnitExplanation,
   type UnitExplainerResponse,
 } from '@/lib/clients/artifacts'
+import {
+  cancelExplainerGeneration,
+  runExplainerGeneration,
+} from '@/lib/study-thread/explainer-generation'
 import { listConversationArtifacts } from '@/lib/clients/agent'
 import type { StudyThread } from '@/lib/clients/study-threads'
 import {
@@ -40,8 +43,19 @@ vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
   return {
     ...actual,
     getUnitExplanation: vi.fn(),
-    generateUnitExplanation: vi.fn(),
     getArtifact: vi.fn(),
+  }
+})
+
+// 生成走的是会话编排（#1228）：面板不再直接调 `generateUnitExplanation`，
+// 所以这里替的是编排层的接缝——它本来就是「一次生成」的单位。
+vi.mock('@/lib/study-thread/explainer-generation', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/lib/study-thread/explainer-generation')>()
+  return {
+    ...actual,
+    runExplainerGeneration: vi.fn(),
+    cancelExplainerGeneration: vi.fn(),
   }
 })
 
@@ -51,7 +65,8 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
 })
 
 const getExplanationMock = vi.mocked(getUnitExplanation)
-const generateExplanationMock = vi.mocked(generateUnitExplanation)
+const generateExplanationMock = vi.mocked(runExplainerGeneration)
+const cancelSessionMock = vi.mocked(cancelExplainerGeneration)
 const getArtifactMock = vi.mocked(getArtifact)
 const listArtifactsMock = vi.mocked(listConversationArtifacts)
 
@@ -170,6 +185,20 @@ beforeEach(() => {
   threadWorkbenchBridge.resetForTests()
   getExplanationMock.mockReset()
   generateExplanationMock.mockReset()
+  cancelSessionMock.mockReset()
+  cancelSessionMock.mockResolvedValue({
+    sessionId: 'exs_cancelled',
+    state: 'cancelled',
+    artifactId: null,
+    artifactRevision: null,
+    forceInteractive: false,
+    regenerate: false,
+    errorCode: 'RUN_CANCELLED',
+    errorMessage: null,
+    createdAt: 't',
+    updatedAt: 't',
+    finishedAt: 't',
+  })
   getArtifactMock.mockReset()
   listArtifactsMock.mockReset()
   listArtifactsMock.mockResolvedValue([])
@@ -231,6 +260,53 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     resolveGenerate(explainerResponse('新讲解'))
     expect(await screen.findByText('新讲解')).toBeInTheDocument()
     expect(screen.queryByTestId('explainer-regenerating')).not.toBeInTheDocument()
+  })
+
+  it('取消生成会取消后端那次会话，而不只是停掉本地轮询', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    let abortSeen: AbortSignal | null = null
+    generateExplanationMock.mockImplementation(
+      (_input, options) =>
+        new Promise<UnitExplainerResponse>((_resolve, reject) => {
+          abortSeen = options?.signal ?? null
+          options?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('讲解生成已取消。', 'AbortError')),
+          )
+          options?.onSession?.({
+            sessionId: 'exs_running',
+            state: 'running',
+            artifactId: null,
+            artifactRevision: null,
+            forceInteractive: false,
+            regenerate: false,
+            errorCode: null,
+            errorMessage: null,
+            createdAt: 't',
+            updatedAt: 't',
+            finishedAt: null,
+          })
+        }),
+    )
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByTestId('explainer-regenerating')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('explainer-cancel-generate'))
+
+    // 后端那次会话必须真的被取消：只 abort 本地请求会留下一次在跑的生成。
+    await waitFor(() => {
+      expect(cancelSessionMock).toHaveBeenCalledWith('exs_running')
+    })
+    expect(abortSeen).not.toBeNull()
+    // 取消不是失败：旧内容仍在，也不出现失败条。
+    expect(screen.getByText('旧讲解')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByTestId('explainer-failure')).not.toBeInTheDocument()
+    })
+    expect(paneContentStore.read(THREAD.id).explain.phase).toBe('ready')
   })
 
   it('失败时保留已有讲解、给出重试，且不显示原始 HTTP 文案', async () => {
@@ -871,7 +947,7 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
         forceInteractive: undefined,
         regenerate: true,
       },
-      expect.any(AbortSignal),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
     expect(screen.queryByTestId('explainer-degraded')).not.toBeInTheDocument()
     expect(screen.queryByTestId('explainer-summary-degraded-hint')).not.toBeInTheDocument()

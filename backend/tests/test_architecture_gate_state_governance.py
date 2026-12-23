@@ -57,6 +57,11 @@ WRITE_OWNERS = {
         ("app.storage.agent_repository", "cas_run_state", "update"),
         ("app.storage.agent_repository", "set_run_last_seq", "update"),
     ),
+    "explainer_generation_sessions": (
+        ("app.storage.explainer_session_repository", "insert_running", "insert"),
+        ("app.storage.explainer_session_repository", "finish", "update"),
+        ("app.storage.explainer_session_repository", "interrupt_running", "update"),
+    ),
 }
 SQL_WRITES = {table: sql_write_pattern(table) for table in WRITE_OWNERS}
 ALIAS_TABLE = "fsrs_card_id_aliases"

@@ -24,7 +24,12 @@ import {
   parseExplainerSnapshotMessage,
   parseExplainerStateMessage,
 } from '@/components/workspace-host/explainer-frame-protocol'
-import { generateUnitExplanation, getArtifact } from '@/lib/clients/artifacts'
+import { getArtifact } from '@/lib/clients/artifacts'
+import {
+  cancelExplainerGeneration,
+  runExplainerGeneration,
+} from '@/lib/study-thread/explainer-generation'
+import type { ExplainerSession } from '@/lib/clients/explainer-sessions'
 import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import {
@@ -405,6 +410,8 @@ export function ThreadExplainPane({
   const onAppendToNoteRef = useRef(onAppendToNote)
   const pendingSnapshotRef = useRef<{ requestId: string; timer: number } | null>(null)
   const generateAbortRef = useRef<AbortController | null>(null)
+  /** 本轮生成的会话；取消时要拿它的 id 去取消后端那次尝试。 */
+  const sessionRef = useRef<ExplainerSession | null>(null)
   const snapshotSeqRef = useRef(0)
   const [generateStartedAt, setGenerateStartedAt] = useState<number | null>(null)
   const [nowTick, setNowTick] = useState<number>(0)
@@ -664,13 +671,18 @@ export function ThreadExplainPane({
     setNowTick(startedAt)
     paneContentStore.beginExplainerGeneration(thread.id)
     try {
-      const res = await generateUnitExplanation(
+      const res = await runExplainerGeneration(
         {
           studyThreadId: thread.id,
           forceInteractive: options.forceInteractive,
           regenerate: options.regenerate,
         },
-        controller.signal,
+        {
+          signal: controller.signal,
+          onSession: (session) => {
+            sessionRef.current = session
+          },
+        },
       )
       if (controller.signal.aborted) return
       // 新版本就是本节讲解：回到「本节讲解」，不要停在旧模型上。
@@ -691,12 +703,23 @@ export function ThreadExplainPane({
     } finally {
       if (generateAbortRef.current === controller) {
         generateAbortRef.current = null
+        sessionRef.current = null
         setGenerateStartedAt(null)
       }
     }
   }
 
   function handleCancelGenerate() {
+    // 先让后端取消这次会话，再收掉本地轮询：只 abort 本地请求会留下一次在后端
+    // 继续跑的生成，下次刷新又冒出结果。取消在途时不阻塞 UI —— 按钮要立刻回到
+    // 可点状态，后端的答复只是确认。
+    const sessionId = sessionRef.current?.sessionId
+    sessionRef.current = null
+    if (sessionId) {
+      cancelExplainerGeneration(sessionId).catch(() => {
+        // 取消失败不改变本地的「已取消」：后端会在下次启动收敛成中断。
+      })
+    }
     generateAbortRef.current?.abort()
     generateAbortRef.current = null
     setGenerateStartedAt(null)
