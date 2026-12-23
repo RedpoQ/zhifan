@@ -51,13 +51,15 @@ def stamp(*, kind: str, version: str, identity: Iterable[Mapping[str, Any]]) -> 
     An empty set is a valid identity (nothing to read is a fact, not a failure);
     the projection says so through its own state, not through a missing stamp.
     """
-    if not all(isinstance(token, Mapping) for token in identity):
+    tokens = list(identity)
+    if not all(isinstance(token, Mapping) for token in tokens):
         raise TypeError("identity tokens must be mappings")
-    tokens = [dict(token) for token in identity]
     payload = {
         "kind": kind,
         "version": version,
-        "identity": sorted(tokens, key=canonical_json),
+        "identity": sorted(
+            (dict(token) for token in tokens), key=canonical_json
+        ),
     }
     digest = hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
     return f"{STAMP_PREFIX}{digest}"

@@ -358,3 +358,24 @@ def test_the_two_families_never_share_a_stamp(db_path: Path) -> None:
     assert queue.identity["stamp"].startswith(projection_identity.STAMP_PREFIX)
     assert queue.identity["stamp"] != desk_stamp
     assert queue.identity["scope"]["limit"] == DAILY_REVIEW_LIMIT
+
+
+def test_a_one_shot_iterator_is_not_silently_an_empty_identity() -> None:
+    """A generator argument must hash the tokens it yields, not an empty set."""
+    tokens = [
+        {"kind": "due", "cardId": "release:u1", "dueAt": PAST},
+        {"kind": "due", "cardId": "release:u2", "dueAt": PAST},
+    ]
+
+    listed = projection_identity.stamp(
+        kind="review_schedule", version="v1", identity=tokens
+    )
+    streamed = projection_identity.stamp(
+        kind="review_schedule", version="v1", identity=(token for token in tokens)
+    )
+    empty = projection_identity.stamp(
+        kind="review_schedule", version="v1", identity=[]
+    )
+
+    assert streamed == listed
+    assert streamed != empty
