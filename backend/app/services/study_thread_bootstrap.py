@@ -90,7 +90,12 @@ def read_study_thread_bootstrap(
     checkpoint_limit: int = DEFAULT_CHECKPOINT_LIMIT,
     now: str | None = None,
 ) -> dict[str, Any]:
-    """Read the first-screen facts of one thread in one read-only composition."""
+    """Read the first-screen facts of one thread in one read-only composition.
+
+    The thread's revision is checked after every read rather than between two of
+    them. The payload is a snapshot, so a write that lands while the explainer is
+    being read would otherwise be published as if it were current.
+    """
     identifier = require_id(thread_id, what="学习线程标识")
     bundle = thread_service.get_thread_bundle(
         identifier,
@@ -99,10 +104,11 @@ def read_study_thread_bootstrap(
         now=now,
     )
     revision = int(bundle["thread"]["revision"])
+    explainer = _read_explainer(identifier, db_path=db_path)
     _assert_revision(identifier, revision, db_path=db_path)
     return {
         "threadId": identifier,
         "threadRevision": revision,
         "bundle": bundle,
-        "explainer": _read_explainer(identifier, db_path=db_path),
+        "explainer": explainer,
     }

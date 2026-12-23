@@ -1085,7 +1085,6 @@ function normalizeObjective(raw: unknown): StudyThreadBootstrapObjective | null 
 }
 
 function normalizeBootstrap(raw: Record<string, unknown>): StudyThreadBootstrap {
-  const releaseRaw = raw.release
   return {
     threadId: String(raw.threadId ?? ''),
     threadRevision: typeof raw.threadRevision === 'number' ? raw.threadRevision : 0,
@@ -1132,6 +1131,29 @@ export function peekStudyThreadBootstrap(
   if (!entry.data) return null
   entry.lastUsedAt = now
   return entry.data
+}
+
+/**
+ * Reuse a cached bootstrap only while it still describes the thread.
+ *
+ * Another window can write the same thread, in which case this cache has no way
+ * to hear about it: it only ages entries out by wall clock. The revision is the
+ * owner's own fact, so a cached answer whose revision disagrees with the one the
+ * caller just read is not this thread's first screen any more and is dropped
+ * instead of shown.
+ */
+export function reuseStudyThreadBootstrap(
+  threadId: string,
+  threadRevision: number,
+  checkpointLimit?: number,
+): StudyThreadBootstrap | null {
+  const cached = peekStudyThreadBootstrap(threadId, checkpointLimit)
+  if (!cached) return null
+  if (cached.threadRevision === threadRevision && cached.bundle.thread.revision === threadRevision) {
+    return cached
+  }
+  invalidateStudyThreadBootstrap(threadId)
+  return null
 }
 
 export function subscribeStudyThreadBootstrap(

@@ -10,10 +10,9 @@ import {
   nextIdempotencyKey,
   notifyStudyThreadsChanged,
   updateStudyThread,
-  peekStudyThreadBootstrap,
+  reuseStudyThreadBootstrap,
   type StudyThreadBootstrap,
   type StudyThreadBundle,
-  type StudyThreadEntryExtras,
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
 import {
@@ -30,7 +29,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
   const [entryExtras, setEntryExtras] = useState<StudyThreadEntryExtrasState>({
     extras: null,
-    pending: false,
+    pending: true,
   })
   const [bootstrap, setBootstrap] = useState<StudyThreadBootstrap | null>(null)
   // 工作区标签是独立宿主：它自己的「原文对照」开合不会跟线程页互相牵动。
@@ -65,7 +64,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
       if (!mountedRef.current) return
       loadedThreadIdRef.current = threadId
       setBundle(next)
-      setBootstrap(peekStudyThreadBootstrap(threadId))
+      setBootstrap(reuseStudyThreadBootstrap(threadId, next.thread.revision))
       reportTitle?.(next.thread.title ? `讲解 · ${next.thread.title}` : '讲解')
     } catch (reason: unknown) {
       if (!mountedRef.current) return
@@ -96,7 +95,8 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   useEffect(() => {
     if (!threadId) return
     let cancelled = false
-    setEntryExtras((current) => ({ ...current, pending: true }))
+    // `pending` starts true and is only ever cleared here, so the read below is
+    // the only thing that has to happen in this effect.
     void getStudyThreadEntryExtras(threadId, { threadLimit: DEFAULT_SHELL_THREAD_LIMIT })
       .then((extras) => {
         if (cancelled || !mountedRef.current) return

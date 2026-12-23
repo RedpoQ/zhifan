@@ -36,7 +36,7 @@ import {
   isStudyThreadCode,
   nextIdempotencyKey,
   notifyStudyThreadsChanged,
-  peekStudyThreadBootstrap,
+  reuseStudyThreadBootstrap,
   updateStudyThread,
   type StudyThreadBootstrap,
   type StudyThreadBundle,
@@ -434,7 +434,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           ? await getStudyThreadBundle(threadId, { fresh: true })
           : await getStudyThreadBundle(threadId)
         if (!mountedRef.current || seq !== loadSeqRef.current) return
-        setBootstrap(peekStudyThreadBootstrap(threadId))
+        setBootstrap(reuseStudyThreadBootstrap(threadId, nextBundle.thread.revision))
         applyLoadedBundle(nextBundle)
         await agentSession.bindStudyThread({
           studyThreadId: nextBundle.thread.id,
@@ -520,7 +520,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       getStudyThreadBundle(threadId)
         .then(async (nextBundle) => {
           if (!active || !mountedRef.current || seq !== loadSeqRef.current) return
-          setBootstrap(peekStudyThreadBootstrap(threadId))
+          setBootstrap(reuseStudyThreadBootstrap(threadId, nextBundle.thread.revision))
           applyLoadedBundle(nextBundle)
           setLoading(false)
           await agentSession.bindStudyThread({

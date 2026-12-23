@@ -21,6 +21,7 @@ import {
   getStudyThreadEntryExtras,
   invalidateStudyThreadBootstrap,
   peekStudyThreadBootstrap,
+  reuseStudyThreadBootstrap,
   resetStudyThreadBootstrapForTests,
   STUDY_THREAD_BOOTSTRAP_CACHE_MAX_AGE_MS,
   STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES,
@@ -225,6 +226,20 @@ describe('study-thread bootstrap session', () => {
     expect(a.threadRevision).toBe(4)
     expect(b.threadRevision).toBe(4)
     expect(peekStudyThreadBootstrap(THREAD_ID)?.threadRevision).toBe(4)
+  })
+
+  it('reuses a cached first screen only while it still describes the thread', async () => {
+    sendMock.mockResolvedValueOnce(jsonResponse(BOOTSTRAP))
+    await getStudyThreadBootstrap(THREAD_ID)
+
+    // The same revision is this thread's first screen: reuse it.
+    expect(reuseStudyThreadBootstrap(THREAD_ID, 3)?.threadRevision).toBe(3)
+
+    // Another window wrote the thread, and this cache cannot hear about it. The
+    // revision is the owner's own fact, so a stale answer is dropped rather than
+    // shown as the current one.
+    expect(reuseStudyThreadBootstrap(THREAD_ID, 4)).toBeNull()
+    expect(peekStudyThreadBootstrap(THREAD_ID)).toBeNull()
   })
 
   it('does not cache a failed read and retries on the next call', async () => {

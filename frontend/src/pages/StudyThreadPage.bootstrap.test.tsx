@@ -410,25 +410,27 @@ describe('StudyThreadPage bootstrap read path', () => {
         sourceState: { status: 'none', source: null, detail: null },
         explainerState: null,
       },
+    }
+    extrasBody = {
+      ...EXTRAS,
       sourceRecovery: {
-        ...BOOTSTRAP.sourceRecovery,
+        ...EXTRAS.sourceRecovery,
         source: null,
       },
       practicePack: {
-        ...BOOTSTRAP.practicePack,
+        ...EXTRAS.practicePack,
         unitId: null,
         status: 'missing',
         pack: null,
         reason: 'thread_has_no_source_unit',
       },
       practiceQuestions: {
-        ...BOOTSTRAP.practiceQuestions,
+        ...EXTRAS.practiceQuestions,
         learningUnitId: null,
         sourceStatus: 'none',
         reason: 'thread_has_no_source_unit',
         questions: [],
       },
-      explainer: { status: 'missing', modelAvailable: true },
       sourceReading: null,
       release: null,
     }
