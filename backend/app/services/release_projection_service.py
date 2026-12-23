@@ -123,6 +123,7 @@ class TodayReviews:
     deferred_reason: Literal["daily_limit"] | None
     recoverable: list[RecoverableReview] = field(default_factory=list)
     needs_review: list[today_needs_review.TodayNeedsReviewItem] = field(default_factory=list)
+    identity: dict[str, Any] = field(default_factory=dict)
 
 
 class ReleaseReviewCardError(ValueError):
@@ -690,9 +691,6 @@ def select_today_reviews_in_connection(
         items, len(items), "daily_limit" if len(ranked) > capacity else None, recoverable,
         today_needs_review.read_today_needs_review(conn, limit=limit),
     )
-
-
-_select_today_reviews = select_today_reviews_in_connection
 
 
 def read_oldest_due_at(*, db_path: Path | str | None = None,

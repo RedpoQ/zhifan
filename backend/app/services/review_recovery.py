@@ -2,18 +2,19 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES
-from app.services import document_reading, fsrs_card_service
+from app.services import document_reading, fsrs_card_service, projection_identity
 from app.storage import fsrs_repository
 from app.storage.database import readonly_connection
 from app.storage.repositories import get_document, get_learning_unit
 
 RecoveryReason = Literal["MATERIAL_CONTENT_CHANGED", "SOURCE_NOT_READABLE"]
+QUEUE_PROJECTION_VERSION = "release_today_queue_v1"
 ComparisonCache = dict[
     tuple[str, str, str], document_reading.RevisionContentComparison
 ]
@@ -269,6 +270,61 @@ def read_recoverable_review_card(
         )
 
 
+def queue_identity(
+    reviews: Any, *, limit: int, as_of: datetime
+) -> dict[str, Any]:
+    """The identity of every row the queue read actually consumed.
+
+    Three surfaces make up one queue: the ranked due cards, the recoverable
+    retained-material cards, and the unit-less pack items needing review. They
+    are stamped together because a surface that reads one of them has to be
+    comparable with a surface that reads another. Titles, prompt summaries and
+    the remaining-capacity arithmetic stay out: they are rendered or derived,
+    and a model-written title must never move a fingerprint.
+    """
+    tokens: list[dict[str, Any]] = [
+        {
+            "kind": "due",
+            "cardId": item.card_id,
+            "targetKind": item.target_kind,
+            "learningUnitId": item.learning_unit_id,
+            "objectiveVersionId": item.objective_version_id,
+            "dueAt": item.due_at,
+            "materialState": item.material_state,
+        }
+        for item in reviews.items
+    ]
+    tokens.extend(
+        {
+            "kind": "recoverable",
+            "cardId": entry.card_id,
+            "targetKind": entry.target_kind,
+            "learningUnitId": entry.learning_unit_id,
+            "objectiveVersionId": entry.objective_version_id,
+            "dueAt": entry.due_at,
+            "contentRevisionId": entry.content_revision_id,
+            "reason": entry.reason,
+        }
+        for entry in reviews.recoverable
+    )
+    tokens.extend(
+        {
+            "kind": "needs_review",
+            "threadId": entry.thread_id,
+            "itemId": entry.item_id,
+            "lastRevealedAt": entry.last_revealed_at,
+        }
+        for entry in reviews.needs_review
+    )
+    return projection_identity.descriptor(
+        kind="release_today_queue",
+        version=QUEUE_PROJECTION_VERSION,
+        identity=tokens,
+        as_of=as_of.isoformat(),
+        scope={"limit": limit, "reported": len(tokens)},
+    )
+
+
 def read_today_reviews(
     *,
     limit: int | None = None,
@@ -282,9 +338,13 @@ def read_today_reviews(
     resolved_limit = service.DAILY_REVIEW_LIMIT if limit is None else limit
     with readonly_connection(db_path) as conn:
         conn.execute("BEGIN")
-        return service.select_today_reviews_in_connection(
+        reviews = service.select_today_reviews_in_connection(
             conn, limit=resolved_limit, now=current
         )
+    return replace(
+        reviews,
+        identity=queue_identity(reviews, limit=resolved_limit, as_of=current),
+    )
 
 
 def read_due_review_card(

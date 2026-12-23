@@ -521,7 +521,10 @@ def test_today_reviews_rank_blind_hint_and_near_release_before_ordinary_due_card
     body = response.json()
     assert set(body) == {
         "items", "remaining_today", "deferred_reason", "recoverable", "needs_review",
+        "identity",
     }
+    assert body["identity"]["stamp"].startswith("sha256:")
+    assert body["identity"]["scope"] == {"limit": 5, "reported": 5}
     assert body["recoverable"] == []
     assert body["needs_review"] == []
     assert [item["card_id"] for item in body["items"]] == [

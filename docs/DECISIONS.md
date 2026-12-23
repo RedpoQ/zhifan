@@ -1773,3 +1773,20 @@ Question 绑到目标版本；换境题/闭卷自查对无资料目标的 409 �
 - **L3 真实模型评测需授权**：首轮计划 20 条样本 × 2 臂 = 40 次调用，含 20% 重试预留最多 48 次；真实 Provider 调用仍需 provider profile、USD 预算、statement 与 sender，当前 `NOT RUN`。
 
 证据：`experiments/visualization-capability/REPORT.md` 与 `capability_tiers.json`。实现跟踪见 #1065–#1068。
+
+## 2026-12-23：业务正确性改由分层证据判定，不再靠人工试用代替
+
+背景：产品负责人指出，业务正确性此前只能由他自己使用软件确认，这是不可复查的证据形式。要求建立从业务
+不变量、状态转换、跨模块契约、投影一致性、端到端业务路径、真实运行环境到真人学习成效的分层证据。
+
+决定：
+
+- 新增 [BUSINESS_CLOSURE_EVIDENCE.md](BUSINESS_CLOSURE_EVIDENCE.md)，作为「一项学习功能是否业务闭环」的唯一判定与证据索引。七层证据各自保留原所有者，该文件只索引，不复述 [TEST_GATE.md](TEST_GATE.md)、[ARCHITECTURE_GATE.md](ARCHITECTURE_GATE.md) 与 [LEARNING_EVALUATION_PROTOCOL.md](LEARNING_EVALUATION_PROTOCOL.md) 的规则。
+- 判定采用四类事实并列：确定性业务规则、跨模块事实一致性、真实运行路径、学习结果。四类互不顶替，缺一项即未闭环。
+- 每条学习路径的记录必须同时含输入身份、revision、projection stamp、领域状态变化、失败语义、最终可观察结果；缺一项只能记 `PARTIAL`。
+- 确定性结果、真实模型结果、桌面结果与真人学习结果分开报告，不得合并成一句「已验证」。
+- 四项缺口（学习语义不变量登记表、学习实体状态转移表、跨投影一致性检查、projection stamp 落地）登记在
+  [BUSINESS_CLOSURE_EVIDENCE.md](BUSINESS_CLOSURE_EVIDENCE.md) §5，不因本决定视为已实现。
+- Agent 可以生成场景、性质检查、测试数据与 trace 对比，不替代业务判断，也不替代真人学习成果。
+
+取代关系：不改写任何旧条。本条只补一层判定，不改变任何模块所有权，也不放宽 `VERIFIED` 的定义。

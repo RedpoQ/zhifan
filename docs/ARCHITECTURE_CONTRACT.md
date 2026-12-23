@@ -34,7 +34,7 @@
 | --- | --- | --- |
 | Domain Owner | 拥有持久状态，或拥有该状态的唯一转换规则；其它模块必须经它的入口写入 | `answer_service`、`review_task_service`、`review_session_service`、`note_service`、`study_thread_service`、`artifact_service`、`fsrs_card_service` |
 | Orchestrator（跨领域协调） | 不新增事实源，只在一个事务内组合多个 owner 的 `*_in_tx` 入口，并拥有该工作单元的提交点 | `study_thread_service` 的挑战提交路径、`review_validation_service`、`recall_service` |
-| Pure Service（无自有状态） | 只做计算/派生，不落库 | `deterministic_policy_service`、`evidence_interpretation_service`、`evidence_aggregation_service`、`fsrs_inference`、`model_access`、`local_retrieval` |
+| Pure Service（无自有状态） | 只做计算/派生，不落库 | `deterministic_policy_service`、`evidence_interpretation_service`、`evidence_aggregation_service`、`fsrs_inference`、`model_access`、`local_retrieval`、`projection_identity` |
 | Adapter | 适配外部系统或协议，不含业务规则 | `llm_client`、`agent/dsh_runtime`、`agent/mcp_stdio`、`agent/runtime_adapter`、`secret_store`、`ipc_worker` |
 | Repository（Storage） | 只拥有 SQL 与行级写入规则 | `app/storage/*_repository.py`、`repositories.py`、`history.py` |
 
@@ -79,6 +79,7 @@
 | FSRS 卡片 | 独立稳定 ID 的 FSRS-7 卡片与四级训练评分历史；评分状态与历史在一个事务内更新；不拥有既有复习排期。**卡片目标身份的唯一规则在这里**：`objective_version_id` 优先、`learning_unit_id` 回退（#289），队列与到期读取都经 `review_target` 取这个判定，不各写一份；**卡片 ID 的唯一规则在 `release_projection_service.practice_card_id`**（`release:<unit>` / `release:objective:<版本>`，#577），题包、挑战与标准答题都经 `record_answer_for_release_in_connection` 排期；**被合并掉的旧卡 id 只经 `fsrs_repository.resolve_card_id` 解析**（`fsrs_card_id_aliases`，m0577），读卡与评分都走这一个入口，不按前缀各自拼；`record_rating` 的 `attempt_id` 让同一 Attempt 的重放不重复推进计划；能力覆盖结论归「学习语义层」（#286），本模块只读转发 | `fsrs_cards`（含 `objective_version_id`）/ `fsrs_review_history`（含 `attempt_id`，m0577）/ `fsrs_card_id_aliases`（m0577） | `create_card`、`record_rating`、`get_card`、`list_reviews`、`resolve_card_id`、`review_target`、`ReviewTarget` | `app/services/fsrs_card_service.py`、`app/storage/fsrs_repository.py` |
 | 学习选择投影 | 只读组合既有每日上限队列、目标期限与释放状态，输出训练/保持/实践的可解释选择与依据；不拥有排期、证据或目标状态，不新建排期源或权重表，无依据时保持 `unknown` | 无（只读） | `read_study_selection` | `app/services/study_selection_service.py`、`app/api/release.py` |
 | 旧复习只读投影 | weakness/recall 两形态的统一只读视图 | 无（只读） | `list_legacy_review_refs` | `app/services/legacy_review_adapter.py`、`app/storage/legacy_review_repository.py` |
+| 投影身份戳 | 只读投影的**输入身份**指纹：证明两次读取消费了同一组事实与同一组 revision。只表达身份——内容、时钟瞬时、分页窗口、行读取顺序、UI 状态与模型生成文字都在哈希之外，`asOf` 与 `scope` 并列声明而不是塞进戳里；产出戳的模块不得重算别人已发布的戳 | 无（纯函数） | `stamp`、`descriptor`、`canonical_json` | `app/services/projection_identity.py`（调用方 `review_schedule_projection` 的 `identity`、`review_recovery.queue_identity`） |
 | Storage：连接与迁移 | 连接工厂、schema 初始化与升级 | 数据库文件生命周期；**唯一允许构造 `?mode=ro` 的地方**；`documents.current_content_revision_id` 的迁移回填 | `get_connection`、`get_readonly_connection`、`connection`、`readonly_connection`、`init_database` | `app/storage/database.py` |
 | Storage：SQL 原语 | 所有表的读写原语 | **`review_tasks` 的写 SQL 只在这里**（G3）；各表行级写入规则 | `insert_*`、`get_*`、`list_*`、`update_*`、`require_*` | `app/storage/repositories.py`、`app/storage/objective_review_repository.py`（按 Objective 版本的只读题目与作答原语，#289） |
 | Storage：历史与修订守卫 | revision 判定、冻结快照、观测上下文 | 「当前 revision 才能执行」与快照不可变规则 | `require_current_unit`、`require_current_question`、`ensure_instrument_snapshot`、`observation_context` | `app/storage/history.py` |

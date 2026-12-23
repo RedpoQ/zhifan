@@ -21,7 +21,11 @@ Boundaries:
   as zero due items, and a failed read never renders as "nothing due";
 * nothing is copied into FSRS, no second persistent queue is created, and no
   schedule row is written, reopened or rewritten. Returns a fresh read only
-  (ARCHITECTURE_CONTRACT §6).
+  (ARCHITECTURE_CONTRACT §6);
+* the response carries an ``identity`` descriptor (``projection_identity``) next
+  to the items. ``PROJECTION_VERSION`` is bumped when the classification or the
+  shape changes meaning, so two reads of two versions never compare equal even
+  when their rows happen to match.
 """
 from __future__ import annotations
 
@@ -30,10 +34,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.services import review_session_service
+from app.services import projection_identity, review_session_service
 from app.services.review_session_service import ReviewSessionError
 from app.storage.database import get_readonly_connection
 from app.storage.study_thread_repository import thread_id_for_review_session
+
+PROJECTION_VERSION = "review_schedule_projection_v1"
 
 #: The only schedule state the desk may show. ``deferred`` / ``ignored`` /
 #: ``reviewed`` are explicit decisions recorded in the schedule itself; the desk
@@ -50,6 +56,30 @@ MISSING = "missing"
 DEFAULT_LIMIT = 20
 
 _STATUS_ORDER = {DUE: 0, FUTURE: 1, UNKNOWN: 2}
+BUCKETS = (DUE, FUTURE, UNKNOWN)
+
+
+def _identity_token(row: dict[str, Any]) -> dict[str, Any]:
+    """The stored facts a reading of this schedule can be traced to.
+
+    No title, no session title, no display field: the desk renders text, the
+    stamp identifies rows and their revisions.
+    """
+    return {
+        "scheduleId": row["id"],
+        "revision": row["revision"],
+        "dueAt": row["dueAt"],
+        "state": row["state"],
+        "sessionId": row["sessionId"],
+        "scopeKind": row["scopeKind"],
+    }
+
+
+def _bucket_counts(items: list[dict[str, Any]]) -> dict[str, int]:
+    counts = dict.fromkeys(BUCKETS, 0)
+    for item in items:
+        counts[item["dueStatus"]] += 1
+    return counts
 
 
 def _instant(value: str | None) -> datetime | None:
@@ -201,4 +231,17 @@ def read_today_checks(
             item["scheduleId"],
         )
     )
-    return {"items": items[:clamped_limit]}
+    shown = items[:clamped_limit]
+    identity = projection_identity.descriptor(
+        kind="review_schedule",
+        version=PROJECTION_VERSION,
+        identity=[_identity_token(row) for row in rows],
+        as_of=current.isoformat(),
+        scope={"limit": clamped_limit, "states": list(DESK_STATES)},
+    )
+    return {
+        **identity,
+        "counts": _bucket_counts(shown),
+        "total": len(items),
+        "items": shown,
+    }
