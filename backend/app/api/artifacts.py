@@ -46,6 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.services import artifact_revision_service as revisions
 from app.services import artifact_service as service
+from app.services import explainer_session_service as sessions
 from app.services import interactive_explainer_service as explainer
 
 router = APIRouter(tags=["artifacts"])
@@ -64,6 +65,14 @@ class ExplainerGenerateRequest(BaseModel):
     studyThreadId: str | None = Field(default=None, max_length=200)
     forceInteractive: bool = False
     regenerate: bool = False
+
+
+class ExplainerSessionStartRequest(BaseModel):
+    learningUnitId: str | None = Field(default=None, max_length=200)
+    studyThreadId: str | None = Field(default=None, max_length=200)
+    forceInteractive: bool = False
+    regenerate: bool = False
+    idempotencyKey: str | None = Field(default=None, max_length=200)
 
 
 class RevisionEditRequest(BaseModel):
@@ -93,6 +102,22 @@ def _call(fn, *args, **kwargs) -> Any:
         ) from exc
 
 
+def _empty_session() -> dict[str, Any]:
+    return {
+        "sessionId": None,
+        "state": "idle",
+        "artifactId": None,
+        "artifactRevision": None,
+        "forceInteractive": False,
+        "regenerate": False,
+        "errorCode": None,
+        "errorMessage": None,
+        "createdAt": None,
+        "updatedAt": None,
+        "finishedAt": None,
+    }
+
+
 def _require_exactly_one(learning_unit_id: str | None, study_thread_id: str | None) -> None:
     if (learning_unit_id is None) == (study_thread_id is None):
         raise HTTPException(
@@ -108,12 +133,49 @@ def _require_exactly_one(learning_unit_id: str | None, study_thread_id: str | No
 def generate_unit_explainer(body: ExplainerGenerateRequest):
     _require_exactly_one(body.learningUnitId, body.studyThreadId)
     return _call(
-        explainer.get_or_generate_unit_explanation,
+        sessions.run_synchronously,
         learning_unit_id=body.learningUnitId,
         study_thread_id=body.studyThreadId,
         force_interactive=body.forceInteractive,
         regenerate=body.regenerate,
     )
+
+
+@router.post("/artifacts/explainers/sessions")
+def start_explainer_session(body: ExplainerSessionStartRequest):
+    _require_exactly_one(body.learningUnitId, body.studyThreadId)
+    return _call(
+        sessions.start,
+        learning_unit_id=body.learningUnitId,
+        study_thread_id=body.studyThreadId,
+        force_interactive=body.forceInteractive,
+        regenerate=body.regenerate,
+        idempotency_key=body.idempotencyKey,
+    )
+
+
+@router.get("/artifacts/explainers/sessions")
+def read_explainer_session(
+    learningUnitId: str | None = Query(default=None, max_length=200),
+    studyThreadId: str | None = Query(default=None, max_length=200),
+):
+    _require_exactly_one(learningUnitId, studyThreadId)
+    latest = _call(
+        sessions.read_latest,
+        learning_unit_id=learningUnitId,
+        study_thread_id=studyThreadId,
+    )
+    return latest if latest is not None else _empty_session()
+
+
+@router.get("/artifacts/explainers/sessions/{session_id}")
+def get_explainer_session(session_id: str):
+    return _call(sessions.read_session, session_id=session_id)
+
+
+@router.post("/artifacts/explainers/sessions/{session_id}/cancel")
+def cancel_explainer_session(session_id: str):
+    return _call(sessions.cancel, session_id=session_id)
 
 
 @router.get("/artifacts/explainers")

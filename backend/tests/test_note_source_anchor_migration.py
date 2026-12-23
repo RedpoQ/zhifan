@@ -92,7 +92,9 @@ def test_an_older_database_keeps_its_notes_and_takes_the_new_table(
     monkeypatch.setattr(migrations, "registered", real_registered)
     database.init_database(path)
 
-    assert _ledger(path)[-1] == STEP
+    # This step is applied by the run; later steps may follow it, and this test
+    # does not own their order.
+    assert STEP in _ledger(path)
     assert "note_source_anchors" in _tables(path)
     with closing(database.get_connection(path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] == 1
@@ -104,7 +106,9 @@ def test_an_older_database_keeps_its_notes_and_takes_the_new_table(
     assert legacy["sourceAnchor"] is None, "a historical note states no source, as before"
 
     database.init_database(path)
-    assert _ledger(path)[-1] == STEP
+    # This step is applied by the run; later steps may follow it, and this test
+    # does not own their order.
+    assert STEP in _ledger(path)
 
 
 def test_a_stored_anchor_cannot_be_rewritten_or_orphaned(db_path: Path) -> None:

@@ -233,6 +233,9 @@ def _load_registry() -> tuple[Migration, ...]:
         MIGRATION as provider_call_cached_tokens,
     )
     from .m1186_note_source_anchors import MIGRATION as note_source_anchors
+    from .m1228_explainer_generation_sessions import (
+        MIGRATION as explainer_generation_sessions,
+    )
 
     return (
         activity_observation,
@@ -281,6 +284,7 @@ def _load_registry() -> tuple[Migration, ...]:
         artifact_revision_append,
         provider_call_cached_tokens,
         note_source_anchors,
+        explainer_generation_sessions,
     )
 
 

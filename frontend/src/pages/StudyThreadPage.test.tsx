@@ -17,7 +17,8 @@ import {
   getRunEvents,
   listMessages,
 } from '@/lib/clients/agent'
-import { ArtifactApiError, generateUnitExplanation, getUnitExplanation } from '@/lib/clients/artifacts'
+import { ArtifactApiError, getUnitExplanation } from '@/lib/clients/artifacts'
+import { runExplainerGeneration } from '@/lib/study-thread/explainer-generation'
 import { updateNote } from '@/lib/clients/notes'
 import {
   getObjectiveClaimProfile,
@@ -103,7 +104,17 @@ vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
   return {
     ...actual,
     getUnitExplanation: vi.fn(),
-    generateUnitExplanation: vi.fn(),
+  }
+})
+
+// 生成经会话编排（#1228）发起，面板不再直接调 `generateUnitExplanation`。
+vi.mock('@/lib/study-thread/explainer-generation', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/lib/study-thread/explainer-generation')>()
+  return {
+    ...actual,
+    runExplainerGeneration: vi.fn(),
+    cancelExplainerGeneration: vi.fn(),
   }
 })
 
@@ -163,7 +174,7 @@ const getDocumentsMock = vi.mocked(getDocuments)
 const getLearningUnitsMock = vi.mocked(getLearningUnits)
 const getLearningUnitReadingMock = vi.mocked(getLearningUnitReading)
 const getExplanationMock = vi.mocked(getUnitExplanation)
-const generateExplanationMock = vi.mocked(generateUnitExplanation)
+const generateExplanationMock = vi.mocked(runExplainerGeneration)
 const getPracticePackMock = vi.mocked(getPracticePack)
 const generatePracticePackMock = vi.mocked(generatePracticePack)
 const submitPracticePackItemMock = vi.mocked(submitPracticePackItem)
@@ -817,8 +828,9 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
         studyThreadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
         forceInteractive: undefined,
         regenerate: undefined,
+        idempotencyKey: expect.any(String),
       },
-      expect.any(AbortSignal),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
   })
 

@@ -13,13 +13,18 @@ import {
 } from '@/components/workspace-host/explainer-frame-protocol'
 import {
   ArtifactApiError,
-  generateUnitExplanation,
   getArtifact,
   getUnitExplanation,
   type UnitExplainerResponse,
 } from '@/lib/clients/artifacts'
+import {
+  cancelExplainerGeneration,
+  ExplainerGenerationUnproductive,
+  resumeExplainerGeneration,
+  runExplainerGeneration,
+} from '@/lib/study-thread/explainer-generation'
 import { listConversationArtifacts } from '@/lib/clients/agent'
-import type { StudyThread } from '@/lib/clients/study-threads'
+import type { StudyThread, StudyThreadBundle } from '@/lib/clients/study-threads'
 import {
   MODEL_GUIDANCE_SETTINGS_TAB,
   type ModelUnavailableReason,
@@ -40,8 +45,20 @@ vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
   return {
     ...actual,
     getUnitExplanation: vi.fn(),
-    generateUnitExplanation: vi.fn(),
     getArtifact: vi.fn(),
+  }
+})
+
+// 生成走的是会话编排（#1228）：面板不再直接调 `generateUnitExplanation`，
+// 所以这里替的是编排层的接缝——它本来就是「一次生成」的单位。
+vi.mock('@/lib/study-thread/explainer-generation', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/lib/study-thread/explainer-generation')>()
+  return {
+    ...actual,
+    runExplainerGeneration: vi.fn(),
+    cancelExplainerGeneration: vi.fn(),
+    resumeExplainerGeneration: vi.fn(),
   }
 })
 
@@ -51,7 +68,9 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
 })
 
 const getExplanationMock = vi.mocked(getUnitExplanation)
-const generateExplanationMock = vi.mocked(generateUnitExplanation)
+const generateExplanationMock = vi.mocked(runExplainerGeneration)
+const cancelSessionMock = vi.mocked(cancelExplainerGeneration)
+const resumeGenerationMock = vi.mocked(resumeExplainerGeneration)
 const getArtifactMock = vi.mocked(getArtifact)
 const listArtifactsMock = vi.mocked(listConversationArtifacts)
 
@@ -112,6 +131,7 @@ function PaneHarness({
   modelBlockedReason = null,
   showModelBlocker = false,
   onOpenNote,
+  inFlightGeneration = null,
 }: {
   hasMaterial?: boolean
   onAppendToNote?: (text: string) => boolean | void
@@ -119,6 +139,7 @@ function PaneHarness({
   modelBlockedReason?: ModelUnavailableReason | null
   showModelBlocker?: boolean
   onOpenNote?: () => void
+  inFlightGeneration?: StudyThreadBundle['explainerGeneration']
 }) {
   // 原文对照的开合由宿主持有（线程页 / 工作区标签各一份），这里模拟宿主。
   const [sourceOpen, setSourceOpen] = useState(false)
@@ -145,19 +166,30 @@ function PaneHarness({
       onOpenNote={onOpenNote}
       onBindSource={vi.fn().mockResolvedValue(undefined)}
       onAppendToNote={appendHandler}
+      inFlightGeneration={inFlightGeneration}
     />
   )
 }
 
 function renderPane(
-  hasMaterial = false,
+  hasMaterialOrOptions:
+    | boolean
+    | {
+        hasMaterial?: boolean
+        inFlightGeneration?: StudyThreadBundle['explainerGeneration']
+      } = false,
   onAppendToNote?: (text: string) => boolean | void,
   recreateAppendCallback = false,
 ) {
+  const options =
+    typeof hasMaterialOrOptions === 'boolean'
+      ? { hasMaterial: hasMaterialOrOptions }
+      : hasMaterialOrOptions
   return render(
     <MemoryRouter>
       <PaneHarness
-        hasMaterial={hasMaterial}
+        hasMaterial={options.hasMaterial ?? false}
+        inFlightGeneration={options.inFlightGeneration ?? null}
         onAppendToNote={onAppendToNote}
         recreateAppendCallback={recreateAppendCallback}
       />
@@ -170,6 +202,21 @@ beforeEach(() => {
   threadWorkbenchBridge.resetForTests()
   getExplanationMock.mockReset()
   generateExplanationMock.mockReset()
+  cancelSessionMock.mockReset()
+  resumeGenerationMock.mockReset()
+  cancelSessionMock.mockResolvedValue({
+    sessionId: 'exs_cancelled',
+    state: 'cancelled',
+    artifactId: null,
+    artifactRevision: null,
+    forceInteractive: false,
+    regenerate: false,
+    errorCode: 'RUN_CANCELLED',
+    errorMessage: null,
+    createdAt: 't',
+    updatedAt: 't',
+    finishedAt: 't',
+  })
   getArtifactMock.mockReset()
   listArtifactsMock.mockReset()
   listArtifactsMock.mockResolvedValue([])
@@ -231,6 +278,346 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     resolveGenerate(explainerResponse('新讲解'))
     expect(await screen.findByText('新讲解')).toBeInTheDocument()
     expect(screen.queryByTestId('explainer-regenerating')).not.toBeInTheDocument()
+  })
+
+  it('取消生成会取消后端那次会话，而不只是停掉本地轮询', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    let abortSeen: AbortSignal | null = null
+    generateExplanationMock.mockImplementation(
+      (_input, options) =>
+        new Promise<UnitExplainerResponse>((_resolve, reject) => {
+          abortSeen = options?.signal ?? null
+          options?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('讲解生成已取消。', 'AbortError')),
+          )
+          options?.onSession?.({
+            sessionId: 'exs_running',
+            state: 'running',
+            artifactId: null,
+            artifactRevision: null,
+            forceInteractive: false,
+            regenerate: false,
+            errorCode: null,
+            errorMessage: null,
+            createdAt: 't',
+            updatedAt: 't',
+            finishedAt: null,
+          })
+        }),
+    )
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByTestId('explainer-regenerating')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('explainer-cancel-generate'))
+
+    // 后端那次会话必须真的被取消：只 abort 本地请求会留下一次在跑的生成。
+    await waitFor(() => {
+      expect(cancelSessionMock).toHaveBeenCalledWith('exs_running')
+    })
+    expect(abortSeen).not.toBeNull()
+    // 取消不是失败：旧内容仍在，也不出现失败条。
+    expect(screen.getByText('旧讲解')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByTestId('explainer-failure')).not.toBeInTheDocument()
+    })
+    expect(paneContentStore.read(THREAD.id).explain.phase).toBe('ready')
+  })
+
+  it('刷新后重新挂载会接上还在跑的那次生成，不需要用户再点一次', async () => {
+    getExplanationMock.mockRejectedValue(new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404))
+    const resumeGate: { resolve?: (value: UnitExplainerResponse) => void } = {}
+    resumeGenerationMock.mockImplementation(
+      (_sessionId, _input, options) => {
+        options?.onSession?.({
+          sessionId: 'exs_backend_running',
+          state: 'running',
+          artifactId: null,
+          artifactRevision: null,
+          forceInteractive: false,
+          regenerate: false,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: 't',
+          updatedAt: 't',
+          finishedAt: null,
+        })
+        return new Promise<UnitExplainerResponse>((resolve) => {
+          resumeGate.resolve = resolve
+        })
+      },
+    )
+
+    renderPane({
+      inFlightGeneration: {
+        sessionId: 'exs_backend_running',
+        state: 'running',
+        forceInteractive: false,
+        regenerate: false,
+        startedAt: 't',
+      },
+    })
+
+    // 没有点击生成，面板自己进入生成中并显示取消入口：后端那次真的还在跑。
+    expect(await screen.findByTestId('explainer-cancel-generate')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD.id).explain.phase).toBe('generating')
+
+    resumeGate.resolve?.(explainerResponse('恢复出来的讲解'))
+
+    expect(await screen.findByText('恢复出来的讲解')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD.id).explain.phase).toBe('ready')
+    // 用户没有点，就不该替他去开一次新的模型调用。
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+    expect(resumeGenerationMock).toHaveBeenCalledWith(
+      'exs_backend_running',
+      { studyThreadId: THREAD.id },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+  })
+
+  it('没有在途生成时挂载不会去恢复，也不会发额外请求', async () => {
+    getExplanationMock.mockRejectedValue(new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404))
+
+    renderPane()
+
+    expect(await screen.findByRole('button', { name: '生成本节讲解' })).toBeInTheDocument()
+    expect(resumeGenerationMock).not.toHaveBeenCalled()
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+  })
+
+  it('每一次点击都有自己的请求键，重试同一次点击复用同一个键', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    generateExplanationMock.mockRejectedValueOnce(new Error('请求超时 (15000ms)'))
+    generateExplanationMock.mockResolvedValueOnce(explainerResponse('重试后的讲解'))
+    generateExplanationMock.mockResolvedValueOnce(explainerResponse('又点了一次'))
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByTestId('explainer-failure')).toBeInTheDocument()
+    const firstKey = generateExplanationMock.mock.calls[0][0].idempotencyKey
+    expect(firstKey).toEqual(expect.any(String))
+
+    fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
+    expect(await screen.findByText('重试后的讲解')).toBeInTheDocument()
+    const retryKey = generateExplanationMock.mock.calls[1][0].idempotencyKey
+    expect(retryKey).toBe(firstKey)
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByText('又点了一次')).toBeInTheDocument()
+    const thirdKey = generateExplanationMock.mock.calls[2][0].idempotencyKey
+    expect(thirdKey).not.toBe(firstKey)
+  })
+
+  it('明确失败后重试用新键，不被同键重放永远卡在同一条失败', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    generateExplanationMock.mockRejectedValueOnce(
+      new ExplainerGenerationUnproductive({
+        sessionId: 'exs_failed',
+        state: 'failed',
+        artifactId: null,
+        artifactRevision: null,
+        forceInteractive: false,
+        regenerate: false,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        errorMessage: '这次讲解生成失败，旧版本仍然可以阅读。',
+        createdAt: 't',
+        updatedAt: 't',
+        finishedAt: 't',
+      }),
+    )
+    generateExplanationMock.mockResolvedValueOnce(explainerResponse('重试成功的新讲解'))
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByTestId('explainer-failure')).toBeInTheDocument()
+    const failedKey = generateExplanationMock.mock.calls[0][0].idempotencyKey
+
+    fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
+    expect(await screen.findByText('重试成功的新讲解')).toBeInTheDocument()
+
+    // 会话已经给出明确结论，那个键不能再用来「重试」：后端只会重放原失败。
+    const retryKey = generateExplanationMock.mock.calls[1][0].idempotencyKey
+    expect(retryKey).not.toBe(failedKey)
+  })
+
+  it('中断的会话重试也用新键', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    generateExplanationMock.mockRejectedValueOnce(
+      new ExplainerGenerationUnproductive({
+        sessionId: 'exs_interrupted',
+        state: 'interrupted',
+        artifactId: null,
+        artifactRevision: null,
+        forceInteractive: false,
+        regenerate: false,
+        errorCode: 'RUN_INTERRUPTED',
+        errorMessage: '后端重启时这次讲解生成尚未完成。',
+        createdAt: 't',
+        updatedAt: 't',
+        finishedAt: 't',
+      }),
+    )
+    generateExplanationMock.mockResolvedValueOnce(explainerResponse('重启后重试成功的讲解'))
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByTestId('explainer-failure')).toBeInTheDocument()
+    const firstKey = generateExplanationMock.mock.calls[0][0].idempotencyKey
+
+    fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
+    expect(await screen.findByText('重启后重试成功的讲解')).toBeInTheDocument()
+
+    expect(generateExplanationMock.mock.calls[1][0].idempotencyKey).not.toBe(firstKey)
+  })
+
+  it('取消只取消这一次生成，不碰另一个窗口刚发起的更新', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    generateExplanationMock.mockImplementation(
+      (_input, options) => {
+        options?.onSession?.({
+          sessionId: 'exs_mine',
+          state: 'running',
+          artifactId: null,
+          artifactRevision: null,
+          forceInteractive: false,
+          regenerate: false,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: 't',
+          updatedAt: 't',
+          finishedAt: null,
+        })
+        return new Promise<UnitExplainerResponse>(() => {})
+      },
+    )
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByTestId('explainer-cancel-generate')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('explainer-cancel-generate'))
+
+    await waitFor(() => {
+      expect(cancelSessionMock).toHaveBeenCalledWith('exs_mine')
+    })
+    // 关键：只按这一个 id 取消，没有去读「最近一次」——那会取消别人发起的更新。
+    expect(cancelSessionMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('取消比会话 id 先到时，等 id 返回再精确取消那一次', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    const gate: { deliver?: () => void } = {}
+    generateExplanationMock.mockImplementation(
+      (_input, options) =>
+        new Promise<UnitExplainerResponse>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('讲解生成已取消。', 'AbortError')),
+          )
+          gate.deliver = () => {
+            options?.onSession?.({
+              sessionId: 'exs_late',
+              state: 'running',
+              artifactId: null,
+              artifactRevision: null,
+              forceInteractive: false,
+              regenerate: false,
+              errorCode: null,
+              errorMessage: null,
+              createdAt: 't',
+              updatedAt: 't',
+              finishedAt: null,
+            })
+          }
+        }),
+    )
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByTestId('explainer-cancel-generate')).toBeInTheDocument()
+
+    // start 还没返回：这一拍没有 id 可用，不能靠猜。
+    fireEvent.click(screen.getByTestId('explainer-cancel-generate'))
+    expect(cancelSessionMock).not.toHaveBeenCalled()
+
+    gate.deliver?.()
+
+    await waitFor(() => {
+      expect(cancelSessionMock).toHaveBeenCalledWith('exs_late')
+    })
+  })
+
+  it('取消没能送达时显示真实状态，而不是假装已取消', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    generateExplanationMock.mockImplementation(
+      (_input, options) => {
+        options?.onSession?.({
+          sessionId: 'exs_mine',
+          state: 'running',
+          artifactId: null,
+          artifactRevision: null,
+          forceInteractive: false,
+          regenerate: false,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: 't',
+          updatedAt: 't',
+          finishedAt: null,
+        })
+        return new Promise<UnitExplainerResponse>(() => {})
+      },
+    )
+    cancelSessionMock.mockRejectedValueOnce(new Error('连不上后端'))
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByTestId('explainer-cancel-generate')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('explainer-cancel-generate'))
+
+    expect(await screen.findByTestId('explainer-failure')).toBeInTheDocument()
+    expect(screen.getByText('旧讲解')).toBeInTheDocument()
+  })
+
+  it('重新发起生成后，上一次的回调不许写进面板', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    const gates: { first?: (value: UnitExplainerResponse) => void } = {}
+    let call = 0
+    generateExplanationMock.mockImplementation(() => {
+      call += 1
+      return new Promise<UnitExplainerResponse>((resolve) => {
+        if (call === 1) gates.first = resolve
+      })
+    })
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+
+    // 第一次生成在飞；用户取消后重新点一次，这是「新的一次」。
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    await waitFor(() => expect(generateExplanationMock).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByTestId('explainer-cancel-generate'))
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    await waitFor(() => expect(generateExplanationMock).toHaveBeenCalledTimes(2))
+
+    // 属于上一次生成的结果迟到：它不许把面板写成那一次的内容。
+    gates.first?.(explainerResponse('过期的旧结果'))
+
+    await waitFor(() => {
+      expect(screen.queryByText('过期的旧结果')).not.toBeInTheDocument()
+    })
+    expect(screen.getByText('旧讲解')).toBeInTheDocument()
   })
 
   it('失败时保留已有讲解、给出重试，且不显示原始 HTTP 文案', async () => {
@@ -870,8 +1257,9 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
         studyThreadId: THREAD.id,
         forceInteractive: undefined,
         regenerate: true,
+        idempotencyKey: expect.any(String),
       },
-      expect.any(AbortSignal),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
     expect(screen.queryByTestId('explainer-degraded')).not.toBeInTheDocument()
     expect(screen.queryByTestId('explainer-summary-degraded-hint')).not.toBeInTheDocument()

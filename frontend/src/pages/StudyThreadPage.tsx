@@ -1108,6 +1108,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                     }
                   }}
                   onRefreshThread={loadBundle}
+                  inFlightGeneration={bundle.explainerGeneration}
                 />
               </SelectionToolbar>
 

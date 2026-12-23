@@ -27,6 +27,7 @@ from app.services.study_thread_scope import (
     source_kind,
     source_status,
 )
+from app.storage import explainer_session_repository
 from app.storage.review_session_repository import list_schedules
 from app.storage.study_thread_repository import (
     active_open_question,
@@ -51,6 +52,35 @@ def _explainer_state(explainer: Any) -> dict[str, Any] | None:
         "artifactId": explainer.artifact_id,
         "revision": explainer.revision,
         "materialScope": explainer.material_scope,
+    }
+
+
+def _explainer_generation_state(
+    conn: sqlite3.Connection, thread_id: str
+) -> dict[str, Any] | None:
+    """The explainer generation running for this thread, or ``None`` (#1228).
+
+    A refresh throws away the panel's local knowledge but not the attempt: the row
+    keeps saying ``running`` until its thread settles it. Publishing that fact with
+    the bundle is what lets a re-mounted panel resume the *observation* of a
+    generation it did not start, without a second request and, crucially, without
+    starting one - a read never creates work a learner did not ask for (DEF-07).
+
+    Only an in-flight attempt is reported. A finished one belongs to the normal
+    explanation read, which already carries what published; repeating it here would
+    make every mount re-read a body nobody changed.
+    """
+    row = explainer_session_repository.running_for_binding(
+        conn, learning_unit_id=None, study_thread_id=thread_id
+    )
+    if row is None:
+        return None
+    return {
+        "sessionId": row["id"],
+        "state": row["state"],
+        "forceInteractive": bool(row["force_interactive"]),
+        "regenerate": bool(row["regenerate"]),
+        "startedAt": row["created_at"],
     }
 
 
@@ -186,6 +216,7 @@ def build_thread_bundle(
         "artifactNoteState": artifact_state,
         "sourceState": source_state,
         "explainerState": _explainer_state(explainer),
+        "explainerGeneration": _explainer_generation_state(conn, str(thread["id"])),
         "hasPracticePack": has_practice_pack,
         "explainerContext": (
             None if explainer is None else explainer.prompt_payload()

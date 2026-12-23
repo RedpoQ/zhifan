@@ -92,8 +92,8 @@ _ERROR_STATUS: dict[str, int] = {
     # One conversation, one active run: a second send is refused before it writes
     # anything, so answers cannot interleave in the transcript.
     "CONVERSATION_BUSY": 409,
-    # The provider answered without any text; the run is failed, not completed.
     "EMPTY_RESPONSE": 502,
+    "MODEL_CONCURRENCY_LIMIT": 429,
 }
 
 

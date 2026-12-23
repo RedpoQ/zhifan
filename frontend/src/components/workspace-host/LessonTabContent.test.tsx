@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,6 +6,7 @@ import { LessonTabContent } from './LessonTabContent'
 import { getDocuments, getLearningUnits } from '@/lib/api'
 import { getUnitExplanation } from '@/lib/clients/artifacts'
 import { getAgentCapability, listConversationArtifacts } from '@/lib/clients/agent'
+import { resumeExplainerGeneration } from '@/lib/study-thread/explainer-generation'
 import {
   getStudyThreadBundle,
   updateStudyThread,
@@ -24,6 +25,12 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   return { ...actual, getStudyThreadBundle: vi.fn(), updateStudyThread: vi.fn() }
 })
 
+vi.mock('@/lib/study-thread/explainer-generation', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/lib/study-thread/explainer-generation')>()
+  return { ...actual, resumeExplainerGeneration: vi.fn() }
+})
+
 vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
   return { ...actual, getUnitExplanation: vi.fn() }
@@ -40,6 +47,7 @@ vi.mock('@/lib/desktop-config-api', async (importOriginal) => {
 })
 
 const getBundleMock = vi.mocked(getStudyThreadBundle)
+const resumeGenerationMock = vi.mocked(resumeExplainerGeneration)
 const updateThreadMock = vi.mocked(updateStudyThread)
 const getDocumentsMock = vi.mocked(getDocuments)
 const getLearningUnitsMock = vi.mocked(getLearningUnits)
@@ -127,6 +135,7 @@ const INTERACTIVE_EXPLAINER = {
 
 beforeEach(() => {
   paneContentStore.resetForTests()
+  resumeGenerationMock.mockReset()
   getBundleMock.mockReset()
   updateThreadMock.mockReset()
   getDocumentsMock.mockReset()
@@ -143,6 +152,43 @@ beforeEach(() => {
     reason: null,
     selectionReady: true,
   } as never)
+})
+
+describe('LessonTabContent 接上在途讲解生成（#1228）', () => {
+  it('bundle 带在途生成时，工作区标签也会继续观察那次生成', async () => {
+    const bundle = makeBundle(true)
+    bundle.explainerGeneration = {
+      sessionId: 'exs_workspace_running',
+      state: 'running',
+      forceInteractive: false,
+      regenerate: false,
+      startedAt: '2026-12-17T00:00:00Z',
+    }
+    getBundleMock.mockResolvedValue(bundle)
+    resumeGenerationMock.mockImplementation(() => new Promise(() => {}))
+
+    render(
+      <MemoryRouter>
+        <LessonTabContent
+          content={{ kind: 'lesson', id: 'thread-lesson-tab-1' }}
+          paneId="pane-1"
+          tabId="tab-1"
+          active
+          adapter={null}
+          reportTitle={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    // 工作区标签与线程页共用同一个面板：漏传这个 prop 会让恢复在这里失效。
+    await waitFor(() => {
+      expect(resumeGenerationMock).toHaveBeenCalledWith(
+        'exs_workspace_running',
+        expect.objectContaining({ studyThreadId: 'thread-lesson-tab-1' }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      )
+    })
+  })
 })
 
 describe('LessonTabContent 快照写入结果诚实反馈（#884 WARNING 2）', () => {

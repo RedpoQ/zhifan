@@ -236,6 +236,42 @@ def update_artifact(
     them, so the loser reads the winner's revision inside its own transaction
     and gets the 409 instead of overwriting it.
     """
+    with connection(Path(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return publish_revision_in_transaction(
+            conn,
+            artifact_id=artifact_id,
+            title=title,
+            document=document,
+            raw=raw,
+            sources=sources,
+            expected_revision=expected_revision,
+        )
+
+
+def publish_revision_in_transaction(
+    conn: sqlite3.Connection,
+    *,
+    artifact_id: str,
+    title: str | None,
+    document: Any,
+    raw: str,
+    sources: Sequence[Mapping[str, Any]] | None = None,
+    expected_revision: int | None = None,
+) -> ArtifactView:
+    """Advance one revision inside a transaction somebody else will commit.
+
+    This is :func:`update_artifact` with the transaction supplied by the caller,
+    for a caller that has a second fact to write in the same unit of work. It
+    performs the same checks in the same order - the row must exist, its renderer
+    must be registered, ``expected_revision`` must still match, and a lost CAS is
+    ``REVISION_CONFLICT`` - because a second copy of that ordering would be a
+    second answer to "may this publish land".
+
+    SQLite has one write lock, so the alternative (a caller opening its own
+    connection while another transaction is open) would deadlock; the caller
+    that passes ``conn`` owns the commit and, on refusal, the rollback.
+    """
     identifier = readable_identifier(artifact_id)
     document_json = _serialize_document(document)
     artifact_raw = _require_raw(raw)
@@ -245,43 +281,37 @@ def update_artifact(
         None if expected_revision is None else _require_revision(expected_revision)
     )
 
-    with connection(Path(db_path)) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        existing = _get_artifact_row(conn, identifier) if identifier else None
-        if existing is None:
-            raise ArtifactError("RESOURCE_NOT_FOUND", "交互内容不存在。", 404)
-        if existing["renderer_kind"] not in RENDERER_KINDS.values():
-            raise ValueError("update_artifact 只接受已登记的工件类型。")
-        if expected is not None and int(existing["revision"]) != expected:
-            raise _revision_conflict(expected, int(existing["revision"]))
-        try:
-            advanced = refresh_explainer(
-                conn,
-                artifact_id=existing["id"],
-                revision=int(existing["revision"]),
-                title=artifact_title,
-                document_json=document_json,
-                raw=artifact_raw,
-                sources_json=sources_json,
-                updated_at=_now(),
-            )
-        except sqlite3.IntegrityError as exc:
-            # Another writer already archived this revision: the row moved under
-            # us even though the SELECT above matched. Report the conflict the
-            # caller can act on instead of a 500.
-            current = _get_artifact_row(conn, existing["id"])
-            raise _revision_conflict(
-                expected if expected is not None else int(existing["revision"]),
-                int(current["revision"]) if current is not None else None,
-            ) from exc
-        if not advanced:  # pragma: no cover - the SELECT above matched the same token
-            current = _get_artifact_row(conn, existing["id"])
-            raise _revision_conflict(
-                expected if expected is not None else int(existing["revision"]),
-                int(current["revision"]) if current is not None else None,
-            )
-        row = _get_artifact_row(conn, existing["id"])
-
+    existing = _get_artifact_row(conn, identifier) if identifier else None
+    if existing is None:
+        raise ArtifactError("RESOURCE_NOT_FOUND", "交互内容不存在。", 404)
+    if existing["renderer_kind"] not in RENDERER_KINDS.values():
+        raise ValueError("update_artifact 只接受已登记的工件类型。")
+    if expected is not None and int(existing["revision"]) != expected:
+        raise _revision_conflict(expected, int(existing["revision"]))
+    try:
+        advanced = refresh_explainer(
+            conn,
+            artifact_id=existing["id"],
+            revision=int(existing["revision"]),
+            title=artifact_title,
+            document_json=document_json,
+            raw=artifact_raw,
+            sources_json=sources_json,
+            updated_at=_now(),
+        )
+    except sqlite3.IntegrityError as exc:
+        current = _get_artifact_row(conn, existing["id"])
+        raise _revision_conflict(
+            expected if expected is not None else int(existing["revision"]),
+            int(current["revision"]) if current is not None else None,
+        ) from exc
+    if not advanced:
+        current = _get_artifact_row(conn, existing["id"])
+        raise _revision_conflict(
+            expected if expected is not None else int(existing["revision"]),
+            int(current["revision"]) if current is not None else None,
+        )
+    row = _get_artifact_row(conn, existing["id"])
     if row is None:  # pragma: no cover - the update above either worked or raised
         raise RuntimeError("artifact row was not readable after update")
     return _view(row)
