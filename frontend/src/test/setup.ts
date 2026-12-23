@@ -2,6 +2,8 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
 
+import { resetRegisteredModelReadiness } from '@/lib/model-readiness-reset'
+
 /**
  * Testing Library's default async budget is 1000 ms of wall clock. This suite
  * runs as four Vitest workers on a 16-core runner that also hosts the backend
@@ -64,4 +66,6 @@ installMemoryStorageWhenMissing()
 afterEach(() => {
   cleanup()
   window.localStorage.clear()
+  // 模型就绪状态是应用级共享缓存：用例间不重置会把上一个用例的能力事实带进下一个。
+  resetRegisteredModelReadiness()
 })

@@ -21,7 +21,13 @@ export function ProviderSwitchHint({
   className,
 }: {
   capability: AgentCapability | null
-  /** 切换成功后让调用方重新读取能力（本组件不改调用方的状态）。 */
+  /**
+   * 切换成功后让调用方重新读取能力（本组件不改调用方的状态）。
+   *
+   * **共享读取（`lib/use-model-readiness.ts`）的调用方不要传**：`setAgentActiveProvider`
+   * 自己已经发过配置变更通知，共享状态会跟着重读一次；再传一个刷新回调就是让同一份
+   * 事实连读两轮（#1227）。只在调用方持有自己的局部状态、不订阅那个通知时才需要。
+   */
   onSwitched?: () => void
   className?: string
 }) {
