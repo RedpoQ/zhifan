@@ -1,14 +1,16 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { Send, Square } from 'lucide-react'
 import { useMatch } from 'react-router-dom'
 
 import { AgentTranscript } from '@/components/layout/AgentTranscript'
+import { CoachFollowUpCard } from '@/components/layout/CoachFollowUpCard'
 import { LearningContextSection } from '@/components/layout/AgentLearningContext'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Kbd } from '@/components/ui/kbd'
 import { Spinner } from '@/components/ui/spinner'
-import { agentSession } from '@/lib/agent/session-store'
+import { parseCoachFollowUp } from '@/lib/agent/follow-up-options'
+import { agentSession, isFinishedMessage } from '@/lib/agent/session-store'
 import { coachThreadReady, useAgentSession } from '@/lib/agent/use-agent-session'
 import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import { runBlocksSending, runHasNotFinished } from '@/lib/clients/agent-runs'
@@ -23,7 +25,7 @@ import { cn } from '@/lib/utils'
  */
 export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
   // 本组件只取一份快照；标题行、消息区与笔记区各自订阅同一条通道，不重复订阅。
-  const { sending, run: snapshot, context } = useAgentSession()
+  const { sending, run: snapshot, context, messages } = useAgentSession()
   const draft = useSyncExternalStore(agentSession.subscribeDraft, agentSession.getDraft)
   const thread = context.selection.studyThreadId ?? null
   const routeThread = useMatch('/threads/:threadId')?.params.threadId
@@ -65,11 +67,41 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
     Boolean(context.error)
   )
   const canStop = runNotFinished && !stopRequested
+  const canQuickReply = !(
+    awaitingThread ||
+    sending ||
+    runBlocking ||
+    context.loading ||
+    context.stale ||
+    Boolean(context.error)
+  )
+  const latestFollowUp = useMemo(() => {
+    if (awaitingThread) return null
+    const lastAssistant = [...messages].reverse().find((item) => item.role === 'assistant')
+    if (!lastAssistant || !isFinishedMessage(lastAssistant)) return null
+    const parsed = parseCoachFollowUp(lastAssistant.content)
+    if (parsed.questions.length === 0) return null
+    return { messageId: lastAssistant.id, questions: parsed.questions }
+  }, [awaitingThread, messages])
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <LearningContextSection />
       <AgentTranscript focusToken={focusToken} />
+      {latestFollowUp && !runNotFinished ? (
+        <CoachFollowUpCard
+          key={latestFollowUp.messageId}
+          questions={latestFollowUp.questions}
+          disabled={!canQuickReply}
+          onSend={(text) => {
+            void agentSession.send(text)
+          }}
+          onFillDraft={(text) => {
+            agentSession.setDraft(text)
+            inputRef.current?.focus()
+          }}
+        />
+      ) : null}
       <form
         className="shrink-0 space-y-2 border-t border-[var(--border-soft)] bg-[var(--panel-bg)] p-3"
         onSubmit={(event) => {

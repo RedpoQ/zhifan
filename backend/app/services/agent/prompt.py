@@ -38,6 +38,7 @@ from app.services.agent.central_workbench import (
     SECTION_CENTRAL_WORKBENCH,
     render_central_workbench_section,
 )
+from app.services.agent.follow_up_card_prompt import FOLLOW_UP_CARD_CONTRACT
 from app.services.agent.openui_catalog import (
     SKILL_ID as OPENUI_CATALOG_SKILL_ID,
     SKILL_SUMMARY as OPENUI_CATALOG_SKILL_SUMMARY,
@@ -268,6 +269,7 @@ def render_prompt(
         history=history,
     )
     sections.append(teaching_decision.render_teaching_decision(decision))
+    sections.append(FOLLOW_UP_CARD_CONTRACT)
     if procedure_directory and procedure_directory.strip():
         sections.append(procedure_directory)
     # A coach review sends the saved answer it is about, right after the context it
