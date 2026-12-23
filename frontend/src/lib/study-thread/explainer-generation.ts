@@ -23,7 +23,9 @@ import {
   isSettledSession,
   isUnproductiveSession,
   pollExplainerSession,
+  readExplainerPreview,
   startExplainerSession,
+  type ExplainerPreview,
   type ExplainerSession,
 } from '@/lib/clients/explainer-sessions'
 import {
@@ -58,6 +60,14 @@ export interface RunExplainerGenerationOptions {
   signal?: AbortSignal
   /** 每一次轮询（含第一次）都会回调，面板据此画状态。 */
   onSession?: (session: ExplainerSession) => void
+  /**
+   * 生成中读到的第一段正文（#1230）；`null` 表示「这次生成没有可读的预览」。
+   *
+   * 和 `onSession` 分开，因为它们是两件事：会话说这次尝试跑到哪了，预览说现在
+   * 能先读到什么。合成一个回调会让每个 `state` 变化都要带一份正文，而正文在
+   * 这次生成结束前一直在变。
+   */
+  onPreview?: (preview: ExplainerPreview | null) => void
   intervalMs?: number
 }
 
@@ -168,18 +178,47 @@ async function finishGeneration(
 ): Promise<UnitExplainerResponse> {
   const signal = options.signal
   let settled = session
+  const pendingPreviews: Promise<void>[] = []
   if (!isSettledSession(settled) && settled.sessionId) {
     settled = await pollExplainerSession(settled.sessionId, {
-      onTick: tick => options.onSession?.(tick),
+      onTick: tick => {
+        options.onSession?.(tick)
+        if (options.onPreview) pendingPreviews.push(publishPreview(tick, options))
+      },
       ...(signal ? { signal } : {}),
       ...(options.intervalMs === undefined ? {} : { intervalMs: options.intervalMs }),
     })
   }
+  // 收敛之后不再有预览：这一屏该换成正讲解（或失败文案），留着半句正文会让
+  // 「这次没成」和「这次成了」看起来一样。先等这些读取全部落地，否则迟到的回调
+  // 把刚清掉的正文又写回去，面板会同时显示失败文案和半句正文。
+  await Promise.all(pendingPreviews)
+  options.onPreview?.(null)
 
   if (settled.state === 'cancelled') throw abortError()
   if (isUnproductiveSession(settled)) throw new ExplainerGenerationUnproductive(settled)
 
   return readPublishedExplainer(input, signal)
+}
+
+/**
+ * 一次预览读取；失败就是「这次没有预览」，不成为生成失败的理由。
+ *
+ * 预览是锦上添花：读它超时、被取消或后端出错都不能让一次正在进行的生成失败，
+ * 否则这个功能会让本来能成的讲解因为一条边角请求而报错。
+ */
+async function publishPreview(
+  session: ExplainerSession,
+  options: RunExplainerGenerationOptions,
+): Promise<void> {
+  if (session.state !== 'running' || !session.sessionId) return
+  try {
+    const preview = await readExplainerPreview(session.sessionId, options.signal)
+    if (options.signal?.aborted) return
+    options.onPreview?.(preview)
+  } catch {
+    // 预览读失败不影响这次生成；下一次轮询还会再试。
+  }
 }
 
 /** 完成之后读正文：只读、0 次模型调用、不写库。 */

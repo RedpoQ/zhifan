@@ -173,6 +173,17 @@ def get_explainer_session(session_id: str):
     return _call(sessions.read_session, session_id=session_id)
 
 
+@router.get("/artifacts/explainers/sessions/{session_id}/preview")
+def read_explainer_session_preview(session_id: str):
+    """The first presentable block of an attempt that is still generating (#1230).
+
+    A read: it starts nothing, writes nothing and never calls the model. An
+    attempt that already settled answers with ``preview: null`` - the published
+    revision, not a block, is what the learner reads then.
+    """
+    return _call(sessions.read_preview, session_id=session_id)
+
+
 @router.post("/artifacts/explainers/sessions/{session_id}/cancel")
 def cancel_explainer_session(session_id: str):
     return _call(sessions.cancel, session_id=session_id)

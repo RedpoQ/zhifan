@@ -1,0 +1,140 @@
+"""The live reply fragments of one generation attempt, and who may read them.
+
+Why this module exists apart from the model client and apart from the explainer:
+a streamed reply is a transport fact ("text is arriving"), while "what a learner
+may read from it" is a per-action judgement. The client must not learn the
+explainer's content rules (#1230), and the explainer must not learn SSE. So the
+client emits plain text fragments into a sink it is handed, and this module holds
+the one sink that is live right now for the attempt a caller is polling.
+
+Scope is deliberately one attempt, never the process:
+
+* the sink is created by whoever owns the attempt (``explainer_session_service``
+  for a generation session) and dropped in the same ``finally`` that releases the
+  slot, so a cancelled, failed, interrupted or settled attempt leaves nothing to
+  read;
+* :func:`attempt` binds that sink to the thread doing the work, so the model
+  access can ask "is the action running here watched?" without every generation
+  path threading an attempt id down to the client. A thread with no binding (a
+  synchronous route) answers nothing, which is exactly the plain JSON protocol;
+* it holds only the attempt's ``PreviewBuffer``, so a restart has nothing to
+  reconcile - the durable session row is already the record of what happened;
+* it is registered under the attempt id the caller already knows, so reading a
+  preview is a lookup by that id rather than "whatever was generated last".
+
+The registry is bounded so a leaked entry cannot be accumulated forever: the
+oldest attempt is dropped when the cap is reached, which loses a preview nobody
+was going to read anyway.
+"""
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import threading
+from collections.abc import Iterator
+
+from app.services.explainer_preview import PreviewBuffer
+
+MAX_LIVE_ATTEMPTS = 16
+
+
+class LiveReply:
+    """The fragment sink of one attempt, and the block read from it."""
+
+    __slots__ = ("_buffer",)
+
+    def __init__(self) -> None:
+        self._buffer = PreviewBuffer()
+
+    def __call__(self, fragment: str) -> None:
+        """The client's ``on_fragment``: one piece of text arrived."""
+        self._buffer.feed(fragment)
+
+    def read(self) -> dict[str, str] | None:
+        return self._buffer.wire()
+
+
+class LiveReplyRegistry:
+    """The bounded table of attempts whose reply is still arriving."""
+
+    def __init__(self, capacity: int = MAX_LIVE_ATTEMPTS) -> None:
+        self._lock = threading.Lock()
+        self._live: dict[str, LiveReply] = {}
+        self._capacity = capacity
+
+    def open(self, attempt_id: str) -> LiveReply:
+        """Start (or restart) the sink of one attempt.
+
+        Re-opening an id that is already live replaces it: a retry inside the same
+        session asks a different question, so the previous reply's sentences must
+        not survive into it.
+        """
+        live = LiveReply()
+        with self._lock:
+            while len(self._live) >= self._capacity:
+                if attempt_id in self._live and len(self._live) == 1:
+                    break
+                self._live.pop(next(iter(self._live)))
+            self._live[attempt_id] = live
+        return live
+
+    def read(self, attempt_id: str) -> dict[str, str] | None:
+        with self._lock:
+            live = self._live.get(attempt_id)
+        return None if live is None else live.read()
+
+    def read_sink(self, attempt_id: str) -> LiveReply | None:
+        """The sink itself, for a caller that must hand it to the model client."""
+        with self._lock:
+            return self._live.get(attempt_id)
+
+    def close(self, attempt_id: str) -> None:
+        with self._lock:
+            self._live.pop(attempt_id, None)
+
+    def size(self) -> int:
+        with self._lock:
+            return len(self._live)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._live.clear()
+
+
+registry = LiveReplyRegistry()
+
+_RUNNING: contextvars.ContextVar[LiveReply | None] = contextvars.ContextVar(
+    "live_reply_running", default=None
+)
+
+
+@contextlib.contextmanager
+def attempt(attempt_id: str) -> Iterator[LiveReply]:
+    """Own ``attempt_id``'s sink for the work done inside this block.
+
+    Opening, binding and closing happen together because an attempt that is open
+    but unbound, or bound but never closed, is a preview a panel can read after
+    the action it describes has ended.
+    """
+    live = registry.open(attempt_id)
+    token = _RUNNING.set(live)
+    try:
+        yield live
+    finally:
+        _RUNNING.reset(token)
+        registry.close(attempt_id)
+
+
+def running() -> LiveReply | None:
+    """The sink of the attempt executing on this thread, or ``None``."""
+    return _RUNNING.get()
+
+
+__all__ = [
+    "MAX_LIVE_ATTEMPTS",
+    "LiveReply",
+    "LiveReplyRegistry",
+    "attempt",
+    "registry",
+    "running",
+]

@@ -44,6 +44,19 @@ export interface ExplainerSession {
   finishedAt: string | null
 }
 
+/**
+ * 生成中可以先读到的第一段正文（#1230）。
+ *
+ * 只有两个字段，而且永远是正文的前缀：`title` 是模型已经写完的标题，`text` 是
+ * 已经成型、可以展示的正文段落。它不是讲解的投影——没有 artifact、没有来源、
+ * 没有 `complete` 标记；「这次生成结束了没有」只由会话的 `state` 回答，两处判断
+ * 会漂。取消、失败、发布之后它一律变成 `null`，已发布的正文仍从讲解读接口拿。
+ */
+export interface ExplainerPreview {
+  title: string
+  text: string
+}
+
 export interface ExplainerSessionTarget {
   learningUnitId?: string
   studyThreadId?: string
@@ -168,6 +181,27 @@ export async function cancelExplainerSession(
     ...(signal ? { signal } : {}),
   })
   return parse<ExplainerSession>(response, '取消讲解生成')
+}
+
+/**
+ * 读一次生成中的预览。
+ *
+ * 一条只读请求：不发起生成、不写库、不调用模型。会话已经收敛时后端回答
+ * `preview: null`——那时该读的是已发布的讲解，而不是一段还在长出来的文字。
+ */
+export async function readExplainerPreview(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<ExplainerPreview | null> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `${BASE}/${encodeURIComponent(sessionId)}/preview`,
+    ...(signal ? { signal } : {}),
+  })
+  const body = parse<{ preview?: ExplainerPreview | null }>(response, '读取讲解预览')
+  const preview = body.preview
+  if (!preview || typeof preview.text !== 'string' || !preview.text) return null
+  return { title: typeof preview.title === 'string' ? preview.title : '', text: preview.text }
 }
 
 /** 会话已收敛（不会再变）的判定：只有 `running` 还会前进。 */

@@ -1154,3 +1154,51 @@ describe('panePhaseLabel：标签用内容状态词，不用展开状态', () =>
     expect(panePhaseLabel('explain', 'failed')).toBe('失败')
   })
 })
+
+describe('生成中的首次内容预览（#1230）', () => {
+  it('只认生成中的预览：收敛之后迟到的读取不再写回正文', () => {
+    paneContentStore.beginExplainerGeneration(THREAD_ID)
+    paneContentStore.setExplainerPreview(THREAD_ID, { title: '二分查找', text: '取中点比较。' })
+    expect(paneContentStore.read(THREAD_ID).explain.preview).toEqual({
+      title: '二分查找',
+      text: '取中点比较。',
+    })
+
+    paneContentStore.resolveExplainerGeneration(THREAD_ID, explainer('新版本'))
+    paneContentStore.setExplainerPreview(THREAD_ID, { title: '二分查找', text: '迟到的正文。' })
+
+    expect(paneContentStore.read(THREAD_ID).explain.preview).toBeNull()
+  })
+
+  it('取消与失败都清掉预览，旧讲解仍然可读', () => {
+    paneContentStore.resolveExplainerRead(THREAD_ID, explainer('旧版本'))
+
+    paneContentStore.beginExplainerGeneration(THREAD_ID)
+    paneContentStore.setExplainerPreview(THREAD_ID, { title: 'T', text: '半句正文。' })
+    paneContentStore.cancelExplainerGeneration(THREAD_ID)
+    expect(paneContentStore.read(THREAD_ID).explain).toMatchObject({
+      phase: 'ready',
+      preview: null,
+    })
+
+    paneContentStore.beginExplainerGeneration(THREAD_ID)
+    paneContentStore.setExplainerPreview(THREAD_ID, { title: 'T', text: '半句正文。' })
+    paneContentStore.failExplainer(THREAD_ID, new Error('boom'), 'generate')
+    expect(paneContentStore.read(THREAD_ID).explain).toMatchObject({
+      phase: 'failed',
+      preview: null,
+    })
+    expect(
+      paneContentStore.read(THREAD_ID).explain.explainer?.artifact.document.summaryMarkdown,
+    ).toBe('旧版本')
+  })
+
+  it('新的一次生成从空预览开始，不沿用上一次的开头', () => {
+    paneContentStore.beginExplainerGeneration(THREAD_ID)
+    paneContentStore.setExplainerPreview(THREAD_ID, { title: '上一次', text: '上一次的开头。' })
+
+    paneContentStore.beginExplainerGeneration(THREAD_ID)
+
+    expect(paneContentStore.read(THREAD_ID).explain.preview).toBeNull()
+  })
+})

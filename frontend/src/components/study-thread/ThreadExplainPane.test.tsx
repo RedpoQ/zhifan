@@ -280,6 +280,85 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     expect(screen.queryByTestId('explainer-regenerating')).not.toBeInTheDocument()
   })
 
+  it('首次生成时先画出已经可以读的那一段，收敛后换成正式讲解（#1230）', async () => {
+    getExplanationMock.mockRejectedValue(new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404))
+    let resolveGenerate: (value: UnitExplainerResponse) => void = () => undefined
+    generateExplanationMock.mockImplementation(
+      (_input, options) =>
+        new Promise<UnitExplainerResponse>((resolve) => {
+          resolveGenerate = resolve
+          options?.onPreview?.({ title: '二分查找的边界', text: '取中点比较，按结果缩小范围。' })
+        }),
+    )
+
+    renderPane()
+    fireEvent.click(await screen.findByRole('button', { name: '生成本节讲解' }))
+
+    const preview = await screen.findByTestId('explainer-live-preview')
+    expect(within(preview).getByTestId('explainer-live-preview-title')).toHaveTextContent(
+      '二分查找的边界',
+    )
+    expect(within(preview).getByText('取中点比较，按结果缩小范围。')).toBeInTheDocument()
+    // 预览还没有经过正式校验：它不会被当成已发布的讲解，也不会挂沙箱 iframe。
+    expect(within(preview).queryByTitle(/讲解/u)).not.toBeInTheDocument()
+
+    resolveGenerate(explainerResponse('正式讲解正文'))
+
+    expect(await screen.findByText('正式讲解正文')).toBeInTheDocument()
+    expect(screen.queryByTestId('explainer-live-preview')).not.toBeInTheDocument()
+  })
+
+  it('生成中取消时预览立刻消失（#1230）', async () => {
+    getExplanationMock.mockRejectedValue(new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404))
+    cancelSessionMock.mockResolvedValue({
+      sessionId: 'exs_running',
+      state: 'cancelled',
+      artifactId: null,
+      artifactRevision: null,
+      forceInteractive: false,
+      regenerate: false,
+      errorCode: 'RUN_CANCELLED',
+      errorMessage: null,
+      createdAt: 't',
+      updatedAt: 't',
+      finishedAt: 't',
+    })
+    generateExplanationMock.mockImplementation(
+      (_input, options) =>
+        new Promise<UnitExplainerResponse>((_resolve, reject) => {
+          options?.onSession?.({
+            sessionId: 'exs_running',
+            state: 'running',
+            artifactId: null,
+            artifactRevision: null,
+            forceInteractive: false,
+            regenerate: false,
+            errorCode: null,
+            errorMessage: null,
+            createdAt: 't',
+            updatedAt: 't',
+            finishedAt: null,
+          })
+          options?.onPreview?.({ title: '二分查找的边界', text: '取中点比较。' })
+          options?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('讲解生成已取消。', 'AbortError')),
+          )
+        }),
+    )
+
+    renderPane()
+    fireEvent.click(await screen.findByRole('button', { name: '生成本节讲解' }))
+    const preview = await screen.findByTestId('explainer-live-preview')
+    expect(within(preview).getByText('取中点比较。')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('explainer-live-preview-cancel'))
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('explainer-live-preview')).not.toBeInTheDocument(),
+    )
+    expect(cancelSessionMock).toHaveBeenCalledWith('exs_running')
+  })
+
   it('取消生成会取消后端那次会话，而不只是停掉本地轮询', async () => {
     getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
     let abortSeen: AbortSignal | null = null

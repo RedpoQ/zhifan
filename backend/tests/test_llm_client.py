@@ -18,6 +18,7 @@ from app.services.llm_client import (
     LLMConfigurationError,
     LLMRequestError,
     LLMResponseError,
+    LLMTimeoutError,
     NotConfiguredLLMClient,
 )
 
@@ -721,3 +722,278 @@ class TestResponseFormat:
         captured = capsys.readouterr().out
         assert "has_response_format: True" in captured
         assert "response_format.type: json_object" in captured
+
+
+def _sse_response(fragments: list[str], *, content_type: str = "text/event-stream") -> httpx.Response:
+    body = "".join(
+        f"data: {json.dumps({'choices': [{'delta': {'content': f}}]}, ensure_ascii=False)}\n\n"
+        for f in fragments
+    ) + "data: [DONE]\n\n"
+    return httpx.Response(
+        status_code=200,
+        content=body.encode("utf-8"),
+        headers={"content-type": content_type},
+        request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+    )
+
+
+class _StreamingFake:
+    """``httpx.Client`` double that serves ``client.stream(...)``.
+
+    Real ``httpx`` returns a context manager whose value is the response, so the
+    double keeps that shape rather than handing back a response object directly:
+    a mock the real dependency never produces would let a wrong call pass.
+    """
+
+    def __init__(self, response: httpx.Response, **kwargs: Any) -> None:
+        self._response = response
+        self.kwargs = kwargs
+        self.streamed: list[dict[str, Any]] = []
+        self.posted: list[dict[str, Any]] = []
+
+    def __enter__(self) -> "_StreamingFake":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        return None
+
+    def stream(self, method: str, url: str, **kwargs: Any) -> "_StreamingFake":
+        self.streamed.append({"method": method, "url": url, **kwargs})
+        return self
+
+    def post(self, url: str, **kwargs: Any) -> httpx.Response:
+        self.posted.append({"url": url, **kwargs})
+        return self._response
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._response, name)
+
+
+class TestStreamingReply:
+    """#1230: one request, read as an event stream when the endpoint sends one."""
+
+    def test_an_event_stream_is_accumulated_into_the_reply(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = _StreamingFake(_sse_response(["二分", "查找", "每次比较中点。"]))
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_STRM0001", stream=True)
+
+        text = client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert text == "二分查找每次比较中点。"
+        assert len(fake.streamed) == 1, "one request, never a probe plus a retry"
+        assert fake.posted == []
+        assert fake.streamed[0]["json"]["stream"] is True
+
+    def test_an_endpoint_that_ignores_the_flag_is_read_from_the_same_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        response = httpx.Response(
+            status_code=200,
+            json={"choices": [{"message": {"content": "普通 JSON 答复"}}]},
+            headers={"content-type": "application/json"},
+            request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+        )
+        fake = _StreamingFake(response)
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_STRM0002", stream=True)
+
+        text = client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert text == "普通 JSON 答复"
+        assert len(fake.streamed) == 1
+        assert fake.posted == [], "no second request to discover the reply's shape"
+
+    def test_a_stream_reporting_a_failure_is_an_http_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        response = httpx.Response(
+            status_code=500,
+            content=b'{"error": "boom"}',
+            headers={"content-type": "text/event-stream"},
+            request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+        )
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", lambda **kw: _StreamingFake(response)
+        )
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_STRM0003", stream=True)
+
+        with pytest.raises(LLMRequestError) as excinfo:
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert excinfo.value.http_status == 500
+        assert isinstance(excinfo.value, LLMRequestError)
+
+    def test_a_refused_stream_is_one_failed_request_not_a_second_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A refusal is the answer: no second POST, no silent non-streaming resend."""
+        refusal = httpx.Response(
+            status_code=400,
+            content=b'{"error": "stream unsupported"}',
+            headers={"content-type": "application/json"},
+            request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+        )
+        fake = _StreamingFake(refusal)
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_STRM0004", stream=True)
+
+        with pytest.raises(LLMRequestError) as excinfo:
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert excinfo.value.http_status == 400
+        assert len(fake.streamed) == 1
+        assert fake.posted == [], "one action is one completion, never a hidden retry"
+
+    def test_fragments_are_joined_across_chunk_boundaries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A fragment may split a JSON token; only the joined text is meaningful."""
+        text = '{"title": "二分", "summaryMarkdown": "## 边界\\n\\n取中点比较。"}'
+        chunks = [text[:7], text[7:23], text[23:24], text[24:40], text[40:]]
+        fake = _StreamingFake(_sse_response(chunks))
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_GB7T2K3M", stream=True)
+
+        reply = client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert reply == text
+        assert json.loads(reply)["title"] == "二分"
+
+    def test_every_fragment_reaches_the_caller_sink_in_order(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The sink is the caller's: text only, in arrival order, once per fragment."""
+        seen: list[str] = []
+        fake = _StreamingFake(_sse_response(["二分", "查找", "每次比较中点。"]))
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        client = DeepSeekClient(
+            api_key="SI_SECRET_APIKEY_TC9WQ0LD",
+            stream=True,
+            on_fragment=seen.append,
+        )
+
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert seen == ["二分", "查找", "每次比较中点。"]
+
+    def test_a_sink_that_raises_cannot_change_the_reply(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Preview bookkeeping is the caller's problem; the reply is not its hostage."""
+        def sink(_fragment: str) -> None:
+            raise RuntimeError("caller bookkeeping failed")
+
+        fake = _StreamingFake(_sse_response(["二分", "查找"]))
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        client = DeepSeekClient(
+            api_key="SI_SECRET_APIKEY_M2X8H5RF", stream=True, on_fragment=sink
+        )
+
+        reply = client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert reply == "二分查找"
+
+    def test_a_stream_cut_off_before_it_finishes_is_an_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Half a reply is not a reply, even when the half is well-formed text."""
+        body = (
+            'data: {"choices": [{"delta": {"content": "{\\"title\\": \\"二分"}}]}\n\n'
+        )
+        response = httpx.Response(
+            status_code=200,
+            content=body.encode("utf-8"),
+            headers={"content-type": "text/event-stream"},
+            request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+        )
+        fake = _StreamingFake(response)
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_H6V1PN4S", stream=True)
+
+        with pytest.raises(LLMResponseError) as excinfo:
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert excinfo.value.rule == "stream_interrupted"
+        assert len(fake.streamed) == 1
+
+    def test_a_stream_that_ends_on_a_finish_reason_is_finished(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``[DONE]`` is not guaranteed; a declared finish reason also ends a reply."""
+        body = (
+            'data: {"choices": [{"delta": {"content": "二分查找"}, '
+            '"finish_reason": "stop"}]}\n\n'
+        )
+        response = httpx.Response(
+            status_code=200,
+            content=body.encode("utf-8"),
+            headers={"content-type": "text/event-stream"},
+            request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+        )
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", lambda **kw: _StreamingFake(response)
+        )
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_YW3J9E7A", stream=True)
+
+        reply = client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert reply == "二分查找"
+
+    def test_a_timeout_while_streaming_is_the_budget_timeout(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The action's registered timeout bounds the stream, not a second one."""
+        timeouts: list[float] = []
+
+        class _Slow(_StreamingFake):
+            def stream(self, method: str, url: str, **kwargs: Any) -> "_Slow":
+                raise httpx.ReadTimeout("too slow", request=None)
+
+        def factory(**kwargs: Any) -> _StreamingFake:
+            timeouts.append(kwargs["timeout"].read)
+            return _Slow(_sse_response(["二分"]))
+
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", factory)
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_KD8R2B6X", stream=True)
+
+        with pytest.raises(LLMTimeoutError):
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert timeouts == [BUDGET.timeout_seconds]
+
+    def test_an_empty_stream_reports_the_provider_verdict(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        body = (
+            'data: {"choices": [{"delta": {}, "finish_reason": "length"}]}\n\n'
+            "data: [DONE]\n\n"
+        )
+        response = httpx.Response(
+            status_code=200,
+            content=body.encode("utf-8"),
+            headers={"content-type": "text/event-stream"},
+            request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+        )
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", lambda **kw: _StreamingFake(response)
+        )
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_STRM0005", stream=True)
+
+        with pytest.raises(LLMResponseError, match="finish_reason=length"):
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+    def test_a_declared_non_streaming_client_still_sends_one_plain_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = _StreamingFake(_ok_response("普通答复"))
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_STRM0006", stream=False)
+
+        text = client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert text == "普通答复"
+        assert fake.streamed == []
+        assert len(fake.posted) == 1
+        assert fake.posted[0]["json"]["stream"] is False

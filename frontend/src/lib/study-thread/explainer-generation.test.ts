@@ -10,6 +10,7 @@ import {
   isSettledSession,
   isUnproductiveSession,
   pollExplainerSession,
+  readExplainerPreview,
   readExplainerSession,
   startExplainerSession,
   type ExplainerSession,
@@ -393,5 +394,112 @@ describe('一次生成的完整链路', () => {
       runExplainerGeneration({ learningUnitId: 'unit-1' }, { signal: controller.signal }),
     ).rejects.toThrow(/取消/u)
     expect(transport.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('生成中的首次内容预览（#1230）', () => {
+  /**
+   * 按路径排队而不是按调用顺序：轮询自己也在读会话，按顺序排队会让「第几个请求
+   * 是预览」取决于轮询节拍，那样的断言锁的是实现顺序，不是行为。
+   */
+  function route(handlers: {
+    session: unknown[]
+    preview?: () => unknown
+    explanation?: () => unknown
+  }) {
+    const remaining = [...handlers.session]
+    transport.send.mockImplementation(async (request: { path: string }) => {
+      if (request.path.endsWith('/preview')) {
+        return handlers.preview ? handlers.preview() : respond(200, { preview: null })
+      }
+      if (request.path === '/api/artifacts/explainers/sessions') return respond(200, session())
+      if (request.path === '/api/artifacts/explainers/sessions/exs_1') {
+        return respond(200, remaining.length > 1 ? remaining.shift() : remaining[0])
+      }
+      return respond(200, {})
+    })
+  }
+
+  const completed = () =>
+    session({ state: 'completed', artifactId: 'art_1', artifactRevision: 1, finishedAt: 't' })
+
+  it('预览打的是会话自己的预览路由，读不到正文就是 null', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, { preview: null }))
+
+    const preview = await readExplainerPreview('exs_1')
+
+    expect(transport.send).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/api/artifacts/explainers/sessions/exs_1/preview',
+    })
+    expect(preview).toBeNull()
+  })
+
+  it('预览只有标题与正文，空正文不算预览', async () => {
+    transport.send.mockResolvedValueOnce(
+      respond(200, { preview: { title: '二分查找', text: '取中点比较。' } }),
+    )
+    expect(await readExplainerPreview('exs_1')).toEqual({
+      title: '二分查找',
+      text: '取中点比较。',
+    })
+
+    transport.send.mockResolvedValueOnce(respond(200, { preview: { title: 'T', text: '' } }))
+    expect(await readExplainerPreview('exs_1')).toBeNull()
+  })
+
+  it('生成中把读到的预览交给调用方，收敛后再清空一次', async () => {
+    route({
+      session: [session(), completed()],
+      preview: () => respond(200, { preview: { title: '二分查找', text: '取中点比较。' } }),
+    })
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+    const previews: (string | null)[] = []
+
+    await runExplainerGeneration(
+      { studyThreadId: 'thread-1' },
+      { onPreview: p => previews.push(p?.text ?? null), intervalMs: 0 },
+    )
+
+    expect(previews[0]).toBe('取中点比较。')
+    expect(previews[previews.length - 1]).toBeNull()
+  })
+
+  it('预览读失败不影响这次生成，也不当成失败呈现', async () => {
+    route({
+      session: [session(), completed()],
+      preview: () => respond(500, { detail: { code: 'INTERNAL' } }),
+    })
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+    const previews: (string | null)[] = []
+
+    const result = await runExplainerGeneration(
+      { studyThreadId: 'thread-1' },
+      { onPreview: p => previews.push(p?.text ?? null), intervalMs: 0 },
+    )
+
+    expect(result.status).toBe('generated')
+    expect(previews).toEqual([null])
+  })
+
+  it('失败不留预览：失败文案与半句正文不能同时出现', async () => {
+    route({
+      session: [
+        session(),
+        session({ state: 'failed', errorCode: 'PROVIDER_UNAVAILABLE', finishedAt: 't' }),
+      ],
+      preview: () => respond(200, { preview: { title: '二分查找', text: '取中点比较。' } }),
+    })
+    const previews: (string | null)[] = []
+
+    await expect(
+      runExplainerGeneration(
+        { learningUnitId: 'unit-1' },
+        { onPreview: p => previews.push(p?.text ?? null), intervalMs: 0 },
+      ),
+    ).rejects.toBeInstanceOf(ExplainerGenerationUnproductive)
+
+    expect(previews[0]).toBe('取中点比较。')
+    expect(previews[previews.length - 1]).toBeNull()
   })
 })

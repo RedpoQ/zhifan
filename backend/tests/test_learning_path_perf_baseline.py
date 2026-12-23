@@ -223,6 +223,7 @@ def test_explainer_baseline_separates_no_model_cache_and_fake(tmp_path: Path) ->
         "cache_hit",
         "isolated_fake_model_generate",
         "isolated_fake_model_retry",
+        "isolated_fake_model_first_preview",
         "real_provider",
     } <= set(scenarios)
 
@@ -267,11 +268,35 @@ def test_explainer_baseline_separates_no_model_cache_and_fake(tmp_path: Path) ->
     assert "stageMetrics" not in real
     assert real["limitations"]
 
+    first_preview = scenarios["isolated_fake_model_first_preview"]
+    assert first_preview["status"] == "ISOLATED_MEASURED"
+    assert first_preview["measurementKind"] == "isolated_fake_model"
+    assert first_preview["modelMode"] == "isolated_fake"
+    assert first_preview["performanceClaim"] is False
+    assert first_preview["modelCalls"] == 2
+    landmarks = first_preview["milestones"]
+    assert set(landmarks) == {"previewMs", "finishMs"}
+    for block in landmarks.values():
+        assert block["runs"] == 2
+        assert block["p50Ms"] > 0 and block["p95Ms"] >= block["p50Ms"]
+        assert block["minMs"] <= block["p50Ms"] <= block["maxMs"]
+    assert landmarks["previewMs"]["p50Ms"] < landmarks["finishMs"]["p50Ms"], (
+        "the first block must be readable before the reply finishes"
+    )
+    assert all(
+        sample["milestones"]["previewMs"] < sample["milestones"]["finishMs"]
+        for sample in first_preview["samples"]
+    )
+    assert all(
+        sample["writeStatements"] > 0 for sample in first_preview["samples"]
+    ), "the finished reply still publishes"
+
     for name in (
         "no_model_miss",
         "cache_hit",
         "isolated_fake_model_generate",
         "isolated_fake_model_retry",
+        "isolated_fake_model_first_preview",
     ):
         scenario = scenarios[name]
         assert REQUIRED_STAGES <= set(scenario["stageMetrics"])
