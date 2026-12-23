@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, BookmarkPlus, Bot, Check, CheckCircle2, Copy, FilePlus2, HelpCircle, Send } from 'lucide-react'
+import { ArrowDown, BookmarkPlus, Bot, Check, CheckCircle2, Copy, FilePlus2 } from 'lucide-react'
 import { useLocation, useMatch, useNavigate } from 'react-router-dom'
 
 import { AgentConversationArtifacts } from '@/components/layout/AgentConversationArtifacts'
@@ -14,11 +14,7 @@ import { Dialog } from '@/components/ui/dialog'
 import { Icon } from '@/components/ui/icon'
 import { MarkdownText } from '@/components/ui/markdown-text'
 import { Spinner } from '@/components/ui/spinner'
-import {
-  extractCoachFollowUpOptions,
-  formatFollowUpReply,
-  type CoachFollowUpOption,
-} from '@/lib/agent/follow-up-options'
+import { parseCoachFollowUp } from '@/lib/agent/follow-up-options'
 import {
   agentSession,
   isFinishedMessage,
@@ -32,7 +28,6 @@ import { suggestedPrompts } from '@/lib/agent/suggested-prompts'
 import { isLearnerVisibleToolAction } from '@/lib/agent/tool-actions'
 import { coachThreadReady, useAgentSession } from '@/lib/agent/use-agent-session'
 import { TERMINAL_RUN_STATES, type CoachReviewBasis, type RunState } from '@/lib/clients/agent'
-import { runBlocksSending } from '@/lib/clients/agent-runs'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import { displayUserAgentMessage } from '@/lib/study-thread/pitfall-notes'
 import {
@@ -44,191 +39,31 @@ import { useStreamingAutoscroll } from '@/lib/use-streaming-autoscroll'
 import { reportTabTitle } from '@/components/workspace-host/tab-titles'
 import { artifactContentRef, openContent } from '@/lib/workspace/open-content'
 
-/** 教练追问快捷作答条：识别 A/B/C/D 选项后支持点选、补充理由并一键发送或填入输入框。 */
-function CoachFollowUpQuickReply({
-  options,
-  disabled,
-  onSend,
-  onFillDraft,
-  onExpandReason,
-}: {
-  options: CoachFollowUpOption[]
-  disabled: boolean
-  onSend: (text: string) => void
-  onFillDraft: (text: string) => void
-  onExpandReason?: () => void
-}) {
-  const [selectedKey, setSelectedKey] = useState<string | null>(null)
-  const [reason, setReason] = useState('')
-  const reasonBarRef = useRef<HTMLDivElement | null>(null)
-  const reasonInputRef = useRef<HTMLInputElement | null>(null)
-  const onExpandReasonRef = useRef(onExpandReason)
-
-  useEffect(() => {
-    onExpandReasonRef.current = onExpandReason
-  }, [onExpandReason])
-
-  useEffect(() => {
-    if (!selectedKey) return
-    reasonInputRef.current?.focus({ preventScroll: true })
-    if (typeof reasonBarRef.current?.scrollIntoView === 'function') {
-      reasonBarRef.current.scrollIntoView({ block: 'nearest' })
-    }
-    onExpandReasonRef.current?.()
-  }, [selectedKey])
-
-  function handleConfirmSend() {
-    if (!selectedKey || disabled) return
-    const payload = formatFollowUpReply(selectedKey, reason)
-    setSelectedKey(null)
-    setReason('')
-    onSend(payload)
-  }
-
-  function handleFillDraft() {
-    if (!selectedKey) return
-    const payload = formatFollowUpReply(selectedKey, reason)
-    setSelectedKey(null)
-    setReason('')
-    onFillDraft(payload)
-  }
-
-  return (
-    <div
-      data-testid="coach-followup-options"
-      className="space-y-2 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-3"
-    >
-      <p className="text-xs font-medium text-[var(--secondary)]">快捷作答</p>
-      <div className="flex flex-wrap items-center gap-2">
-        {options.map((option) => {
-          const active = selectedKey === option.key
-          return (
-            <button
-              key={option.key}
-              type="button"
-              disabled={disabled}
-              title={option.text}
-              aria-pressed={active}
-              data-testid={`coach-followup-option-${option.key}`}
-              onClick={() => setSelectedKey(active ? null : option.key)}
-              className={
-                active
-                  ? 'inline-flex max-w-full items-center gap-1 rounded-control border border-[var(--primary)] bg-[var(--brand-blue-soft)] px-2 py-1 text-left text-xs font-medium text-[var(--primary)] transition-colors duration-[var(--duration-micro)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:opacity-50'
-                  : 'inline-flex max-w-full items-center gap-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-left text-xs font-medium text-[var(--ink)] transition-colors duration-[var(--duration-micro)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:opacity-50'
-              }
-            >
-              <span className="shrink-0 font-semibold">选 {option.key}</span>
-              <span className="truncate font-normal text-[var(--secondary)]">{option.shortLabel}</span>
-            </button>
-          )
-        })}
-        <button
-          type="button"
-          disabled={disabled}
-          data-testid="coach-followup-hint"
-          onClick={() => onSend('我不确定，请给我一点提示，不要直接给答案。')}
-          className="inline-flex items-center gap-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs font-normal text-[var(--secondary)] transition-colors duration-[var(--duration-micro)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:opacity-50"
-        >
-          <Icon icon={HelpCircle} className="size-3.5" iconClassName="size-3.5" />
-          不确定，给我提示
-        </button>
-      </div>
-      {selectedKey ? (
-        <div
-          ref={reasonBarRef}
-          data-testid="coach-followup-reason-bar"
-          className="space-y-2 border-t border-[var(--border-soft)] pt-2"
-        >
-          <input
-            ref={reasonInputRef}
-            type="text"
-            value={reason}
-            disabled={disabled}
-            aria-label={`补充选择 ${selectedKey} 的理由`}
-            placeholder={`已选 ${selectedKey}，可补充理由（选填）…`}
-            onChange={(event) => setReason(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault()
-                handleConfirmSend()
-              } else if (event.key === 'Escape') {
-                event.stopPropagation()
-                setSelectedKey(null)
-              }
-            }}
-            className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-xs text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="primary"
-              data-testid="coach-followup-submit"
-              disabled={disabled}
-              className="h-8 min-h-0 px-3 text-xs"
-              onClick={handleConfirmSend}
-            >
-              <Icon icon={Send} className="size-3.5" iconClassName="size-3.5" />
-              <span>{`发送「选 ${selectedKey.trim()}」`}</span>
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              data-testid="coach-followup-fill"
-              className="h-8 min-h-0 px-3 text-xs"
-              onClick={handleFillDraft}
-            >
-              填入输入框
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-8 min-h-0 px-2 text-xs"
-              onClick={() => {
-                setSelectedKey(null)
-                setReason('')
-              }}
-            >
-              取消
-            </Button>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 /** 当前对话的一条消息；助手消息按 run 的真实终态标注，不冒充完成。 */
 function MessageBubble({
   message,
   isFirst,
   isLatestAssistant,
-  canQuickReply,
   routeThreadId,
   onSaveNote,
-  onQuickSend,
-  onFillDraft,
-  onExpandQuickReply,
   onCaptureCheckpoint,
 }: {
   message: AgentMessage
   isFirst: boolean
   isLatestAssistant: boolean
-  canQuickReply: boolean
   routeThreadId: string | null
   onSaveNote: (message: AgentMessage) => void
-  onQuickSend: (text: string) => void
-  onFillDraft: (text: string) => void
-  onExpandQuickReply?: () => void
   onCaptureCheckpoint?: ((quote: string) => void) | null
 }) {
   const label = messageStateLabel(message)
   const isAssistant = message.role === 'assistant'
   const finished = isFinishedMessage(message)
   const [copied, setCopied] = useState(false)
-  const followUpOptions = useMemo(
-    () => (isAssistant && isLatestAssistant && finished ? extractCoachFollowUpOptions(message.content) : []),
-    [finished, isAssistant, isLatestAssistant, message.content],
+  const parsed = useMemo(
+    () => (isAssistant ? parseCoachFollowUp(message.content) : null),
+    [isAssistant, message.content],
   )
+  const displayContent = parsed ? parsed.displayContent : message.content
 
   function handleCopy() {
     const text = message.content.trim()
@@ -263,7 +98,7 @@ function MessageBubble({
       <span className="sr-only">知返</span>
       <MarkdownText
         className="space-y-3 break-words text-sm leading-[1.75] text-[var(--ink)]"
-        text={message.content}
+        text={displayContent}
       />
       {label ? (
         <p
@@ -277,16 +112,6 @@ function MessageBubble({
         <CoachRecommendations
           recommendations={message.recommendations}
           routeThreadId={routeThreadId}
-        />
-      ) : null}
-      {followUpOptions.length > 0 ? (
-        <CoachFollowUpQuickReply
-          key={message.id}
-          options={followUpOptions}
-          disabled={!canQuickReply}
-          onSend={onQuickSend}
-          onFillDraft={onFillDraft}
-          onExpandReason={onExpandQuickReply}
         />
       ) : null}
       {finished && message.content.trim() ? (
@@ -530,13 +355,21 @@ function reviewBasisNotice(
 /** 单独按 runId 挂载的流式正文：每轮新对话从 0 字顺滑显现，不受上一轮长度残留影响。 */
 function StreamingReply({ text, active }: { text: string; active: boolean }) {
   const displayed = useSmoothStreamText(text, active)
-  if (!displayed) return null
+  const parsed = useMemo(() => parseCoachFollowUp(displayed), [displayed])
+  if (!parsed.displayContent && !parsed.streamingBlock) return null
   return (
-    <div className="chat-turn-enter min-w-0 text-[var(--ink)]" data-testid="agent-reply">
-      <MarkdownText
-        className="space-y-3 break-words text-sm leading-[1.75] text-[var(--ink)]"
-        text={displayed}
-      />
+    <div className="chat-turn-enter min-w-0 space-y-2 text-[var(--ink)]" data-testid="agent-reply">
+      {parsed.displayContent ? (
+        <MarkdownText
+          className="space-y-3 break-words text-sm leading-[1.75] text-[var(--ink)]"
+          text={parsed.displayContent}
+        />
+      ) : null}
+      {parsed.streamingBlock ? (
+        <p role="status" className="text-detail text-[var(--secondary)]">
+          正在整理互动提问卡…
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -558,7 +391,6 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
     restoring,
     conversationId,
     run: snapshot,
-    sending,
     context,
     activeReviewBasis,
     toolActions,
@@ -615,13 +447,6 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
 
   // 终态判据与服务端常量同源（`TERMINAL_RUN_STATES`），不再另写一份枚举。
   const canStop = Boolean(visibleSnapshot && !TERMINAL_RUN_STATES.has(visibleSnapshot.state))
-  const canQuickReply = !(
-    sending ||
-    runBlocksSending(visibleSnapshot) ||
-    context.loading ||
-    context.stale ||
-    Boolean(context.error)
-  )
   const visibleToolActions = toolActions.filter(isLearnerVisibleToolAction)
 
   const { autoScrollPaused, handleScroll, scrollToBottom } = useStreamingAutoscroll({
@@ -714,17 +539,8 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
               message={message}
               isFirst={index === 0}
               isLatestAssistant={message.id === latestAssistantId}
-              canQuickReply={canQuickReply}
               routeThreadId={routeThreadId}
               onSaveNote={(item) => agentSession.openNoteDraft(item)}
-              onQuickSend={(text) => {
-                void agentSession.send(text)
-              }}
-              onFillDraft={(text) => {
-                agentSession.setDraft(text)
-                document.getElementById('agent-input')?.focus()
-              }}
-              onExpandQuickReply={scrollToBottom}
               onCaptureCheckpoint={
                 inThread && activeThreadMatches ? bridge.onCaptureCheckpoint : null
               }
