@@ -639,3 +639,44 @@ def test_readability_is_resolved_for_the_page_only(
     assert len(today.recoverable) == 5
     assert resolved == [f"u{index:02d}" for index in range(5)]
     assert today.identity["scope"]["recoverableConsumed"] == 12
+
+
+def test_the_page_size_does_not_move_the_queue_stamp(db_path: Path) -> None:
+    """The applied limit decides what is shown, never which facts were read.
+
+    The slot that crosses the page boundary must keep one identity token, or a
+    different ``limit`` over the same retained slots would change the stamp.
+    """
+    slots = [
+        (PAST, f"release:u{index:02d}", f"u{index:02d}", "特征值")
+        for index in range(12)
+    ]
+
+    four = review_recovery.assemble_today_queue(
+        _connection(db_path),
+        ranked=[],
+        recoverable_slots=slots,
+        comparison_cache={},
+        reviewed_count=0,
+        limit=4,
+        now=NOW,
+    )
+    five = review_recovery.assemble_today_queue(
+        _connection(db_path),
+        ranked=[],
+        recoverable_slots=slots,
+        comparison_cache={},
+        reviewed_count=0,
+        limit=5,
+        now=NOW,
+    )
+
+    assert [entry.card_id for entry in four.recoverable] == [
+        f"release:u{index:02d}" for index in range(4)
+    ]
+    assert [entry.card_id for entry in five.recoverable] == [
+        f"release:u{index:02d}" for index in range(5)
+    ]
+    assert four.identity["scope"]["limit"] == 4
+    assert five.identity["scope"]["limit"] == 5
+    assert four.identity["stamp"] == five.identity["stamp"]

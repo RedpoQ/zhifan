@@ -291,7 +291,8 @@ def cut_recoverable_tokens(
     Readability is deliberately not resolved here: ``canRead`` and ``reason``
     follow from the revision the token already names, and resolving them for
     every retained card costs one evidence read per block per card on the text
-    formats. The row is not published, so only its identity can move a stamp.
+    formats. The token shape is the same one a reported row uses, so the page
+    size never moves the stamp.
     """
     tokens: list[dict[str, Any]] = []
     for due_at, card_id, unit_id, _unit_title in slots:
@@ -299,7 +300,6 @@ def cut_recoverable_tokens(
         tokens.append(
             {
                 "kind": "recoverable",
-                "cut": True,
                 "cardId": card_id,
                 "learningUnitId": unit_id,
                 "documentId": None if unit is None else str(unit["document_id"]),
@@ -335,6 +335,10 @@ def queue_tokens(
     its tokens describe that page; unlike the due rows, a hidden extra item
     changes nothing else in the payload.
 
+    Every retained-material row carries the same identity token whether the
+    page reports it or cuts it, so ``scope.limit`` stays outside the hash and
+    readability stays in the payload rather than in the fingerprint.
+
     Two facts stay out and are declared instead: how many targets were already
     reviewed today (``scope.reviewedCount``), which moves the capacity and so the
     page without being an identity of a row, and the order the caller ranked the
@@ -366,8 +370,6 @@ def queue_tokens(
             "documentId": entry.document_id,
             "dueAt": entry.due_at,
             "contentRevisionId": entry.content_revision_id,
-            "reason": entry.reason,
-            "canRead": entry.can_read,
         }
         for entry in recoverable
     )
