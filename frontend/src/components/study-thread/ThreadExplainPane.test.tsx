@@ -1193,7 +1193,9 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
   })
 
   it('未生成讲解前隐藏「换种直觉讲」快捷芯片，生成后恢复展示 (#1221)', async () => {
-    getExplanationMock.mockResolvedValueOnce(null)
+    getExplanationMock.mockRejectedValueOnce(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
     const { unmount } = renderPane(false)
     const bar = await screen.findByTestId('explain-coach-quick-actions')
     await waitFor(() => {
