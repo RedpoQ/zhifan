@@ -880,7 +880,9 @@ export function ThreadExplainPane({
         <div className="flex flex-wrap items-center gap-2" data-testid="explain-coach-quick-actions">
           <span className="mr-1 text-xs text-[var(--muted)]">问教练：</span>
           {[
-            { label: '换种直觉讲', prompt: `关于「${thread.title || thread.problemStatement}」，能换一个更直观的例子或类比再讲一遍吗？` },
+            ...(explainer || showingSelected
+              ? [{ label: '换种直觉讲', prompt: `关于「${thread.title || thread.problemStatement}」，能换一个更直观的例子或类比再讲一遍吗？` }]
+              : []),
             { label: '举个边界反例', prompt: `关于「${thread.title || thread.problemStatement}」，最容易混淆的边界情况或反例是什么？` },
             { label: '带我推一遍', prompt: `能一步步带我从头推导一遍「${thread.title || thread.problemStatement}」吗？每步只问我一个问题。` },
           ].map((item) => (

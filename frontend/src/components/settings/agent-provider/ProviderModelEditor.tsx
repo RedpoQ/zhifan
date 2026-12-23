@@ -216,7 +216,13 @@ export function ProviderModelEditor({
       {visibleCandidates.length > 0 ? (
         <div className="space-y-2">
           <p className="text-xs text-[var(--secondary)]">
-            {normalized ? `匹配「${query.trim()}」的推荐模型` : '推荐模型'}
+            {modelsVerified
+              ? normalized
+                ? `匹配「${query.trim()}」的可用模型`
+                : '可用模型列表'
+              : normalized
+                ? `匹配「${query.trim()}」的推荐模型`
+                : '推荐模型'}
             <span className="ml-1">（点击「+」启用，不会自动启用）</span>
           </p>
           <div

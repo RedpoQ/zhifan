@@ -101,21 +101,25 @@ type Load<T> = { status: 'pending' } | { status: 'failed' } | { status: 'ready';
 
 // 每个分组独立加载。部分资料不可读时仍可进入计划、学习记录或其他练习。
 function Collection<T>({ title, load, actions, description, onLoaded, children }: {
-  title: string; load: () => Promise<T>; actions?: ReactNode; description?: ReactNode
+  title: string; load: (signal?: AbortSignal) => Promise<T>; actions?: ReactNode; description?: ReactNode
   onLoaded?: (data: T) => void; children: (data: T) => ReactNode
 }) {
   const [state, setState] = useState<Load<T>>({ status: 'pending' })
   const [retry, setRetry] = useState(0)
   useEffect(() => {
+    const controller = new AbortController()
     let current = true
-    load().then((data) => {
+    load(controller.signal).then((data) => {
       if (!current) return
       setState({ status: 'ready', data })
       onLoaded?.(data)
     }).catch(() => {
-      if (current) setState({ status: 'failed' })
+      if (current && !controller.signal.aborted) setState({ status: 'failed' })
     })
-    return () => { current = false }
+    return () => {
+      current = false
+      controller.abort()
+    }
   }, [load, retry, onLoaded])
   return <section aria-label={title} className="space-y-2">
     <div className="flex min-h-6 flex-wrap items-center justify-between gap-1 pl-1">
@@ -144,6 +148,7 @@ function Empty({ query, children }: { query: string; children: ReactNode }) {
 }
 
 function loadTopics() { return listStudyThreads({ limit: 40 }) }
+function loadGoalsList(signal?: AbortSignal) { return listGoals({ signal }) }
 
 /** 练习页首屏只预览几条：完整队列仍在「今天」与到期复习页。 */
 const PRACTICE_PREVIEW_LIMIT = TODAY_REVIEW_PREVIEW_LIMIT
@@ -160,11 +165,11 @@ type PracticeDueReviewsData = {
   otherReviewsFailed: boolean
 }
 
-async function loadDueReviews(): Promise<PracticeDueReviewsData> {
+async function loadDueReviews(signal?: AbortSignal): Promise<PracticeDueReviewsData> {
   const [dueRes, checkRes, sessionRes] = await Promise.allSettled([
-    getTodayReviews({ limit: PRACTICE_PREVIEW_LIMIT }),
-    listTodayChecks({ limit: TODAY_CHECK_FETCH_LIMIT }),
-    listReviewSessions({ states: TODAY_REVIEW_STATES, limit: TODAY_SESSION_FETCH_LIMIT }),
+    getTodayReviews({ limit: PRACTICE_PREVIEW_LIMIT, signal }),
+    listTodayChecks({ limit: TODAY_CHECK_FETCH_LIMIT, signal }),
+    listReviewSessions({ states: TODAY_REVIEW_STATES, limit: TODAY_SESSION_FETCH_LIMIT, signal }),
   ])
   if (
     dueRes.status === 'rejected' &&
@@ -263,7 +268,7 @@ export function MaterialsPage() {
         </div> : <Empty query={query}>在「今天」输入问题，就能开始一个自由课题。</Empty>
       }}
     </Collection>
-    <Collection title="学习计划" load={listGoals} actions={<Link className={MORE} to={GOALS_PATH}>目标与计划</Link>}>
+    <Collection title="学习计划" load={loadGoalsList} actions={<Link className={MORE} to={GOALS_PATH}>目标与计划</Link>}>
       {({ goals }) => {
         const rows = goals.filter((g) => [g.shortName, g.name].join(' ').toLowerCase().includes(query))
         return rows.length ? <div className={GROUP}>
@@ -294,6 +299,10 @@ export function PracticePage() {
   const [creatingId, setCreatingId] = useState<string | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
   const [duePresence, setDuePresence] = useState<DuePresence>('pending')
+  const [dueMatchKeys, setDueMatchKeys] = useState<{ threadIds: Set<string>; titles: Set<string> }>({
+    threadIds: new Set(),
+    titles: new Set(),
+  })
   const [quizThreads, setQuizThreads] = useState<StudyThreadSummary[]>([])
   const [continuationProgress, setContinuationProgress] =
     useState<ContinuationProgressState | null>(null)
@@ -304,6 +313,16 @@ export function PracticePage() {
     if (data.queue.previewCount > 0) setDuePresence('due')
     else if (data.dueCardsFailed || data.otherReviewsFailed) setDuePresence('failed')
     else setDuePresence('none')
+    const threadIds = new Set<string>()
+    const titles = new Set<string>()
+    for (const check of data.queue.dueChecks) {
+      if (check.threadId) threadIds.add(check.threadId)
+      titles.add(scopeLabel(check))
+    }
+    for (const session of data.queue.unscheduledSessions) {
+      titles.add(scopeLabel(session))
+    }
+    setDueMatchKeys({ threadIds, titles })
   }, [])
   const handleQuizThreadsLoaded = useCallback(
     (data: Awaited<ReturnType<typeof loadQuizThreads>>) => setQuizThreads(data.threads),
@@ -462,7 +481,7 @@ export function PracticePage() {
       title="巩固测验"
       load={loadQuizThreads}
       onLoaded={handleQuizThreadsLoaded}
-      description={<span data-testid="practice-continuation-note">接着练：从最近的学习继续巩固。</span>}
+      description={<span data-testid="practice-continuation-note">接着练：针对学习线程做题巩固（独立于上方到期复习）。</span>}
       actions={<Link to="/threads" className={MORE}>全部记录</Link>}
     >
       {({ threads }) => threads.length ? <div className={GROUP} data-testid="practice-quiz-threads">
@@ -470,11 +489,15 @@ export function PracticePage() {
           const progress = index === 0 && continuationProgress?.threadId === t.id &&
             continuationProgress.status === 'ready' ? continuationProgress.progress : null
           const target = practiceThreadTarget(t, progress)
+          const title = t.title || t.problemStatement
           const parts: string[] = []
+          if (dueMatchKeys.threadIds.has(t.id) || dueMatchKeys.titles.has(title)) {
+            parts.push('与上方到期复习独立计次')
+          }
           if (progress) parts.push(`已作答 ${progress.answeredCount} / ${progress.totalItems} 题`)
           const baseDetail = t.nextAction || t.checkpointSummary
           if (baseDetail) parts.push(baseDetail)
-          return <CollectionRow key={t.id} to={target.to} title={t.title || t.problemStatement}
+          return <CollectionRow key={t.id} to={target.to} title={title}
             detail={parts.join(' · ') || null} action={target.action} primary={(duePresence === 'none' || duePresence === 'failed') && index === 0} />
         })}
       </div> : <Empty query="">在「今天」输入问题开始学习后，这里会出现对应的巩固测验。</Empty>}
