@@ -234,7 +234,8 @@ export function ConceptMapCanvas({
 
   const handleStageKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.target !== event.currentTarget) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
       if (event.key === '+' || event.key === '=') {
         event.preventDefault()
         handleZoomIn()
@@ -308,6 +309,7 @@ export function ConceptMapCanvas({
         ref={stageRef}
         className="concept-map-stage"
         role="group"
+        tabIndex={0}
         aria-label="学习地图画布"
         data-testid="concept-map-canvas"
         data-focus-concept-id={focusConceptId ?? ''}
