@@ -74,6 +74,7 @@ class ConnectionProbe:
     auth: ProviderAuthReadiness | None = None
     chat_verified: bool = False
     chat_http_status: int | None = None
+    chat_latency_ms: int | None = None
     chat_message: str = ""
     chat_error_code: str | None = None
     provider_id: str = ""
@@ -96,6 +97,7 @@ class ConnectionProbe:
             "message": self.message,
             "chatVerified": self.chat_verified,
             "chatHttpStatus": self.chat_http_status,
+            "chatLatencyMs": self.chat_latency_ms,
             "chatMessage": self.chat_message,
             "chatErrorCode": self.chat_error_code,
             "providerId": self.provider_id,
@@ -123,6 +125,7 @@ class ChatVerification:
     error_code: str | None
     #: The chat request URL, when one was attempted (``""`` when none was).
     endpoint: str = ""
+    latency_ms: int | None = None
 
 
 def probe_connection(
@@ -248,6 +251,7 @@ def probe_connection(
                 auth=readiness,
                 chat_verified=chat.verified,
                 chat_http_status=chat.http_status,
+                chat_latency_ms=chat.latency_ms,
                 chat_message=chat.message,
                 chat_error_code=chat.error_code,
                 provider_id=config.id,
@@ -444,8 +448,10 @@ def _chat_probe(
             ),
             error_code=failure.domain_code,
             endpoint=endpoint,
+            latency_ms=max(0, int((failed_at - started_at).total_seconds() * 1000)),
         )
     ended_at = clock()
+    chat_latency_ms = max(0, int((ended_at - started_at).total_seconds() * 1000))
     status = response.status_code
     if status < 400:
         _record_probe_result(
@@ -461,6 +467,7 @@ def _chat_probe(
             message=f"HTTP {status}，对话可用",
             error_code=None,
             endpoint=endpoint,
+            latency_ms=chat_latency_ms,
         )
     failure = classify_provider_error(
         message=upstream_error_text(response),

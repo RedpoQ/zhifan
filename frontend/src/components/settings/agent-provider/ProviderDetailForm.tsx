@@ -475,6 +475,51 @@ export function ProviderDetailForm({
         ) : null}
       </div>
 
+      {probe ? (
+        <div className="space-y-2">
+          <p
+            role="status"
+            data-testid="detail-probe"
+            data-reachable={probe.status === 'done' ? String(probe.result.reachable) : undefined}
+            data-chat-verified={
+              probe.status === 'done' ? String(probe.result.chatVerified ?? 'unknown') : undefined
+            }
+            className={`rounded-card px-4 py-3 text-sm ${
+              probe.status === 'testing'
+                ? 'bg-[var(--surface-soft)] text-[var(--secondary)]'
+                : probeTone === 'ok'
+                  ? 'bg-[var(--success-bg)] text-[var(--success-text)]'
+                  : probeTone === 'warn'
+                    ? 'bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                    : 'bg-[var(--error-bg)] text-[var(--error-text)]'
+            }`}
+          >
+            {probe.status === 'testing'
+              ? probe.mode === 'chat'
+                ? '正在发送轻量对话验证…'
+                : '正在读取这个地址的模型列表…'
+              : probe.status === 'done'
+                ? describeConnectionTest(probe.result)
+                : `连接测试失败：${probe.message}`}
+          </p>
+          {/* 失败不是终点：地址或密钥改完想再试一次，不用刷新页面（#413）。 */}
+          {probe.status !== 'testing' &&
+          (probe.status === 'error' || !probe.result.reachable) ? (
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-8 min-h-0 px-3 text-xs"
+              disabled={saving || deleting}
+              onClick={() =>
+                probeTarget() === 'stored' ? void runProbe(false) : void runDraftProbe(values)
+              }
+            >
+              重新获取模型
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* 名称（仅新建自定义或需要修改时重点编辑） */}
       {!preset ? (
         <div>
@@ -701,51 +746,6 @@ export function ProviderDetailForm({
               : null}
           </span>
         </p>
-      ) : null}
-
-      {probe ? (
-        <div className="space-y-2">
-          <p
-            role="status"
-            data-testid="detail-probe"
-            data-reachable={probe.status === 'done' ? String(probe.result.reachable) : undefined}
-            data-chat-verified={
-              probe.status === 'done' ? String(probe.result.chatVerified ?? 'unknown') : undefined
-            }
-            className={`rounded-card px-4 py-3 text-sm ${
-              probe.status === 'testing'
-                ? 'bg-[var(--surface-soft)] text-[var(--secondary)]'
-                : probeTone === 'ok'
-                  ? 'bg-[var(--success-bg)] text-[var(--success-text)]'
-                  : probeTone === 'warn'
-                    ? 'bg-[var(--warning-bg)] text-[var(--warning-text)]'
-                    : 'bg-[var(--error-bg)] text-[var(--error-text)]'
-            }`}
-          >
-            {probe.status === 'testing'
-              ? probe.mode === 'chat'
-                ? '正在发送轻量对话验证…'
-                : '正在读取这个地址的模型列表…'
-              : probe.status === 'done'
-                ? describeConnectionTest(probe.result)
-                : `连接测试失败：${probe.message}`}
-          </p>
-          {/* 失败不是终点：地址或密钥改完想再试一次，不用刷新页面（#413）。 */}
-          {probe.status !== 'testing' &&
-          (probe.status === 'error' || !probe.result.reachable) ? (
-            <Button
-              type="button"
-              variant="secondary"
-              className="h-8 min-h-0 px-3 text-xs"
-              disabled={saving || deleting}
-              onClick={() =>
-                probeTarget() === 'stored' ? void runProbe(false) : void runDraftProbe(values)
-              }
-            >
-              重新获取模型
-            </Button>
-          ) : null}
-        </div>
       ) : null}
 
       <div className="sticky bottom-0 z-10 -mx-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-soft)] bg-[var(--panel-bg)] px-5 py-3 sm:-mx-6 sm:px-6">

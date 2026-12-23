@@ -424,6 +424,7 @@ def test_a_probe_that_can_chat_reports_the_chat_as_verified(
     assert body["reachable"] is True
     assert body["chatVerified"] is True
     assert body["chatHttpStatus"] == 200
+    assert isinstance(body["chatLatencyMs"], int) and body["chatLatencyMs"] >= 0
     assert body["chatErrorCode"] is None
     assert body["chatMessage"] == "HTTP 200，对话可用"
     assert body["message"] == "HTTP 200，对话可用"

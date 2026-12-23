@@ -911,7 +911,7 @@ describe('ConceptMapPage (#1158)', () => {
     fireEvent.click(difficulty)
 
     const confirmed = screen.getByTestId('concept-map-filter-confirmed-source')
-    expect(confirmed).toHaveTextContent('只看已确认来源（2）')
+    expect(confirmed).toHaveTextContent('只看有资料或笔记来源（2）')
     fireEvent.click(confirmed)
     expect(
       screen.getAllByTestId('concept-node').map((node) => node.getAttribute('data-concept-id')),
