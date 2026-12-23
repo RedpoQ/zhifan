@@ -283,11 +283,41 @@ def read_recoverable_review_card(
         )
 
 
+def cut_recoverable_tokens(
+    conn: sqlite3.Connection, slots: Sequence[tuple]
+) -> list[dict[str, Any]]:
+    """Identity of the retained-material rows the page cut removed.
+
+    Readability is deliberately not resolved here: ``canRead`` and ``reason``
+    follow from the revision the token already names, and resolving them for
+    every retained card costs one evidence read per block per card on the text
+    formats. The token shape is the same one a reported row uses, so the page
+    size never moves the stamp.
+    """
+    tokens: list[dict[str, Any]] = []
+    for due_at, card_id, unit_id, _unit_title in slots:
+        unit = get_learning_unit(conn, unit_id)
+        tokens.append(
+            {
+                "kind": "recoverable",
+                "cardId": card_id,
+                "learningUnitId": unit_id,
+                "documentId": None if unit is None else str(unit["document_id"]),
+                "contentRevisionId": (
+                    None if unit is None else str(unit["content_revision_id"])
+                ),
+                "dueAt": due_at,
+            }
+        )
+    return tokens
+
+
 def queue_tokens(
     *,
     ranked: Sequence[tuple],
     recoverable: Sequence[RecoverableReview],
     needs_review: Sequence[Any],
+    cut_recoverable: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """The identity of every row the queue read consumed, reported or not.
 
@@ -304,6 +334,15 @@ def queue_tokens(
     its owner (``today_needs_review``) and has no daily capacity of its own, so
     its tokens describe that page; unlike the due rows, a hidden extra item
     changes nothing else in the payload.
+
+    Every retained-material row carries the same identity token whether the
+    page reports it or cuts it, so ``scope.limit`` stays outside the hash and
+    readability stays in the payload rather than in the fingerprint.
+
+    Two facts stay out and are declared instead: how many targets were already
+    reviewed today (``scope.reviewedCount``), which moves the capacity and so the
+    page without being an identity of a row, and the order the caller ranked the
+    rows in, which ``ranked`` decides by the keys this function does tokenise.
     """
     tokens: list[dict[str, Any]] = [
         {
@@ -328,13 +367,13 @@ def queue_tokens(
             "kind": "recoverable",
             "cardId": entry.card_id,
             "learningUnitId": entry.learning_unit_id,
+            "documentId": entry.document_id,
             "dueAt": entry.due_at,
             "contentRevisionId": entry.content_revision_id,
-            "reason": entry.reason,
-            "canRead": entry.can_read,
         }
         for entry in recoverable
     )
+    tokens.extend(dict(token) for token in cut_recoverable)
     tokens.extend(
         {
             "kind": "needs_review",
@@ -370,7 +409,7 @@ def assemble_today_queue(
     items = [row[3] for row in ranked[:capacity]]
     ordered_slots = sorted(recoverable_slots, key=lambda item: (item[0], item[1]))
     readability_cache: document_reading.SidecarCache = {}
-    consumed_recoverable = [
+    recoverable = [
         recoverable_review(
             conn, card_id=card_id, unit_id=unit_id, unit_title=unit_title,
             due_at=due_at,
@@ -381,16 +420,17 @@ def assemble_today_queue(
                 readability_cache=readability_cache,
             ),
         )
-        for due_at, card_id, unit_id, unit_title in ordered_slots
+        for due_at, card_id, unit_id, unit_title in ordered_slots[:window]
     ]
-    recoverable = consumed_recoverable[:window]
+    cut_recoverable = cut_recoverable_tokens(conn, ordered_slots[window:])
     needs_review = today_needs_review.read_today_needs_review(conn, limit=limit)
     identity = projection_identity.descriptor(
         kind="release_today_queue",
         version=service.TodayReviews.QUEUE_PROJECTION_VERSION,
         identity=queue_tokens(
             ranked=ranked,
-            recoverable=consumed_recoverable,
+            recoverable=recoverable,
+            cut_recoverable=cut_recoverable,
             needs_review=needs_review,
         ),
         as_of=now.astimezone(UTC).isoformat(),

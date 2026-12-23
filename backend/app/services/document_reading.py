@@ -7,7 +7,7 @@ import re
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from app.storage.database import get_readonly_connection
 
@@ -185,35 +185,58 @@ def compare_revision_contents(
         return "unreadable"
 
 
-SidecarCache = dict[tuple[str, str], tuple[dict, list[dict]]]
+SidecarCache = dict[tuple[str, str], dict[str, Any]]
 
 
-def _revision_sidecar_rows(
+def _revision_sidecar(
     document_id: str,
     revision: str,
     file_path: str,
     cache: SidecarCache | None,
-) -> tuple[dict, list[dict]]:
-    """One revision's metadata and chunks, parsed once per read.
+) -> dict[str, Any]:
+    """One revision's sidecar files, each parsed at most once per read.
 
     Retained units of a re-parsed document share one revision directory, so a
-    reader that asks about N units would otherwise parse the same
-    ``chunks.jsonl`` N times. The cache is per read, not a module global: a
-    reprocessed document must not be answered from an older parse.
+    reader that asks about N units would otherwise parse the same ``chunks.jsonl``
+    or ``pages.jsonl`` N times. ``pages`` is read on first use and kept beside the
+    chunks, so the text formats and the page formats cost one parse each. The
+    cache is per read, not a module global: a reprocessed document must not be
+    answered from an older parse.
     """
     key = (document_id, revision)
     cached = None if cache is None else cache.get(key)
     if cached is not None:
         return cached
     directory = _revision_sidecar_directory(document_id, revision, file_path)
-    metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
-    rows = [
-        json.loads(line)
-        for line in (directory / "chunks.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
+    sidecar = {
+        "directory": directory,
+        "metadata": json.loads(
+            (directory / "metadata.json").read_text(encoding="utf-8")
+        ),
+        "chunks": [
+            json.loads(line)
+            for line in (directory / "chunks.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ],
+    }
     if cache is not None:
-        cache[key] = (metadata, rows)
-    return metadata, rows
+        cache[key] = sidecar
+    return sidecar
+
+
+def _revision_sidecar_pages(sidecar: dict[str, Any]) -> list[dict]:
+    """The revision's page rows, parsed on first use and kept with the sidecar."""
+    pages = sidecar.get("pages")
+    if pages is None:
+        pages = [
+            json.loads(line)
+            for line in (sidecar["directory"] / "pages.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        sidecar["pages"] = pages
+    return pages
 
 
 def _read_revision_blocks(
@@ -238,19 +261,17 @@ def _read_revision_blocks(
 
     if not revision or not re.fullmatch(r"[A-Za-z0-9_-]+", revision):
         raise ValueError("missing revision")
-    metadata, rows = _revision_sidecar_rows(
-        document_id, revision, file_path, cache
-    )
-    title = metadata["title"]
+    sidecar = _revision_sidecar(document_id, revision, file_path, cache)
+    title = sidecar["metadata"]["title"]
     if not isinstance(title, str):
         raise ValueError("invalid revision title")
     ids = set(chunk_ids)
-    selected = [row for row in rows if row["id"] in ids]
+    selected = [row for row in sidecar["chunks"] if row["id"] in ids]
     if not ids or len(selected) != len(ids):
         raise ValueError("missing chunks")
     if any(row.get("documentId") != document_id or row.get("contentRevisionId") != revision for row in selected):
         raise ValueError("chunk revision mismatch")
-    suffix = Path(metadata["fileName"]).suffix.lower()
+    suffix = Path(sidecar["metadata"]["fileName"]).suffix.lower()
     blocks = []
     if suffix in (".md", ".markdown", ".docx"):
         seen = {}
@@ -288,8 +309,7 @@ def _read_revision_blocks(
                 raise ValueError("unattributed chunk tail")
         return title, "RESOLVED", blocks, ["文本型阅读；标题和表格以基础文本结构展示，不还原原始版面。"]
     if suffix in (".pdf", ".pptx"):
-        directory = _revision_sidecar_directory(document_id, revision, file_path)
-        pages = [json.loads(line) for line in (directory / "pages.jsonl").read_text(encoding="utf-8").splitlines()]
+        pages = _revision_sidecar_pages(sidecar)
         numbers = {n for row in selected for n in range(row["pageStart"], row["pageEnd"] + 1)}
         for page in pages:
             if page["pageNumber"] not in numbers:
@@ -325,9 +345,10 @@ def revision_blocks_are_readable(
 ) -> bool:
     """Whether read_learning_unit resolves readable blocks for this revision.
 
-    ``cache`` is the caller's per-read sidecar cache; pass one when several
-    retained units of the same revision are about to be checked, so the revision
-    directory is parsed once instead of once per unit.
+    ``cache`` is the caller's per-read sidecar cache. It covers the sidecar files
+    this function reads (``metadata.json``, ``chunks.jsonl``, ``pages.jsonl``), so
+    several retained units of one revision parse them once; the per-chunk source
+    lookup goes through ``get_chunk_sources`` and is not part of that cache.
     """
     try:
         refs = json.loads(source_refs_json or "[]")

@@ -197,7 +197,7 @@ def read_today_checks(
     scheduled for Friday" without pretending it is due today.
     """
     current = (datetime.now(UTC) if now is None else now).astimezone(UTC)
-    clamped_limit = max(1, min(int(limit), 200))
+    clamped_limit = max(1, min(int(limit), READ_WINDOW))
     rows = review_session_service.list_schedules(
         db_path=db_path, states=DESK_STATES, limit=READ_WINDOW
     )
