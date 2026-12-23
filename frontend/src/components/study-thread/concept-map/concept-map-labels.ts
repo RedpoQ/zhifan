@@ -187,6 +187,21 @@ export function overlayStateMarker(state: string | null | undefined): string {
   return OVERLAY_STATE_MARKERS[overlayStateTone(state)]
 }
 
+export function overlayStateSummary(state: string | null | undefined): string {
+  switch (overlayStateTone(state)) {
+    case 'untouched':
+      return '尚未有与该概念相关的学习活动或记录（不作为掌握结论）。'
+    case 'touched':
+      return '已有浏览或接触记录（不作为掌握结论）。'
+    case 'learning':
+      return '正在围绕该概念进行学习（不作为掌握结论）。'
+    case 'difficulty':
+      return '近期学习记录中出现提示使用或答错信号（不作为掌握结论）。'
+    case 'unavailable':
+      return '学习状态暂不可用，不表示未掌握。'
+  }
+}
+
 export function activityTypeLabel(activityType: string, fallback?: string): string {
   return ACTIVITY_TYPE_LABELS[activityType] ?? fallback ?? '其他'
 }

@@ -204,7 +204,7 @@ function resolveUnsupported(source: ConceptCandidateSource): SourceNavigation {
       actionLabel: null,
       reason:
         source.sourceType === 'study_thread'
-          ? '关联学习空间记录，可从下方「继续学习」进入。'
+          ? '关联学习空间记录，可从上方「继续学习」进入。'
           : '记录摘要暂不支持直达跳转。',
     }
   }

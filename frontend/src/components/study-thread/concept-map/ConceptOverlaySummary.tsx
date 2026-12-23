@@ -32,13 +32,13 @@ export function ConceptOverlaySummary({
       data-testid="concept-map-overlay-summary"
       className={`${SURFACE_FLAT} space-y-2 px-4 py-3 text-xs text-[var(--secondary)]`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
+      <div className="space-y-2">
+        <div className="min-w-0 space-y-1">
           <h2 className="text-xs font-medium text-[var(--ink)]">学习状态（只读，不判定掌握）</h2>
           {objective.actionText || objective.contentText ? (
             <p
               data-testid="concept-map-overlay-objective"
-              className="mt-1 truncate text-xs text-[var(--secondary)]"
+              className="text-xs text-[var(--secondary)]"
             >
               关联目标：{[objective.actionText, objective.contentText].filter(Boolean).join(' · ')}
             </p>
@@ -46,7 +46,7 @@ export function ConceptOverlaySummary({
             <p
               data-testid="concept-map-overlay-objective-unavailable"
               data-objective-available="false"
-              className="mt-1 text-xs text-[var(--secondary)]"
+              className="text-xs text-[var(--secondary)]"
             >
               学习目标暂不可用：当前没有可关联的学习目标，不表示未对齐。
             </p>

@@ -1,11 +1,18 @@
+.concept-map-shell {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-soft);
+  background: var(--paper);
+}
+
 .concept-map-stage {
   position: relative;
   width: 100%;
   min-height: 360px;
   aspect-ratio: 960 / 560;
   overflow: hidden;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border-soft);
   background: var(--paper);
   cursor: grab;
   touch-action: none;
@@ -46,18 +53,13 @@
 }
 
 .concept-map-controls {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  z-index: 10;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border);
+  border-top: 1px solid var(--border-soft);
   background: var(--panel-bg);
-  padding: 4px;
-  box-shadow: var(--shadow-card, none);
+  padding: 8px 12px;
 }
 
 .concept-map-relation {

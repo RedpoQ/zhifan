@@ -231,23 +231,24 @@ export function ConceptMapCanvas({
   })
 
   return (
-    <div
-      className="concept-map-stage"
-      role="group"
-      aria-label="学习地图画布"
-      data-testid="concept-map-canvas"
-      data-focus-concept-id={focusConceptId ?? ''}
-      data-highlight-concept-id={activeConceptId ?? ''}
-      data-zoom={String(zoom)}
-      data-pan-x={String(Math.round(pan.x))}
-      data-pan-y={String(Math.round(pan.y))}
-      data-dragging={dragging ? 'true' : 'false'}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerEnd}
-      onPointerCancel={handlePointerEnd}
-      onWheel={handleWheel}
-    >
+    <div className="concept-map-shell">
+      <div
+        className="concept-map-stage"
+        role="group"
+        aria-label="学习地图画布"
+        data-testid="concept-map-canvas"
+        data-focus-concept-id={focusConceptId ?? ''}
+        data-highlight-concept-id={activeConceptId ?? ''}
+        data-zoom={String(zoom)}
+        data-pan-x={String(Math.round(pan.x))}
+        data-pan-y={String(Math.round(pan.y))}
+        data-dragging={dragging ? 'true' : 'false'}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        onWheel={handleWheel}
+      >
       <div
         className="concept-map-viewport"
         style={{
@@ -416,6 +417,8 @@ export function ConceptMapCanvas({
             )
           })}
         </div>
+      </div>
+
       </div>
 
       <div

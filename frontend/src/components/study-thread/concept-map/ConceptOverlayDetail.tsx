@@ -8,6 +8,7 @@ import {
   hintUsedLabel,
   overlayStateLabel,
   overlayStateMarker,
+  overlayStateSummary,
   overlayStateTone,
   sourceTypeLabel,
 } from './concept-map-labels'
@@ -43,9 +44,7 @@ export function ConceptOverlayDetail({
         data-testid="concept-overlay-state-basis"
         className="text-xs leading-relaxed text-[var(--secondary)]"
       >
-        {overlay.state === 'unavailable'
-          ? '学习状态暂不可用，不表示未掌握。'
-          : `${overlay.stateBasis.basis}（不作为掌握结论）`}
+        {overlayStateSummary(overlay.state)}
       </p>
 
       {overlay.objective.match === 'unavailable' ? (
@@ -164,6 +163,7 @@ export function ConceptOverlayDetail({
           目标版本 ID：{overlay.objective.objectiveVersionId ?? '无'}（match: {overlay.objective.match}）
         </p>
         <p data-testid="concept-overlay-objective-basis">目标关联依据：{overlay.objective.basis}</p>
+        <p>状态派生依据：{overlay.stateBasis.basis}</p>
         {overlay.objective.matchedFields.length > 0 ? (
           <p>命中字段：{overlay.objective.matchedFields.join('、')}</p>
         ) : null}
