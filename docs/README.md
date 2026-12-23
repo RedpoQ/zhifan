@@ -111,6 +111,7 @@
 | [COACH_HARNESS_INSTRUCTION_BOUNDARY.md](architecture/COACH_HARNESS_INSTRUCTION_BOUNDARY.md) | `DRAFT`（审计/设计稿） | #147 教练 Harness 教学决策、System Prompt 与指令边界审计：四层职责、保留/调整/删除清单、反例证据与待裁决分歧 |
 | [ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md](architecture/ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md) | `ACTIVE` | #1024 Adaptive Harness 事实分层（来源、时间窗、未知状态）与执行权限不扩大合同 |
 | [ADAPTIVE_TEACHING_TURN.md](architecture/ADAPTIVE_TEACHING_TURN.md) | `ACTIVE` | #1027 可选 Adaptive 教学回合入口、默认 Legacy 与回退、模型输入/权限/可审计轨迹合同 |
+| [CONCEPT_MAP_UI_SPEC.md](architecture/CONCEPT_MAP_UI_SPEC.md) | `ACTIVE` | #1206 学习地图（Concept Map）UI/UX 冻结规格：中文术语、三层视觉编码、1-hop 状态转换、四档视口与焦点规则 |
 | [AGENT_RUN_LIFECYCLE.md](architecture/AGENT_RUN_LIFECYCLE.md) | `ACTIVE` | Agent run 状态转移图与终态映射（由属性测试与 `runtime_adapter.py` 常量校验） |
 | [GOAL_COMPLETION_CONFIRMATION_PROOF.md](architecture/GOAL_COMPLETION_CONFIRMATION_PROOF.md) | 证据文档 | 目标完成确认迁移的理由与反例 |
 | [R1_EXECUTION_CHARTER.md](architecture/R1_EXECUTION_CHARTER.md) / [R1_BACKLOG.yaml](architecture/R1_BACKLOG.yaml) / [R1_QUALITY_METRICS.md](architecture/R1_QUALITY_METRICS.md) | `ARCHIVED` | R1 批次执行历史、任务状态与测量快照 |
