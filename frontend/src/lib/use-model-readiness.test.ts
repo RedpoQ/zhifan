@@ -223,6 +223,28 @@ describe('useModelReadiness 共享状态与配置变化', () => {
     expect(getCapabilityMock).toHaveBeenCalledTimes(2)
   })
 
+  it('零订阅时配置变化不打接口，下次挂载才读一次（可用结论也一样作废）', async () => {
+    getCapabilityMock.mockResolvedValue(readyCapability as never)
+
+    const first = renderHook(() => useModelReadiness())
+    await waitFor(() => expect(first.result.current.loading).toBe(false))
+    first.unmount()
+    expect(getCapabilityMock).toHaveBeenCalledTimes(1)
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
+
+    // 没人看的时候不许继续打接口：通知只作废缓存，不发请求。
+    act(() => {
+      notifyModelConfigChanged()
+    })
+    expect(getCapabilityMock).toHaveBeenCalledTimes(1)
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
+
+    const second = renderHook(() => useModelReadiness())
+    await waitFor(() => expect(second.result.current.loading).toBe(false))
+    expect(getCapabilityMock).toHaveBeenCalledTimes(2)
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(2)
+  })
+
   it('刷新后旧响应晚到不会覆盖新结果', async () => {
     const stale = deferred<unknown>()
     const fresh = deferred<unknown>()
@@ -385,5 +407,74 @@ describe('useModelReadiness 失败与订阅', () => {
       await Promise.resolve()
     })
     expect(getCapabilityMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('已就绪可用时回到前台不重读（同一份状态只读一次）', async () => {
+    getCapabilityMock.mockResolvedValue(readyCapability as never)
+
+    const { result } = renderHook(() => useModelReadiness())
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.blockedReason).toBeNull()
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    act(() => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => 'visible',
+      })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+
+    expect(getCapabilityMock).toHaveBeenCalledTimes(1)
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('结论不可用时回到前台仍要重读，不从设置返回就停在「没有模型」', async () => {
+    getCapabilityMock
+      .mockResolvedValueOnce(noCredentialCapability as never)
+      .mockResolvedValueOnce(readyCapability as never)
+
+    const { result } = renderHook(() => useModelReadiness())
+    await waitFor(() => expect(result.current.blockedReason).toBe('no_credential'))
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    await waitFor(() => expect(result.current.blockedReason).toBeNull())
+    expect(getCapabilityMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('装配中由退避预算负责，focus 不插队也不重置预算', async () => {
+    vi.useFakeTimers()
+    getCapabilityMock.mockResolvedValue({ runtime_state: 'assembling' } as never)
+
+    renderHook(() => useModelReadiness())
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(getCapabilityMock).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(getCapabilityMock).toHaveBeenCalledTimes(1)
+
+    // 预算没有被 focus 打散：间隔按原序列逐段到点，到顶就停。
+    for (const [index, delay] of MODEL_ASSEMBLING_RETRY_DELAYS_MS.entries()) {
+      await act(async () => {
+        vi.advanceTimersByTime(delay)
+        await Promise.resolve()
+      })
+      expect(getCapabilityMock).toHaveBeenCalledTimes(index + 2)
+    }
+
+    await act(async () => {
+      vi.advanceTimersByTime(60_000)
+      await Promise.resolve()
+    })
+    expect(getCapabilityMock).toHaveBeenCalledTimes(1 + MODEL_ASSEMBLING_RETRY_DELAYS_MS.length)
   })
 })

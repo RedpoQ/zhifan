@@ -68,6 +68,14 @@ let revision = 0
 let retryAttempt = 0
 let retryTimer: number | null = null
 let globalListenersAttached = false
+/**
+ * 从上一次读到结论到现在，是否出现过「一个消费者都没有」的空档。
+ *
+ * 这是「用户可能在别处改了配置」的唯一可观测代理：去设置页时线程页与面板会一起
+ * 卸载（#943/#946），回来就是一次带空档的重挂载；而同一页面内换视图、条件渲染
+ * 造成的是不带空档的重挂载，这时把上一份结论直接复用才是正确的。
+ */
+let hadSubscriberGap = false
 
 function describeError(reason: unknown, fallback: string): string {
   return reason instanceof Error && reason.message ? reason.message : fallback
@@ -141,6 +149,8 @@ function load(force: boolean): Promise<void> {
     if (seq !== requestSeq) return
     inFlight = null
     revision += 1
+    // 结论落地后重新计时：此后若出现空档，才说明用户离开过这处界面。
+    hadSubscriberGap = false
     if (!capabilityResult.ok) {
       resetRetry()
       facts = {
@@ -172,14 +182,18 @@ function load(force: boolean): Promise<void> {
 /**
  * 挂载时要不要读。
  *
- * 「同一应用生命周期内不重复请求相同能力状态」只在**读到可用结论**时成立：那时
- * 缓存就是答案，重新挂载直接复用。读不完整（`loading` / `error`）或结论是「用不了」
- * 时不复用——用户很可能刚从设置里改完配置回来，把一份不可用结论缓存住会让界面
- * 一直说「没有模型」。同时挂载的多个消费者仍然只发一次请求：先到的那次已经 `inFlight`。
+ * 「同一应用生命周期内不重复请求相同能力状态」只在**读到可用结论**、或这次重挂载
+ * 没有离开过界面（`hadSubscriberGap === false`，例如同一页里换视图、条件渲染）时
+ * 成立：那时缓存就是答案，直接复用。
+ *
+ * 读到不可用结论并且中间出现过空档时再问一次——用户可能刚从设置里改完配置回来，
+ * 把一份不可用结论一直缓存住会让界面停在「没有模型」（#943/#946）。读取失败
+ * （`loading` / `error`）也不复用。同时挂载的多个消费者仍然只发一次请求：先到的那次
+ * 已经 `inFlight`。
  */
 function ensureLoaded(): void {
   if (inFlight) return
-  if (facts.status === 'ready' && facts.capability && isUsable(facts)) {
+  if (facts.status === 'ready' && facts.capability && (isUsable(facts) || !hadSubscriberGap)) {
     if (assembling()) scheduleAssemblingRetry()
     return
   }
@@ -204,12 +218,36 @@ function refreshModelReadiness(): Promise<void> {
   return load(true)
 }
 
+/**
+ * 回到前台要不要重读。
+ *
+ * 「同一应用生命周期内不重复请求相同能力状态」意味着**同一份已就绪配置**不该因为
+ * 切一次窗口就再打一遍接口；但用户刚在设置里改完配置再切回来时，界面必须重新问一次，
+ * 否则会一直停在上一轮的「没有模型」（#943/#946）。两者的分界不是「有没有触发 focus」，
+ * 而是**当前这份事实还够不够用**：
+ * - 读取失败（`error`）：没有可用结论，重读；
+ * - 本机配置读不到（`configError`）：少了凭证回落读法，重读；
+ * - 结论是「用不了」：用户可能刚补好配置，重读；
+ * - 装配中：退避轮询（{@link scheduleAssemblingRetry}）负责，焦点不插手，免得把预算打散；
+ * - 已就绪且可用：缓存就是答案，不请求。
+ */
+function needsForegroundRefresh(): boolean {
+  if (facts.status === 'error') return true
+  if (facts.status === 'loading') return false
+  if (facts.configError) return true
+  if (assembling()) return false
+  return !isUsable(facts)
+}
+
 function handleFocus(): void {
+  if (!needsForegroundRefresh()) return
   void refreshModelReadiness()
 }
 
 function handleVisibility(): void {
-  if (document.visibilityState === 'visible') void refreshModelReadiness()
+  if (document.visibilityState !== 'visible') return
+  if (!needsForegroundRefresh()) return
+  void refreshModelReadiness()
 }
 
 function attachGlobalListeners(): void {
@@ -247,6 +285,7 @@ function subscribeModelReadiness(listener: () => void): () => void {
   return () => {
     listeners.delete(listener)
     if (listeners.size === 0) {
+      hadSubscriberGap = true
       detachGlobalListeners()
       resetRetry()
     }
@@ -262,6 +301,7 @@ export function resetModelReadinessForTests(): void {
   inFlight = null
   resetRetry()
   revision = 0
+  hadSubscriberGap = false
   facts = INITIAL_FACTS
   detachGlobalListeners()
   listeners.clear()
