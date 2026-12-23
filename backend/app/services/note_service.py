@@ -109,6 +109,7 @@ from app.storage.note_repository import (
     unlink_note_goal,
     unlink_note_tag,
 )
+from app.storage.study_thread_repository import list_threads_for_notes
 
 APPLIED = "applied"
 ALREADY_APPLIED = "already_applied"
@@ -228,9 +229,11 @@ def _with_relations(
     note_ids = [note["id"] for note in notes]
     tags = list_tags_for_notes(conn, note_ids)
     goals = list_goal_ids_for_notes(conn, note_ids)
+    threads = list_threads_for_notes(conn, note_ids)
     for note in notes:
         note["tags"] = tags.get(note["id"], [])
         note["goalIds"] = goals.get(note["id"], [])
+        note["studyThread"] = threads.get(note["id"])
     return notes
 
 

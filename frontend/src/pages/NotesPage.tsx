@@ -22,7 +22,7 @@ import {
   type NoteRecord,
   type NoteSearchHit,
 } from '@/lib/clients/notes'
-import { WORKSPACE_PATH } from '@/lib/routes'
+import { studyThreadPath, WORKSPACE_PATH } from '@/lib/routes'
 import { openContent } from '@/lib/workspace/open-content'
 import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-store'
 
@@ -35,6 +35,21 @@ type Loaded<T> =
 type NoteList = { items: NoteRecord[]; total: number }
 
 type NotesTab = 'all' | 'recent'
+type NotesSourceFilter = 'all' | 'standalone' | 'thread'
+
+function noteSnippet(bodyMarkdown: string): string {
+  const lines = bodyMarkdown.split(/\r?\n/)
+  for (const raw of lines) {
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+    if (trimmed.startsWith('出处：')) continue
+    if (/^#{1,6}\s+/.test(trimmed)) continue
+    const cleaned = trimmed.replace(/^(?:[-*+]|\d+[.)])\s+/, '').trim()
+    if (!cleaned) continue
+    return cleaned.length > 72 ? `${cleaned.slice(0, 72)}…` : cleaned
+  }
+  return ''
+}
 
 /** 行内删除的两步确认状态：同一时刻只有一行在确认/删除/失败重试。 */
 type DeleteState =
@@ -73,6 +88,7 @@ export function NotesPage() {
   const [notes, setNotes] = useState<Loaded<NoteList>>({ status: 'loading' })
   const [goals, setGoals] = useState<Loaded<GoalSummary[]>>({ status: 'loading' })
   const [tab, setTab] = useState<NotesTab>('all')
+  const [sourceFilter, setSourceFilter] = useState<NotesSourceFilter>('all')
   const [goalId, setGoalId] = useState('')
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
@@ -242,12 +258,24 @@ export function NotesPage() {
 
   const visibleNotes = useMemo(() => {
     if (notes.status !== 'ready') return []
-    const filtered = goalId
+    const byGoal = goalId
       ? notes.data.items.filter((note) => (note.goalIds ?? []).includes(goalId))
       : notes.data.items
+    const filtered = byGoal.filter((note) => {
+      if (sourceFilter === 'thread') return Boolean(note.studyThread)
+      if (sourceFilter === 'standalone') return !note.studyThread
+      return true
+    })
     if (tab === 'all') return filtered
     return [...filtered].sort(compareByUpdatedAtDesc)
-  }, [notes, goalId, tab])
+  }, [notes, goalId, sourceFilter, tab])
+
+  const threadNoteCount =
+    notes.status === 'ready'
+      ? notes.data.items.filter((note) => Boolean(note.studyThread)).length
+      : 0
+  const standaloneNoteCount =
+    notes.status === 'ready' ? notes.data.items.length - threadNoteCount : 0
 
   const openNoteEntries = useMemo(() => {
     const titleById = new Map<string, string>()
@@ -367,6 +395,35 @@ export function NotesPage() {
             </Button>
           </div>
 
+          {notes.status === 'ready' && threadNoteCount > 0 ? (
+            <div
+              role="group"
+              aria-label="按笔记来源筛选"
+              data-testid="notes-source-filter"
+              className="flex flex-wrap items-center gap-1 rounded-control bg-[var(--surface-soft)] p-1"
+            >
+              {(
+                [
+                  { id: 'all', label: `全部 (${notes.data.items.length})` },
+                  { id: 'standalone', label: `独立 (${standaloneNoteCount})` },
+                  { id: 'thread', label: `线程笔记 (${threadNoteCount})` },
+                ] as const
+              ).map((item) => (
+                <Button
+                  key={item.id}
+                  type="button"
+                  variant={sourceFilter === item.id ? 'secondary' : 'ghost'}
+                  aria-pressed={sourceFilter === item.id}
+                  data-testid={`notes-source-filter-${item.id}`}
+                  className="min-h-8 px-2 py-1 text-xs"
+                  onClick={() => setSourceFilter(item.id)}
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+
           {hasGoalFilter ? (
             <label htmlFor="notes-goal-filter" className="flex flex-wrap items-center gap-2 text-xs text-[var(--secondary)]">
               按目标筛选
@@ -443,7 +500,14 @@ export function NotesPage() {
             </div>
           ) : null}
 
-          {notes.status === 'ready' && totalCount > 0 && visibleNotes.length === 0 && !goalId ? (
+          {notes.status === 'ready' && totalCount > 0 && visibleNotes.length === 0 && !goalId && sourceFilter !== 'all' ? (
+            <div className="space-y-2 py-3 text-sm text-[var(--secondary)]" data-testid="notes-source-filter-empty">
+              <p>{sourceFilter === 'thread' ? '当前没有学习线程笔记。' : '当前没有独立笔记。'}</p>
+              <Button variant="secondary" onClick={() => setSourceFilter('all')}>查看全部来源</Button>
+            </div>
+          ) : null}
+
+          {notes.status === 'ready' && totalCount > 0 && visibleNotes.length === 0 && !goalId && sourceFilter === 'all' ? (
             <div role="alert" className="space-y-2 text-sm text-[var(--secondary)]" data-testid="notes-list-empty-page">
               <p className="font-medium text-[var(--error-text)]">共有 {totalCount} 篇笔记，但当前未能加载显示内容。</p>
               <p>这不代表笔记被删除；重试读取一次。</p>
@@ -462,15 +526,34 @@ export function NotesPage() {
               {visibleNotes.map((note) => {
                 const pending = deleteState?.noteId === note.id ? deleteState : null
                 const title = note.title || '未命名笔记'
+                const snippet = noteSnippet(note.bodyMarkdown)
                 return (
                   <li key={note.id} className="group flex flex-wrap items-center justify-between gap-3 py-3">
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className="truncate text-sm font-medium text-[var(--ink)]"
-                        title={`${title} · ${note.id}`}
-                      >
-                        {title}
-                      </p>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p
+                          className="truncate text-sm font-medium text-[var(--ink)]"
+                          title={`${title} · ${note.id}`}
+                        >
+                          {title}
+                        </p>
+                        {note.studyThread ? (
+                          <span
+                            data-testid={`notes-thread-badge-${note.id}`}
+                            className="inline-flex shrink-0 items-center rounded-full bg-[var(--info-bg)] px-2 py-1 text-xs font-medium text-[var(--info-text)]"
+                          >
+                            线程笔记 · {note.studyThread.title || '学习空间'}
+                          </span>
+                        ) : null}
+                      </div>
+                      {snippet ? (
+                        <p
+                          data-testid={`notes-snippet-${note.id}`}
+                          className="truncate text-xs text-[var(--secondary)]"
+                        >
+                          {snippet}
+                        </p>
+                      ) : null}
                       <p className="text-xs text-[var(--secondary)]" title={`修订 ${note.revision}`}>
                         {note.folderId ? '文件夹内' : '未整理'}
                         {note.goalIds && note.goalIds.length > 0 ? ` · 关联 ${note.goalIds.length} 个目标` : ''}
@@ -478,6 +561,15 @@ export function NotesPage() {
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {note.studyThread ? (
+                        <Link
+                          to={studyThreadPath(note.studyThread.id)}
+                          data-testid={`notes-open-thread-${note.id}`}
+                          className="inline-flex min-h-8 items-center rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                        >
+                          回到线程
+                        </Link>
+                      ) : null}
                       <Button
                         type="button"
                         variant="ghost"

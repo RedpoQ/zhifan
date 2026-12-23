@@ -318,6 +318,30 @@ def thread_id_for_review_session(
     return None if row is None else str(row["thread_id"])
 
 
+def list_threads_for_notes(
+    conn: sqlite3.Connection, note_ids: list[str]
+) -> dict[str, dict[str, str]]:
+    """Return the newest live study thread bound to each note id."""
+    ids = [item for item in dict.fromkeys(note_ids) if item]
+    if not ids:
+        return {}
+    placeholders = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        "SELECT id, note_id, title, problem_statement FROM study_threads"
+        f" WHERE deleted_at IS NULL AND note_id IN ({placeholders})"
+        " ORDER BY updated_at DESC, id ASC;",
+        tuple(ids),
+    ).fetchall()
+    result: dict[str, dict[str, str]] = {}
+    for row in rows:
+        note_id = str(row["note_id"])
+        if note_id in result:
+            continue
+        label = str(row["title"] or "").strip() or str(row["problem_statement"] or "").strip()
+        result[note_id] = {"id": str(row["id"]), "title": label}
+    return result
+
+
 # ---------------------------------------------------------------------------
 # study_thread_checkpoints (append-only)
 # ---------------------------------------------------------------------------

@@ -65,6 +65,11 @@ export type NoteSourceAnchor = {
   reason: string | null
 }
 
+export type NoteStudyThreadRef = {
+  id: string
+  title: string
+}
+
 export type NoteRecord = {
   id: string
   title: string
@@ -81,6 +86,8 @@ export type NoteRecord = {
   externalSources?: NoteExternalSource[]
   /** 摘录自资料的笔记才有；普通笔记为 `null`（读接口总是给出这个键）。 */
   sourceAnchor?: NoteSourceAnchor | null
+  /** 绑定为学习线程「坑点笔记」的来源线程；独立笔记为 `null`。 */
+  studyThread?: NoteStudyThreadRef | null
 }
 
 /** `WriteResult` 的笔记切片（actionId 属 W1 的 action log，尚未提供）。 */
