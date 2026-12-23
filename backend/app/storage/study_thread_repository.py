@@ -337,7 +337,10 @@ def list_threads_for_notes(
         note_id = str(row["note_id"])
         if note_id in result:
             continue
-        label = str(row["title"] or "").strip() or str(row["problem_statement"] or "").strip()
+        label = (
+            str(row["title"] or "").strip()
+            or str(row["problem_statement"] or "").strip()
+        )
         result[note_id] = {"id": str(row["id"]), "title": label}
     return result
 
