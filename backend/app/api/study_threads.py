@@ -358,11 +358,17 @@ def get_study_thread_bootstrap(
     checkpoint_limit: int = Query(
         default=service.DEFAULT_CHECKPOINT_LIMIT, ge=1, le=service.MAX_CHECKPOINT_LIMIT
     ),
+    thread_limit: int = Query(
+        default=study_thread_bootstrap.DEFAULT_SHELL_THREAD_LIMIT,
+        ge=1,
+        le=service.MAX_LIST_LIMIT,
+    ),
 ):
     return _call(
         study_thread_bootstrap.read_study_thread_bootstrap,
         thread_id,
         checkpoint_limit=checkpoint_limit,
+        thread_limit=thread_limit,
     )
 
 

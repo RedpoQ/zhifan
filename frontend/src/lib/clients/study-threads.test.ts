@@ -161,7 +161,7 @@ describe('study-threads client', () => {
       expect.objectContaining({
         method: 'GET',
         path: `/api/study-threads/${BUNDLE_FIXTURE.thread.id}/bootstrap`,
-        query: { checkpoint_limit: '20' },
+        query: { checkpoint_limit: '20', thread_limit: '20' },
       }),
     )
     expect(bundle.thread.conversationId).toBe(BUNDLE_FIXTURE.thread.conversationId)

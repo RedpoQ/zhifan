@@ -7,12 +7,25 @@
  * `docs/architecture/study-thread-bundle.example.json`.
  */
 import type { ReadingResponse } from '@/lib/api-types'
+import type {
+  ConversationArtifactRef,
+  LearningContextPreview,
+  MessageView,
+} from '@/lib/clients/agent'
 import type { UnitExplainerResponse } from '@/lib/clients/artifacts'
+import type { WorkspaceSnapshotResponse } from '@/lib/clients/workspaces'
 import type { NoteRecord } from '@/lib/clients/notes'
 import { decodeObjectiveVersion, type ObjectiveClaimProfile, type ObjectiveEvidenceLedger, type ObjectiveVersion } from '@/lib/clients/objectives'
 import { decodeUnitRelease, type UnitRelease } from '@/lib/clients/release'
 import type { ReviewFeedback, ReviewResponse, ReviewSelfAssessment } from '@/lib/clients/review'
 import type { HintStateView } from '@/lib/hint-state'
+import { requestCancelledError } from '@/lib/cancellation'
+import {
+  dropThreadReadSeeds,
+  seedThreadReads,
+  takeThreadListSeed,
+  trackPendingEntryRead,
+} from '@/lib/clients/thread-read-seed'
 import type { CentralWorkbenchState } from '@/lib/study-thread/thread-workbench-bridge'
 import { PRACTICE_PACK_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
@@ -309,6 +322,18 @@ export type StudyThreadBootstrapObjective = {
   claimProfile: ObjectiveClaimProfile
 }
 
+export type StudyThreadBootstrapConversation = {
+  conversationId: string
+  messages: MessageView[]
+  nextCursor: number
+  hasMore: boolean
+  artifacts: ConversationArtifactRef[]
+}
+
+export type StudyThreadBootstrapLearningContext =
+  | { status: 'ready'; context: LearningContextPreview }
+  | { status: 'unavailable'; error: { code: string | null; message: string } }
+
 export type StudyThreadBootstrap = {
   threadId: string
   threadRevision: number
@@ -324,13 +349,20 @@ export type StudyThreadBootstrap = {
   sourceReading: ReadingResponse | null
   release: UnitRelease | null
   objective: StudyThreadBootstrapObjective | null
+  threads: StudyThreadListResponse
+  workspaceSnapshot: WorkspaceSnapshotResponse | null
+  conversation: StudyThreadBootstrapConversation | null
+  learningContext: StudyThreadBootstrapLearningContext
 }
 
 export type StudyThreadBootstrapOptions = {
   checkpointLimit?: number
+  /** Sidebar window the entry read also answers; defaults to the shell's 20. */
+  threadLimit?: number
   signal?: AbortSignal
   fresh?: boolean
 }
+export const DEFAULT_SHELL_THREAD_LIMIT = 20
 
 export type WriteReceiptStatus = 'applied' | 'already_applied'
 
@@ -852,9 +884,18 @@ async function request<T>(req: TransportRequest): Promise<T> {
   return JSON.parse(response.text) as T
 }
 
-export function listStudyThreads(
+export async function listStudyThreads(
   options: { limit?: number; cursor?: string | null; signal?: AbortSignal } = {},
 ): Promise<StudyThreadListResponse> {
+  if (!options.cursor && options.limit !== undefined) {
+    const seeded = await takeThreadListSeed(options.limit)
+    if (seeded) {
+      return {
+        threads: seeded.threads as StudyThreadListResponse['threads'],
+        nextCursor: seeded.nextCursor,
+      }
+    }
+  }
   const query: Record<string, string> = {}
   if (options.limit !== undefined) query.limit = String(options.limit)
   if (options.cursor) query.cursor = options.cursor
@@ -928,14 +969,75 @@ export function openUnitThread(
 
 type BootstrapEntry = {
   data: StudyThreadBootstrap | null
+  fetchedAt: number
+  lastUsedAt: number
   inFlight: Promise<StudyThreadBootstrap> | null
+  generation: number
 }
+
+export const STUDY_THREAD_BOOTSTRAP_CACHE_MAX_AGE_MS = 10 * 60_000
+export const STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES = 32
 
 const bootstrapEntries = new Map<string, BootstrapEntry>()
 const bootstrapListeners = new Map<string, Set<(bootstrap: StudyThreadBootstrap) => void>>()
 
-function bootstrapKey(threadId: string, checkpointLimit?: number): string {
-  return `${threadId}|${checkpointLimit === undefined ? '' : String(checkpointLimit)}`
+function bootstrapKey(
+  threadId: string,
+  checkpointLimit?: number,
+  threadLimit: number = DEFAULT_SHELL_THREAD_LIMIT,
+): string {
+  const checkpoint = checkpointLimit === undefined ? '' : String(checkpointLimit)
+  return `${threadId}|${checkpoint}|${threadLimit}`
+}
+
+function expireBootstrapEntry(entry: BootstrapEntry, now: number): void {
+  if (entry.data && now - entry.fetchedAt > STUDY_THREAD_BOOTSTRAP_CACHE_MAX_AGE_MS) {
+    entry.data = null
+    entry.fetchedAt = 0
+  }
+}
+
+function pruneBootstrapEntries(now: number, keepKey?: string): void {
+  for (const [key, entry] of [...bootstrapEntries]) {
+    expireBootstrapEntry(entry, now)
+    if (key !== keepKey && !entry.data && !entry.inFlight) {
+      bootstrapEntries.delete(key)
+    }
+  }
+  while (bootstrapEntries.size > STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES) {
+    let oldestKey: string | null = null
+    let oldestUsedAt = Number.POSITIVE_INFINITY
+    for (const [key, entry] of bootstrapEntries) {
+      if (key === keepKey) continue
+      if (entry.lastUsedAt < oldestUsedAt) {
+        oldestKey = key
+        oldestUsedAt = entry.lastUsedAt
+      }
+    }
+    if (oldestKey === null) break
+    const oldest = bootstrapEntries.get(oldestKey)
+    if (oldest) oldest.generation += 1
+    bootstrapEntries.delete(oldestKey)
+  }
+}
+
+function observeCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(requestCancelledError())
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(requestCancelledError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (reason: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(reason)
+      },
+    )
+  })
 }
 
 function normalizeBootstrap(raw: Record<string, unknown>): StudyThreadBootstrap {
@@ -968,7 +1070,31 @@ function normalizeBootstrap(raw: Record<string, unknown>): StudyThreadBootstrap 
     sourceReading: (raw.sourceReading ?? null) as ReadingResponse | null,
     release: releaseRaw == null ? null : decodeUnitRelease(releaseRaw),
     objective,
+    threads: (raw.threads ?? { threads: [], nextCursor: null }) as StudyThreadListResponse,
+    workspaceSnapshot: (raw.workspaceSnapshot ?? null) as WorkspaceSnapshotResponse | null,
+    conversation: (raw.conversation ?? null) as StudyThreadBootstrapConversation | null,
+    learningContext: (raw.learningContext ?? {
+      status: 'unavailable',
+      error: { code: null, message: '' },
+    }) as StudyThreadBootstrapLearningContext,
   }
+}
+
+function seedEntryReads(
+  threadId: string,
+  bootstrap: StudyThreadBootstrap,
+  threadLimit: number,
+): void {
+  seedThreadReads({
+    threadId,
+    threadLimit,
+    threads: bootstrap.threads.threads,
+    nextCursor: bootstrap.threads.nextCursor,
+    workspaceSnapshot: bootstrap.workspaceSnapshot,
+    conversation: bootstrap.conversation,
+    learningContext:
+      bootstrap.learningContext.status === 'ready' ? bootstrap.learningContext.context : null,
+  })
 }
 
 function notifyBootstrap(threadId: string, bootstrap: StudyThreadBootstrap): void {
@@ -981,7 +1107,14 @@ export function peekStudyThreadBootstrap(
   threadId: string,
   checkpointLimit?: number,
 ): StudyThreadBootstrap | null {
-  return bootstrapEntries.get(bootstrapKey(threadId, checkpointLimit))?.data ?? null
+  const key = bootstrapKey(threadId, checkpointLimit)
+  const entry = bootstrapEntries.get(key)
+  if (!entry) return null
+  const now = Date.now()
+  expireBootstrapEntry(entry, now)
+  if (!entry.data) return null
+  entry.lastUsedAt = now
+  return entry.data
 }
 
 export function subscribeStudyThreadBootstrap(
@@ -1000,8 +1133,14 @@ export function subscribeStudyThreadBootstrap(
 }
 
 export function invalidateStudyThreadBootstrap(threadId: string): void {
-  for (const [key, entry] of bootstrapEntries) {
-    if (key.startsWith(`${threadId}|`)) entry.data = null
+  dropThreadReadSeeds(threadId)
+  for (const [key, entry] of [...bootstrapEntries]) {
+    if (!key.startsWith(`${threadId}|`)) continue
+    entry.generation += 1
+    entry.data = null
+    entry.fetchedAt = 0
+    entry.inFlight = null
+    bootstrapEntries.delete(key)
   }
 }
 
@@ -1021,35 +1160,67 @@ export function getStudyThreadBootstrap(
   threadId: string,
   options: StudyThreadBootstrapOptions = {},
 ): Promise<StudyThreadBootstrap> {
-  const key = bootstrapKey(threadId, options.checkpointLimit)
-  const entry = bootstrapEntries.get(key) ?? { data: null, inFlight: null }
-  bootstrapEntries.set(key, entry)
-  if (entry.inFlight) return entry.inFlight
-  if (!options.fresh && entry.data) return Promise.resolve(entry.data)
-  if (options.fresh) entry.data = null
-  const query: Record<string, string> = {}
+  if (options.signal?.aborted) return Promise.reject(requestCancelledError())
+  const threadLimit = options.threadLimit ?? DEFAULT_SHELL_THREAD_LIMIT
+  const key = bootstrapKey(threadId, options.checkpointLimit, threadLimit)
+  const now = Date.now()
+  let entry = bootstrapEntries.get(key)
+  if (!entry) {
+    entry = {
+      data: null,
+      fetchedAt: 0,
+      lastUsedAt: now,
+      inFlight: null,
+      generation: 0,
+    }
+    bootstrapEntries.set(key, entry)
+  }
+  expireBootstrapEntry(entry, now)
+  pruneBootstrapEntries(now, key)
+  if (entry.inFlight) return observeCallerSignal(entry.inFlight, options.signal)
+  if (!options.fresh && entry.data) {
+    entry.lastUsedAt = now
+    return Promise.resolve(entry.data)
+  }
+  if (options.fresh) {
+    entry.data = null
+    entry.fetchedAt = 0
+  }
+  const query: Record<string, string> = { thread_limit: String(threadLimit) }
   if (options.checkpointLimit !== undefined) {
     query.checkpoint_limit = String(options.checkpointLimit)
   }
-  const inFlight = request<Record<string, unknown>>({
-    method: 'GET',
-    path: `/api/study-threads/${encodeURIComponent(threadId)}/bootstrap`,
-    ...(Object.keys(query).length ? { query } : {}),
-    signal: options.signal,
-  })
+  const generation = entry.generation
+  const inFlight = trackPendingEntryRead(
+    request<Record<string, unknown>>({
+      method: 'GET',
+      path: `/api/study-threads/${encodeURIComponent(threadId)}/bootstrap`,
+      ...(Object.keys(query).length ? { query } : {}),
+    })
     .then((raw) => {
       const bootstrap = normalizeBootstrap(raw)
-      entry.inFlight = null
-      entry.data = bootstrap
-      notifyBootstrap(threadId, bootstrap)
+      if (bootstrapEntries.get(key) === entry && entry.generation === generation) {
+        const completedAt = Date.now()
+        entry.inFlight = null
+        entry.data = bootstrap
+        entry.fetchedAt = completedAt
+        entry.lastUsedAt = completedAt
+        pruneBootstrapEntries(completedAt, key)
+        seedEntryReads(threadId, bootstrap, threadLimit)
+        notifyBootstrap(threadId, bootstrap)
+      }
       return bootstrap
     })
     .catch((reason: unknown) => {
-      entry.inFlight = null
+      if (bootstrapEntries.get(key) === entry && entry.generation === generation) {
+        entry.inFlight = null
+      }
       throw reason
-    })
+    }),
+  )
   entry.inFlight = inFlight
-  return inFlight
+  entry.lastUsedAt = now
+  return observeCallerSignal(inFlight, options.signal)
 }
 
 export function getStudyThreadBundle(

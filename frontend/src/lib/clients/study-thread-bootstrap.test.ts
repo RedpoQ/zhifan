@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type Transport } from '@/lib/transport'
 
@@ -9,10 +9,18 @@ vi.mock('@/lib/transport', () => ({
 }))
 
 import {
+  peekConversationArtifactSeed,
+  resetThreadReadSeedsForTests,
+  takeConversationTranscriptSeed,
+  takeThreadListSeed,
+} from '@/lib/clients/thread-read-seed'
+import {
   getStudyThreadBootstrap,
   getStudyThreadBundle,
   peekStudyThreadBootstrap,
   resetStudyThreadBootstrapForTests,
+  STUDY_THREAD_BOOTSTRAP_CACHE_MAX_AGE_MS,
+  STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES,
   updateStudyThread,
 } from './study-threads'
 
@@ -67,6 +75,10 @@ const BOOTSTRAP = {
     reason: 'thread_has_no_source_unit',
     questions: [],
   },
+  threads: { threads: [], nextCursor: null },
+  workspaceSnapshot: null,
+  conversation: null,
+  learningContext: { status: 'unavailable', error: { code: null, message: '' } },
   explainer: { status: 'missing', modelAvailable: true },
   sourceReading: null,
   release: {
@@ -113,6 +125,11 @@ describe('study-thread bootstrap session', () => {
   beforeEach(() => {
     sendMock.mockReset()
     resetStudyThreadBootstrapForTests()
+    resetThreadReadSeedsForTests()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('coalesces concurrent bundle reads into one bootstrap request', async () => {
@@ -208,5 +225,120 @@ describe('study-thread bootstrap session', () => {
         path: `/api/study-threads/${THREAD_ID}/bootstrap`,
       }),
     )
+  })
+
+  it('does not reuse or repopulate an in-flight read invalidated by a write', async () => {
+    let resolveStale!: (value: ReturnType<typeof jsonResponse>) => void
+    let resolveFresh!: (value: ReturnType<typeof jsonResponse>) => void
+    sendMock
+      .mockReturnValueOnce(new Promise((resolve) => { resolveStale = resolve }))
+      .mockResolvedValueOnce(
+        jsonResponse({ status: 'applied', thread: { ...BUNDLE.thread, revision: 4 } }),
+      )
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFresh = resolve }))
+
+    const stale = getStudyThreadBootstrap(THREAD_ID)
+    await Promise.resolve()
+    await updateStudyThread(THREAD_ID, {
+      idempotencyKey: 'update-while-reading',
+      expectedThreadRevision: 3,
+      nextAction: '继续',
+    })
+    expect(peekStudyThreadBootstrap(THREAD_ID)).toBeNull()
+
+    const fresh = getStudyThreadBootstrap(THREAD_ID)
+    await Promise.resolve()
+    expect(sendMock).toHaveBeenCalledTimes(3)
+
+    resolveStale(jsonResponse(BOOTSTRAP))
+    await expect(stale).resolves.toMatchObject({ threadRevision: 3 })
+    expect(peekStudyThreadBootstrap(THREAD_ID)).toBeNull()
+
+    resolveFresh(jsonResponse({ ...BOOTSTRAP, threadRevision: 4, workspaceRevision: 4 }))
+    await expect(fresh).resolves.toMatchObject({ threadRevision: 4 })
+    expect(peekStudyThreadBootstrap(THREAD_ID)?.threadRevision).toBe(4)
+  })
+
+  it('keeps a shared read alive when one caller aborts', async () => {
+    let resolveSend!: (value: ReturnType<typeof jsonResponse>) => void
+    sendMock.mockReturnValue(new Promise((resolve) => { resolveSend = resolve }))
+
+    const controller = new AbortController()
+    const aborted = getStudyThreadBootstrap(THREAD_ID, { signal: controller.signal })
+    const shared = getStudyThreadBootstrap(THREAD_ID)
+    await Promise.resolve()
+    expect(sendMock).toHaveBeenCalledTimes(1)
+
+    controller.abort()
+    await expect(aborted).rejects.toMatchObject({ name: 'AbortError' })
+    expect(sendMock).toHaveBeenCalledTimes(1)
+
+    resolveSend(jsonResponse(BOOTSTRAP))
+    await expect(shared).resolves.toMatchObject({ threadRevision: 3 })
+    expect(peekStudyThreadBootstrap(THREAD_ID)?.threadRevision).toBe(3)
+    expect(sendMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects an already-aborted caller without starting a request', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      getStudyThreadBootstrap(THREAD_ID, { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(sendMock).not.toHaveBeenCalled()
+  })
+
+  it('expires cached snapshots after the maximum age', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    sendMock.mockResolvedValue(jsonResponse(BOOTSTRAP))
+    await getStudyThreadBootstrap(THREAD_ID)
+    expect(peekStudyThreadBootstrap(THREAD_ID)).not.toBeNull()
+
+    vi.advanceTimersByTime(STUDY_THREAD_BOOTSTRAP_CACHE_MAX_AGE_MS + 1)
+    expect(peekStudyThreadBootstrap(THREAD_ID)).toBeNull()
+    await getStudyThreadBootstrap(THREAD_ID)
+    expect(sendMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('seeds the shell reads it answered so they are not requested twice', async () => {
+    const conversation = {
+      conversationId: 'conversation-1',
+      messages: [],
+      nextCursor: 0,
+      hasMore: false,
+      artifacts: [{ artifactId: 'artifact-1' }],
+    }
+    sendMock.mockResolvedValue(
+      jsonResponse({ ...BOOTSTRAP, threads: { threads: [], nextCursor: null }, conversation }),
+    )
+
+    await getStudyThreadBootstrap(THREAD_ID)
+
+    expect(await takeThreadListSeed(20)).toEqual({ threads: [], nextCursor: null })
+    await expect(takeConversationTranscriptSeed('conversation-1', 0)).resolves.toMatchObject({
+      hasMore: false,
+    })
+    expect(peekConversationArtifactSeed('conversation-1')).toEqual([{ artifactId: 'artifact-1' }])
+  })
+
+  it('bounds the number of cached thread snapshots', async () => {
+    sendMock.mockImplementation(async (req) => {
+      const id = decodeURIComponent(req.path.split('/')[3] ?? '')
+      return jsonResponse({
+        ...BOOTSTRAP,
+        threadId: id,
+        bundle: { ...BUNDLE, thread: { ...BUNDLE.thread, id } },
+      })
+    })
+
+    for (let index = 0; index <= STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES; index += 1) {
+      await getStudyThreadBootstrap(`thread-cache-${index}`)
+    }
+
+    expect(peekStudyThreadBootstrap('thread-cache-0')).toBeNull()
+    expect(peekStudyThreadBootstrap(`thread-cache-${STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES}`))
+      .not.toBeNull()
+    expect(sendMock).toHaveBeenCalledTimes(STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES + 1)
   })
 })

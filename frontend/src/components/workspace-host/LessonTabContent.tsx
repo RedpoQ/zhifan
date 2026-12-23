@@ -31,7 +31,14 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   const mountedRef = useRef(true)
   const loadedThreadIdRef = useRef<string | null>(null)
   const { blockedReason: modelBlockedReason, loading: modelCapabilityLoading } = useModelReadiness()
-  useExplainerCache(!loading && !error ? bundle?.thread.id : undefined, false, bundle?.sourceState, bootstrap)
+  useExplainerCache(
+    !loading && !error ? bundle?.thread.id : undefined,
+    false,
+    bundle?.sourceState,
+    bootstrap,
+    modelCapabilityLoading,
+    modelBlockedReason,
+  )
 
   const loadBundle = useCallback(async (options?: { fresh?: boolean }) => {
     if (!threadId) return

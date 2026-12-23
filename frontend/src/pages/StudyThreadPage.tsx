@@ -299,7 +299,14 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   // 从设置返回时，即使当前在测验或笔记，也要刷新右栏依赖的上一次模型失败。
   const explainerBlocked = explainerReadFailureReason(paneContent.explain) !== null
   const needsExplainerRead = view === 'model' || explainerBlocked
-  useExplainerCache(needsExplainerRead ? bundle?.thread.id : undefined, true, bundle?.sourceState, bootstrap)
+  useExplainerCache(
+    needsExplainerRead ? bundle?.thread.id : undefined,
+    true,
+    bundle?.sourceState,
+    bootstrap,
+    modelCapabilityLoading,
+    modelBlockedReason,
+  )
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
   /** 划词「记进坑点」之后的确认提示（aria-live），不是持久状态。 */
   const [pitfallNotice, setPitfallNotice] = useState<string | null>(null)

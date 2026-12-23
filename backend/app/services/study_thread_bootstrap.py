@@ -1,11 +1,24 @@
 """One read-only bootstrap for opening a study thread (#1226).
 
 This module composes the reads that already have owners. It writes nothing,
-calls no model, and decides no learning rule of its own: the bundle, workspace
-projection, source recovery, practice pack, explainer cache, source reading,
-release projection, sealed Objective and practice-question list are all read
-through their owning services. The returned payload carries the revision and
-projection stamp that identify the snapshot it was assembled from.
+calls no model, and decides no learning rule of its own. Opening a thread costs
+these reads, and each one is answered by the service that owns it:
+
+* the thread bundle, source recovery, practice pack, practice questions,
+  explainer cache, source reading, release projection and sealed Objective -
+  all in the thread's own domain;
+* the workspace projection's identity (revision + stamp), which is what a reader
+  needs to tell whether its layout snapshot still describes the same workspace;
+* the shape a first session needs from the shell: the bounded thread list, the
+  workspace snapshot, and - when the thread has a conversation - its transcript
+  and its card refs;
+* the coach's learning-context preview for this thread, so the panel and the run
+  agree on one text.
+
+Two reads are deliberately not here because they belong to other slices: the
+Agent capability / desktop config status pair (#1227) and explainer generation
+(#1228). Read order never matters: the payload is a snapshot, and the thread's
+revision is checked again before returning.
 """
 from __future__ import annotations
 
@@ -27,7 +40,15 @@ from app.services import (
     study_thread_practice_pack as practice_pack_service,
     study_thread_service as thread_service,
     study_thread_source_recovery as source_recovery_service,
+    workspace_snapshot_service,
 )
+from app.services.agent import (
+    learning_context as agent_learning_context,
+    wiring as agent_wiring,
+)
+from app.services.agent.conversation_service import MAX_MESSAGE_PAGE
+from app.services.agent.run_service import AgentError
+from app.services.study_thread_coach_recommendation import attach_recommendations
 from app.services.study_thread_common import (
     DEFAULT_CHECKPOINT_LIMIT,
     StudyThreadError,
@@ -36,6 +57,8 @@ from app.services.study_thread_common import (
     require_thread,
 )
 
+DEFAULT_SHELL_THREAD_LIMIT = 20
+WORKSPACE_ALIAS = "workspace_local"
 PROJECTION_CONFLICT_CODE = "WORKSPACE_PROJECTION_CONFLICT"
 PROJECTION_CONFLICT_MESSAGE = "工作区在读取过程中发生了变更，请重新读取后再试。"
 
@@ -164,11 +187,85 @@ def _read_objective(
     }
 
 
+def _read_shell_threads(*, db_path: Path | str, limit: int) -> dict[str, Any]:
+    """The bounded thread list the shell shows, read through its owner."""
+    return thread_service.list_threads(db_path=db_path, limit=limit)
+
+
+def _read_workspace_snapshot(*, db_path: Path | str) -> dict[str, Any] | None:
+    try:
+        return workspace_snapshot_service.get_snapshot(
+            WORKSPACE_ALIAS, db_path=db_path
+        )
+    except workspace_snapshot_service.WorkspaceError as exc:
+        if exc.code == "RESOURCE_NOT_FOUND":
+            return None
+        raise
+
+
+def _read_conversation(
+    conversation_id: object, *, db_path: Path | str
+) -> dict[str, Any] | None:
+    """The thread's transcript and its card refs, read through their owner.
+
+    A thread without a conversation, or one whose conversation is gone, has no
+    transcript to restore; that is a `null`, not an error, because the rest of
+    the workbench is still readable.
+    """
+    if not isinstance(conversation_id, str) or not conversation_id.strip():
+        return None
+    services = agent_wiring.peek_services()
+    if services is None:
+        return None
+    try:
+        page = services.conversations.list_messages(
+            conversation_id, after_seq=0, limit=MAX_MESSAGE_PAGE
+        )
+    except AgentError:
+        return None
+    messages = page.to_wire()["messages"]
+    try:
+        messages = attach_recommendations(
+            messages, db_path=db_path
+        )
+    except StudyThreadError:
+        messages = page.to_wire()["messages"]
+    try:
+        refs = services.conversations.list_artifact_refs(conversation_id)
+    except AgentError:
+        refs = ()
+    return {
+        "conversationId": conversation_id,
+        "messages": messages,
+        "nextCursor": page.next_cursor,
+        "hasMore": page.has_more,
+        "artifacts": [dict(ref) for ref in refs],
+    }
+
+
+def _read_learning_context(
+    thread_id: str, *, db_path: Path | str
+) -> dict[str, Any]:
+    """The coach preview for this thread, or the reason it is unavailable.
+
+    Reading the preview must never make the workbench unreadable, so a domain
+    refusal is reported in place of the preview instead of being raised.
+    """
+    try:
+        context = agent_learning_context.resolve_learning_context(
+            db_path=db_path, study_thread_id=thread_id
+        )
+    except AgentError as exc:
+        return {"status": "unavailable", "error": {"code": exc.code, "message": str(exc)}}
+    return {"status": "ready", "context": context.to_wire()}
+
+
 def read_study_thread_bootstrap(
     thread_id: str,
     *,
     db_path: Path | str,
     checkpoint_limit: int = DEFAULT_CHECKPOINT_LIMIT,
+    thread_limit: int = DEFAULT_SHELL_THREAD_LIMIT,
     now: str | None = None,
 ) -> dict[str, Any]:
     """Read every fact the workbench needs in one read-only composition."""
@@ -206,6 +303,12 @@ def read_study_thread_bootstrap(
     objective = _read_objective(
         bundle["thread"].get("objectiveVersionId"), db_path=db_path
     )
+    threads = _read_shell_threads(db_path=db_path, limit=thread_limit)
+    snapshot = _read_workspace_snapshot(db_path=db_path)
+    conversation = _read_conversation(
+        bundle["thread"].get("conversationId"), db_path=db_path
+    )
+    learning_context = _read_learning_context(identifier, db_path=db_path)
     _assert_revision(identifier, revision, db_path=db_path)
     return {
         "threadId": identifier,
@@ -214,7 +317,6 @@ def read_study_thread_bootstrap(
         "workspaceRevision": projection_revision,
         "workspaceStamp": projection.get("stamp"),
         "bundle": bundle,
-        "workspaceProjection": projection,
         "sourceRecovery": source_recovery,
         "practicePack": practice_pack,
         "practiceQuestions": practice_questions,
@@ -222,4 +324,8 @@ def read_study_thread_bootstrap(
         "sourceReading": source_reading,
         "release": release,
         "objective": objective,
+        "threads": threads,
+        "workspaceSnapshot": snapshot,
+        "conversation": conversation,
+        "learningContext": learning_context,
     }

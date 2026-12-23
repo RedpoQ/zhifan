@@ -24,6 +24,7 @@
 
 import { AGENT_ERROR_CODES } from '@/lib/api-errors'
 import { getTransport, type TransportResponse } from '@/lib/transport'
+import { takeWorkspaceSnapshotSeed } from '@/lib/clients/thread-read-seed'
 
 export type WorkspaceSnapshotResponse = {
   workspaceId: string
@@ -130,6 +131,8 @@ export async function getWorkspaceSnapshot(
   workspaceId: string,
   signal?: AbortSignal,
 ): Promise<WorkspaceSnapshotResponse> {
+  const seeded = await takeWorkspaceSnapshotSeed(workspaceId)
+  if (seeded) return seeded
   const response = await getTransport().send({
     method: 'GET',
     path: snapshotPath(workspaceId),

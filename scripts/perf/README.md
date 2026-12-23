@@ -188,3 +188,40 @@ also relies on the unconfigured provider and isolated data root; do not cite
 this benchmark as proof of a general outbound network sandbox. Results are
 in-process TestClient/ASGI measurements and exclude real provider network or
 generation latency, browser rendering and desktop IPC.
+
+## Study thread entry (#1226)
+
+`study-thread-bootstrap/bench.sh` counts what the browser asks for when a user
+opens one study thread, before any view switch. It runs an isolated backend,
+builds one fixture through the public API (upload, organize units, open a
+thread), then drives Chromium with the Playwright already installed in
+`frontend/node_modules` and counts every `/api/` request through CDP
+`Network.requestWillBeSent` / `Network.loadingFinished`. Both sides run
+interleaved, each with its own build, because the API origin is baked in at
+build time and the release CSP (`default-src 'self'`) blocks a cross-port
+`fetch`; `serve.mjs` serves the page and proxies `/api/*` and `/health` to the
+backend on the same origin so the measured page keeps the shipped policy.
+
+```text
+bash scripts/perf/study-thread-bootstrap/bench.sh \
+  --workdir /path/to/worktree --base-ref <sha> --pairs 5
+```
+
+Measurement, fixed in `result.json` under `measurement`: the entry URL is
+`/threads/{id}`, no view is switched, requests are every `/api/` call the page
+sent, bytes are `encodedDataLength` plus request `postData`, and `visibleMs` is
+`performance.now()` at the first frame where `h1[data-thread-revision]` exists.
+Static assets and the dev HMR channel are not counted. Every run also records
+`apiMs` (the page's total time inside `/api/` reads) and per-request
+`durationMs`, so a request-count win that costs latency is visible in the same
+report.
+
+Reads are reported in two scopes. `entry` is every read the entry bootstrap now
+answers (thread bundle and its subreads, unit reading, unit release, objective,
+explainer cache, the bounded thread list, the workspace layout snapshot, the
+thread transcript and its card refs, and the coach learning-context preview).
+`shell` is everything else the page still asks for on its own — currently the
+Agent capability and desktop config status pair, which #1227 owns. The driver
+never hides a request: anything it cannot attribute stays in `shell`.
+
+Everything a run writes stays under `<workdir>/.logs/perf/study-thread-bootstrap/`.

@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { ModelNotConfiguredError } from '@/lib/api-errors'
 import { ArtifactApiError, getUnitExplanation } from '@/lib/clients/artifacts'
 import type { SourceState, StudyThreadBootstrap } from '@/lib/clients/study-threads'
+import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadSourceBindingKey } from '@/lib/study-thread/thread-source-state'
 
@@ -38,19 +39,25 @@ export function useExplainerCache(
   checkModel = false,
   sourceState?: SourceState | null,
   bootstrap?: StudyThreadBootstrap | null,
+  modelCapabilityLoading = false,
+  modelBlockedReason: ModelUnavailableReason | null = null,
 ): void {
   const sourceKey = sourceState
     ? threadSourceBindingKey(threadId, sourceState)
     : (threadId ?? '')
   const seeded = bootstrap && bootstrap.threadId === threadId ? bootstrap : null
+  const modelReadyNow = !modelCapabilityLoading && modelBlockedReason === null
+  const staleModelSeed =
+    seeded?.explainer.status === 'model_unavailable' && modelReadyNow
+  const usableSeed = seeded && !staleModelSeed ? seeded : null
 
   useEffect(() => {
     if (!threadId) return
     const controller = new AbortController()
     const readToken = paneContentStore.beginExplainerRead(threadId)
 
-    if (seeded) {
-      resolveExplainerFromBootstrap(threadId, seeded, checkModel, readToken)
+    if (usableSeed) {
+      resolveExplainerFromBootstrap(threadId, usableSeed, checkModel, readToken)
       return () => {
         controller.abort()
       }
@@ -79,5 +86,5 @@ export function useExplainerCache(
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [threadId, checkModel, sourceKey, seeded])
+  }, [threadId, checkModel, sourceKey, usableSeed])
 }

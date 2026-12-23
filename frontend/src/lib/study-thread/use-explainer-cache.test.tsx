@@ -1,8 +1,9 @@
 import { render, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getUnitExplanation } from '@/lib/clients/artifacts'
-import type { SourceState } from '@/lib/clients/study-threads'
+import { ArtifactApiError, getUnitExplanation } from '@/lib/clients/artifacts'
+import type { SourceState, StudyThreadBootstrap } from '@/lib/clients/study-threads'
+import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { useExplainerCache } from './use-explainer-cache'
 
@@ -13,8 +14,20 @@ vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
 
 const getExplanationMock = vi.mocked(getUnitExplanation)
 
-function Probe({ threadId, sourceState }: { threadId: string; sourceState: SourceState }) {
-  useExplainerCache(threadId, true, sourceState)
+function Probe({
+  threadId,
+  sourceState,
+  bootstrap = null,
+  modelLoading = false,
+  modelBlockedReason = null,
+}: {
+  threadId: string
+  sourceState: SourceState
+  bootstrap?: StudyThreadBootstrap | null
+  modelLoading?: boolean
+  modelBlockedReason?: ModelUnavailableReason | null
+}) {
+  useExplainerCache(threadId, true, sourceState, bootstrap, modelLoading, modelBlockedReason)
   return null
 }
 
@@ -70,5 +83,68 @@ describe('useExplainerCache binding identity dependency', () => {
     await new Promise((resolve) => window.setTimeout(resolve, 10))
     expect(paneContentStore.read('thread-race').explain.explainer).toBeNull()
     expect(paneContentStore.read('thread-race').explain.phase).toBe('idle')
+  })
+
+  it('recovers from a bootstrap model_unavailable seed after configuration becomes available', async () => {
+    const unbound: SourceState = { status: 'none', source: null, detail: null }
+    const bootstrap = {
+      threadId: 'thread-config-change',
+      explainer: {
+        status: 'model_unavailable',
+        modelAvailable: false,
+        error: {
+          code: 'MODEL_NOT_CONFIGURED',
+          reason: 'no_profile',
+          message: '还没有可用的模型。',
+          settingsPath: '/settings?tab=settings-learning',
+        },
+      },
+    } as unknown as StudyThreadBootstrap
+
+    const { rerender } = render(
+      <Probe
+        threadId="thread-config-change"
+        sourceState={unbound}
+        bootstrap={bootstrap}
+        modelLoading
+      />,
+    )
+    await waitFor(() => expect(getExplanationMock).not.toHaveBeenCalled())
+    expect(paneContentStore.read('thread-config-change').explain.failure).toEqual({
+      kind: 'model',
+      reason: 'no_profile',
+      retry: null,
+    })
+
+    rerender(
+      <Probe
+        threadId="thread-config-change"
+        sourceState={unbound}
+        bootstrap={bootstrap}
+        modelLoading={false}
+        modelBlockedReason="no_profile"
+      />,
+    )
+    await Promise.resolve()
+    expect(getExplanationMock).not.toHaveBeenCalled()
+
+    getExplanationMock.mockRejectedValueOnce(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
+    rerender(
+      <Probe
+        threadId="thread-config-change"
+        sourceState={unbound}
+        bootstrap={bootstrap}
+        modelLoading={false}
+        modelBlockedReason={null}
+      />,
+    )
+    await waitFor(() => expect(getExplanationMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => {
+      const explain = paneContentStore.read('thread-config-change').explain
+      expect(explain.phase).toBe('idle')
+      expect(explain.failure).toBeNull()
+    })
   })
 })

@@ -210,11 +210,10 @@ def test_bootstrap_returns_all_facts_without_model_and_without_writes(
     assert data["threadId"] == thread_id
     assert data["threadRevision"] == 1
     assert data["bundle"] == _get(client, f"/api/study-threads/{thread_id}")
-    assert data["workspaceProjection"] == _get(
-        client, f"/api/study-threads/{thread_id}/workspace-projection"
-    )
-    assert data["workspaceRevision"] == data["workspaceProjection"]["revision"]
-    assert data["workspaceStamp"] == data["workspaceProjection"]["stamp"]
+    projection = _get(client, f"/api/study-threads/{thread_id}/workspace-projection")
+    assert data["projectionVersion"] == projection["projectionVersion"]
+    assert data["workspaceRevision"] == projection["revision"]
+    assert data["workspaceStamp"] == projection["stamp"]
     assert data["sourceRecovery"] == _get(
         client, f"/api/study-threads/{thread_id}/source-recovery"
     )
@@ -278,9 +277,9 @@ def test_bootstrap_matches_each_existing_read_for_a_source_thread(
     data = response.json()
 
     assert data["bundle"] == _get(client, f"/api/study-threads/{thread_id}")
-    assert data["workspaceProjection"] == _get(
-        client, f"/api/study-threads/{thread_id}/workspace-projection"
-    )
+    projection = _get(client, f"/api/study-threads/{thread_id}/workspace-projection")
+    assert data["workspaceRevision"] == projection["revision"]
+    assert data["workspaceStamp"] == projection["stamp"]
     assert data["sourceRecovery"] == _get(
         client, f"/api/study-threads/{thread_id}/source-recovery"
     )
@@ -305,6 +304,74 @@ def test_bootstrap_matches_each_existing_read_for_a_source_thread(
         ),
     }
     assert data["objective"] is None
+
+
+@pytest.fixture()
+def wired_agent(isolated: Path):
+    """Wire the process-wide Agent composition the conversation endpoints use."""
+
+    from app.services.agent import wiring
+    from app.services.agent.wiring import build_services
+    from app.services.agent_store_sqlite import build_store
+
+    wiring.reset()
+    # The transcript lives in the durable store, not the in-memory one: reading a
+    # conversation only works for a thread whose rows are really persisted.
+    services = build_services(store=build_store(isolated), db_path=isolated)
+    wiring.configure(services)
+    try:
+        yield services
+    finally:
+        wiring.reset()
+
+
+def test_bootstrap_carries_the_shell_reads_it_replaces(
+    client: TestClient, wired_agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Thread list, layout snapshot, transcript and coach preview in one read.
+
+    Each slice is compared against the endpoint that owns it, so the aggregated
+    payload cannot drift from the read it replaced. The coach preview is the one
+    entry that is allowed to be `unavailable`: its own text says so, and the rest
+    of the workbench stays readable either way.
+    """
+
+    thread_id = _create_thread(client)
+    data = _get(client, f"/api/study-threads/{thread_id}/bootstrap")
+    bundle = data["bundle"]
+    conversation_id = bundle["thread"]["conversationId"]
+
+    assert data["threads"] == _get(client, "/api/study-threads?limit=20")
+    assert data["workspaceSnapshot"] == _get(
+        client, "/api/workspaces/workspace_local/snapshot"
+    )
+
+    if conversation_id is None:
+        assert data["conversation"] is None
+    else:
+        assert data["conversation"]["conversationId"] == conversation_id
+        messages = _get(
+            client, f"/api/conversations/{conversation_id}/messages?cursor=0&limit=200"
+        )
+        assert data["conversation"]["messages"] == messages["messages"]
+        assert data["conversation"]["hasMore"] == messages["hasMore"]
+        assert data["conversation"]["artifacts"] == _get(
+            client, f"/api/conversations/{conversation_id}/artifacts"
+        )["artifacts"]
+
+    assert data["learningContext"]["status"] == "ready", data["learningContext"]
+    assert data["learningContext"]["context"] == _get(
+        client, f"/api/agent/learning-context?studyThreadId={thread_id}"
+    )
+
+
+def test_bootstrap_thread_limit_is_forwarded(client: TestClient) -> None:
+    thread_id = _create_thread(client)
+    response = client.get(
+        f"/api/study-threads/{thread_id}/bootstrap", params={"thread_limit": 1}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["threads"] == _get(client, "/api/study-threads?limit=1")
 
 
 def test_bootstrap_missing_thread_is_404(client: TestClient) -> None:
