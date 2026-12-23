@@ -27,6 +27,7 @@ import {
 import { getArtifact } from '@/lib/clients/artifacts'
 import {
   cancelExplainerGeneration,
+  isRetryableWithSameKey,
   newExplainerRequestKey,
   resumeExplainerGeneration,
   runExplainerGeneration,
@@ -69,6 +70,7 @@ import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import type {
   SourceState,
   StudyThread,
+  StudyThreadBundle,
   StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
 
@@ -102,7 +104,7 @@ interface ThreadExplainPaneProps {
    * 面板只**观察**它，不因为它存在就去创建或重发任何请求之外的写：刷新后重新
    * 挂载时，这是「接着看那次生成」的唯一依据。已经结束的生成不会出现在这里。
    */
-  inFlightGeneration?: { sessionId: string; startedAt: string } | null
+  inFlightGeneration?: StudyThreadBundle['explainerGeneration']
 }
 
 type GenerateOptions = {
@@ -697,10 +699,12 @@ export function ThreadExplainPane({
   /** 已取消但 start 还没回来：等 id 到了再精确取消，不能靠猜。 */
   const cancelPendingRef = useRef<string | null>(null)
   /**
-   * 上一次失败按下的那个动作与它的请求键。
+   * 上一次的结果**未知**时，记下那个动作与请求键，供「重试生成」复用。
    *
-   * 重试必须复用同一个键：那是「同一次点击的第二次询问」，后端认出它会重放，
-   * 而不是当成一件新活再付一次模型调用。用户重新点一次生成则是一个新键。
+   * 只有未知才记：超时、连不上后端、IPC 中断意味着后端可能已经生成了，只是答复
+   * 没回来，同键重发让它重放已发布的结果，不会多付一次模型调用。会话已经明确
+   * 失败/中断/取消时不记——那个键已经被一个结论占用，同键再问只会原样重放那条
+   * 失败，用户点了重试却看到同一条错误。重试明确失败必须是一次新的尝试。
    */
   const failedAttemptRef = useRef<{ key: string; action: PaneRetryAction } | null>(null)
 
@@ -801,8 +805,11 @@ export function ThreadExplainPane({
         cancelPendingRef.current = null
       }
       if (!attemptIsCurrent(attempt.token, thread.id) && !awaitingCancelledId) return
-      // 失败保留上一次的讲解，重试按钮重复同一个动作与同一个请求键。
-      failedAttemptRef.current = { key: idempotencyKey, action: retry }
+      // 失败保留上一次的讲解。结果未知才复用这个键；后端已明确作答就换新键，
+      // 否则重试只会重放同一条失败。
+      failedAttemptRef.current = isRetryableWithSameKey(reason)
+        ? { key: idempotencyKey, action: retry }
+        : null
       paneContentStore.failExplainer(thread.id, reason, retry)
     } finally {
       if (generateAbortRef.current === controller) {
@@ -852,18 +859,21 @@ export function ThreadExplainPane({
    * 挂载不该产生任何请求，更不该替用户开一次生成（DEF-07）。已经结束的生成也
    * 不走这里：它的产物由正常的讲解读接口给出。
    */
+  const inFlightSessionId = inFlightGeneration?.sessionId ?? null
+  const inFlightStartedAt = inFlightGeneration?.startedAt ?? null
+
   useEffect(() => {
-    if (!inFlightGeneration) return
+    if (!inFlightSessionId) return
     if (paneContentStore.read(thread.id).explain.phase === 'generating') return
-    const startedAt = Date.parse(inFlightGeneration.startedAt) || Date.now()
+    const startedAt = Date.parse(inFlightStartedAt ?? '') || Date.now()
     paneContentStore.beginExplainerGeneration(thread.id)
     const controller = new AbortController()
     resumeAbortRef.current?.abort()
     resumeAbortRef.current = controller
-    const attempt = beginAttempt(`resume:${inFlightGeneration.sessionId}`)
-    attempt.sessionId = inFlightGeneration.sessionId
+    const attempt = beginAttempt(`resume:${inFlightSessionId}`)
+    attempt.sessionId = inFlightSessionId
     resumeExplainerGeneration(
-      inFlightGeneration.sessionId,
+      inFlightSessionId,
       { studyThreadId: thread.id },
       {
         signal: controller.signal,
@@ -901,8 +911,11 @@ export function ThreadExplainPane({
     return () => {
       controller.abort()
     }
+    // 依赖稳定的标量而不是父组件每次 render 新建的对象：否则父组件一重渲染，
+    // 这次恢复就会被中止，生成中的面板无故回到空态。
   }, [
-    inFlightGeneration,
+    inFlightSessionId,
+    inFlightStartedAt,
     thread.id,
     setSelectedArtifactId,
     beginAttempt,

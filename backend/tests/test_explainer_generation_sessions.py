@@ -465,6 +465,38 @@ def test_the_same_key_with_other_parameters_conflicts_instead_of_substituting(
     assert [row["state"] for row in _sessions(db_path)] == ["completed"]
 
 
+def test_replaying_a_failed_key_returns_the_failure_and_a_new_key_runs_again(
+    api, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A key whose attempt already failed is not a way to retry.
+
+    The replay answers with the stored outcome, so a client that retries "the same
+    request" after the backend said *failed* would keep reading that failure for
+    ever. Retrying a decided attempt is a new attempt, and this pins both halves:
+    the same key replays the failure and calls the model zero more times, a new key
+    generates again.
+    """
+    def _fail(**_kwargs) -> None:
+        raise model_access.ModelUnavailable("no_profile")
+
+    monkeypatch.setattr(model_access, "require_client", _fail)
+    failed = _start(api, learningUnitId=UNIT_ID, idempotencyKey="retry-1").json()
+    _wait_settled(api, failed["sessionId"])
+
+    replay = _start(api, learningUnitId=UNIT_ID, idempotencyKey="retry-1").json()
+    assert replay["sessionId"] == failed["sessionId"]
+    assert replay["state"] == "failed"
+    assert replay["errorCode"] == "MODEL_NOT_CONFIGURED"
+
+    model = _stub_model(monkeypatch, [RESPONSE])
+    fresh = _start(api, learningUnitId=UNIT_ID, idempotencyKey="retry-2").json()
+    assert fresh["sessionId"] != failed["sessionId"]
+    settled = _wait_settled(api, fresh["sessionId"])
+    assert settled["state"] == "completed"
+    assert len(model.calls) == 1
+    assert [row["state"] for row in _sessions(db_path)] == ["failed", "completed"]
+
+
 def test_a_second_key_for_the_same_chapter_still_shares_the_running_attempt(
     api, db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

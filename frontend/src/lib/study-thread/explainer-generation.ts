@@ -26,7 +26,11 @@ import {
   startExplainerSession,
   type ExplainerSession,
 } from '@/lib/clients/explainer-sessions'
-import { getUnitExplanation, type UnitExplainerResponse } from '@/lib/clients/artifacts'
+import {
+  ArtifactApiError,
+  getUnitExplanation,
+  type UnitExplainerResponse,
+} from '@/lib/clients/artifacts'
 
 export interface RunExplainerGenerationInput {
   learningUnitId?: string
@@ -75,6 +79,28 @@ export class ExplainerGenerationUnproductive extends Error {
     this.name = 'ExplainerGenerationUnproductive'
     this.session = session
   }
+}
+
+/**
+ * 这一次的请求键在重试时还能不能复用：只有**结果未知**才可以。
+ *
+ * 后端把幂等键当成「这一次请求」的名字。会话已经落到 `failed` / `interrupted` /
+ * `cancelled` 时，那个名字已经被一个明确的结论占用了：同键再 POST 只会把原结论
+ * 原样重放一次，用户点了重试却看到同一条失败——重试看起来永远无效。所以明确的
+ * 结论一律换新键，让它成为一次新的尝试。
+ *
+ * 只有结果真的未知时才复用同一个键：请求超时、连不上后端、IPC 中断——那些情况下
+ * 后端可能已经生成了、答复只是没回来，同键重发让它重放已发布的结果，而不是再付
+ * 一次模型调用。判据是「服务端有没有给出一个明确答复」：`ArtifactApiError` 与任何
+ * 带 `code` 的错误都意味着已经作答，普通传输层 `Error` 才是结果未知。
+ */
+export function isRetryableWithSameKey(reason: unknown): boolean {
+  if (reason instanceof ExplainerGenerationUnproductive) return false
+  if (reason instanceof ArtifactApiError) return false
+  if (reason instanceof DOMException) return false
+  const code = (reason as { code?: unknown } | null)?.code
+  if (typeof code === 'string') return false
+  return true
 }
 
 /** 取消后被中止：只是一个 AbortError，不该当成生成失败呈现。 */

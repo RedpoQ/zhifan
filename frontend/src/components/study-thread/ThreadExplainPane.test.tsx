@@ -19,6 +19,7 @@ import {
 } from '@/lib/clients/artifacts'
 import {
   cancelExplainerGeneration,
+  ExplainerGenerationUnproductive,
   resumeExplainerGeneration,
   runExplainerGeneration,
 } from '@/lib/study-thread/explainer-generation'
@@ -402,6 +403,72 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     expect(await screen.findByText('又点了一次')).toBeInTheDocument()
     const thirdKey = generateExplanationMock.mock.calls[2][0].idempotencyKey
     expect(thirdKey).not.toBe(firstKey)
+  })
+
+  it('明确失败后重试用新键，不被同键重放永远卡在同一条失败', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    generateExplanationMock.mockRejectedValueOnce(
+      new ExplainerGenerationUnproductive({
+        sessionId: 'exs_failed',
+        state: 'failed',
+        artifactId: null,
+        artifactRevision: null,
+        forceInteractive: false,
+        regenerate: false,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        errorMessage: '这次讲解生成失败，旧版本仍然可以阅读。',
+        createdAt: 't',
+        updatedAt: 't',
+        finishedAt: 't',
+      }),
+    )
+    generateExplanationMock.mockResolvedValueOnce(explainerResponse('重试成功的新讲解'))
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByTestId('explainer-failure')).toBeInTheDocument()
+    const failedKey = generateExplanationMock.mock.calls[0][0].idempotencyKey
+
+    fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
+    expect(await screen.findByText('重试成功的新讲解')).toBeInTheDocument()
+
+    // 会话已经给出明确结论，那个键不能再用来「重试」：后端只会重放原失败。
+    const retryKey = generateExplanationMock.mock.calls[1][0].idempotencyKey
+    expect(retryKey).not.toBe(failedKey)
+  })
+
+  it('中断的会话重试也用新键', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    generateExplanationMock.mockRejectedValueOnce(
+      new ExplainerGenerationUnproductive({
+        sessionId: 'exs_interrupted',
+        state: 'interrupted',
+        artifactId: null,
+        artifactRevision: null,
+        forceInteractive: false,
+        regenerate: false,
+        errorCode: 'RUN_INTERRUPTED',
+        errorMessage: '后端重启时这次讲解生成尚未完成。',
+        createdAt: 't',
+        updatedAt: 't',
+        finishedAt: 't',
+      }),
+    )
+    generateExplanationMock.mockResolvedValueOnce(explainerResponse('重启后重试成功的讲解'))
+
+    renderPane()
+    expect(await screen.findByText('旧讲解')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    expect(await screen.findByTestId('explainer-failure')).toBeInTheDocument()
+    const firstKey = generateExplanationMock.mock.calls[0][0].idempotencyKey
+
+    fireEvent.click(screen.getByRole('button', { name: '重试生成' }))
+    expect(await screen.findByText('重启后重试成功的讲解')).toBeInTheDocument()
+
+    expect(generateExplanationMock.mock.calls[1][0].idempotencyKey).not.toBe(firstKey)
   })
 
   it('取消只取消这一次生成，不碰另一个窗口刚发起的更新', async () => {

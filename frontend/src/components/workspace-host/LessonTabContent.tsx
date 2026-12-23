@@ -130,6 +130,8 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
         onSourceOpenChange={setSourceOpen}
         modelBlockedReason={modelBlockedReason}
         modelCapabilityLoading={modelCapabilityLoading}
+        onRefreshThread={loadBundle}
+        inFlightGeneration={bundle.explainerGeneration}
       />
     </div>
   )
