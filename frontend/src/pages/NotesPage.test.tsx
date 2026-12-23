@@ -521,7 +521,7 @@ describe('NotesPage external capture entry', () => {
     const fold = manual.closest('details')
     expect(fold).not.toBeNull()
     expect(fold).not.toHaveAttribute('open')
-    expect(screen.getByText('更多：按记录编号关联外部记录')).toBeInTheDocument()
+    expect(screen.getByText('更多：关联其他来源记录')).toBeInTheDocument()
     expect(screen.getByTestId('linked-note-record-id-input')).toBeInTheDocument()
   })
 })

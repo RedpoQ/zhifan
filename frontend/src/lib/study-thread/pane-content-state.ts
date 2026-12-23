@@ -446,6 +446,15 @@ export const paneContentStore = {
     patchExplain(threadId, { phase: 'generating', failure: null })
   },
 
+  cancelExplainerGeneration(threadId: string): void {
+    nextPracticeSeq(explainReadSeq, threadId)
+    const current = read(threadId).explain
+    patchExplain(threadId, {
+      phase: current.explainer ? 'ready' : 'idle',
+      failure: null,
+    })
+  },
+
   resolveExplainerGeneration(threadId: string, explainer: UnitExplainerResponse): void {
     nextPracticeSeq(explainReadSeq, threadId)
     patchExplain(threadId, { phase: 'ready', explainer, failure: null })

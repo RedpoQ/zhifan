@@ -65,9 +65,14 @@ function splitBlocks(markdown: string): string[][] {
   return blocks
 }
 
-/** 把笔记正文解析成扁平条目流。空正文返回空数组。 */
+function isHeadingOnlyBlock(lines: string[]): boolean {
+  return lines.every((line) => /^\s*#{1,6}\s+\S/.test(line))
+}
+
+/** 把笔记正文解析成扁平条目流。空正文或纯 Markdown 标题块不计入条目。 */
 export function parsePitfallEntries(markdown: string): PitfallEntry[] {
   return splitBlocks(markdown).flatMap((lines, index) => {
+    if (isHeadingOnlyBlock(lines)) return []
     const anchorLine = lines.find(isAnchorLine)
     const text = lines
       .filter((line) => !isAnchorLine(line))

@@ -590,7 +590,7 @@ export function NotesPage() {
 
         <details className="px-1 py-2">
           <summary className="cursor-pointer text-sm font-medium text-[var(--secondary)] hover:text-[var(--ink)]">
-            更多：按记录编号关联外部记录
+            更多：关联其他来源记录
           </summary>
           <div className="mt-4 space-y-6 border-t border-[var(--border-soft)] pt-4">
             <section className="space-y-3" data-testid="create-linked-note-section">

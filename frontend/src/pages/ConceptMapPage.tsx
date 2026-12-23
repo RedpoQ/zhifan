@@ -252,9 +252,18 @@ export function ConceptMapPage() {
     [isNarrow],
   )
 
-  const enterLocalFocus = useCallback((conceptId: string) => {
-    setFocusConceptId(conceptId)
-  }, [])
+  const enterLocalFocus = useCallback(
+    (conceptId: string) => {
+      setFocusConceptId(conceptId)
+      if (isNarrow) {
+        setDrawerOpen(false)
+        requestAnimationFrame(() => {
+          document.querySelector<HTMLButtonElement>('[data-testid="concept-map-focus-clear"]')?.focus()
+        })
+      }
+    },
+    [isNarrow],
+  )
 
   const exitLocalFocus = useCallback(() => {
     const previousFocus = focusConceptId
@@ -641,7 +650,7 @@ export function ConceptMapPage() {
                       }`}
                       onClick={toggleOnlyConfirmedSource}
                     >
-                      只看已确认来源（{confirmedSourceCount}）
+                      只看有资料或笔记来源（{confirmedSourceCount}）
                     </Button>
                   </div>
 

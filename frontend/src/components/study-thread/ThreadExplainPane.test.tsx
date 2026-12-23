@@ -865,11 +865,14 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
     // 点击降级提示内的重新生成入口触发重新生成。
     fireEvent.click(screen.getByTestId('explainer-degraded-regenerate'))
     expect(await screen.findByText('重新生成后的完整讲解')).toBeInTheDocument()
-    expect(generateExplanationMock).toHaveBeenCalledWith({
-      studyThreadId: THREAD.id,
-      forceInteractive: undefined,
-      regenerate: true,
-    })
+    expect(generateExplanationMock).toHaveBeenCalledWith(
+      {
+        studyThreadId: THREAD.id,
+        forceInteractive: undefined,
+        regenerate: true,
+      },
+      expect.any(AbortSignal),
+    )
     expect(screen.queryByTestId('explainer-degraded')).not.toBeInTheDocument()
     expect(screen.queryByTestId('explainer-summary-degraded-hint')).not.toBeInTheDocument()
   })
