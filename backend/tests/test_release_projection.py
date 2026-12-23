@@ -524,7 +524,14 @@ def test_today_reviews_rank_blind_hint_and_near_release_before_ordinary_due_card
         "identity",
     }
     assert body["identity"]["stamp"].startswith("sha256:")
-    assert body["identity"]["scope"] == {"limit": 5, "reported": 5}
+    assert body["identity"]["scope"] == {
+        "limit": 5,
+        "capacity": 5,
+        "reviewedCount": 0,
+        "eligibleDue": 6,
+        "recoverableConsumed": 0,
+        "reported": 5,
+    }
     assert body["recoverable"] == []
     assert body["needs_review"] == []
     assert [item["card_id"] for item in body["items"]] == [

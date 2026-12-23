@@ -27,11 +27,11 @@ from app.services.review_recovery import (
     ComparisonCache,
     RecoverableReview,
     RecoveryReason as RecoveryReason,
+    assemble_today_queue,
     classify_due_slot,
     read_due_review_card as read_due_review_card,
     read_recoverable_review_card as read_recoverable_review_card,
     read_today_reviews as read_today_reviews,
-    recoverable_review,
     retained_allowed as retained_allowed,
     reviewed_targets_today,
     unit_review_state,
@@ -121,9 +121,9 @@ class TodayReviews:
     items: list[DueReview]
     remaining_today: int
     deferred_reason: Literal["daily_limit"] | None
+    identity: dict[str, Any]
     recoverable: list[RecoverableReview] = field(default_factory=list)
     needs_review: list[today_needs_review.TodayNeedsReviewItem] = field(default_factory=list)
-    identity: dict[str, Any] = field(default_factory=dict)
     QUEUE_PROJECTION_VERSION: ClassVar[str] = "release_today_queue_v1"
 
 
@@ -675,22 +675,14 @@ def select_today_reviews_in_connection(
             unit_title=str(card["unit_title"] or "") or _target_title(conn, target),
             due_at=due_at, coverage=coverage, material_state=material_state,
         )))
-    capacity = max(0, min(limit, DAILY_REVIEW_LIMIT) - len(reviewed))
-    items = [item[3] for item in ranked[:capacity]]
-    recoverable_slots.sort(key=lambda item: (item[0], item[1]))
-    recoverable = [
-        recoverable_review(
-            conn, card_id=card_id, unit_id=unit_id, unit_title=unit_title,
-            due_at=due_at,
-            state=unit_review_state(conn, unit_id, comparison_cache=comparison_cache),
-        )
-        for due_at, card_id, unit_id, unit_title in recoverable_slots[
-            : max(0, min(limit, DAILY_REVIEW_LIMIT))
-        ]
-    ]
-    return TodayReviews(
-        items, len(items), "daily_limit" if len(ranked) > capacity else None, recoverable,
-        today_needs_review.read_today_needs_review(conn, limit=limit),
+    return assemble_today_queue(
+        conn,
+        ranked=ranked,
+        recoverable_slots=recoverable_slots,
+        comparison_cache=comparison_cache,
+        reviewed_count=len(reviewed),
+        limit=limit,
+        now=current,
     )
 
 

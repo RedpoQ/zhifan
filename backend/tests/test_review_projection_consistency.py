@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -83,7 +84,7 @@ def _insert_schedule(
             revision=revision,
             dedupe_key=f"dedupe-{schedule_id}-{revision}",
             request_fingerprint=hashlib.sha256(
-                f"{schedule_id}:{revision}".encode("utf-8")
+                f"{schedule_id}:{revision}".encode()
             ).hexdigest(),
             created_at=stamp,
             updated_at=stamp,
@@ -107,6 +108,10 @@ def _due_review(card_id: str, *, due_at: str = PAST) -> DueReview:
     )
 
 
+def _ranked(card_id: str, *, due_at: str = PAST) -> tuple:
+    return (0, due_at, card_id, _due_review(card_id, due_at=due_at))
+
+
 def _recoverable(card_id: str) -> RecoverableReview:
     return RecoverableReview(
         card_id=card_id,
@@ -123,14 +128,31 @@ def _recoverable(card_id: str) -> RecoverableReview:
     )
 
 
-def _queue(*, items=(), recoverable=(), needs_review=()) -> TodayReviews:
-    return TodayReviews(
-        items=list(items),
-        remaining_today=len(items),
-        deferred_reason=None,
-        recoverable=list(recoverable),
-        needs_review=list(needs_review),
+def _needs_review() -> TodayNeedsReviewItem:
+    return TodayNeedsReviewItem(
+        thread_id="thread-1",
+        thread_title="线性代数",
+        item_id="item-1",
+        prompt_summary="什么是特征值",
+        last_revealed_at="2026-12-20T00:00:00+00:00",
     )
+
+
+def _queue_identity(db_path: Path, *, ranked, recoverable_slots=(),
+                    limit: int = 5) -> dict:
+    return review_recovery.assemble_today_queue(
+        _connection(db_path),
+        ranked=list(ranked),
+        recoverable_slots=list(recoverable_slots),
+        comparison_cache={},
+        reviewed_count=0,
+        limit=limit,
+        now=NOW,
+    ).identity
+
+
+def _connection(db_path: Path):
+    return database.get_readonly_connection(db_path)
 
 
 def _stamp_of(db_path: Path, *, now: datetime = NOW, limit: int = desk.DEFAULT_LIMIT):
@@ -260,39 +282,39 @@ def test_the_desk_read_leaves_the_schedule_row_alone(db_path: Path) -> None:
     assert tuple(row) == ("scheduled", PAST, 4)
 
 
-def test_the_queue_identity_names_every_surface_and_nothing_rendered() -> None:
-    queue = _queue(
-        items=[_due_review("release:u1")],
+def test_the_queue_identity_names_every_surface_and_nothing_rendered(
+    db_path: Path,
+) -> None:
+    tokens = review_recovery.queue_tokens(
+        ranked=[_ranked("release:u1")],
         recoverable=[_recoverable("release:u2")],
-        needs_review=[
-            TodayNeedsReviewItem(
-                thread_id="thread-1",
-                thread_title="线性代数",
-                item_id="item-1",
-                prompt_summary="什么是特征值",
-                last_revealed_at="2026-12-20T00:00:00+00:00",
-            )
-        ],
+        needs_review=[_needs_review()],
+    )
+    identity = _queue_identity(
+        db_path,
+        ranked=[_ranked("release:u1")],
+        recoverable_slots=[(PAST, "release:u2", "u2", "相似对角化")],
     )
 
-    identity = review_recovery.queue_identity(queue, limit=5, as_of=NOW)
-
+    assert [token["kind"] for token in tokens] == [
+        "due",
+        "recoverable",
+        "needs_review",
+    ]
+    assert tokens[2]["itemId"] == "item-1"
     assert identity["stamp"].startswith(projection_identity.STAMP_PREFIX)
     assert identity["asOf"] == NOW.isoformat()
-    assert identity["scope"] == {"limit": 5, "reported": 3}
+    assert identity["scope"]["reported"] == 2
     assert identity["projectionVersion"] == TodayReviews.QUEUE_PROJECTION_VERSION
-    serialized = projection_identity.canonical_json(identity)
-    assert "线性代数" not in serialized
-    assert "什么是特征值" not in serialized
-    assert "特征值" not in serialized
-    assert "相似对角化" not in serialized
+    serialized = projection_identity.canonical_json(tokens)
+    for rendered in ("线性代数", "什么是特征值", "特征值", "相似对角化"):
+        assert rendered not in serialized
 
 
-def test_a_title_or_prompt_rewrite_does_not_move_the_queue_stamp() -> None:
+def test_a_title_or_prompt_rewrite_does_not_move_the_queue_stamp(
+    db_path: Path,
+) -> None:
     """Model-written text is rendered, so it cannot be part of the identity."""
-    first = review_recovery.queue_identity(
-        _queue(items=[_due_review("release:u1")]), limit=5, as_of=NOW
-    )
     renamed = DueReview(
         card_id="release:u1",
         target_kind="unit",
@@ -302,45 +324,80 @@ def test_a_title_or_prompt_rewrite_does_not_move_the_queue_stamp() -> None:
         due_at=PAST,
         coverage=None,
     )
-    second = review_recovery.queue_identity(
-        _queue(items=[renamed]), limit=5, as_of=NOW
+    first = _queue_identity(db_path, ranked=[_ranked("release:u1")])
+    second = _queue_identity(
+        db_path, ranked=[(0, PAST, "release:u1", renamed)]
     )
 
     assert first["stamp"] == second["stamp"]
 
 
-def test_a_card_identity_or_due_instant_moves_the_queue_stamp() -> None:
-    base = review_recovery.queue_identity(
-        _queue(items=[_due_review("release:u1")]), limit=5, as_of=NOW
-    )
-    other_card = review_recovery.queue_identity(
-        _queue(items=[_due_review("release:objective:v1")]), limit=5, as_of=NOW
-    )
-    other_due = review_recovery.queue_identity(
-        _queue(items=[_due_review("release:u1", due_at=FUTURE)]), limit=5, as_of=NOW
+def test_a_card_identity_or_due_instant_moves_the_queue_stamp(db_path: Path) -> None:
+    base = _queue_identity(db_path, ranked=[_ranked("release:u1")])
+    other_card = _queue_identity(db_path, ranked=[_ranked("release:objective:v1")])
+    other_due = _queue_identity(
+        db_path, ranked=[_ranked("release:u1", due_at=FUTURE)]
     )
 
     assert base["stamp"] != other_card["stamp"]
     assert base["stamp"] != other_due["stamp"]
-    assert base["stamp"] == review_recovery.queue_identity(
-        _queue(items=[_due_review("release:u1")]), limit=5, as_of=NOW
+    assert base["stamp"] == _queue_identity(
+        db_path, ranked=[_ranked("release:u1")]
     )["stamp"]
 
 
-def test_one_card_reported_on_two_surfaces_is_two_identities() -> None:
-    """A card listed as due and as recoverable is counted twice, not folded."""
-    once = review_recovery.queue_identity(
-        _queue(items=[_due_review("release:u1")], recoverable=[_recoverable("u2")]),
+def test_a_row_the_page_never_shows_still_moves_the_queue_stamp(
+    db_path: Path,
+) -> None:
+    """The capacity cut is an input: a deferred sixth card changes the answer.
+
+    Five cards fill the page and nothing is deferred; a sixth is read, ranked and
+    cut, which turns ``deferred_reason`` into ``daily_limit``. The page is the
+    same five cards, so a stamp taken from the page would call that one read.
+    """
+    five = [_ranked(f"release:u{index}") for index in range(5)]
+    six = five + [_ranked("release:u5")]
+
+    before = review_recovery.assemble_today_queue(
+        _connection(db_path),
+        ranked=five,
+        recoverable_slots=[],
+        comparison_cache={},
+        reviewed_count=0,
         limit=5,
-        as_of=NOW,
+        now=NOW,
     )
-    both = review_recovery.queue_identity(
-        _queue(
-            items=[_due_review("release:u1")],
-            recoverable=[_recoverable("release:u1")],
-        ),
+    after = review_recovery.assemble_today_queue(
+        _connection(db_path),
+        ranked=six,
+        recoverable_slots=[],
+        comparison_cache={},
+        reviewed_count=0,
         limit=5,
-        as_of=NOW,
+        now=NOW,
+    )
+
+    assert [item.card_id for item in before.items] == [
+        item.card_id for item in after.items
+    ] == [f"release:u{index}" for index in range(5)]
+    assert before.deferred_reason is None
+    assert after.deferred_reason == "daily_limit"
+    assert before.identity["scope"]["eligibleDue"] == 5
+    assert after.identity["scope"]["eligibleDue"] == 6
+    assert before.identity["stamp"] != after.identity["stamp"]
+
+
+def test_one_card_reported_on_two_surfaces_is_two_identities(db_path: Path) -> None:
+    """A card listed as due and as recoverable is counted twice, not folded."""
+    once = _queue_identity(
+        db_path,
+        ranked=[_ranked("release:u1")],
+        recoverable_slots=[(PAST, "release:u2", "u2", "相似对角化")],
+    )
+    both = _queue_identity(
+        db_path,
+        ranked=[_ranked("release:u1")],
+        recoverable_slots=[(PAST, "release:u1", "u1", "特征值")],
     )
 
     assert once["scope"]["reported"] == 2
@@ -426,33 +483,71 @@ def test_a_source_session_revision_moves_the_desk_stamp(db_path: Path) -> None:
     assert before["stamp"] != after["stamp"]
 
 
-def test_a_source_session_rename_does_not_move_the_desk_stamp(db_path: Path) -> None:
-    """A title is rendered text, so renaming it is not an input change."""
-    note_service.create_note(
-        db_path=db_path, note_id="note-1", title="复习笔记", body_markdown="正文"
-    )
-    session = review_session_service.create_session(
-        scope_kind="note",
-        scope={"noteId": "note-1"},
-        db_path=db_path,
-        title="复习笔记",
-    )["session"]
-    activated = review_session_service.activate_session(
-        session["id"], db_path=db_path, expected_revision=session["revision"]
-    )
-    review_session_service.schedule_next_check(
-        activated["id"], db_path=db_path, due_at=PAST
-    )
-    before = _read(db_path)
+def test_the_source_token_carries_the_revision_and_not_the_title() -> None:
+    """A session title is rendered text; its revision is the input.
 
-    with closing(database.get_connection(db_path)) as conn:
-        conn.execute(
-            "UPDATE review_sessions SET title = ? WHERE id = ?",
-            ("另一个标题", activated["id"]),
+    ``review_sessions`` only changes through ``transition_session``, which bumps
+    ``revision`` on every write, so a title cannot move without the revision
+    moving too. The token has to follow the revision, not the title.
+    """
+    session = {"id": "s-1", "revision": 3, "title": "复习笔记", "state": "active"}
+
+    tokens = desk._source_tokens({"s-1": (session, desk.READY, "thread-1")})
+    renamed = desk._source_tokens(
+        {"s-1": ({**session, "title": "另一个标题"}, desk.READY, "thread-1")}
+    )
+    revised = desk._source_tokens(
+        {"s-1": ({**session, "revision": 4}, desk.READY, "thread-1")}
+    )
+
+    assert tokens == renamed
+    assert tokens != revised
+    assert projection_identity.canonical_json(tokens).count("复习笔记") == 0
+
+
+def test_a_changed_coverage_profile_moves_the_queue_stamp(db_path: Path) -> None:
+    """The Warranted Claim Profile is read per due card and has no revision."""
+
+    def ranked_with(coverage: dict | None) -> list[tuple]:
+        due = DueReview(
+            card_id="release:objective:v1",
+            target_kind="objective",
+            learning_unit_id=None,
+            objective_version_id="v1",
+            unit_title="解释特征值",
+            due_at=PAST,
+            coverage=coverage,
         )
-        conn.commit()
-    after = _read(db_path)
+        return [(0, PAST, "release:objective:v1", due)]
 
-    assert before["items"][0]["title"] == "复习笔记"
-    assert after["items"][0]["title"] == "另一个标题"
-    assert before["stamp"] == after["stamp"]
+    before = _queue_identity(db_path, ranked=ranked_with({"supported": []}))
+    after = _queue_identity(
+        db_path, ranked=ranked_with({"supported": ["concept-1"]})
+    )
+    without = _queue_identity(db_path, ranked=ranked_with(None))
+
+    assert before["stamp"] != after["stamp"]
+    assert without["stamp"] != before["stamp"]
+
+
+def test_a_changed_material_revision_moves_the_queue_stamp() -> None:
+    """A retained-material card is identified by the revision it was read at."""
+    base = review_recovery.queue_tokens(
+        ranked=[],
+        recoverable=[_recoverable("release:u2")],
+        needs_review=[],
+    )
+    moved = review_recovery.queue_tokens(
+        ranked=[],
+        recoverable=[replace(_recoverable("release:u2"), content_revision_id="rev-3")],
+        needs_review=[],
+    )
+
+    first = projection_identity.stamp(
+        kind="release_today_queue", version="v1", identity=base
+    )
+    second = projection_identity.stamp(
+        kind="release_today_queue", version="v1", identity=moved
+    )
+
+    assert first != second

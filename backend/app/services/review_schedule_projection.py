@@ -57,6 +57,7 @@ READY = "ready"
 MISSING = "missing"
 
 DEFAULT_LIMIT = 20
+READ_WINDOW = 200
 
 _STATUS_ORDER = {DUE: 0, FUTURE: 1, UNKNOWN: 2}
 BUCKETS = (DUE, FUTURE, UNKNOWN)
@@ -102,7 +103,8 @@ def _source_tokens(
 def _bucket_counts(items: list[dict[str, Any]]) -> dict[str, int]:
     """Buckets over the page that is actually returned, not over everything read.
 
-    ``total`` carries the pre-truncation count, so a caller that needs today's
+    ``total`` carries the count before ``limit`` truncation, inside the
+    ``READ_WINDOW`` rows this projection reads, so a caller that needs today's
     whole due set reads ``total`` instead of adding these up.
     """
     counts = dict.fromkeys(BUCKETS, 0)
@@ -197,7 +199,7 @@ def read_today_checks(
     current = (datetime.now(UTC) if now is None else now).astimezone(UTC)
     clamped_limit = max(1, min(int(limit), 200))
     rows = review_session_service.list_schedules(
-        db_path=db_path, states=DESK_STATES, limit=200
+        db_path=db_path, states=DESK_STATES, limit=READ_WINDOW
     )
 
     items: list[dict[str, Any]] = []
@@ -266,7 +268,11 @@ def read_today_checks(
         version=PROJECTION_VERSION,
         identity=[_identity_token(row) for row in rows] + _source_tokens(source_cache),
         as_of=current.isoformat(),
-        scope={"limit": clamped_limit, "states": list(DESK_STATES)},
+        scope={
+            "limit": clamped_limit,
+            "window": READ_WINDOW,
+            "states": list(DESK_STATES),
+        },
     )
     return {
         **identity,

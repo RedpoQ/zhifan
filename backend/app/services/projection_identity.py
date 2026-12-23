@@ -65,6 +65,18 @@ def stamp(*, kind: str, version: str, identity: Iterable[Mapping[str, Any]]) -> 
     return f"{STAMP_PREFIX}{digest}"
 
 
+def digest(value: object) -> str:
+    """A content fingerprint for an input that carries no revision of its own.
+
+    The Warranted Claim Profile is read as an input of the daily queue and has no
+    revision to quote, so its content is fingerprinted instead of described. This
+    is the one place where content belongs in an identity stamp: the read
+    consumed that profile, and a profile that changed is a different input.
+    """
+    digest = hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+    return f"{STAMP_PREFIX}{digest}"
+
+
 def descriptor(
     *,
     kind: str,

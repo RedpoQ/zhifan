@@ -2,13 +2,19 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass, replace
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES
-from app.services import document_reading, fsrs_card_service, projection_identity
+from app.services import (
+    document_reading,
+    fsrs_card_service,
+    projection_identity,
+    today_needs_review,
+)
 from app.storage import fsrs_repository
 from app.storage.database import readonly_connection
 from app.storage.repositories import get_document, get_learning_unit
@@ -272,42 +278,49 @@ def read_recoverable_review_card(
         )
 
 
-def queue_identity(
-    reviews: TodayReviews, *, limit: int, as_of: datetime
-) -> dict[str, Any]:
-    """The identity of every row the queue read actually consumed.
+def queue_tokens(
+    *,
+    ranked: Sequence[tuple],
+    recoverable: Sequence[RecoverableReview],
+    needs_review: Sequence[Any],
+) -> list[dict[str, Any]]:
+    """The identity of every row the queue read consumed, reported or not.
 
-    Three surfaces make up one queue: the ranked due cards, the recoverable
-    retained-material cards, and the unit-less pack items needing review. They
-    are stamped together because a surface that reads one of them has to be
-    comparable with a surface that reads another. Titles, prompt summaries and
-    the remaining-capacity arithmetic stay out: they are rendered or derived,
-    and a model-written title must never move a fingerprint.
+    ``ranked`` and ``recoverable_slots`` are the sets the read built before the
+    daily capacity cut, so a card that the page never shows still moves the
+    fingerprint: dropping it changes ``deferred_reason`` and ``remaining_today``,
+    and a stamp that ignored it would report "same inputs" for two different
+    reads. Titles, unit titles and prompt summaries stay out; a written title
+    must never move a fingerprint.
     """
     tokens: list[dict[str, Any]] = [
         {
             "kind": "due",
-            "cardId": item.card_id,
-            "targetKind": item.target_kind,
-            "learningUnitId": item.learning_unit_id,
-            "objectiveVersionId": item.objective_version_id,
-            "dueAt": item.due_at,
-            "materialState": item.material_state,
+            "cardId": due.card_id,
+            "targetKind": due.target_kind,
+            "learningUnitId": due.learning_unit_id,
+            "objectiveVersionId": due.objective_version_id,
+            "dueAt": due.due_at,
+            "materialState": due.material_state,
+            "coverage": (
+                None
+                if due.coverage is None
+                else projection_identity.digest(due.coverage)
+            ),
         }
-        for item in reviews.items
+        for _priority, _due_at, _card_id, due in ranked
     ]
     tokens.extend(
         {
             "kind": "recoverable",
             "cardId": entry.card_id,
-            "targetKind": entry.target_kind,
             "learningUnitId": entry.learning_unit_id,
-            "objectiveVersionId": entry.objective_version_id,
             "dueAt": entry.due_at,
             "contentRevisionId": entry.content_revision_id,
             "reason": entry.reason,
+            "canRead": entry.can_read,
         }
-        for entry in reviews.recoverable
+        for entry in recoverable
     )
     tokens.extend(
         {
@@ -316,16 +329,68 @@ def queue_identity(
             "itemId": entry.item_id,
             "lastRevealedAt": entry.last_revealed_at,
         }
-        for entry in reviews.needs_review
+        for entry in needs_review
     )
+    return tokens
+
+
+def assemble_today_queue(
+    conn: sqlite3.Connection,
+    *,
+    ranked: Sequence[tuple],
+    recoverable_slots: Sequence[tuple],
+    comparison_cache: ComparisonCache,
+    reviewed_count: int,
+    limit: int,
+    now: datetime,
+) -> TodayReviews:
+    """Cut the ranked rows to the daily page and stamp the read as one identity.
+
+    The cut lives here rather than beside the ranking because the page and its
+    fingerprint have to be decided together: a caller that trimmed afterwards
+    would publish a stamp describing rows it had already thrown away.
+    """
     from app.services import release_projection_service as service
 
-    return projection_identity.descriptor(
+    capacity = max(0, min(limit, service.DAILY_REVIEW_LIMIT) - reviewed_count)
+    window = max(0, min(limit, service.DAILY_REVIEW_LIMIT))
+    items = [row[3] for row in ranked[:capacity]]
+    ordered_slots = sorted(recoverable_slots, key=lambda item: (item[0], item[1]))
+    consumed_recoverable = [
+        recoverable_review(
+            conn, card_id=card_id, unit_id=unit_id, unit_title=unit_title,
+            due_at=due_at,
+            state=unit_review_state(conn, unit_id, comparison_cache=comparison_cache),
+        )
+        for due_at, card_id, unit_id, unit_title in ordered_slots
+    ]
+    recoverable = consumed_recoverable[:window]
+    needs_review = today_needs_review.read_today_needs_review(conn, limit=limit)
+    identity = projection_identity.descriptor(
         kind="release_today_queue",
         version=service.TodayReviews.QUEUE_PROJECTION_VERSION,
-        identity=tokens,
-        as_of=as_of.isoformat(),
-        scope={"limit": limit, "reported": len(tokens)},
+        identity=queue_tokens(
+            ranked=ranked,
+            recoverable=consumed_recoverable,
+            needs_review=needs_review,
+        ),
+        as_of=now.astimezone(UTC).isoformat(),
+        scope={
+            "limit": limit,
+            "capacity": capacity,
+            "reviewedCount": reviewed_count,
+            "eligibleDue": len(ranked),
+            "recoverableConsumed": len(ordered_slots),
+            "reported": len(items) + len(recoverable) + len(needs_review),
+        },
+    )
+    return service.TodayReviews(
+        items,
+        len(items),
+        "daily_limit" if len(ranked) > capacity else None,
+        identity,
+        recoverable,
+        needs_review,
     )
 
 
@@ -342,13 +407,9 @@ def read_today_reviews(
     resolved_limit = service.DAILY_REVIEW_LIMIT if limit is None else limit
     with readonly_connection(db_path) as conn:
         conn.execute("BEGIN")
-        reviews = service.select_today_reviews_in_connection(
+        return service.select_today_reviews_in_connection(
             conn, limit=resolved_limit, now=current
         )
-    return replace(
-        reviews,
-        identity=queue_identity(reviews, limit=resolved_limit, as_of=current),
-    )
 
 
 def read_due_review_card(
