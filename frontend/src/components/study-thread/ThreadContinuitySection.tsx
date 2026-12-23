@@ -285,7 +285,7 @@ export function ThreadContinuitySection({
           </Button>
           <Button
             type="submit"
-            variant="primary"
+            variant="secondary"
             data-testid="wrap-up-submit"
             disabled={Boolean(busy) || !nextAction.trim()}
             className="h-9 min-h-9 shrink-0 whitespace-nowrap px-3 text-xs"

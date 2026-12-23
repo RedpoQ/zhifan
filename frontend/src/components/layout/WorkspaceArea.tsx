@@ -76,7 +76,7 @@ export function WorkspaceArea({
                   <Link to={`/analysis/${encodeURIComponent(currentDocumentId)}`}>继续当前资料</Link>
                 </Button>
               ) : null}
-              <Button asChild variant={currentDocumentId ? 'ghost' : 'default'}>
+              <Button asChild variant={currentDocumentId ? 'ghost' : 'primary'}>
                 <Link to={UPLOAD_PATH}>导入资料</Link>
               </Button>
               <Button asChild variant="ghost"><Link to="/notes">打开笔记</Link></Button>

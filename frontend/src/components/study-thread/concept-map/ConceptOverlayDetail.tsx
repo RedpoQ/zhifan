@@ -92,12 +92,7 @@ export function ConceptOverlayDetail({
       </div>
 
       <div data-testid="concept-overlay-evidence" className="space-y-2">
-        <div className="space-y-1">
-          <h5 className="text-xs font-medium text-[var(--ink)]">近期学习记录</h5>
-          <p data-testid="concept-overlay-evidence-note" className="text-xs text-[var(--secondary)]">
-            只记录学习事实，不给出掌握结论。
-          </p>
-        </div>
+        <h5 className="text-xs font-medium text-[var(--ink)]">近期学习记录</h5>
         {overlay.recentEvidence.length === 0 ? (
           <p className="text-xs leading-relaxed text-[var(--secondary)]">
             暂无近期学习记录。

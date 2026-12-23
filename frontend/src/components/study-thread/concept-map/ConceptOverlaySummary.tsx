@@ -34,7 +34,7 @@ export function ConceptOverlaySummary({
     >
       <div className="space-y-2">
         <div className="min-w-0 space-y-1">
-          <h2 className="text-xs font-medium text-[var(--ink)]">学习状态（只读，不判定掌握）</h2>
+          <h2 className="text-xs font-medium text-[var(--ink)]">学习状态</h2>
           {objective.actionText || objective.contentText ? (
             <p
               data-testid="concept-map-overlay-objective"

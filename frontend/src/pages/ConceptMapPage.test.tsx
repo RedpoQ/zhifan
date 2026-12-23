@@ -630,7 +630,7 @@ describe('ConceptMapPage (#1158)', () => {
     renderPage()
 
     const summary = await screen.findByTestId('concept-map-overlay-summary')
-    expect(summary).toHaveTextContent('学习状态（只读，不判定掌握）')
+    expect(summary).toHaveTextContent('学习状态')
     expect(screen.getByTestId('concept-map-overlay-objective')).toHaveTextContent(
       '整理实验报告 · 图 3 与摘要',
     )
@@ -687,9 +687,6 @@ describe('ConceptMapPage (#1158)', () => {
     expect(evidence).toHaveTextContent('错误')
     expect(evidence).toHaveTextContent('不判定掌握')
     expect(evidence).not.toHaveTextContent('已掌握')
-    expect(within(overlay).getByTestId('concept-overlay-evidence-note')).toHaveTextContent(
-      '只记录学习事实，不给出掌握结论',
-    )
 
     const techDetails = within(overlay).getByTestId('concept-overlay-tech-details')
     expect(techDetails).toHaveAttribute('data-state', 'closed')

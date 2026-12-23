@@ -265,7 +265,7 @@ describe('创建备份是显式用户动作', () => {
     const notice = await screen.findByTestId('backups-created')
     expect(notice).toHaveTextContent(`已创建备份 ${SNAPSHOT}`)
     expect(notice).toHaveTextContent('3 个文件')
-    expect(notice).toHaveTextContent('2,048 字节')
+    expect(notice).toHaveTextContent('2.0 KB')
 
     expect(transport.send).toHaveBeenNthCalledWith(1, {
       method: 'POST',
@@ -282,7 +282,7 @@ describe('创建备份是显式用户动作', () => {
     expect(within(rows[0]).getByText(SNAPSHOT)).toBeInTheDocument()
     expect(within(rows[0]).getByText(CREATED_AT)).toBeInTheDocument()
     expect(within(rows[0]).getByText('3')).toBeInTheDocument()
-    expect(within(rows[0]).getByText('2,048 字节')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('2.0 KB')).toBeInTheDocument()
   })
 
   it('创建中禁用按钮并如实显示状态（aria-busy + 文案），不做假进度', async () => {
@@ -421,7 +421,7 @@ describe('查看详情：只展示非敏感事实', () => {
     expect(within(detail).getByText('v1')).toBeInTheDocument()
     expect(within(detail).getByText('文件数')).toBeInTheDocument()
     expect(within(detail).getByText('总字节')).toBeInTheDocument()
-    expect(within(detail).getByText('2,048 字节')).toBeInTheDocument()
+    expect(within(detail).getByText('2.0 KB（2,048 字节）')).toBeInTheDocument()
     expect(within(detail).getByText('校验结论')).toBeInTheDocument()
     expect(within(detail).getByText(/通过/)).toBeInTheDocument()
     expect(within(detail).getByText('资料行数')).toBeInTheDocument()

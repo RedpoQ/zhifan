@@ -109,7 +109,7 @@ describe('ProviderModelEditor', () => {
     renderEditor({ enabledModels: [], defaultModelId: '', recommendedModels: ['deepseek-flash'] })
 
     expect(screen.queryByTestId('enabled-model-list')).toBeNull()
-    expect(screen.getByText(/还没有启用任何模型/)).toBeInTheDocument()
+    expect(screen.getByText(/填写密钥后会自动读取可用模型列表/)).toBeInTheDocument()
     expect(screen.getByText('默认：未设置')).toBeInTheDocument()
   })
 

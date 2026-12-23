@@ -111,11 +111,7 @@ export function ConceptMapPage() {
   const [customFocusDraft, setCustomFocusDraft] = useState('')
   const [desktopDetailOpen, setDesktopDetailOpen] = useState(true)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [focusSectionOverride, setFocusSectionOverride] = useState<{ narrow: boolean; open: boolean } | null>(null)
-  const focusSectionOpen =
-    focusSectionOverride && focusSectionOverride.narrow === isNarrow
-      ? focusSectionOverride.open
-      : !isNarrow
+  const [focusSectionOpen, setFocusSectionOpen] = useState(false)
   const effectiveDrawerOpen = isNarrow && drawerOpen
 
   const lastTriggerRef = useRef<HTMLElement | null>(null)
@@ -331,7 +327,7 @@ export function ConceptMapPage() {
       }
       if (isNarrow && focusSectionOpen) {
         event.preventDefault()
-        setFocusSectionOverride({ narrow: isNarrow, open: false })
+        setFocusSectionOpen(false)
         focusToggleRef.current?.focus()
       }
     }
@@ -435,7 +431,7 @@ export function ConceptMapPage() {
                   type="button"
                   aria-expanded={focusSectionOpen}
                   data-testid="concept-map-focus-toggle"
-                  onClick={() => setFocusSectionOverride({ narrow: isNarrow, open: !focusSectionOpen })}
+                  onClick={() => setFocusSectionOpen((open) => !open)}
                   className="flex w-full items-center gap-2 rounded-control text-left text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                 >
                   <Icon
