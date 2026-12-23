@@ -818,6 +818,18 @@ export function listStudyThreads(
   })
 }
 
+export function compressStudyThreadTitle(
+  problemStatement: string,
+  signal?: AbortSignal,
+): Promise<{ title: string }> {
+  return request<{ title: string }>({
+    method: 'POST',
+    path: '/api/study-threads/title',
+    json: { problemStatement },
+    signal,
+  })
+}
+
 export function createStudyThread(
   input: CreateStudyThreadInput,
   signal?: AbortSignal,

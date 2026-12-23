@@ -26,6 +26,7 @@ import {
   type TodayCheckItem,
 } from '@/lib/clients/review'
 import {
+  compressStudyThreadTitle,
   createStudyThread,
   listStudyThreads,
   nextIdempotencyKey,
@@ -472,10 +473,10 @@ export function TodayDeskPage() {
     setCreatingThread(true)
     setQuickStartError(null)
     try {
-      const derivedTitle = trimmed.split('\n')[0].slice(0, 32)
+      const titleResult = await compressStudyThreadTitle(trimmed)
       const created = await createStudyThread({
         idempotencyKey: nextIdempotencyKey('today-quick-start'),
-        title: derivedTitle,
+        title: titleResult.title,
         problemStatement: trimmed,
       })
       notifyStudyThreadsChanged()

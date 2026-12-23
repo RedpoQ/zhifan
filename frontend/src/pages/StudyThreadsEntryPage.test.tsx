@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDocuments, getLearningUnits } from '@/lib/api'
-import { listStudyThreads, notifyStudyThreadsChanged } from '@/lib/clients/study-threads'
+import { compressStudyThreadTitle, listStudyThreads, notifyStudyThreadsChanged } from '@/lib/clients/study-threads'
 import { StudyThreadsEntryPage } from './StudyThreadsEntryPage'
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
@@ -11,6 +11,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   return {
     ...actual,
     listStudyThreads: vi.fn(),
+    compressStudyThreadTitle: vi.fn(),
     createStudyThread: vi.fn(),
   }
 })
@@ -24,6 +25,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
+const compressStudyThreadTitleMock = vi.mocked(compressStudyThreadTitle)
 const listThreadsMock = vi.mocked(listStudyThreads)
 const getDocumentsMock = vi.mocked(getDocuments)
 const getLearningUnitsMock = vi.mocked(getLearningUnits)
@@ -31,6 +33,7 @@ const getLearningUnitsMock = vi.mocked(getLearningUnits)
 describe('StudyThreadsEntryPage (#157 & #154)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    compressStudyThreadTitleMock.mockResolvedValue({ title: '实验报告' })
     listThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
     getDocumentsMock.mockResolvedValue({ documents: [], total: 0 })
     getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-123', units: [], total: 0 })
@@ -198,7 +201,7 @@ describe('StudyThreadsEntryPage (#157 & #154)', () => {
     expect(listSection.className).toContain('rounded-panel')
     expect(listSection.className).toContain('shadow-card')
 
-    const titleInput = screen.getByLabelText('简短标题（可选，留空会自动从问题提取）')
+    const titleInput = screen.getByLabelText('简短标题（可选，留空会由模型提炼）')
     const titleRow = titleInput.parentElement?.parentElement
     expect(titleRow?.className).toContain('sm:grid-cols-[minmax(0,1fr)_auto]')
     expect(screen.getByRole('button', { name: '选择参考资料' })).toBeInTheDocument()

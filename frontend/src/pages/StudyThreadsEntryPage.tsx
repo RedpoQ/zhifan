@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
 import {
+  compressStudyThreadTitle,
   createStudyThread,
   listStudyThreads,
   nextIdempotencyKey,
@@ -88,10 +89,13 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
     setCreating(true)
     setCreateError(null)
     try {
+      const resolvedTitle = title.trim()
+        ? title.trim()
+        : (await compressStudyThreadTitle(problemStatement.trim())).title
       const res = await createStudyThread({
         idempotencyKey: nextIdempotencyKey('create-thread'),
         problemStatement: problemStatement.trim(),
-        ...(title.trim() ? { title: title.trim() } : {}),
+        title: resolvedTitle,
         ...(sourceRef ? { sourceRef } : {}),
       })
       notifyStudyThreadsChanged()
@@ -127,7 +131,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
             <div className="space-y-2">
               <label htmlFor="new-thread-title" className="block text-xs font-medium text-[var(--secondary)]">
-                简短标题（可选，留空会自动从问题提取）
+                简短标题（可选，留空会由模型提炼）
               </label>
               <input
                 id="new-thread-title"
