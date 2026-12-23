@@ -23,12 +23,15 @@ Boundaries:
   schedule row is written, reopened or rewritten. Returns a fresh read only
   (ARCHITECTURE_CONTRACT §6);
 * the response carries an ``identity`` descriptor (``projection_identity``) next
-  to the items. ``PROJECTION_VERSION`` is bumped when the classification or the
+  to the items; it covers the schedule rows read **and** the source sessions read
+  for them, because ``sessionState`` / ``title`` / ``threadId`` come from those
+  sessions. ``PROJECTION_VERSION`` is bumped when the classification or the
   shape changes meaning, so two reads of two versions never compare equal even
   when their rows happen to match.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -75,7 +78,33 @@ def _identity_token(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _source_tokens(
+    source_cache: Mapping[str, tuple[dict[str, Any] | None, str, str | None]],
+) -> list[dict[str, Any]]:
+    """The identity of every session the desk read on behalf of those rows.
+
+    ``sessionState`` and ``title`` come from the session, and ``threadId`` from
+    the binding of that session, so the session's revision is an input of this
+    read. A rename changes a rendered title and leaves the revision alone, which
+    is why the token carries the revision and not the title.
+    """
+    return [
+        {
+            "kind": "source",
+            "sessionId": session_id,
+            "revision": None if session is None else session["revision"],
+            "threadId": thread_id,
+        }
+        for session_id, (session, _status, thread_id) in source_cache.items()
+    ]
+
+
 def _bucket_counts(items: list[dict[str, Any]]) -> dict[str, int]:
+    """Buckets over the page that is actually returned, not over everything read.
+
+    ``total`` carries the pre-truncation count, so a caller that needs today's
+    whole due set reads ``total`` instead of adding these up.
+    """
     counts = dict.fromkeys(BUCKETS, 0)
     for item in items:
         counts[item["dueStatus"]] += 1
@@ -235,7 +264,7 @@ def read_today_checks(
     identity = projection_identity.descriptor(
         kind="review_schedule",
         version=PROJECTION_VERSION,
-        identity=[_identity_token(row) for row in rows],
+        identity=[_identity_token(row) for row in rows] + _source_tokens(source_cache),
         as_of=current.isoformat(),
         scope={"limit": clamped_limit, "states": list(DESK_STATES)},
     )

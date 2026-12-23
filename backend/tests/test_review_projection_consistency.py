@@ -280,7 +280,7 @@ def test_the_queue_identity_names_every_surface_and_nothing_rendered() -> None:
     assert identity["stamp"].startswith(projection_identity.STAMP_PREFIX)
     assert identity["asOf"] == NOW.isoformat()
     assert identity["scope"] == {"limit": 5, "reported": 3}
-    assert identity["projectionVersion"] == review_recovery.QUEUE_PROJECTION_VERSION
+    assert identity["projectionVersion"] == TodayReviews.QUEUE_PROJECTION_VERSION
     serialized = projection_identity.canonical_json(identity)
     assert "线性代数" not in serialized
     assert "什么是特征值" not in serialized
@@ -379,3 +379,80 @@ def test_a_one_shot_iterator_is_not_silently_an_empty_identity() -> None:
 
     assert streamed == listed
     assert streamed != empty
+
+
+def test_the_token_order_is_not_part_of_the_identity() -> None:
+    first = {"kind": "due", "cardId": "release:u1", "dueAt": PAST}
+    second = {"kind": "due", "cardId": "release:u2", "dueAt": PAST}
+
+    forwards = projection_identity.stamp(
+        kind="review_schedule", version="v1", identity=[first, second]
+    )
+    backwards = projection_identity.stamp(
+        kind="review_schedule", version="v1", identity=[second, first]
+    )
+
+    assert forwards == backwards
+
+
+def test_a_source_session_revision_moves_the_desk_stamp(db_path: Path) -> None:
+    """The desk reads the session too: its state is output, its revision is input."""
+    note_service.create_note(
+        db_path=db_path, note_id="note-1", title="复习笔记", body_markdown="正文"
+    )
+    session = review_session_service.create_session(
+        scope_kind="note",
+        scope={"noteId": "note-1"},
+        db_path=db_path,
+        title="复习笔记",
+    )["session"]
+    activated = review_session_service.activate_session(
+        session["id"], db_path=db_path, expected_revision=session["revision"]
+    )
+    review_session_service.schedule_next_check(
+        activated["id"], db_path=db_path, due_at=PAST
+    )
+    before = _read(db_path)
+
+    review_session_service.close_session(
+        activated["id"], db_path=db_path, expected_revision=activated["revision"]
+    )
+    after = _read(db_path)
+
+    assert before["items"][0]["sessionState"] == "active"
+    assert after["items"][0]["sessionState"] == "completed"
+    assert before["items"][0]["revision"] == after["items"][0]["revision"]
+    assert before["items"][0]["scheduleId"] == after["items"][0]["scheduleId"]
+    assert before["stamp"] != after["stamp"]
+
+
+def test_a_source_session_rename_does_not_move_the_desk_stamp(db_path: Path) -> None:
+    """A title is rendered text, so renaming it is not an input change."""
+    note_service.create_note(
+        db_path=db_path, note_id="note-1", title="复习笔记", body_markdown="正文"
+    )
+    session = review_session_service.create_session(
+        scope_kind="note",
+        scope={"noteId": "note-1"},
+        db_path=db_path,
+        title="复习笔记",
+    )["session"]
+    activated = review_session_service.activate_session(
+        session["id"], db_path=db_path, expected_revision=session["revision"]
+    )
+    review_session_service.schedule_next_check(
+        activated["id"], db_path=db_path, due_at=PAST
+    )
+    before = _read(db_path)
+
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute(
+            "UPDATE review_sessions SET title = ? WHERE id = ?",
+            ("另一个标题", activated["id"]),
+        )
+        conn.commit()
+    after = _read(db_path)
+
+    assert before["items"][0]["title"] == "复习笔记"
+    assert after["items"][0]["title"] == "另一个标题"
+    assert before["stamp"] == after["stamp"]

@@ -30,10 +30,10 @@
 
 | 层 | 回答什么 | 唯一所有者 | 机器执行者 | 当前 |
 | --- | --- | --- | --- | --- |
-| 1 业务不变量 | 哪些规则永不成例 | [ARCHITECTURE_GATE.md](ARCHITECTURE_GATE.md) G1–G17；[LEARNING_FACT_OWNERSHIP_MATRIX.md](architecture/LEARNING_FACT_OWNERSHIP_MATRIX.md) 的归属、重放键与 FSRS 推进条件 | 15 个 `backend/tests/test_architecture_gate_` 开头的测试；`backend/tests/test_learning_fact_ownership_matrix.py` | 结构、依赖与状态治理类 `IMPLEMENTED`；学习语义类规则**没有登记表**，见 §5 缺口 1 |
+| 1 业务不变量 | 哪些规则永不成例 | [ARCHITECTURE_GATE.md](ARCHITECTURE_GATE.md) G1–G17；[LEARNING_FACT_OWNERSHIP_MATRIX.md](architecture/LEARNING_FACT_OWNERSHIP_MATRIX.md) 的归属、重放键与 FSRS 推进条件 | 25 个 `backend/tests/test_architecture_gate_` 开头的测试；`backend/tests/test_learning_fact_ownership_matrix.py` | 结构、依赖与状态治理类 `IMPLEMENTED`；学习语义类规则**没有登记表**，见 §5 缺口 1 |
 | 2 状态转换 | 谁可以从哪个状态到哪个状态 | Agent run 见 [AGENT_RUN_LIFECYCLE.md](architecture/AGENT_RUN_LIFECYCLE.md)；学习实体（thread、Attempt、ReviewTask、release 队列）见归属矩阵 §2 各表的「何时可推进 FSRS」列 | `backend/tests/test_agent_run_state_machine.py`、`backend/tests/test_agent_run_lifecycle_properties.py` | Agent run `IMPLEMENTED`；学习实体只有文字规则，无转移表，见 §5 缺口 2 |
 | 3 跨模块契约 | 同一事实由谁写、谁读、什么时候被拒绝 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) §4.6.1、§5、§6 | `backend/tests/test_architecture_gate_state_governance.py`（G15）与归属矩阵的重放回归 | `IMPLEMENTED` |
-| 4 投影一致性 | 同一事实在各只读投影上是否得出同一结论 | 各投影契约：[LEARNING_LOOP_PRODUCT_PROJECTION_CONTRACT.md](LEARNING_LOOP_PRODUCT_PROJECTION_CONTRACT.md)、[EVIDENCE_INTERPRETATION_CONTRACT.md](EVIDENCE_INTERPRETATION_CONTRACT.md)、[EVIDENCE_AGGREGATION_CONTRACT.md](EVIDENCE_AGGREGATION_CONTRACT.md)；投影身份戳归 `backend/app/services/projection_identity.py` | `backend/tests/test_architecture_gate_learner_projection.py`、各投影的定向测试，以及三对跨投影检查：`test_projection_consistency.py`（证据账本↔声明画像）、`test_review_projection_consistency.py`（到期投影↔调度行与续接目的地、今日队列↔三面身份） | 单投影 `IMPLEMENTED`；三对已机检，其余仍缺，见 §5 缺口 3 |
+| 4 投影一致性 | 同一事实在各只读投影上是否得出同一结论 | 各投影契约：[LEARNING_LOOP_PRODUCT_PROJECTION_CONTRACT.md](LEARNING_LOOP_PRODUCT_PROJECTION_CONTRACT.md)、[EVIDENCE_INTERPRETATION_CONTRACT.md](EVIDENCE_INTERPRETATION_CONTRACT.md)、[EVIDENCE_AGGREGATION_CONTRACT.md](EVIDENCE_AGGREGATION_CONTRACT.md)；投影身份戳归 `backend/app/services/projection_identity.py` | `backend/tests/test_architecture_gate_learner_projection.py`、各投影的定向测试，以及三对跨投影检查：`test_projection_consistency.py`（证据账本↔声明画像）、`test_review_projection_consistency.py`（到期投影↔调度行与来源会话身份、今日队列↔三面身份）。续接目的地（`threadId` 指回拥有会话的线程）由 `test_review_sessions.py` 断言 | 单投影 `IMPLEMENTED`；三对已机检，其余仍缺，见 §5 缺口 3 |
 | 5 端到端业务路径 | 用户路径在真实软件上是否走通 | [`.claude/skills/verify/features/`](../.claude/skills/verify/features/README.md) F-01–F-08 | `scripts/check_verify_skill.py` 与各张地图的 `verify_case` 驱动 | 地图里具名路径 `VERIFIED`（带 run-id）；没被地图覆盖的路径 `NOT RUN` |
 | 6 真实运行环境 | 打包、平台与实际进程下是否仍成立 | [DESKTOP_VERIFICATION.md](DESKTOP_VERIFICATION.md) | `backend/tests/test_verify_desktop_cua_script.py`、`backend/tests/test_windows_portable_packaging_contract.py`、live-model 评测 workflow | 桌面 GUI 与 Windows 原生包 `NOT RUN` |
 | 7 真人学习成效 | 学习者表现是否发生变化 | [LEARNING_EVALUATION_PROTOCOL.md](LEARNING_EVALUATION_PROTOCOL.md) L4 与 [experiments/learning-pilot/protocol.md](../experiments/learning-pilot/protocol.md) | `scripts/learning_pilot.py` 的启动前门禁 | `NOT RUN`（未授权、未招募） |
@@ -50,7 +50,7 @@
 | --- | --- | --- |
 | 输入身份 | 这条路径消费的资源标识：资料、学习单元、题面、线程、Attempt | 隔离库中的真实主键；驱动已按资源 ID 回读 |
 | revision | 每个可变实体的版本号，以及运行前后是否变化 | 线程与笔记的 `revision`（迁移 m0876 规定只允许逐次 +1）、artifacts 的 `revision`；驱动已在动作日志里记录 |
-| projection stamp | 该次读取所用投影的版本标识，加上输入 revision 集合的指纹 | 工作区族在投影载荷里带 `stamp`（`learning_workspace_projection.py` 等，消费方不得重算，`PROJECTION-STAMP` 门禁）；到期投影与今日队列现带 `identity`（`projection_identity.py` 的 `stamp` / `asOf` / `scope`）。**验证驱动尚未把它写进证据**，见 §5 缺口 4 |
+| projection stamp | 该次读取所用投影的版本标识，加上输入 revision 集合的指纹 | 工作区族在投影载荷里带 `stamp`（`learning_workspace_projection.py` 等，消费方不得重算，`PROJECTION-STAMP` 门禁）；到期投影与今日队列现带 `identity`（`projection_identity.py` 的 `stamp` / `asOf` / `scope`），到期投影的指纹覆盖调度行**与它读到的来源会话 revision**。**验证驱动尚未把它写进证据**，见 §5 缺口 4 |
 | 领域状态变化 | 哪些领域事实因这次路径而改变，哪些明确没变 | 运行前后的计数与状态行（队列、到期、累计证据），以及「零写入」断言 |
 | 失败语义 | 预期被拒绝、不可用或 `unknown` 的分支，必须与成功路径分开记录 | 各契约的拒绝码与 `NOT RUN` / `PARTIAL` 词表 |
 | 最终可观察结果 | 用户能看到的结果，以及从第二入口回读到的同一事实 | 页面事实加 API／只读库回读 |

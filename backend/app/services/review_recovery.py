@@ -5,7 +5,7 @@ import sqlite3
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES
 from app.services import document_reading, fsrs_card_service, projection_identity
@@ -13,8 +13,10 @@ from app.storage import fsrs_repository
 from app.storage.database import readonly_connection
 from app.storage.repositories import get_document, get_learning_unit
 
+if TYPE_CHECKING:
+    from app.services.release_projection_service import TodayReviews
+
 RecoveryReason = Literal["MATERIAL_CONTENT_CHANGED", "SOURCE_NOT_READABLE"]
-QUEUE_PROJECTION_VERSION = "release_today_queue_v1"
 ComparisonCache = dict[
     tuple[str, str, str], document_reading.RevisionContentComparison
 ]
@@ -271,7 +273,7 @@ def read_recoverable_review_card(
 
 
 def queue_identity(
-    reviews: Any, *, limit: int, as_of: datetime
+    reviews: TodayReviews, *, limit: int, as_of: datetime
 ) -> dict[str, Any]:
     """The identity of every row the queue read actually consumed.
 
@@ -316,9 +318,11 @@ def queue_identity(
         }
         for entry in reviews.needs_review
     )
+    from app.services import release_projection_service as service
+
     return projection_identity.descriptor(
         kind="release_today_queue",
-        version=QUEUE_PROJECTION_VERSION,
+        version=service.TodayReviews.QUEUE_PROJECTION_VERSION,
         identity=tokens,
         as_of=as_of.isoformat(),
         scope={"limit": limit, "reported": len(tokens)},

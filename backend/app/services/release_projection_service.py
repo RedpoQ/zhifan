@@ -8,7 +8,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from app.models.answer_submission import (
     EVIDENCE_HINT_DEPENDENCY,
@@ -124,6 +124,7 @@ class TodayReviews:
     recoverable: list[RecoverableReview] = field(default_factory=list)
     needs_review: list[today_needs_review.TodayNeedsReviewItem] = field(default_factory=list)
     identity: dict[str, Any] = field(default_factory=dict)
+    QUEUE_PROJECTION_VERSION: ClassVar[str] = "release_today_queue_v1"
 
 
 class ReleaseReviewCardError(ValueError):
