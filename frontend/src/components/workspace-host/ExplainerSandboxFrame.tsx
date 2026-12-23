@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import { ZoomLightbox, ZoomTriggerButton } from '@/components/ui/zoom-lightbox'
 import {
   clampExplainerFrameHeight,
   EXPLAINER_FRAME_DEFAULT_HEIGHT,
@@ -25,6 +26,7 @@ export const ExplainerSandboxFrame = forwardRef<HTMLIFrameElement, ExplainerSand
   function ExplainerSandboxFrame({ title, html, testId }, forwardedRef) {
     const internalRef = useRef<HTMLIFrameElement | null>(null)
     const srcDoc = useMemo(() => interactiveFrameSrcDoc(html), [html])
+    const [zoomOpen, setZoomOpen] = useState(false)
     const [measured, setMeasured] = useState<{
       srcDoc: string
       height: number
@@ -70,19 +72,43 @@ export const ExplainerSandboxFrame = forwardRef<HTMLIFrameElement, ExplainerSand
     const clamped = active ? active.clamped : false
 
     return (
-      <div className="w-full min-w-0 overflow-hidden [overflow-anchor:none] rounded-card border border-[var(--border)] bg-[var(--panel-bg)]">
-        <iframe
-          ref={setFrameRef}
+      <>
+        <div className="w-full min-w-0 overflow-hidden [overflow-anchor:none] rounded-card border border-[var(--border)] bg-[var(--panel-bg)]">
+          <div className="flex items-center justify-end border-b border-[var(--border-soft)] bg-[var(--surface)] px-3 py-1">
+            <ZoomTriggerButton
+              ariaLabel="放大查看图解"
+              testId={testId ? `${testId}-zoom` : 'explainer-frame-zoom'}
+              onClick={() => setZoomOpen(true)}
+            />
+          </div>
+          <iframe
+            ref={setFrameRef}
+            title={title}
+            sandbox="allow-scripts"
+            srcDoc={srcDoc}
+            style={{ height: `${frameHeight}px` }}
+            data-testid={testId}
+            data-frame-height={frameHeight}
+            data-frame-clamped={clamped ? 'true' : 'false'}
+            className="block w-full border-0 bg-transparent"
+          />
+        </div>
+        <ZoomLightbox
+          open={zoomOpen}
+          onOpenChange={setZoomOpen}
           title={title}
-          sandbox="allow-scripts"
-          srcDoc={srcDoc}
-          style={{ height: `${frameHeight}px` }}
-          data-testid={testId}
-          data-frame-height={frameHeight}
-          data-frame-clamped={clamped ? 'true' : 'false'}
-          className="block w-full border-0 bg-transparent"
-        />
-      </div>
+          testId="explainer-zoom-lightbox"
+        >
+          <iframe
+            title={`${title}（放大视图）`}
+            sandbox="allow-scripts"
+            srcDoc={srcDoc}
+            style={{ height: `${frameHeight}px` }}
+            data-testid="explainer-zoom-iframe"
+            className="block w-full border-0 bg-transparent"
+          />
+        </ZoomLightbox>
+      </>
     )
   },
 )

@@ -12,9 +12,10 @@
  */
 
 import { verdictWordingOf } from '@/lib/verdict-labels'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import { MarkdownText } from '@/components/ui/markdown-text'
+import { ZoomLightbox, ZoomTriggerButton } from '@/components/ui/zoom-lightbox'
 
 import { MicroBlank, StepCard } from './local-learning'
 
@@ -108,10 +109,12 @@ function statusProp(node: OpenUINormalizedNode): OpenUIResultStatus | null {
 function Block({
   node,
   title,
+  action,
   children,
 }: {
   node: OpenUIDocumentNode
   title?: string | null
+  action?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -121,7 +124,12 @@ function Block({
       aria-label={title ?? undefined}
       className="rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] p-3"
     >
-      {title ? <h3 className="mb-2 text-sm font-semibold text-[var(--ink)]">{title}</h3> : null}
+      {title || action ? (
+        <div className="mb-2 flex items-center justify-between gap-2">
+          {title ? <h3 className="min-w-0 text-sm font-semibold text-[var(--ink)]">{title}</h3> : <span />}
+          {action}
+        </div>
+      ) : null}
       {children}
     </section>
   )
@@ -366,7 +374,96 @@ function formatNumber(value: number): string {
   return String(Math.round(value * 100) / 100)
 }
 
+function DiagramSvg({
+  title,
+  markerId,
+  layout,
+  expanded = false,
+}: {
+  title: string
+  markerId: string
+  layout: ReturnType<typeof layoutDiagram>
+  expanded?: boolean
+}) {
+  const edgeLimit = expanded ? 40 : 12
+  const boxLimit = expanded ? 40 : 12
+  return (
+    <svg
+      role="img"
+      aria-label={title}
+      viewBox={`0 0 ${layout.width} ${layout.height}`}
+      className={expanded ? 'mx-auto block h-auto w-full max-w-4xl' : 'mx-auto block h-auto w-full max-w-[26rem]'}
+      data-testid={expanded ? 'openui-diagram-expanded' : 'openui-diagram'}
+    >
+      <defs>
+        <marker
+          id={markerId}
+          viewBox="0 0 8 8"
+          refX="7"
+          refY="4"
+          markerWidth="6"
+          markerHeight="6"
+          orient="auto-start-reverse"
+        >
+          <path d="M 0 0 L 8 4 L 0 8 z" fill="var(--secondary)" />
+        </marker>
+      </defs>
+      {layout.edges.map((edge, index) => (
+        <path
+          key={`edge-${index}`}
+          d={edge.path}
+          fill="none"
+          stroke="var(--secondary)"
+          strokeWidth={1.2}
+          markerEnd={`url(#${markerId})`}
+        />
+      ))}
+      {layout.edges.map((edge, index) =>
+        edge.label ? (
+          <text
+            key={`edge-label-${index}`}
+            x={edge.labelAt.x}
+            y={edge.labelAt.y}
+            textAnchor="middle"
+            dominantBaseline="middle"
+            fontSize={9}
+            fill="var(--secondary)"
+          >
+            <title>{edge.label}</title>
+            {clipLabel(edge.label, edgeLimit)}
+          </text>
+        ) : null,
+      )}
+      {layout.boxes.map((box) => (
+        <g key={box.id}>
+          <title>{box.label}</title>
+          <rect
+            x={box.x}
+            y={box.y}
+            width={box.width}
+            height={box.height}
+            rx={8}
+            fill="var(--surface-soft)"
+            stroke="var(--border)"
+          />
+          <text
+            x={box.x + box.width / 2}
+            y={box.y + box.height / 2}
+            textAnchor="middle"
+            dominantBaseline="middle"
+            fontSize={11}
+            fill="var(--ink)"
+          >
+            {clipLabel(box.label, boxLimit)}
+          </text>
+        </g>
+      ))}
+    </svg>
+  )
+}
+
 function DiagramBlock({ node }: { node: OpenUINormalizedNode }) {
+  const [zoomOpen, setZoomOpen] = useState(false)
   const title = textProp(node, 'title') ?? '结构图'
   const inputs = recordsProp(node, 'nodes').flatMap((record) => {
     const id = recordText(record, 'id')
@@ -386,79 +483,29 @@ function DiagramBlock({ node }: { node: OpenUINormalizedNode }) {
   const markerId = `${node.id}-diagram-arrow`
 
   return (
-    <Block node={node} title={title}>
-      <svg
-        role="img"
-        aria-label={title}
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
-        className="mx-auto block h-auto w-full max-w-[26rem]"
-        data-testid="openui-diagram"
-      >
-        <defs>
-          <marker
-            id={markerId}
-            viewBox="0 0 8 8"
-            refX="7"
-            refY="4"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 0 L 8 4 L 0 8 z" fill="var(--secondary)" />
-          </marker>
-        </defs>
-        {layout.edges.map((edge, index) => (
-          <path
-            key={`edge-${index}`}
-            d={edge.path}
-            fill="none"
-            stroke="var(--secondary)"
-            strokeWidth={1.2}
-            markerEnd={`url(#${markerId})`}
-          />
-        ))}
-        {layout.edges.map((edge, index) =>
-          edge.label ? (
-            <text
-              key={`edge-label-${index}`}
-              x={edge.labelAt.x}
-              y={edge.labelAt.y}
-              textAnchor="middle"
-              dominantBaseline="middle"
-              fontSize={9}
-              fill="var(--secondary)"
-            >
-              {clipLabel(edge.label, 12)}
-            </text>
-          ) : null,
-        )}
-        {layout.boxes.map((box) => (
-          <g key={box.id}>
-            <rect
-              x={box.x}
-              y={box.y}
-              width={box.width}
-              height={box.height}
-              rx={8}
-              fill="var(--surface-soft)"
-              stroke="var(--border)"
-            />
-            <text
-              x={box.x + box.width / 2}
-              y={box.y + box.height / 2}
-              textAnchor="middle"
-              dominantBaseline="middle"
-              fontSize={11}
-              fill="var(--ink)"
-            >
-              {clipLabel(box.label, 12)}
-            </text>
-          </g>
-        ))}
-      </svg>
+    <Block
+      node={node}
+      title={title}
+      action={
+        <ZoomTriggerButton
+          ariaLabel="放大查看结构图"
+          testId="openui-diagram-zoom"
+          onClick={() => setZoomOpen(true)}
+        />
+      }
+    >
+      <DiagramSvg title={title} markerId={markerId} layout={layout} />
       <p className="mt-1 text-xs text-[var(--secondary)]">
         {inputs.length} 个节点 · {edgeInputs.length} 条边；图形由结构化数据绘制。
       </p>
+      <ZoomLightbox
+        open={zoomOpen}
+        onOpenChange={setZoomOpen}
+        title={title}
+        testId="openui-diagram-lightbox"
+      >
+        <DiagramSvg title={title} markerId={`${markerId}-expanded`} layout={layout} expanded />
+      </ZoomLightbox>
     </Block>
   )
 }
@@ -530,6 +577,95 @@ function CodeTraceBlock({
   )
 }
 
+function PlotSvg({
+  nodeId,
+  title,
+  xMin,
+  xMax,
+  yMin,
+  yMax,
+  xLabel,
+  yLabel,
+  geometry,
+  expanded = false,
+}: {
+  nodeId: string
+  title: string
+  xMin: number
+  xMax: number
+  yMin: number
+  yMax: number
+  xLabel: string | null
+  yLabel: string | null
+  geometry: ReturnType<typeof plotGeometry>
+  expanded?: boolean
+}) {
+  const axisY = geometry.axes[1].y1
+  return (
+    <svg
+      role="img"
+      aria-label={title}
+      viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+      className={expanded ? 'mx-auto block h-auto w-full max-w-4xl' : 'mx-auto block h-auto w-full max-w-[26rem]'}
+      data-testid={expanded ? 'openui-plot-expanded' : 'openui-plot'}
+    >
+      {geometry.axes.map((axis, index) => (
+        <line
+          key={index}
+          x1={axis.x1}
+          y1={axis.y1}
+          x2={axis.x2}
+          y2={axis.y2}
+          stroke="var(--secondary)"
+          strokeWidth={1}
+        />
+      ))}
+      {geometry.path ? (
+        <path d={geometry.path} fill="none" stroke="var(--primary)" strokeWidth={1.6} strokeLinejoin="round" />
+      ) : null}
+      {geometry.marks.map((mark, index) => (
+        <circle key={index} cx={mark.x} cy={mark.y} r={2} fill="var(--primary)" />
+      ))}
+      {geometry.markerX !== null ? (
+        <line
+          data-testid={expanded ? undefined : `openui-plot-marker-${nodeId}`}
+          x1={geometry.markerX}
+          y1={geometry.axes[0].y1}
+          x2={geometry.markerX}
+          y2={axisY}
+          stroke="var(--secondary)"
+          strokeWidth={1}
+          strokeDasharray="4 4"
+        />
+      ) : null}
+      <text x={geometry.axes[0].x1} y={axisY + 14} fontSize={9} fill="var(--secondary)" textAnchor="middle">
+        {formatNumber(xMin)}
+      </text>
+      <text x={geometry.width - 14} y={axisY + 14} fontSize={9} fill="var(--secondary)" textAnchor="middle">
+        {formatNumber(xMax)}
+      </text>
+      <text x={geometry.axes[0].x1 - 6} y={geometry.axes[0].y1 + 4} fontSize={9} fill="var(--secondary)" textAnchor="end">
+        {formatNumber(yMax)}
+      </text>
+      <text x={geometry.axes[0].x1 - 6} y={axisY + 4} fontSize={9} fill="var(--secondary)" textAnchor="end">
+        {formatNumber(yMin)}
+      </text>
+      {xLabel ? (
+        <text x={geometry.width / 2} y={geometry.height - 4} fontSize={9} fill="var(--secondary)" textAnchor="middle">
+          <title>{xLabel}</title>
+          {clipLabel(xLabel, expanded ? 48 : 24)}
+        </text>
+      ) : null}
+      {yLabel ? (
+        <text x={10} y={geometry.height / 2} fontSize={9} fill="var(--secondary)" textAnchor="middle">
+          <title>{yLabel}</title>
+          {clipLabel(yLabel, expanded ? 32 : 16)}
+        </text>
+      ) : null}
+    </svg>
+  )
+}
+
 function PlotBlock({
   node,
   state,
@@ -539,6 +675,7 @@ function PlotBlock({
   state: OpenUIInteractiveState
   documentNodes: OpenUIDocumentNode[]
 }) {
+  const [zoomOpen, setZoomOpen] = useState(false)
   const title = textProp(node, 'title') ?? '曲线'
   const xLabel = textProp(node, 'xLabel')
   const yLabel = textProp(node, 'yLabel')
@@ -554,69 +691,30 @@ function PlotBlock({
   })
   const bound = boundSliderReading(node, state, documentNodes)
   const geometry = plotGeometry({ xMin, xMax, yMin, yMax, points, markerValue: bound?.value ?? null })
-  const axisY = geometry.axes[1].y1
 
   return (
-    <Block node={node} title={title}>
-      <svg
-        role="img"
-        aria-label={title}
-        viewBox={`0 0 ${geometry.width} ${geometry.height}`}
-        className="mx-auto block h-auto w-full max-w-[26rem]"
-        data-testid="openui-plot"
-      >
-        {geometry.axes.map((axis, index) => (
-          <line
-            key={index}
-            x1={axis.x1}
-            y1={axis.y1}
-            x2={axis.x2}
-            y2={axis.y2}
-            stroke="var(--secondary)"
-            strokeWidth={1}
-          />
-        ))}
-        {geometry.path ? (
-          <path d={geometry.path} fill="none" stroke="var(--primary)" strokeWidth={1.6} strokeLinejoin="round" />
-        ) : null}
-        {geometry.marks.map((mark, index) => (
-          <circle key={index} cx={mark.x} cy={mark.y} r={2} fill="var(--primary)" />
-        ))}
-        {geometry.markerX !== null ? (
-          <line
-            data-testid={`openui-plot-marker-${node.id}`}
-            x1={geometry.markerX}
-            y1={geometry.axes[0].y1}
-            x2={geometry.markerX}
-            y2={axisY}
-            stroke="var(--secondary)"
-            strokeWidth={1}
-            strokeDasharray="4 4"
-          />
-        ) : null}
-        <text x={geometry.axes[0].x1} y={axisY + 14} fontSize={9} fill="var(--secondary)" textAnchor="middle">
-          {formatNumber(xMin)}
-        </text>
-        <text x={geometry.width - 14} y={axisY + 14} fontSize={9} fill="var(--secondary)" textAnchor="middle">
-          {formatNumber(xMax)}
-        </text>
-        <text x={geometry.axes[0].x1 - 6} y={geometry.axes[0].y1 + 4} fontSize={9} fill="var(--secondary)" textAnchor="end">
-          {formatNumber(yMax)}
-        </text>
-        <text x={geometry.axes[0].x1 - 6} y={axisY + 4} fontSize={9} fill="var(--secondary)" textAnchor="end">
-          {formatNumber(yMin)}
-        </text>
-        {xLabel ? (
-          <text x={geometry.width / 2} y={geometry.height - 4} fontSize={9} fill="var(--secondary)" textAnchor="middle">
-            {clipLabel(xLabel, 24)}
-          </text>
-        ) : null}
-        {yLabel ? (
-          <text x={10} y={geometry.height / 2} fontSize={9} fill="var(--secondary)" textAnchor="middle">
-            {clipLabel(yLabel, 16)}
-          </text>
-        ) : null}
-      </svg>
+    <Block
+      node={node}
+      title={title}
+      action={
+        <ZoomTriggerButton
+          ariaLabel="放大查看曲线图"
+          testId="openui-plot-zoom"
+          onClick={() => setZoomOpen(true)}
+        />
+      }
+    >
+      <PlotSvg
+        nodeId={node.id}
+        title={title}
+        xMin={xMin}
+        xMax={xMax}
+        yMin={yMin}
+        yMax={yMax}
+        xLabel={xLabel}
+        yLabel={yLabel}
+        geometry={geometry}
+      />
       <p className="mt-1 text-xs text-[var(--secondary)]">
         {seriesLabel ? `${seriesLabel} · ` : ''}
         {points.length} 个数据点（x {formatNumber(xMin)}–{formatNumber(xMax)}，y {formatNumber(yMin)}–{formatNumber(yMax)}）
@@ -624,6 +722,25 @@ function PlotBlock({
           ? `；联动「${bound.label ?? '参数'}」= ${formatNumber(bound.value)}`
           : ''}
       </p>
+      <ZoomLightbox
+        open={zoomOpen}
+        onOpenChange={setZoomOpen}
+        title={title}
+        testId="openui-plot-lightbox"
+      >
+        <PlotSvg
+          nodeId={node.id}
+          title={title}
+          xMin={xMin}
+          xMax={xMax}
+          yMin={yMin}
+          yMax={yMax}
+          xLabel={xLabel}
+          yLabel={yLabel}
+          geometry={geometry}
+          expanded
+        />
+      </ZoomLightbox>
     </Block>
   )
 }
