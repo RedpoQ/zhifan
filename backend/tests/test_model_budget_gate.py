@@ -287,19 +287,20 @@ def _files_with_model_calls(root: Path) -> set[str]:
 
 
 def test_detector_sees_every_model_call_site_at_all() -> None:
-    """Anti-vacuous guard: the scan really reaches the seven model call sites."""
+    """Anti-vacuous guard: the scan really reaches the eight model call sites."""
 
     root = backend_root()
 
-    # Seven actions go through the adapter: explainer, question generation, the
+    # Eight call sites go through the adapter: explainer, question generation, the
     # practice pack, the challenge prompt, response commentary, grounded AI
-    # tasks and document Q&A. ``llm_client`` only defines the protocol.
+    # tasks, document Q&A and learning-title compression. ``llm_client`` only defines the protocol.
     assert _files_with_model_calls(root) == {
         "app/services/ai_learning_service.py",
         "app/services/explainer_model_call.py",
         "app/services/question_answering.py",
         "app/services/question_llm_service.py",
         "app/services/study_thread_coaching.py",
+        "app/services/study_thread_title_service.py",
     }
 
 

@@ -8,6 +8,7 @@ import { publishReviewCount, resetPaletteRecentCache, useReviewCount } from '@/l
 import { getStudySelection, getTodayReviews, type StudySelection, type TodayReviews } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import {
+  compressStudyThreadTitle,
   createStudyThread,
   generatePracticePack,
   getPracticePack,
@@ -48,6 +49,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   return {
     ...actual,
     listStudyThreads: vi.fn(),
+    compressStudyThreadTitle: vi.fn(),
     createStudyThread: vi.fn(),
     getPracticePack: vi.fn(),
     generatePracticePack: vi.fn(),
@@ -61,6 +63,7 @@ const getStudySelectionMock = vi.mocked(getStudySelection)
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
 const listTodayChecksMock = vi.mocked(listTodayChecks)
 const listStudyThreadsMock = vi.mocked(listStudyThreads)
+const compressStudyThreadTitleMock = vi.mocked(compressStudyThreadTitle)
 const createStudyThreadMock = vi.mocked(createStudyThread)
 const getPracticePackMock = vi.mocked(getPracticePack)
 const generatePracticePackMock = vi.mocked(generatePracticePack)
@@ -182,6 +185,7 @@ function makeSelection(overrides: Partial<StudySelection> = {}): StudySelection 
 describe('TodayDeskPage (S1 + S2)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    compressStudyThreadTitleMock.mockResolvedValue({ title: '红黑树旋转' })
     localStorage.clear()
     resetPaletteRecentCache()
     listReviewSessionsMock.mockResolvedValue([])
@@ -241,7 +245,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
     await waitFor(() => expect(createStudyThreadMock).toHaveBeenCalledTimes(1))
     expect(createStudyThreadMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: '理解红黑树旋转',
+        title: '红黑树旋转',
         problemStatement: '理解红黑树旋转',
       }),
     )

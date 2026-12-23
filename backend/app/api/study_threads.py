@@ -36,7 +36,9 @@ from app.services import (
     study_thread_practice_pack as practice_pack,
     study_thread_service as service,
     study_thread_source_recovery as source_recovery,
+    study_thread_title_service as title_service,
 )
+from app.services.model_access import ModelUnavailable
 
 router = APIRouter(tags=["study-threads"])
 
@@ -73,6 +75,10 @@ class OpenUnitThreadRequest(BaseModel):
     title: str | None = Field(default=None, max_length=MAX_TITLE)
     # Required by the service: a document range naming one learning unit.
     sourceRef: dict[str, Any] | None = None
+
+
+class CompressTitleRequest(BaseModel):
+    problemStatement: str = Field(min_length=1, max_length=MAX_PROBLEM)
 
 
 class WorkspaceCandidatesRequest(BaseModel):
@@ -260,6 +266,19 @@ def list_study_threads(
     return _call(service.list_threads, limit=limit, cursor=cursor)
 
 
+@router.post("/study-threads/title")
+def compress_study_thread_title(body: CompressTitleRequest):
+    try:
+        return {"title": title_service.compress_learning_title(body.problemStatement)}
+    except title_service.LearningTitleError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except ModelUnavailable as exc:
+        raise HTTPException(status_code=503, detail=exc.body()) from exc
+
+
 @router.post("/study-threads")
 def create_study_thread(body: CreateThreadRequest, response: Response):
     result = _call(
@@ -413,7 +432,9 @@ def seal_study_thread_objective(
             status_code=422,
             detail={
                 "code": INVALID_OBJECTIVE,
-                "message": "这条入口只密封零素材能力目标；带资料的目标仍走 /api/objectives。",
+                "message": (
+                    "这条入口只密封零素材能力目标；带资料的目标仍走 /api/objectives。"
+                ),
             },
         )
     try:

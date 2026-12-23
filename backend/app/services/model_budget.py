@@ -79,7 +79,9 @@ EXPLAINER = Budget(
     action="explainer",
     max_tokens=6000,
     timeout_seconds=120.0,
-    evidence="#438 soak: 6/11 truncated at 2400, 17 calls died at 30.1s vs a 31.4s replay.",
+    evidence=(
+        "#438 soak: 6/11 truncated at 2400, 17 calls died at 30.1s vs a 31.4s replay."
+    ),
 )
 
 #: Up to six questions with their ``source_refs``. #522 measured 3811 and 4975
@@ -90,7 +92,10 @@ QUESTION_GENERATION = Budget(
     action="question_generation",
     max_tokens=8000,
     timeout_seconds=120.0,
-    evidence="#522: 3811/4975 completion tokens; 2400 truncated at 1272 chars; 33.9s/42.6s runs.",
+    evidence=(
+        "#522: 3811/4975 completion tokens; 2400 truncated at 1272 chars; "
+        "33.9s/42.6s runs."
+    ),
 )
 
 #: A pack is 3 items with an explanation on every option, and one request may
@@ -102,7 +107,10 @@ PRACTICE_PACK = Budget(
     max_tokens=4000,
     timeout_seconds=120.0,
     attempts=2,
-    evidence="#449: 17% of packs broke a rule → one retry; a real call exceeded the 30s default.",
+    evidence=(
+        "#449: 17% of packs broke a rule → one retry; a real call exceeded the 30s "
+        "default."
+    ),
 )
 
 #: The four rows below declared nothing before #527, so the client decided: the
@@ -116,14 +124,19 @@ CHALLENGE_PROMPT = Budget(
     action="challenge_prompt",
     max_tokens=2400,
     timeout_seconds=30.0,
-    evidence="Inherited from the client default the provider path applied (2400/30s); no window declared.",
+    evidence=(
+        "Inherited from the client default the provider path applied (2400/30s); "
+        "no window declared."
+    ),
 )
 
 RESPONSE_COMMENTARY = Budget(
     action="response_commentary",
     max_tokens=2400,
     timeout_seconds=30.0,
-    evidence="Same inherited 2400/30s as challenge_prompt; no frontend window declared.",
+    evidence=(
+        "Same inherited 2400/30s as challenge_prompt; no frontend window declared."
+    ),
 )
 
 AI_LEARNING_TASKS = Budget(
@@ -147,7 +160,10 @@ CHAT_PROBE = Budget(
     action="chat_probe",
     max_tokens=1,
     timeout_seconds=15.0,
-    evidence="#173: one-token completion is the only proof a run can talk; the reply is discarded.",
+    evidence=(
+        "#173: one-token completion is the only proof a run can talk; the reply is "
+        "discarded."
+    ),
 )
 
 
