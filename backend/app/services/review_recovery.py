@@ -304,6 +304,11 @@ def queue_tokens(
     its owner (``today_needs_review``) and has no daily capacity of its own, so
     its tokens describe that page; unlike the due rows, a hidden extra item
     changes nothing else in the payload.
+
+    Two facts stay out and are declared instead: how many targets were already
+    reviewed today (``scope.reviewedCount``), which moves the capacity and so the
+    page without being an identity of a row, and the order the caller ranked the
+    rows in, which ``ranked`` decides by the keys this function does tokenise.
     """
     tokens: list[dict[str, Any]] = [
         {
@@ -328,6 +333,7 @@ def queue_tokens(
             "kind": "recoverable",
             "cardId": entry.card_id,
             "learningUnitId": entry.learning_unit_id,
+            "documentId": entry.document_id,
             "dueAt": entry.due_at,
             "contentRevisionId": entry.content_revision_id,
             "reason": entry.reason,

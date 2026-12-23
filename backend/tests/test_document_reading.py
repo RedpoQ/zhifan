@@ -445,3 +445,54 @@ def test_one_retained_revision_is_parsed_once_per_read(tmp_path, monkeypatch):
         "doc-1", "rev-1", missing, "/a.md", tmp_path, cache
     )
     assert parsed_revisions == ["rev-1"]
+
+
+def test_one_retained_page_revision_is_parsed_once_per_read(tmp_path, monkeypatch):
+    """The page formats share the same one-parse-per-revision rule as the text."""
+    from app.services import document_reading as reading
+
+    directory = tmp_path / "rev-2"
+    directory.mkdir()
+    (directory / "metadata.json").write_text(
+        json.dumps({"title": "资料", "fileName": "a.pdf"}), encoding="utf-8"
+    )
+    rows = [
+        {
+            "id": chunk_id,
+            "documentId": "doc-2",
+            "contentRevisionId": "rev-2",
+            "content": text,
+            "section": None,
+            "pageStart": page,
+            "pageEnd": page,
+        }
+        for chunk_id, text, page in (("c1", "第一页", 1), ("c2", "第二页", 2))
+    ]
+    (directory / "chunks.jsonl").write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+    pages = [
+        {"id": f"page-{page}", "documentId": "doc-2", "pageNumber": page, "text": text}
+        for page, text in ((1, "第一页"), (2, "第二页"))
+    ]
+    (directory / "pages.jsonl").write_text(
+        "\n".join(json.dumps(page, ensure_ascii=False) for page in pages) + "\n",
+        encoding="utf-8",
+    )
+    parsed_revisions: list[str] = []
+
+    def directory_for(_document_id, revision, _file_path):
+        parsed_revisions.append(revision)
+        return directory
+
+    monkeypatch.setattr(reading, "_revision_sidecar_directory", directory_for)
+    cache: dict = {}
+
+    for chunk_id in ("c1", "c2"):
+        refs = json.dumps([{"chunkId": chunk_id}])
+        assert reading.revision_blocks_are_readable(
+            "doc-2", "rev-2", refs, "/a.pdf", tmp_path, cache
+        )
+
+    assert parsed_revisions == ["rev-2"]
