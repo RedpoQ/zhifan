@@ -27,12 +27,15 @@ const TONE: Record<UnitReleaseRead['status'], string> = {
 }
 
 export function ReleaseBadge({ learningUnitId }: { learningUnitId: string | null }) {
-  const { extras } = useStudyThreadEntryExtras()
+  const { extras, pending } = useStudyThreadEntryExtras()
   const seededRelease =
     extras?.release && extras.release.learningUnitId === learningUnitId
       ? extras.release
       : null
-  const read = useUnitRelease(learningUnitId, seededRelease)
+  // The release is carried by the auxiliary read, which starts once the first
+  // screen exists (#1226). Waiting for it is what keeps the badge from reading
+  // the same chapter a second time.
+  const read = useUnitRelease(pending && !extras ? null : learningUnitId, seededRelease)
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const text = releaseBadgeText(read)

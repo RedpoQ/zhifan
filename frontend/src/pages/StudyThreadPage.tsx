@@ -467,7 +467,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
    * it go on the way out.
    */
   useEffect(() => {
-    if (!threadId) return
+    // Started once the first screen exists, not beside it. This projection is a
+    // 27 KB read; firing it alongside the bootstrap made the bootstrap take 67 ms
+    // where the same work takes 14 ms alone, because both contend for the same
+    // read-only database - and the bootstrap is what the first paint waits for.
+    if (!threadId || !bundle) return
     let cancelled = false
     void getStudyThreadEntryExtras(threadId, { threadLimit: DEFAULT_SHELL_THREAD_LIMIT })
       .then((extras) => {
@@ -482,7 +486,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       cancelled = true
       setEntryExtras({ extras: null, pending: true })
     }
-  }, [threadId])
+  }, [threadId, bundle])
 
   useEffect(() => {
     mountedRef.current = true
