@@ -1,21 +1,30 @@
 """Resolve a model client from the currently selected, persisted provider.
 
-:data:`STREAMING_HOST_MARKERS` lists the endpoint identities whose chat API
-documents a streamed reply, matched the way
-:mod:`app.services.agent.provider_service` already identifies a hosted provider
-(its id, its name, or its host). A configuration that matches none of these keeps
-the plain JSON request it always sent: adding an entry is a claim about that
-endpoint, so it needs evidence rather than a guess.
+Whether a configuration may be asked for an event stream is decided in exactly
+two ways, and never by a substring of a display name or of the URL:
+
+* :data:`STREAMING_HOSTS` names the endpoints whose chat API documents a streamed
+  reply. The hostname is compared exactly after normalisation, so a custom
+  OpenAI-compatible proxy - however it is named, and whatever path it serves -
+  never inherits the claim (#1230 review);
+* :data:`STREAMING_OPT_IN_ENV` lets an operator declare that a configuration does
+  stream when it is not on that list. A prose claim about an unknown endpoint is a
+  guess; an explicit declaration is a fact someone can be held to.
+
+Everything else keeps the plain JSON request it always sent, which is still read
+correctly if the endpoint answers with one JSON body.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
+from urllib.parse import urlparse
 
 import contextlib
-from datetime import datetime
 
 from app.services.agent import settings_service as agent_settings
 from app.services.agent import wiring
@@ -38,7 +47,17 @@ UNAVAILABLE_MESSAGE = (
     "还没有可用的模型：请到设置的「AI 与模型」添加并选中一个可用的提供商，再回到这里重试。"
 )
 
-STREAMING_HOST_MARKERS = ("deepseek", "openai", "moonshot", "siliconflow")
+STREAMING_HOSTS = frozenset(
+    {
+        "api.deepseek.com",
+        "api.moonshot.cn",
+        "api.openai.com",
+        "api.siliconflow.cn",
+        "api.siliconflow.com",
+    }
+)
+
+STREAMING_OPT_IN_ENV = "ZHIFAN_LLM_STREAM_ENDPOINTS"
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,19 +248,45 @@ def client_for_attempt(
     )
 
 
+def _streaming_host(base_url: str) -> str:
+    """The bare hostname of ``base_url``, lowercased; empty when unreadable."""
+    try:
+        host = urlparse((base_url or "").strip()).hostname or ""
+    except ValueError:
+        return ""
+    return host.lower().rstrip(".")
+
+
+def _opted_in_hosts() -> frozenset[str]:
+    """Hostnames an operator declared streamable, comma separated.
+
+    Reading it here rather than at each call site keeps the decision in one place,
+    and a malformed value simply adds no host - a typo must not silently widen what
+    is allowed to stream.
+    """
+    raw = os.environ.get(STREAMING_OPT_IN_ENV, "")
+    return frozenset(
+        host.strip().lower().rstrip(".") for host in raw.split(",") if host.strip()
+    )
+
+
 def _supports_streaming(selected: ProviderConfig) -> bool:
     """Whether this stored configuration may be asked for an event stream.
 
-    Only endpoints whose documented chat API streams replies are allowed to try;
-    everything else keeps the protocol it was already spoken to with. This is a
-    shape judgement about the endpoint, not a retry policy: a provider that
-    matches and then answers with one JSON body is still read correctly (the
-    client reads whatever arrived), and no path re-sends a failed call.
+    The answer is about the *endpoint*, never about how the provider row is
+    labelled: a self-hosted proxy can be named "openai" without implementing
+    ``stream``, and a gateway can serve ``/v1`` under a host that is not on the
+    list. So the hostname must match :data:`STREAMING_HOSTS` exactly, or the
+    operator must have declared it in :data:`STREAMING_OPT_IN_ENV`.
+
+    This is a shape judgement, not a retry policy: a provider that matches and
+    then answers with one JSON body is still read correctly, and a refusal is an
+    error rather than a second request.
     """
-    identity = " ".join(
-        (selected.id or "", selected.name or "", selected.base_url or "")
-    ).lower()
-    return any(marker in identity for marker in STREAMING_HOST_MARKERS)
+    host = _streaming_host(selected.base_url)
+    if not host:
+        return False
+    return host in STREAMING_HOSTS or host in _opted_in_hosts()
 
 
 def require_access(
@@ -403,7 +448,8 @@ __all__ = [
     "UNAVAILABLE_MESSAGE",
     "ModelAccess",
     "ModelUnavailable",
-    "STREAMING_HOST_MARKERS",
+    "STREAMING_HOSTS",
+    "STREAMING_OPT_IN_ENV",
     "client_for_attempt",
     "client_if_available",
     "record_call",

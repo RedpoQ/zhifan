@@ -236,6 +236,62 @@ class TestPreviewBuffer:
         assert len(published["text"]) <= explainer_preview.MAX_PREVIEW_CHARS
         assert len(buffer.raw()) <= explainer_preview.MAX_PREVIEW_CHARS
 
+    def test_the_bound_keeps_the_reply_head_so_a_nested_value_cannot_pass_as_the_body(
+        self,
+    ) -> None:
+        """A tail window would start at a nested object's brace (#1230 review).
+
+        Two fields are nested inside ``steps`` and carry their own ``title`` and
+        ``summaryMarkdown``. If the retained text were the reply's tail, that
+        nested object could be read as the document and its sentence presented as
+        the explanation - a preview of something that is not the explanation.
+        """
+        payload = {
+            "steps": [
+                {
+                    "title": "内层标题",
+                    "summaryMarkdown": "## 内层正文\n\n这不是讲解正文。",
+                }
+            ],
+            "title": "外层标题",
+            "summaryMarkdown": "## 边界\n\n取中点比较后缩小范围。"
+            + "再比较一次。" * 700,
+        }
+        text = json.dumps(payload, ensure_ascii=False)
+        buffer = explainer_preview.PreviewBuffer()
+
+        seen: list[str] = []
+        for index in range(0, len(text), 7):
+            buffer.feed(text[index : index + 7])
+            block = buffer.read()
+            if block is not None and (not seen or block["text"] != seen[-1]):
+                seen.append(str(block["text"]))
+
+        assert buffer.raw().startswith("{"), "the retained text is the reply's head"
+        assert all(
+            "这不是讲解正文" not in text_seen for text_seen in seen
+        ), "a nested summary must never be presented as the body"
+        assert "内层标题" not in [title for title in seen]
+        assert all(
+            earlier in later for earlier, later in zip(seen, seen[1:])
+        ), "the preview only grows"
+
+    def test_a_block_already_shown_survives_the_bound(self) -> None:
+        buffer = explainer_preview.PreviewBuffer()
+        buffer.feed(
+            '{"title": "二分查找", "summaryMarkdown": "## 边界\n\n取中点比较。'
+        )
+        first = buffer.read()
+        assert first is not None
+
+        for _ in range(2000):
+            buffer.feed("再比较一次。")
+
+        assert buffer.read() == first or str(buffer.read()["text"]).startswith(
+            str(first["text"])
+        )
+        assert buffer.read() == buffer.read(), "reading is stable"
+
     def test_the_wire_shape_is_the_title_and_the_text_only(self) -> None:
         buffer = explainer_preview.PreviewBuffer()
         buffer.feed('{"title": "二分查找", "summaryMarkdown": "## 边界\\n\\n取中点比较。"')
@@ -293,6 +349,39 @@ class TestLiveReply:
             "title": "第二次",
             "text": "## 第二次\n\n新回复的句子。",
         }
+
+    def test_an_action_can_bind_its_own_reader(self) -> None:
+        """#1231: the sink carries fragments; what they mean is the action's choice."""
+        class PackConsumer:
+            """A practice pack's own reader, owing this module nothing."""
+
+            def __init__(self) -> None:
+                self.fragments: list[str] = []
+
+            def feed(self, fragment: str) -> None:
+                self.fragments.append(fragment)
+
+            def wire(self) -> dict[str, str] | None:
+                if not self.fragments:
+                    return None
+                return {"title": "题包", "text": "".join(self.fragments)}
+
+        consumer = PackConsumer()
+        sink = live_reply.registry.open("pack_1", consumer)
+
+        sink('{"title": "题包", "problems": [')
+
+        assert consumer.fragments == ['{"title": "题包", "problems": [']
+        assert live_reply.registry.read("pack_1") == {
+            "title": "题包",
+            "text": '{"title": "题包", "problems": [',
+        }
+
+    def test_binding_with_no_reader_uses_the_explainer_rule(self) -> None:
+        sink = live_reply.registry.open("exs_1")
+        sink('{"title": "二分查找", "summaryMarkdown": "## 边界\\n\\n取中点比较。"')
+
+        assert live_reply.registry.read("exs_1") is not None
 
     def test_the_registry_is_bounded(self) -> None:
         for index in range(live_reply.MAX_LIVE_ATTEMPTS + 5):

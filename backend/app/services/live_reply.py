@@ -7,6 +7,13 @@ explainer's content rules (#1230), and the explainer must not learn SSE. So the
 client emits plain text fragments into a sink it is handed, and this module holds
 the one sink that is live right now for the attempt a caller is polling.
 
+The sink is not tied to any one action's shape: :class:`LiveReply` holds a
+*consumer* callable, and this module only records fragments and asks that callable
+what may be read. ``app.services.explainer_preview.PreviewBuffer`` is today's
+consumer (the explainer's first readable block); the practice pack (#1231) binds
+its own, with its own partial-JSON reader, and nothing here changes. That is why
+this module knows no field names, no allow-list and no sentence rule.
+
 Scope is deliberately one attempt, never the process:
 
 * the sink is created by whoever owns the attempt (``explainer_session_service``
@@ -32,26 +39,43 @@ import contextlib
 import contextvars
 import threading
 from collections.abc import Iterator
+from typing import Protocol
 
 from app.services.explainer_preview import PreviewBuffer
 
 MAX_LIVE_ATTEMPTS = 16
 
 
+class FragmentConsumer(Protocol):
+    """What an action must offer to read its own partial reply.
+
+    ``feed`` takes text as it arrives; ``wire`` answers the shape a poller reads,
+    or ``None`` when nothing is presentable yet. The explainer's
+    :class:`~app.services.explainer_preview.PreviewBuffer` satisfies it, and so can
+    a practice pack's reader without this module learning any field name.
+    """
+
+    def feed(self, fragment: str) -> None: ...
+
+    def wire(self) -> dict[str, str] | None: ...
+
+
 class LiveReply:
-    """The fragment sink of one attempt, and the block read from it."""
+    """The fragment sink of one attempt, and the view a poller reads from it."""
 
-    __slots__ = ("_buffer",)
+    __slots__ = ("_consumer",)
 
-    def __init__(self) -> None:
-        self._buffer = PreviewBuffer()
+    def __init__(self, consumer: FragmentConsumer | None = None) -> None:
+        self._consumer: FragmentConsumer = (
+            consumer if consumer is not None else PreviewBuffer()
+        )
 
     def __call__(self, fragment: str) -> None:
         """The client's ``on_fragment``: one piece of text arrived."""
-        self._buffer.feed(fragment)
+        self._consumer.feed(fragment)
 
     def read(self) -> dict[str, str] | None:
-        return self._buffer.wire()
+        return self._consumer.wire()
 
 
 class LiveReplyRegistry:
@@ -62,14 +86,19 @@ class LiveReplyRegistry:
         self._live: dict[str, LiveReply] = {}
         self._capacity = capacity
 
-    def open(self, attempt_id: str) -> LiveReply:
+    def open(
+        self, attempt_id: str, consumer: FragmentConsumer | None = None
+    ) -> LiveReply:
         """Start (or restart) the sink of one attempt.
+
+        ``consumer`` is the action's own reader of partial text; leaving it out
+        gives the explainer's, so today's call sites say nothing they do not mean.
 
         Re-opening an id that is already live replaces it: a retry inside the same
         session asks a different question, so the previous reply's sentences must
         not survive into it.
         """
-        live = LiveReply()
+        live = LiveReply(consumer)
         with self._lock:
             while len(self._live) >= self._capacity:
                 if attempt_id in self._live and len(self._live) == 1:
@@ -109,14 +138,16 @@ _RUNNING: contextvars.ContextVar[LiveReply | None] = contextvars.ContextVar(
 
 
 @contextlib.contextmanager
-def attempt(attempt_id: str) -> Iterator[LiveReply]:
+def attempt(
+    attempt_id: str, consumer: FragmentConsumer | None = None
+) -> Iterator[LiveReply]:
     """Own ``attempt_id``'s sink for the work done inside this block.
 
     Opening, binding and closing happen together because an attempt that is open
     but unbound, or bound but never closed, is a preview a panel can read after
     the action it describes has ended.
     """
-    live = registry.open(attempt_id)
+    live = registry.open(attempt_id, consumer)
     token = _RUNNING.set(live)
     try:
         yield live
@@ -131,6 +162,7 @@ def running() -> LiveReply | None:
 
 
 __all__ = [
+    "FragmentConsumer",
     "MAX_LIVE_ATTEMPTS",
     "LiveReply",
     "LiveReplyRegistry",

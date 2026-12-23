@@ -30,6 +30,14 @@ Four rules make that safe, and each is why the code looks the way it does:
   exactly the false citation the artifact writer refuses to store.
 * **It is bounded.** One attempt keeps at most ``MAX_PREVIEW_CHARS`` of raw reply,
   so a stream that never ends cannot grow process memory without limit.
+* **A proven block is never taken back, and never re-read from an unknown start.**
+  The retained text is the reply's *head*, not its tail. Dropping characters from
+  the front would leave a window whose first brace may be a nested object's, and a
+  nested ``{"title": …}`` read as a top-level one would present another field's
+  value as the body. Keeping the head makes every scan start where the reply
+  starts, so the rule stays the whole document's rule; the cost is that a reply
+  longer than :data:`MAX_PREVIEW_CHARS` stops growing its preview at the bound,
+  which is what a bound is for.
 
 Lifecycle: :class:`PreviewBuffer` belongs to exactly one attempt. The generation
 session creates it, hands :meth:`PreviewBuffer.feed` to the model client as its
@@ -254,22 +262,29 @@ def presentable_block(raw: str) -> dict[str, object] | None:
 class PreviewBuffer:
     """One attempt's raw reply and the block a learner may already read."""
 
-    __slots__ = ("_raw", "_block")
+    __slots__ = ("_raw", "_block", "_whole_document")
 
     def __init__(self) -> None:
         self._raw = ""
         self._block: dict[str, object] | None = None
 
     def feed(self, fragment: str) -> None:
-        """Append one fragment and re-read the block if it is still there.
+        """Append one fragment and re-read the block if there is room for it.
 
         The reader always sees a *complete* block from :meth:`read`, never a
         half-written one: an incomplete fragment simply leaves the previous
         answer standing.
+
+        Room is the whole point: :attr:`_raw` keeps the reply's head, so it is
+        never shortened from the front. A fragment that would overflow the bound
+        is not kept, and the block read so far stands. Trimming the tail instead
+        would turn a nested object's brace into an apparent document start, which
+        is how a nested string ends up presented as the body.
         """
-        if not fragment:
+        if not fragment or len(self._raw) >= MAX_PREVIEW_CHARS:
             return
-        self._raw = (self._raw + fragment)[-MAX_PREVIEW_CHARS:]
+        room = MAX_PREVIEW_CHARS - len(self._raw)
+        self._raw += fragment[:room]
         candidate = presentable_block(self._raw)
         if candidate is not None:
             self._block = candidate
