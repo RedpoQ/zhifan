@@ -23,8 +23,6 @@ from app.services import (
     evidence_aggregation_service,
     evidence_interpretation_service,
     goal_objective_service,
-    interactive_explainer_service as explainer_service,
-    model_access,
     release_projection_service,
     study_thread_challenge_projection as challenge_projection,
     study_thread_practice_pack as practice_pack_service,
@@ -234,30 +232,6 @@ def _thread_scope(
         )
 
 
-def _read_explainer(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
-    try:
-        response = explainer_service.get_unit_explanation(
-            study_thread_id=thread_id,
-            check_model=True,
-            db_path=db_path,
-        )
-    except model_access.ModelUnavailable as exc:
-        return {
-            "status": "model_unavailable",
-            "modelAvailable": False,
-            "error": exc.body(),
-        }
-    except explainer_service.ExplainerError as exc:
-        if exc.code == "RESOURCE_NOT_FOUND":
-            return {"status": "missing", "modelAvailable": True}
-        return {
-            "status": "error",
-            "modelAvailable": True,
-            "error": {"code": exc.code, "message": str(exc)},
-        }
-    return {"status": "ready", "response": response}
-
-
 def read_study_thread_entry_extras(
     thread_id: str,
     *,
@@ -282,7 +256,6 @@ def read_study_thread_entry_extras(
         ),
         "sourceReading": _read_source_reading(source_state, db_path=db_path),
         "release": _read_release(source_state, db_path=db_path),
-        "explainer": _read_explainer(identifier, db_path=db_path),
         "objective": _read_objective(objective_version_id, db_path=db_path),
         "threads": _read_shell_threads(db_path=db_path, limit=thread_limit),
         "workspaceSnapshot": _read_workspace_snapshot(db_path=db_path),

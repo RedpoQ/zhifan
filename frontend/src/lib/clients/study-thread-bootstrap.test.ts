@@ -60,11 +60,11 @@ const BOOTSTRAP = {
   threadId: THREAD_ID,
   threadRevision: 3,
   bundle: BUNDLE,
+  explainer: { status: 'missing', modelAvailable: true },
 }
 
 const EXTRAS = {
   threadId: THREAD_ID,
-  explainer: { status: 'missing', modelAvailable: true },
   sourceRecovery: { threadId: THREAD_ID, source: null, oldReference: {}, currentVersion: null, candidates: [] },
   practicePack: {
     threadId: THREAD_ID,
@@ -165,6 +165,7 @@ describe('study-thread bootstrap session', () => {
     sendMock.mockResolvedValue(jsonResponse(BOOTSTRAP))
 
     const bootstrap = await getStudyThreadBootstrap(THREAD_ID)
+    expect(bootstrap.explainer).toEqual({ status: 'missing', modelAvailable: true })
     expect(bootstrap.threadId).toBe(THREAD_ID)
     expect(bootstrap.threadRevision).toBe(3)
     expect(bootstrap.bundle).toEqual(BUNDLE)
@@ -173,7 +174,6 @@ describe('study-thread bootstrap session', () => {
       [
         'practicePack',
         'learningContext',
-        'explainer',
         'release',
         'workspaceProjection',
         'workspaceStamp',

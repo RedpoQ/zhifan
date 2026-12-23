@@ -27,7 +27,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from app.services import study_thread_service as thread_service
+from app.services import (
+    interactive_explainer_service as explainer_service,
+    model_access,
+    study_thread_service as thread_service,
+)
 from app.services.study_thread_common import (
     DEFAULT_CHECKPOINT_LIMIT,
     StudyThreadError,
@@ -55,6 +59,30 @@ def _assert_revision(
             raise _projection_conflict()
 
 
+def _read_explainer(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
+    try:
+        response = explainer_service.get_unit_explanation(
+            study_thread_id=thread_id,
+            check_model=True,
+            db_path=db_path,
+        )
+    except model_access.ModelUnavailable as exc:
+        return {
+            "status": "model_unavailable",
+            "modelAvailable": False,
+            "error": exc.body(),
+        }
+    except explainer_service.ExplainerError as exc:
+        if exc.code == "RESOURCE_NOT_FOUND":
+            return {"status": "missing", "modelAvailable": True}
+        return {
+            "status": "error",
+            "modelAvailable": True,
+            "error": {"code": exc.code, "message": str(exc)},
+        }
+    return {"status": "ready", "response": response}
+
+
 def read_study_thread_bootstrap(
     thread_id: str,
     *,
@@ -76,4 +104,5 @@ def read_study_thread_bootstrap(
         "threadId": identifier,
         "threadRevision": revision,
         "bundle": bundle,
+        "explainer": _read_explainer(identifier, db_path=db_path),
     }

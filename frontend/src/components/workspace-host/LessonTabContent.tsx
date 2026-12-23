@@ -10,6 +10,8 @@ import {
   nextIdempotencyKey,
   notifyStudyThreadsChanged,
   updateStudyThread,
+  peekStudyThreadBootstrap,
+  type StudyThreadBootstrap,
   type StudyThreadBundle,
   type StudyThreadEntryExtras,
   type StudyThreadSourceRef,
@@ -30,6 +32,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
     extras: null,
     pending: false,
   })
+  const [bootstrap, setBootstrap] = useState<StudyThreadBootstrap | null>(null)
   // 工作区标签是独立宿主：它自己的「原文对照」开合不会跟线程页互相牵动。
   const [sourceOpen, setSourceOpen] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -42,7 +45,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
     !loading && !error ? bundle?.thread.id : undefined,
     false,
     bundle?.sourceState,
-    entryExtras.extras,
+    bootstrap,
     modelCapabilityLoading,
     modelBlockedReason,
   )
@@ -62,6 +65,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
       if (!mountedRef.current) return
       loadedThreadIdRef.current = threadId
       setBundle(next)
+      setBootstrap(peekStudyThreadBootstrap(threadId))
       reportTitle?.(next.thread.title ? `讲解 · ${next.thread.title}` : '讲解')
     } catch (reason: unknown) {
       if (!mountedRef.current) return

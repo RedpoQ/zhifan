@@ -69,10 +69,6 @@ const BOOTSTRAP = {
   threadId: THREAD_ID,
   threadRevision: 3,
   bundle: BUNDLE,
-}
-
-const EXTRAS = {
-  threadId: THREAD_ID,
   explainer: {
     status: 'ready',
     response: {
@@ -103,6 +99,10 @@ const EXTRAS = {
       },
     },
   },
+}
+
+const EXTRAS = {
+  threadId: THREAD_ID,
   sourceRecovery: {
     threadId: THREAD_ID,
     source: { documentId: DOCUMENT_ID, learningUnitId: UNIT_ID },

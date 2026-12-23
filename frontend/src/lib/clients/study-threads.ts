@@ -351,6 +351,7 @@ export type StudyThreadBootstrap = {
   threadId: string
   threadRevision: number
   bundle: StudyThreadBundle
+  explainer: StudyThreadBootstrapExplainer
 }
 
 /**
@@ -362,7 +363,6 @@ export type StudyThreadBootstrap = {
  */
 export type StudyThreadEntryExtras = {
   threadId: string
-  explainer: StudyThreadBootstrapExplainer
   sourceRecovery: StudyThreadSourceRecovery
   practicePack: PracticePackReadResponse
   practiceQuestions: ThreadPracticeQuestionsResponse
@@ -1090,6 +1090,7 @@ function normalizeBootstrap(raw: Record<string, unknown>): StudyThreadBootstrap 
     threadId: String(raw.threadId ?? ''),
     threadRevision: typeof raw.threadRevision === 'number' ? raw.threadRevision : 0,
     bundle: raw.bundle as StudyThreadBundle,
+    explainer: raw.explainer as StudyThreadBootstrapExplainer,
   }
 }
 
@@ -1097,7 +1098,6 @@ function normalizeExtras(raw: Record<string, unknown>): StudyThreadEntryExtras {
   const releaseRaw = raw.release
   return {
     threadId: String(raw.threadId ?? ''),
-    explainer: raw.explainer as StudyThreadBootstrapExplainer,
     sourceRecovery: raw.sourceRecovery as StudyThreadSourceRecovery,
     practicePack: raw.practicePack as PracticePackReadResponse,
     practiceQuestions: raw.practiceQuestions as ThreadPracticeQuestionsResponse,

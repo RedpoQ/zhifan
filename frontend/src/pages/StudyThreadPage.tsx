@@ -313,7 +313,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     needsExplainerRead ? bundle?.thread.id : undefined,
     true,
     bundle?.sourceState,
-    entryExtras.extras,
+    bootstrap,
     modelCapabilityLoading,
     modelBlockedReason,
   )

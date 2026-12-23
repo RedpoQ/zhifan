@@ -2,14 +2,14 @@ import { useEffect } from 'react'
 
 import { ModelNotConfiguredError } from '@/lib/api-errors'
 import { ArtifactApiError, getUnitExplanation } from '@/lib/clients/artifacts'
-import type { SourceState, StudyThreadEntryExtras } from '@/lib/clients/study-threads'
+import type { SourceState, StudyThreadBootstrap } from '@/lib/clients/study-threads'
 import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadSourceBindingKey } from '@/lib/study-thread/thread-source-state'
 
 function resolveExplainerFromSeed(
   threadId: string,
-  seed: StudyThreadEntryExtras,
+  seed: StudyThreadBootstrap,
   checkModel: boolean,
   readToken: number,
 ): void {
@@ -38,14 +38,14 @@ export function useExplainerCache(
   threadId: string | undefined,
   checkModel = false,
   sourceState?: SourceState | null,
-  entryExtras?: StudyThreadEntryExtras | null,
+  bootstrap?: StudyThreadBootstrap | null,
   modelCapabilityLoading = false,
   modelBlockedReason: ModelUnavailableReason | null = null,
 ): void {
   const sourceKey = sourceState
     ? threadSourceBindingKey(threadId, sourceState)
     : (threadId ?? '')
-  const seeded = entryExtras && entryExtras.threadId === threadId ? entryExtras : null
+  const seeded = bootstrap && bootstrap.threadId === threadId ? bootstrap : null
   const modelReadyNow = !modelCapabilityLoading && modelBlockedReason === null
   const staleModelSeed =
     seeded?.explainer.status === 'model_unavailable' && modelReadyNow

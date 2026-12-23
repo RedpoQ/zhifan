@@ -214,15 +214,15 @@ def test_bootstrap_answers_the_first_screen_without_model_and_without_writes(
     assert data["threadId"] == thread_id
     assert data["threadRevision"] == 1
     assert data["bundle"] == _get(client, f"/api/study-threads/{thread_id}")
-    # The first screen is the bundle and nothing else. The explainer and the
-    # released chapter sit here no longer: on the baseline they were reads that
-    # ran *beside* the bundle, so folding them in put them in series in front of
-    # the first paint and made opening slower (#1226).
-    assert data.keys() == {"threadId", "threadRevision", "bundle"}
+    assert data.keys() == {"threadId", "threadRevision", "bundle", "explainer"}
 
-    # Neither they nor the other auxiliary facts are in the first-screen read.
+    # Neither the released chapter nor the other auxiliary facts are here. The
+    # explainer *is*, because a pane that reads it separately would duplicate the
+    # work this read already did; the release is only needed once the badge renders
+    # and it is not on the critical path (#1226).
+    assert data["explainer"]["status"] == "model_unavailable"
+    assert data["explainer"]["error"]["code"] == "MODEL_NOT_CONFIGURED"
     for absent in (
-        "explainer",
         "release",
         "sourceRecovery",
         "practicePack",
