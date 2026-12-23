@@ -173,6 +173,13 @@ def project_known_script(html: str) -> str:
     return candidate
 
 
+def provenance_of(view: Mapping[str, Any]) -> str | None:
+    """The stored provenance of a cache row, or ``None`` when it is unreadable."""
+    document = view.get("document") if isinstance(view, Mapping) else None
+    provenance = document.get("provenance") if isinstance(document, Mapping) else None
+    return provenance if isinstance(provenance, str) and provenance else None
+
+
 def wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
     """The explainer document DTO: fills absent fields, adds readable block
     fields, projects a known legacy script, and never writes the row."""
@@ -250,6 +257,7 @@ __all__ = [
     "is_degraded_interactive_candidate",
     "is_usable_interactive",
     "material_scope_of",
+    "provenance_of",
     "project_known_script",
     "wire_artifact_view",
     "wire_document",

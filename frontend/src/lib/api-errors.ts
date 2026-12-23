@@ -38,6 +38,11 @@ export const AGENT_ERROR_CODES: ReadonlySet<string> = new Set([
   'CONVERSATION_BUSY',
   // The provider returned no text at all: failed, not completed.
   'EMPTY_RESPONSE',
+  // This process is already running its maximum number of model tasks. Distinct
+  // from CONVERSATION_BUSY (one conversation, one active run) and from
+  // PROVIDER_UNAVAILABLE (the provider is down): retrying the same request
+  // succeeds once one of them finishes (#1228).
+  'MODEL_CONCURRENCY_LIMIT',
 ])
 
 export const CONTENT_REVISION_SUPERSEDED_CODE = 'CONTENT_REVISION_SUPERSEDED'

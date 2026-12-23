@@ -117,6 +117,13 @@ def init_app_state() -> None:
         logger.warning("Agent service initialization failed at startup: %s", exc)
         services = None
 
+    try:
+        from app.services import explainer_session_service
+
+        explainer_session_service.interrupt_unfinished_after_restart(db_path=db_path)
+    except Exception as exc:
+        logger.warning("Explainer session reconciliation failed at startup: %s", exc)
+
     # Append-only runtime assembly hook: the composition above is built with an
     # empty runtime registry on purpose, so nothing above this line changes if
     # assembly fails. Assembly runs on its own thread and business readiness does

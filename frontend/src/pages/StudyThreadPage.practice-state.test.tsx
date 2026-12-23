@@ -9,11 +9,8 @@ import {
   getLearningContext,
   listMessages,
 } from '@/lib/clients/agent'
-import {
-  generateUnitExplanation,
-  getUnitExplanation,
-  type UnitExplainerResponse,
-} from '@/lib/clients/artifacts'
+import { getUnitExplanation, type UnitExplainerResponse } from '@/lib/clients/artifacts'
+import { runExplainerGeneration } from '@/lib/study-thread/explainer-generation'
 import {
   getObjectiveClaimProfile,
   getObjectiveEvidence,
@@ -77,7 +74,17 @@ vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
   return {
     ...actual,
     getUnitExplanation: vi.fn(),
-    generateUnitExplanation: vi.fn(),
+  }
+})
+
+// 生成经会话编排（#1228）发起，面板不再直接调 `generateUnitExplanation`。
+vi.mock('@/lib/study-thread/explainer-generation', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/lib/study-thread/explainer-generation')>()
+  return {
+    ...actual,
+    runExplainerGeneration: vi.fn(),
+    cancelExplainerGeneration: vi.fn(),
   }
 })
 
@@ -217,7 +224,7 @@ function renderThread(tab: 'explainer' | 'challenge' = 'challenge', extraQuery =
 beforeEach(() => {
   vi.clearAllMocks()
   getBundleMock.mockReset()
-  vi.mocked(generateUnitExplanation).mockReset()
+  vi.mocked(runExplainerGeneration).mockReset()
   localStorage.clear()
   resetChromeLayout()
   studyThreadDraftStore.resetForTests()
@@ -364,7 +371,7 @@ describe('无资料线程的练习入口（#782）', () => {
     getBundleMock.mockImplementation(async () =>
       noMaterialBundle({ explainerReady: generated }),
     )
-    vi.mocked(generateUnitExplanation).mockImplementation(async () => {
+    vi.mocked(runExplainerGeneration).mockImplementation(async () => {
       generated = true
       return generatedExplainerResponse('新生成的讲解')
     })
@@ -404,7 +411,7 @@ describe('无资料线程的练习入口（#782）', () => {
       if (bundleReads > 1) throw new Error('刷新线程失败')
       return noMaterialBundle({ explainerReady: false })
     })
-    vi.mocked(generateUnitExplanation).mockResolvedValue(
+    vi.mocked(runExplainerGeneration).mockResolvedValue(
       generatedExplainerResponse('新生成的讲解'),
     )
 

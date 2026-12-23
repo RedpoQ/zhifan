@@ -286,6 +286,24 @@ export type StudyThreadBundle = {
     revision: number
     materialScope: 'material' | 'none' | string
   } | null
+  /**
+   * 这个线程当前正在进行的讲解生成（#1228），没有则为 `null`/缺省。
+   *
+   * 刷新会丢掉面板的本地记忆，但丢不掉后端那次尝试：会话行在结算之前一直是
+   * `running`。把它随 bundle 一起读出来，重新挂载的面板才能**继续观察**一次
+   * 不是自己发起的生成——不额外发请求，更不新开一次（读接口绝不造出用户没要的
+   * 工作，DEF-07）。
+   *
+   * 只报在途。已经结束的属于正常讲解读接口的事，重复报会让每次挂载都重读一份
+   * 没人改动过的正文。
+   */
+  explainerGeneration?: {
+    sessionId: string
+    state: 'running' | string
+    forceInteractive: boolean
+    regenerate: boolean
+    startedAt: string
+  } | null
   hasPracticePack?: boolean
   checkpoints: StudyThreadCheckpoint[]
   activeChallenge: StudyThreadChallenge | null

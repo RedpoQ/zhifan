@@ -14,8 +14,7 @@ import json
 import logging
 import re
 import sqlite3
-import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +29,7 @@ from app.services import (
     explainer_no_material,
     explainer_retry,
     explainer_svg_visualization,
+    explainer_turn_registry,
     explainer_visualization_plan,
     model_access,
 )
@@ -77,6 +77,7 @@ from app.services.explainer_projection import (
     is_degraded_interactive_candidate,
     is_usable_interactive,
     material_scope_of,
+    provenance_of,
     wire_document as _wire_document,
 )
 from app.services.llm_client import (
@@ -97,39 +98,6 @@ from app.storage.study_thread_repository import (
 #: Domain error shared with the artifact slice, so a new explainer failure
 #: cannot invent a code the frozen contract does not have.
 ExplainerError = artifact_service.ArtifactError
-
-_TURN_REGISTRY_LOCK = threading.Lock()
-_TURNS: dict[str, threading.Event] = {}
-
-#: How long a request that lost the turn waits for the holder before retrying.
-#: A generation takes as long as the model takes, so this is a poll interval, not
-#: a deadline: the waiter re-reads the cache after every wait and answers from it.
-_TURN_POLL_SECONDS = 0.05
-
-
-def _begin_turn(artifact_id: str) -> threading.Event | None:
-    """Take this cache id's turn, or return the event of the one already running.
-
-    ``None`` means the caller owns the turn and must call :func:`_end_turn`
-    afterwards (including on failure); an :class:`threading.Event` means another
-    request is generating the same chapter right now and this caller should wait
-    for it and then re-read the cache instead of calling the model twice.
-    """
-    with _TURN_REGISTRY_LOCK:
-        running = _TURNS.get(artifact_id)
-        if running is not None:
-            return running
-        _TURNS[artifact_id] = threading.Event()
-        return None
-
-
-def _end_turn(artifact_id: str) -> None:
-    """Release the turn and wake every request waiting on it."""
-    with _TURN_REGISTRY_LOCK:
-        finished = _TURNS.pop(artifact_id, None)
-    if finished is not None:
-        finished.set()
-
 
 logger = logging.getLogger(__name__)
 
@@ -464,9 +432,10 @@ def _legacy_cache(
     return None
 
 
-def _try_get_cache(
+def read_cached_explainer(
     binding: Mapping[str, Any], db_path: Path | str
 ) -> dict[str, Any] | None:
+    """The stored explanation for one binding, or ``None`` when there is none."""
     artifact_id = _artifact_id_for(binding)
     try:
         return artifact_service.get_artifact(artifact_id, db_path=db_path)
@@ -514,20 +483,6 @@ def _demo_cache_key(
     """
     tag = "|".join([shape, family or "-", "-" if version is None else str(version)])
     return f"{_artifact_id_for(binding)}:{tag}"
-
-
-def _document_provenance(view: Mapping[str, Any]) -> str | None:
-    """The stored provenance of a cache row, or ``None`` when it is unreadable."""
-    document = view.get("document") if isinstance(view, Mapping) else None
-    if not isinstance(document, Mapping):
-        return None
-    provenance = document.get("provenance")
-    return provenance if isinstance(provenance, str) and provenance else None
-
-
-# ---------------------------------------------------------------------------
-# Chapter text for the model prompt (0 extra reads beyond the stored unit)
-# ---------------------------------------------------------------------------
 
 
 def _body_excerpt(unit: Mapping[str, Any], *, db_path: Path | str) -> str:
@@ -987,10 +942,20 @@ def _store_explainer(
     citations: object = None,
     rendered_text: str = "",
     force_interactive: bool = False,
+    settle: Callable[[sqlite3.Connection, Mapping[str, Any]], bool] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Persist one cache record under its deterministic identity; regeneration
     advances the stored revision with the CAS token and a lost race re-reads or
-    refreshes the winner (#576)."""
+    refreshes the winner (#576).
+
+    ``settle`` is called with the same open write transaction that publishes the
+    revision, and its ``False`` means "this publish may not land": the caller
+    already settled this attempt another way (a cancel that won the race), so the
+    transaction is rolled back. That is the only way the two facts - the published
+    revision and the session that names it - can never disagree, because a
+    published revision beside a ``cancelled`` row is exactly the state a learner
+    was told could not happen.
+    """
     document = {
         "complexity": complexity, "materialScope": material_scope_of(binding),
         "summaryMarkdown": summary_markdown, "html": html,
@@ -1018,7 +983,19 @@ def _store_explainer(
     sources = artifact_sources.explainer_sources(
         binding, citations, rendered=rendered_text, db_path=db_path
     )
-    existing = _try_get_cache(binding, db_path)
+    if settle is not None:
+        from app.services import explainer_publish
+
+        degraded = is_degraded_interactive_candidate(
+            demo_shape or DEMO_SHAPE_STEPS, demo_fallback_reason
+        )
+        return explainer_publish.store_with_settlement(
+            binding=binding, document=document, title=title,
+            summary_markdown=summary_markdown, sources=sources,
+            artifact_id=artifact_id, db_path=db_path, settle=settle,
+            may_replace=lambda stored: not (degraded and is_usable_interactive(stored)),
+        )
+    existing = read_cached_explainer(binding, db_path)
     if existing is not None:
         if is_usable_interactive(existing) and is_degraded_interactive_candidate(
             demo_shape or DEMO_SHAPE_STEPS, demo_fallback_reason
@@ -1052,7 +1029,7 @@ def _store_explainer(
             db_path=db_path,
         )
     except sqlite3.IntegrityError:
-        winner = _try_get_cache(binding, db_path)
+        winner = read_cached_explainer(binding, db_path)
         if winner is None:
             raise
         if force_interactive and _document_complexity(winner) != COMPLEXITY_INTERACTIVE:
@@ -1109,7 +1086,7 @@ def _refresh_explainer(
         except artifact_service.ArtifactError as exc:
             if exc.code != "REVISION_CONFLICT":
                 raise
-            reread = _try_get_cache(binding, db_path)
+            reread = read_cached_explainer(binding, db_path)
             if reread is None:  # pragma: no cover - a conflict means a row exists
                 raise
             if not _needs_generation(
@@ -1158,7 +1135,7 @@ def get_unit_explanation(
         study_thread_id=study_thread_id,
         db_path=resolved_db_path,
     )
-    cached = _try_get_cache(binding, resolved_db_path)
+    cached = read_cached_explainer(binding, resolved_db_path)
     if cached is None:
         if check_model:
             # A configuration check only: no provider request is made, so there is
@@ -1180,7 +1157,7 @@ def _needs_generation(
     #456, #518); otherwise the cache is a 0-token hit."""
     if regenerate or cached is None:
         return True
-    if _document_provenance(cached) == PROVENANCE_FALLBACK:
+    if provenance_of(cached) == PROVENANCE_FALLBACK:
         return True
     if force_interactive and _document_complexity(cached) != COMPLEXITY_INTERACTIVE:
         return True
@@ -1208,6 +1185,7 @@ def get_or_generate_unit_explanation(
     force_interactive: bool = False,
     regenerate: bool = False,
     db_path: Path | str | None = None,
+    settle: Callable[[sqlite3.Connection, Mapping[str, Any]], bool] | None = None,
 ) -> dict[str, Any]:
     """Generate (or refresh) one chapter explanation.
 
@@ -1230,7 +1208,9 @@ def get_or_generate_unit_explanation(
       (``MODEL_NOT_CONFIGURED`` with the settings entry when nothing is
       configured, ``PROVIDER_REQUEST_FAILED`` when the call failed) and **no row
       is written**: an explanation is a model capability, never a fabricated
-      placeholder (#391, DEF-07).
+      placeholder (#391, DEF-07);
+    * ``settle`` — a caller that owns a durable record of this attempt passes a
+      hook that writes it with the publish; ``False`` refuses the publish.
     """
     resolved_db_path = Path(db_path) if db_path is not None else default_db_path()
     binding = _resolve_binding(
@@ -1238,7 +1218,7 @@ def get_or_generate_unit_explanation(
         study_thread_id=study_thread_id,
         db_path=resolved_db_path,
     )
-    cached = _try_get_cache(binding, resolved_db_path)
+    cached = read_cached_explainer(binding, resolved_db_path)
     if not _needs_generation(
         cached,
         binding=binding,
@@ -1248,15 +1228,15 @@ def get_or_generate_unit_explanation(
         return _response("cache_hit", cached)
     artifact_id = _artifact_id_for(binding)
     while True:
-        running = _begin_turn(artifact_id)
+        running = explainer_turn_registry.begin_turn(artifact_id)
         if running is not None:
             # Same chapter is being generated right now by another request. Wait
             # for that turn instead of calling the model a second time, then
             # re-read: the holder either wrote the row (a 0-token hit) or failed
             # (this request takes its own turn). The wait is on that turn's own
             # event, not on a shard lock shared with unrelated chapters.
-            running.wait(_TURN_POLL_SECONDS)
-            cached = _try_get_cache(binding, resolved_db_path)
+            running.wait(explainer_turn_registry.TURN_POLL_SECONDS)
+            cached = read_cached_explainer(binding, resolved_db_path)
             if not _needs_generation(
                 cached,
                 binding=binding,
@@ -1268,7 +1248,7 @@ def get_or_generate_unit_explanation(
         try:
             # Re-check with the turn held: a request that just finished may have
             # written the row while this one was waiting.
-            cached = _try_get_cache(binding, resolved_db_path)
+            cached = read_cached_explainer(binding, resolved_db_path)
             if not _needs_generation(
                 cached,
                 binding=binding,
@@ -1280,9 +1260,10 @@ def get_or_generate_unit_explanation(
                 binding=binding,
                 force_interactive=force_interactive,
                 db_path=resolved_db_path,
+                settle=settle,
             )
         finally:
-            _end_turn(artifact_id)
+            explainer_turn_registry.end_turn(artifact_id)
 
 
 def _generate_and_store(
@@ -1290,6 +1271,7 @@ def _generate_and_store(
     binding: Mapping[str, Any],
     force_interactive: bool,
     db_path: Path | str,
+    settle: Callable[[sqlite3.Connection, Mapping[str, Any]], bool] | None = None,
 ) -> dict[str, Any]:
     """Call the model under this cache id's turn and persist the single row; a
     model failure propagates unchanged and writes nothing."""
@@ -1374,6 +1356,7 @@ def _generate_and_store(
         citations=data.get("citations"),
         rendered_text=rendered_text,
         force_interactive=force_interactive,
+        settle=settle,
     )
     return _response(status, view)
 
@@ -1403,6 +1386,7 @@ __all__ = [
     "get_or_generate_unit_explanation",
     "get_unit_explanation",
     "material_scope_of",
+    "read_cached_explainer",
     "validate_explainer_document",
     "validate_interactive_html",
 ]
