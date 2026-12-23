@@ -26,7 +26,7 @@ import {
   type StudyThreadScheduleProjection,
   type ThreadPracticeQuestion,
 } from '@/lib/clients/study-threads'
-import { useStudyThreadBootstrap } from '@/lib/study-thread/bootstrap-context'
+import { useStudyThreadEntryExtras } from '@/lib/study-thread/entry-extras-context'
 import { captureChallengeSnapshot, isModelFeedback, matchesChallenge, visibleChallengeSnapshot, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
 import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { REVIEW_SELF_ASSESSMENT_TEXT } from '@/lib/review/review-labels'
@@ -108,10 +108,10 @@ export function ThreadChallengeSection({
     },
   )
   const operations = useOperationGate()
-  const bootstrap = useStudyThreadBootstrap()
+  const { extras } = useStudyThreadEntryExtras()
   const seededQuestions =
-    bootstrap?.practiceQuestions?.threadId === thread.id
-      ? bootstrap.practiceQuestions
+    extras?.practiceQuestions?.threadId === thread.id
+      ? extras.practiceQuestions
       : null
   const [start, setStart] = useState<ActionPhase>({ status: 'idle' })
   const starting = start.status === 'pending'

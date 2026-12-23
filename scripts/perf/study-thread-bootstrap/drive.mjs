@@ -38,6 +38,8 @@ const { values } = parseArgs({
     out: { type: 'string' },
     'quiet-ms': { type: 'string', default: '800' },
     'timeout-ms': { type: 'string', default: '30000' },
+    flow: { type: 'string', default: 'direct' },
+    'document-id': { type: 'string' },
   },
 })
 
@@ -46,13 +48,30 @@ const threadId = values['thread-id']
 const label = values.label ?? 'run'
 const quietMs = Number(values['quiet-ms'])
 const timeoutMs = Number(values['timeout-ms'])
+const flow = values.flow
+const documentId = values['document-id']
 
-if (!target || !threadId) {
-  console.error('USAGE: drive.mjs --url <origin> --thread-id <id> --out <file> [--label name]')
+if (flow !== 'direct' && flow !== 'click') {
+  console.error(`UNKNOWN flow: ${flow} (expected direct or click)`)
+  process.exit(2)
+}
+if (!target || (!threadId && flow === 'direct') || (flow === 'click' && !documentId)) {
+  console.error(
+    'USAGE: drive.mjs --url <origin> --out <file> [--flow direct --thread-id <id>] ' +
+      '[--flow click --document-id <id>] [--label name]',
+  )
   process.exit(2)
 }
 
-const entryUrl = `${target.replace(/\/+$/, '')}/threads/${encodeURIComponent(threadId)}`
+// `direct` loads the thread page the way a bookmark does. `click` starts one
+// screen earlier, on the unit the learner is looking at, and presses the button
+// the product actually shows - so the number covers "I pressed 开始学习" to "the
+// workbench is usable", not "this URL painted" (#1226).
+const origin = target.replace(/\/+$/, '')
+const entryUrl =
+  flow === 'click'
+    ? `${origin}/analysis/${encodeURIComponent(documentId)}`
+    : `${origin}/threads/${encodeURIComponent(threadId)}`
 
 function isApiPath(pathname) {
   return pathname.startsWith('/api/') || pathname === '/health'
@@ -175,6 +194,15 @@ try {
   })
 
   await page.goto(entryUrl, { waitUntil: 'domcontentloaded' })
+  if (flow === 'click') {
+    // The real first entry: the learner presses the button on the unit page.
+    // The click mark is when the press landed, so the reported cost is what the
+    // press set in motion - not the page load that preceded it.
+    const button = page.locator('[data-testid^="start-unit-study-"]').first()
+    await button.waitFor({ state: 'visible', timeout: timeoutMs })
+    result.clickedAtMs = await page.evaluate(() => performance.now())
+    await button.click()
+  }
   await page.waitForSelector('h1[data-thread-revision]', { timeout: timeoutMs })
   await page.waitForSelector('[data-testid="workbench-view-body"]', { timeout: timeoutMs })
 
@@ -191,12 +219,19 @@ try {
   const marks = await page.evaluate(() => window.__zhifanBench)
   result.marks = marks
   result.visibleMs = marks.header
+  // From the press to a usable workbench. Null for the direct flow, which has no
+  // press to measure from.
+  result.clickToUsableMs =
+    flow === 'click' && typeof result.clickedAtMs === 'number' && typeof marks.header === 'number'
+      ? Math.round(marks.header - result.clickedAtMs)
+      : null
   result.shellMs = marks.shell
   result.viewBodyMs = marks.viewBody
   result.quietAtMs = quietAt === null ? null : quietAt - Date.now() + (Date.now() - quietAt)
   result.quieted = quietAt !== null
   result.dataThreadRevision = await page.getAttribute('h1[data-thread-revision]', 'data-thread-revision')
   result.title = (await page.textContent('h1[data-thread-revision]'))?.trim() ?? null
+  result.threadId = threadId ?? (await page.evaluate(() => window.location.pathname.match(/\/threads\/([^/?#]+)/)?.[1] ?? null))
 } finally {
   await browser.close()
 }
@@ -222,7 +257,15 @@ result.totals.reads = result.requests.filter((item) => item.method === 'GET').le
 if (values.out) {
   await writeFile(values.out, JSON.stringify(result, null, 2) + '\n', 'utf8')
 }
-console.log(JSON.stringify({ label, ...result.totals, visibleMs: result.visibleMs, paths: result.requestsByPath.length }))
+console.log(
+  JSON.stringify({
+    label,
+    ...result.totals,
+    visibleMs: result.visibleMs,
+    clickToUsableMs: result.clickToUsableMs,
+    paths: result.requestsByPath.length,
+  }),
+)
 if (!result.quieted || result.pageErrors.length > 0) {
   console.error(`BLOCKED: ${label} did not settle cleanly (quieted=${result.quieted} pageErrors=${result.pageErrors.length})`)
   process.exit(1)

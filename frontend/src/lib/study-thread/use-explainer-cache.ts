@@ -2,18 +2,18 @@ import { useEffect } from 'react'
 
 import { ModelNotConfiguredError } from '@/lib/api-errors'
 import { ArtifactApiError, getUnitExplanation } from '@/lib/clients/artifacts'
-import type { SourceState, StudyThreadBootstrap } from '@/lib/clients/study-threads'
+import type { SourceState, StudyThreadEntryExtras } from '@/lib/clients/study-threads'
 import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadSourceBindingKey } from '@/lib/study-thread/thread-source-state'
 
-function resolveExplainerFromBootstrap(
+function resolveExplainerFromSeed(
   threadId: string,
-  bootstrap: StudyThreadBootstrap,
+  seed: StudyThreadEntryExtras,
   checkModel: boolean,
   readToken: number,
 ): void {
-  const explainer = bootstrap.explainer
+  const explainer = seed.explainer
   if (explainer.status === 'ready') {
     paneContentStore.resolveExplainerRead(threadId, explainer.response ?? null, readToken)
     return
@@ -38,14 +38,14 @@ export function useExplainerCache(
   threadId: string | undefined,
   checkModel = false,
   sourceState?: SourceState | null,
-  bootstrap?: StudyThreadBootstrap | null,
+  entryExtras?: StudyThreadEntryExtras | null,
   modelCapabilityLoading = false,
   modelBlockedReason: ModelUnavailableReason | null = null,
 ): void {
   const sourceKey = sourceState
     ? threadSourceBindingKey(threadId, sourceState)
     : (threadId ?? '')
-  const seeded = bootstrap && bootstrap.threadId === threadId ? bootstrap : null
+  const seeded = entryExtras && entryExtras.threadId === threadId ? entryExtras : null
   const modelReadyNow = !modelCapabilityLoading && modelBlockedReason === null
   const staleModelSeed =
     seeded?.explainer.status === 'model_unavailable' && modelReadyNow
@@ -57,7 +57,7 @@ export function useExplainerCache(
     const readToken = paneContentStore.beginExplainerRead(threadId)
 
     if (usableSeed) {
-      resolveExplainerFromBootstrap(threadId, usableSeed, checkModel, readToken)
+      resolveExplainerFromSeed(threadId, usableSeed, checkModel, readToken)
       return () => {
         controller.abort()
       }

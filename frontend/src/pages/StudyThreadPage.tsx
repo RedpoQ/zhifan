@@ -30,7 +30,9 @@ import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import { getAgentCapability } from '@/lib/clients/agent'
 import { createNote } from '@/lib/clients/notes'
 import {
+  DEFAULT_SHELL_THREAD_LIMIT,
   getStudyThreadBundle,
+  getStudyThreadEntryExtras,
   isStudyThreadCode,
   nextIdempotencyKey,
   notifyStudyThreadsChanged,
@@ -41,6 +43,10 @@ import {
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
 import { StudyThreadBootstrapContext } from '@/lib/study-thread/bootstrap-context'
+import {
+  StudyThreadEntryExtrasContext,
+  type StudyThreadEntryExtrasState,
+} from '@/lib/study-thread/entry-extras-context'
 import { THREADS_PATH, studyThreadMapPath, studyThreadPath } from '@/lib/routes'
 import { useModelReadiness } from '@/lib/use-model-readiness'
 import {
@@ -235,6 +241,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
   const [bootstrap, setBootstrap] = useState<StudyThreadBootstrap | null>(null)
+  const [entryExtras, setEntryExtras] = useState<StudyThreadEntryExtrasState>({
+    extras: null,
+    pending: true,
+  })
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -303,7 +313,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     needsExplainerRead ? bundle?.thread.id : undefined,
     true,
     bundle?.sourceState,
-    bootstrap,
+    entryExtras.extras,
     modelCapabilityLoading,
     modelBlockedReason,
   )
@@ -446,6 +456,33 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     },
     [threadId, applyLoadedBundle],
   )
+
+  /**
+   * Read this navigation's auxiliary projection (#1226).
+   *
+   * The scope itself is bound by the shell, which renders on every navigation:
+   * the sidebar's thread list and the workspace snapshot are read there, before
+   * a lazily loaded page exists, so binding here would arrive after the race had
+   * already been lost. The page only consumes what the scope resolves and lets
+   * it go on the way out.
+   */
+  useEffect(() => {
+    if (!threadId) return
+    let cancelled = false
+    void getStudyThreadEntryExtras(threadId, { threadLimit: DEFAULT_SHELL_THREAD_LIMIT })
+      .then((extras) => {
+        if (cancelled || !mountedRef.current) return
+        setEntryExtras({ extras, pending: false })
+      })
+      .catch(() => {
+        if (cancelled || !mountedRef.current) return
+        setEntryExtras({ extras: null, pending: false })
+      })
+    return () => {
+      cancelled = true
+      setEntryExtras({ extras: null, pending: true })
+    }
+  }, [threadId])
 
   useEffect(() => {
     mountedRef.current = true
@@ -988,6 +1025,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   return (
     <StudyThreadBootstrapContext.Provider value={bootstrap}>
+    <StudyThreadEntryExtrasContext.Provider value={entryExtras}>
     <div className="flex h-full min-h-0 w-full flex-col bg-[var(--paper)]">
       {topNavSlot ? createPortal(topbarToolbar, topNavSlot) : null}
       {mapOpen && (
@@ -1371,6 +1409,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         </section>
       </div>
     </div>
+    </StudyThreadEntryExtrasContext.Provider>
     </StudyThreadBootstrapContext.Provider>
   )
 }

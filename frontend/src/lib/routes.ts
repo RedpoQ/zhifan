@@ -65,6 +65,23 @@ export function studyThreadMapPath(threadId: string): string {
   return `${studyThreadPath(threadId)}/map`
 }
 
+/**
+ * 学习线程工作台的线程 id；其余路径一律 `null`。
+ *
+ * 只有工作台这一条路径有入口投影（#1226）。`/threads` 列表页与
+ * `/threads/:threadId/map` 是另外两个界面，它们不读工作台的那份数据，绑定它们
+ * 只会让读取方等一份自己用不上的投影。
+ */
+export function studyThreadIdFromPath(pathname: string): string | null {
+  const match = /^\/threads\/([^/?#]+)\/?$/.exec(pathname)
+  if (!match) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
+}
+
 /** 线程工作台直接落到「巩固测验」视图：`?tab=challenge` 是线程页认识的深链取值。 */
 export function studyThreadQuizPath(threadId: string): string {
   return `${studyThreadPath(threadId)}?tab=challenge`

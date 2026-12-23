@@ -145,38 +145,58 @@ function scheduleAssemblingRetry(): void {
 function load(force: boolean): Promise<void> {
   if (!force && inFlight) return inFlight
   const seq = ++requestSeq
-  const promise = Promise.all([
-    getAgentCapability().then(
-      (value) => ({ ok: true as const, value, error: null }),
-      (reason: unknown) => ({
-        ok: false as const,
-        value: null,
-        error: describeError(reason, '读取模型能力失败'),
-      }),
-    ),
-    getConfigStatus().then(
-      // 该端点没有内容时宿主可以给出 `null`（旧后端/无配置）：不是失败，只是没有回落读法。
-      (value: ConfigStatus | null) => ({ ok: true as const, value, error: null }),
-      (reason: unknown) => ({
-        ok: false as const,
-        value: null,
-        error: describeError(reason, '读取本机模型配置失败'),
-      }),
-    ),
-  ]).then(([capabilityResult, configResult]) => {
+  const promise = getAgentCapability().then(
+    async (capability): Promise<{
+      capability: AgentCapability
+      capabilityError: null
+      config: ConfigStatus | null
+      configError: string | null
+    }> => {
+      // `GET /agent/capability` now carries the desktop-config status itself
+      // (`desktopConfig`), so a page that needs both facts reads it once (#1226).
+      // The separate read survives only for a backend that predates the block:
+      // then there is no second answer to carry, and the panel still has to be
+      // able to say the local configuration was unreadable.
+      const carried = capability.desktopConfig
+      if (carried) {
+        return { capability, capabilityError: null, config: carried, configError: null }
+      }
+      try {
+        return {
+          capability,
+          capabilityError: null,
+          config: await getConfigStatus(),
+          configError: null,
+        }
+      } catch (reason: unknown) {
+        return {
+          capability,
+          capabilityError: null,
+          config: null,
+          configError: describeError(reason, '读取本机模型配置失败'),
+        }
+      }
+    },
+    (reason: unknown) => ({
+      capability: null,
+      capabilityError: describeError(reason, '读取模型能力失败'),
+      config: null,
+      configError: null,
+    }),
+  ).then((result) => {
     if (seq !== requestSeq) return
     inFlight = null
     revision += 1
     // 结论落地后重新计时：此后若出现空档，才说明用户离开过这处界面。
     hadSubscriberGap = false
-    if (!capabilityResult.ok) {
+    if (result.capability === null) {
       resetRetry()
       facts = {
         status: 'error',
         capability: null,
         credentialFallback: undefined,
-        capabilityError: capabilityResult.error,
-        configError: configResult.ok ? null : configResult.error,
+        capabilityError: result.capabilityError,
+        configError: result.configError,
         revision,
       }
       emit()
@@ -184,10 +204,10 @@ function load(force: boolean): Promise<void> {
     }
     facts = {
       status: 'ready',
-      capability: capabilityResult.value,
-      credentialFallback: configResult.value?.configured,
+      capability: result.capability,
+      credentialFallback: result.config?.configured,
       capabilityError: null,
-      configError: configResult.ok ? null : configResult.error,
+      configError: result.configError,
       revision,
     }
     emit()
@@ -197,6 +217,12 @@ function load(force: boolean): Promise<void> {
   return promise
 }
 
+/**
+ * Whether the capability answer already carries the credential fact.
+ *
+ * A backend that reports neither field is the only case that still needs the
+ * desktop config read, which is why that read is no longer unconditional.
+ */
 /**
  * 挂载时要不要读。
  *

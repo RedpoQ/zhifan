@@ -10,16 +10,18 @@ vi.mock('@/lib/transport', () => ({
 
 import { listConversationArtifacts, getLearningContext, listMessages } from '@/lib/clients/agent'
 import {
+  bindEntryReadScope,
   dropThreadReadSeeds,
   peekThreadReadSeedForTests,
   resetThreadReadSeedsForTests,
-  seedThreadReads,
-  takeLearningContextSeed,
-  takeThreadListSeed,
-  trackPendingEntryRead,
+  unbindEntryReadScope,
 } from '@/lib/clients/thread-read-seed'
 import { getWorkspaceSnapshot } from '@/lib/clients/workspaces'
-import { listStudyThreads, resetStudyThreadBootstrapForTests } from '@/lib/clients/study-threads'
+import {
+  listStudyThreads,
+  resetStudyThreadBootstrapForTests,
+  type StudyThreadEntryExtras,
+} from '@/lib/clients/study-threads'
 
 const THREAD_ID = 'thread-1'
 const CONVERSATION_ID = 'conversation-1'
@@ -38,17 +40,32 @@ function jsonResponse(body: unknown, status = 200) {
   return { status, contentType: 'application/json', text: JSON.stringify(body) }
 }
 
-function seed(overrides: Partial<Parameters<typeof seedThreadReads>[0]> = {}) {
-  seedThreadReads({
+function extras(overrides: Partial<StudyThreadEntryExtras> = {}): StudyThreadEntryExtras {
+  return {
     threadId: THREAD_ID,
-    threadLimit: 20,
-    threads: [{ id: 'thread-1' }],
-    nextCursor: null,
+    sourceRecovery: { threadId: THREAD_ID } as never,
+    practicePack: { threadId: THREAD_ID } as never,
+    practiceQuestions: { threadId: THREAD_ID } as never,
+    sourceReading: null,
+    release: null,
+    objective: null,
+    threads: { threads: [{ id: THREAD_ID }], nextCursor: null } as never,
     workspaceSnapshot: null,
     conversation: null,
-    learningContext: null,
+    learningContext: { status: 'unavailable', error: { code: null, message: '' } },
     ...overrides,
-  })
+  }
+}
+
+/**
+ * Bind a scope whose projection answers `payload` once, counting the calls it
+ * took. The count is what proves a reader reused the entry read instead of
+ * issuing its own request.
+ */
+function bind(payload: StudyThreadEntryExtras = extras()) {
+  const ensureExtras = vi.fn(async () => payload)
+  bindEntryReadScope({ threadId: THREAD_ID, threadLimit: 20, ensureExtras })
+  return ensureExtras
 }
 
 describe('thread read seeds', () => {
@@ -63,17 +80,18 @@ describe('thread read seeds', () => {
   })
 
   it('answers the sidebar list from the entry read instead of asking again', async () => {
-    seed({ threads: [{ id: THREAD_ID }], nextCursor: 'cursor-1' })
+    const ensureExtras = bind(extras({ threads: { threads: [{ id: THREAD_ID }], nextCursor: 'cursor-1' } as never }))
 
     const list = await listStudyThreads({ limit: 20 })
 
     expect(list.threads).toEqual([{ id: THREAD_ID }])
     expect(list.nextCursor).toBe('cursor-1')
+    expect(ensureExtras).toHaveBeenCalledTimes(1)
     expect(sendMock).not.toHaveBeenCalled()
   })
 
   it('reads the server for a window the entry read did not answer', async () => {
-    seed({ threadLimit: 20, threads: [{ id: THREAD_ID }], nextCursor: null })
+    bind()
     sendMock.mockResolvedValue(jsonResponse({ threads: [], nextCursor: null }))
 
     await listStudyThreads({ limit: 40 })
@@ -81,8 +99,17 @@ describe('thread read seeds', () => {
     expect(sendMock).toHaveBeenCalledTimes(1)
   })
 
+  it('reads the server when no navigation has bound a scope', async () => {
+    sendMock.mockResolvedValue(jsonResponse({ threads: [], nextCursor: null }))
+
+    await listStudyThreads({ limit: 20 })
+
+    expect(sendMock).toHaveBeenCalledTimes(1)
+  })
+
   it('advertises no cursor for a window the entry read filled page by page', async () => {
-    seed({ threads: [{ id: THREAD_ID }], nextCursor: 'cursor-1' })
+    bind(extras({ threads: { threads: [{ id: THREAD_ID }], nextCursor: 'cursor-1' } as never }))
+    const { takeThreadListSeed } = await import('@/lib/clients/thread-read-seed')
     expect(await takeThreadListSeed(20)).toEqual({
       threads: [{ id: THREAD_ID }],
       nextCursor: 'cursor-1',
@@ -100,7 +127,7 @@ describe('thread read seeds', () => {
       payload: null,
       resetRequired: false,
     }
-    seed({ workspaceSnapshot: snapshot })
+    bind(extras({ workspaceSnapshot: snapshot as never }))
 
     expect(await getWorkspaceSnapshot('workspace_local')).toEqual(snapshot)
     expect(sendMock).not.toHaveBeenCalled()
@@ -110,38 +137,69 @@ describe('thread read seeds', () => {
     expect(sendMock).toHaveBeenCalledTimes(1)
   })
 
-  it('serves one transcript page from the seed and keeps card refs shared', async () => {
-    seed({
-      conversation: {
-        conversationId: CONVERSATION_ID,
-        messages: [MESSAGE],
-        nextCursor: 1,
-        hasMore: true,
-        artifacts: [{ artifactId: 'artifact-1' }],
-      },
-    })
+  it('serves one transcript page from the entry read and keeps card refs shared', async () => {
+    bind(
+      extras({
+        conversation: {
+          conversationId: CONVERSATION_ID,
+          messages: [MESSAGE],
+          nextCursor: 1,
+          hasMore: true,
+          artifacts: [{ artifactId: 'artifact-1' }],
+        } as never,
+      }),
+    )
 
     const page = await listMessages(CONVERSATION_ID, { cursor: 0, limit: 200 })
     expect(page.messages).toEqual([MESSAGE])
     expect(page.hasMore).toBe(true)
     expect(sendMock).not.toHaveBeenCalled()
 
-    // Card refs are append-only within one entry read: two panes share them.
+    // Card refs are shared within one entry scope: two panes do not pay twice.
     expect(await listConversationArtifacts(CONVERSATION_ID)).toEqual([{ artifactId: 'artifact-1' }])
     expect(await listConversationArtifacts(CONVERSATION_ID)).toEqual([{ artifactId: 'artifact-1' }])
     expect(sendMock).not.toHaveBeenCalled()
   })
 
-  it('reads a later transcript page from the server', async () => {
-    seed({
-      conversation: {
+  it('drops shared card refs when the thread read is invalidated', async () => {
+    const conversation = (artifactId: string) =>
+      ({
         conversationId: CONVERSATION_ID,
         messages: [MESSAGE],
-        nextCursor: 1,
-        hasMore: true,
-        artifacts: [],
-      },
+        nextCursor: 0,
+        hasMore: false,
+        artifacts: [{ artifactId }],
+      }) as never
+
+    // A write invalidates the entry read, so the client's next projection answers
+    // the post-write conversation: a stale card list must not outlive its read.
+    let current: StudyThreadEntryExtras = extras({ conversation: conversation('artifact-1') })
+    bindEntryReadScope({
+      threadId: THREAD_ID,
+      threadLimit: 20,
+      ensureExtras: async () => current,
     })
+
+    expect(await listConversationArtifacts(CONVERSATION_ID)).toEqual([{ artifactId: 'artifact-1' }])
+
+    current = extras({ conversation: conversation('artifact-2') })
+    dropThreadReadSeeds(THREAD_ID)
+    expect(await listConversationArtifacts(CONVERSATION_ID)).toEqual([{ artifactId: 'artifact-2' }])
+    expect(sendMock).not.toHaveBeenCalled()
+  })
+
+  it('reads a later transcript page from the server', async () => {
+    bind(
+      extras({
+        conversation: {
+          conversationId: CONVERSATION_ID,
+          messages: [MESSAGE],
+          nextCursor: 1,
+          hasMore: true,
+          artifacts: [],
+        } as never,
+      }),
+    )
     sendMock.mockResolvedValue(
       jsonResponse({ conversationId: CONVERSATION_ID, messages: [], nextCursor: 1, hasMore: false }),
     )
@@ -152,41 +210,111 @@ describe('thread read seeds', () => {
 
   it('serves the coach preview for the thread binding only', async () => {
     const context = { goal: null, material: null, stamp: { snapshotAt: 'now' } } as never
-    seed({ learningContext: context })
+    bind(extras({ learningContext: { status: 'ready', context } }))
+    const { takeLearningContextSeed } = await import('@/lib/clients/thread-read-seed')
 
     expect(await takeLearningContextSeed(THREAD_ID)).toBe(context)
     expect(await takeLearningContextSeed(THREAD_ID)).toBeNull()
 
-    seed({ learningContext: context })
+    bind(extras({ learningContext: { status: 'ready', context } }))
     sendMock.mockResolvedValue(jsonResponse(context))
     await getLearningContext({ goalId: 'goal-1', studyThreadId: THREAD_ID })
     expect(sendMock).toHaveBeenCalledTimes(1)
   })
 
-  it('waits for an entry read that is already on its way', async () => {
-    let release!: (value: unknown) => void
-    const pending = new Promise((resolve) => {
+  it('makes a reader wait for the bound projection instead of issuing its own', async () => {
+    let release!: (value: StudyThreadEntryExtras) => void
+    const projection = new Promise<StudyThreadEntryExtras>((resolve) => {
       release = resolve
     })
-    void trackPendingEntryRead(pending)
+    const ensureExtras = vi.fn(() => projection)
+    bindEntryReadScope({ threadId: THREAD_ID, threadLimit: 20, ensureExtras })
 
     let settled = false
-    const waiting = takeThreadListSeed(20).then((value) => {
+    const waiting = listStudyThreads({ limit: 20 }).then((value) => {
       settled = true
       return value
     })
     await Promise.resolve()
     expect(settled).toBe(false)
 
-    // The entry read lands: its seed answers the list only after it resolves.
-    seed({ threads: [{ id: THREAD_ID }], nextCursor: null })
-    release(null)
+    release(extras())
     expect(await waiting).toEqual({ threads: [{ id: THREAD_ID }], nextCursor: null })
+    expect(ensureExtras).toHaveBeenCalledTimes(1)
+    expect(sendMock).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the server when the bound projection fails', async () => {
+    const ensureExtras = vi.fn(async () => {
+      throw new Error('entry read failed')
+    })
+    bindEntryReadScope({ threadId: THREAD_ID, threadLimit: 20, ensureExtras })
+    sendMock.mockResolvedValue(jsonResponse({ threads: [], nextCursor: null }))
+
+    await listStudyThreads({ limit: 20 })
+
+    expect(ensureExtras).toHaveBeenCalledTimes(1)
+    expect(sendMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers nothing for another thread while one navigation is bound', async () => {
+    bind()
+    sendMock.mockResolvedValue(jsonResponse({ threads: [], nextCursor: null }))
+
+    await listStudyThreads({ limit: 20, cursor: 'cursor-9' })
+
+    expect(sendMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops the scope when the navigation that bound it goes away', async () => {
+    bind()
+    unbindEntryReadScope(THREAD_ID)
+    expect(peekThreadReadSeedForTests(THREAD_ID)).toBeNull()
+
+    sendMock.mockResolvedValue(jsonResponse({ threads: [], nextCursor: null }))
+    await listStudyThreads({ limit: 20 })
+    expect(sendMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('releases whatever is bound when the shell leaves every thread route', async () => {
+    // The shell knows the route no longer names a thread, but not which thread it
+    // used to name, so it releases without an id. That must not be a no-op.
+    bind()
+    unbindEntryReadScope()
+    expect(peekThreadReadSeedForTests(THREAD_ID)).toBeNull()
+  })
+
+  it('does not release a newer binding through a stale thread id', async () => {
+    // A page unmounting after the next navigation already bound belongs to the
+    // past; releasing by its old id must leave the newer scope alone.
+    bind()
+    bindEntryReadScope({
+      threadId: 'thread-next',
+      threadLimit: 20,
+      ensureExtras: async () => extras({ threadId: 'thread-next' }),
+    })
+
+    unbindEntryReadScope(THREAD_ID)
+
+    expect(peekThreadReadSeedForTests('thread-next')).not.toBeNull()
+  })
+
+  it('keeps a bound scope when the same thread binds again', async () => {
+    const first = bind(extras({ threads: { threads: [{ id: THREAD_ID }], nextCursor: null } as never }))
+    await listStudyThreads({ limit: 20 })
+
+    const second = vi.fn(async () => extras())
+    bindEntryReadScope({ threadId: THREAD_ID, threadLimit: 20, ensureExtras: second })
+
+    // Re-binding the same thread is what a re-render does; it must not make the
+    // page re-read a projection it already took.
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).not.toHaveBeenCalled()
   })
 
   it('drops the seeds when the thread read is invalidated', () => {
-    seed({ threads: [{ id: THREAD_ID }], nextCursor: null })
+    bind(extras({ threads: { threads: [{ id: THREAD_ID }], nextCursor: null } as never }))
     dropThreadReadSeeds(THREAD_ID)
-    expect(peekThreadReadSeedForTests(THREAD_ID)).toBeNull()
+    expect(peekThreadReadSeedForTests(THREAD_ID)?.threads).toBeNull()
   })
 })

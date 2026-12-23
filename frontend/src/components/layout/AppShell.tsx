@@ -15,8 +15,11 @@ import { TopNavSlotContext } from '@/components/layout/TopNavSlotContext'
 import { WorkspaceArea } from '@/components/layout/WorkspaceArea'
 import { SettingsLayout } from '@/components/settings/layout/SettingsLayout'
 import { TabStrip } from '@/components/workspace-host/TabStrip'
+import { bindEntryReadScope, unbindEntryReadScope } from '@/lib/clients/thread-read-seed'
+import { DEFAULT_SHELL_THREAD_LIMIT, getStudyThreadEntryExtras } from '@/lib/clients/study-threads'
 import { hoistsTabStrip } from '@/lib/chrome/topbar-tabs'
 import { noteShellRouteFamily } from '@/lib/chrome/shell-route'
+import { studyThreadIdFromPath } from '@/lib/routes'
 import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-store'
 import {
   SIDEBAR_DEFAULT_WIDTH,
@@ -103,6 +106,36 @@ export function AppShell() {
 
   const settingsMode = isSettingsPath(pathname)
   noteShellRouteFamily(settingsMode ? 'settings' : 'workspace', pathname)
+
+  /**
+   * Declare this navigation's thread before any reader can ask for its data (#1226).
+   *
+   * The declaring happens here, in the shell, rather than on the thread page:
+   * the sidebar's thread list and the workspace snapshot are read by the shell
+   * itself, and a lazily loaded page binds only after its chunk arrives - by
+   * then those reads are already in flight. The shell renders on every
+   * navigation, so binding here is what makes the current navigation, not the
+   * page chunk's timing, decide which projection a reader waits on.
+   *
+   * It runs during render on purpose: child effects run before the shell's own
+   * effects, so an effect here would still lose the race it exists to remove.
+   */
+  const routeThreadId = studyThreadIdFromPath(pathname)
+  if (routeThreadId) {
+    bindEntryReadScope({
+      threadId: routeThreadId,
+      threadLimit: DEFAULT_SHELL_THREAD_LIMIT,
+      ensureExtras: () =>
+        getStudyThreadEntryExtras(routeThreadId, { threadLimit: DEFAULT_SHELL_THREAD_LIMIT }),
+    })
+  }
+
+  // Releasing belongs to an effect: it only has to run before the next page's
+  // readers ask, and the binding itself already replaced one thread with another.
+  useEffect(() => {
+    if (routeThreadId) return
+    unbindEntryReadScope()
+  }, [routeThreadId])
 
   useRouteScrollReset(mainRef, pathname)
   useWindowTitle(pathname)

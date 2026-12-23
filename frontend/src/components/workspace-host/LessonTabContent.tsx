@@ -5,15 +5,19 @@ import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { agentSession } from '@/lib/agent/session-store'
 import {
   getStudyThreadBundle,
+  DEFAULT_SHELL_THREAD_LIMIT,
+  getStudyThreadEntryExtras,
   nextIdempotencyKey,
   notifyStudyThreadsChanged,
-  peekStudyThreadBootstrap,
   updateStudyThread,
-  type StudyThreadBootstrap,
   type StudyThreadBundle,
+  type StudyThreadEntryExtras,
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
-import { StudyThreadBootstrapContext } from '@/lib/study-thread/bootstrap-context'
+import {
+  StudyThreadEntryExtrasContext,
+  type StudyThreadEntryExtrasState,
+} from '@/lib/study-thread/entry-extras-context'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { useModelReadiness } from '@/lib/use-model-readiness'
@@ -22,7 +26,10 @@ import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   const threadId = content.kind === 'lesson' ? content.id : ''
   const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
-  const [bootstrap, setBootstrap] = useState<StudyThreadBootstrap | null>(null)
+  const [entryExtras, setEntryExtras] = useState<StudyThreadEntryExtrasState>({
+    extras: null,
+    pending: false,
+  })
   // 工作区标签是独立宿主：它自己的「原文对照」开合不会跟线程页互相牵动。
   const [sourceOpen, setSourceOpen] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -35,7 +42,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
     !loading && !error ? bundle?.thread.id : undefined,
     false,
     bundle?.sourceState,
-    bootstrap,
+    entryExtras.extras,
     modelCapabilityLoading,
     modelBlockedReason,
   )
@@ -54,7 +61,6 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
         : await getStudyThreadBundle(threadId)
       if (!mountedRef.current) return
       loadedThreadIdRef.current = threadId
-      setBootstrap(peekStudyThreadBootstrap(threadId))
       setBundle(next)
       reportTitle?.(next.thread.title ? `讲解 · ${next.thread.title}` : '讲解')
     } catch (reason: unknown) {
@@ -80,6 +86,26 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
       mountedRef.current = false
     }
   }, [loadBundle])
+
+  // The explainer seed lives in the auxiliary projection, not the bundle, so this
+  // host reads it after the bundle instead of taking it from the first screen.
+  useEffect(() => {
+    if (!threadId) return
+    let cancelled = false
+    setEntryExtras((current) => ({ ...current, pending: true }))
+    void getStudyThreadEntryExtras(threadId, { threadLimit: DEFAULT_SHELL_THREAD_LIMIT })
+      .then((extras) => {
+        if (cancelled || !mountedRef.current) return
+        setEntryExtras({ extras, pending: false })
+      })
+      .catch(() => {
+        if (cancelled || !mountedRef.current) return
+        setEntryExtras({ extras: null, pending: false })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [threadId])
 
   async function handleBindSource(sourceRef: StudyThreadSourceRef | null) {
     if (!bundle) return
@@ -128,7 +154,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   }
 
   return (
-    <StudyThreadBootstrapContext.Provider value={bootstrap}>
+    <StudyThreadEntryExtrasContext.Provider value={entryExtras}>
     <div className="h-full min-h-0 overflow-y-auto bg-[var(--panel-bg)] p-5" data-testid="lesson-tab-content">
       {refreshError && (
         <p role="alert" data-testid="lesson-tab-refresh-error" className="mb-3 text-xs text-[var(--error-text)]">
@@ -147,6 +173,6 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
         modelCapabilityLoading={modelCapabilityLoading}
       />
     </div>
-    </StudyThreadBootstrapContext.Provider>
+    </StudyThreadEntryExtrasContext.Provider>
   )
 }

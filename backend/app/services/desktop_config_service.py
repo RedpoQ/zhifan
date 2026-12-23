@@ -795,3 +795,27 @@ def save_test_result(identity: ConnectionTestIdentity, result: ConnectionTestRes
         current.llm.last_test_message = result.message
         save_config(current, preserve_test_state=True)
         return True
+
+
+def project_status(view) -> ConfigStatus:
+    """One desktop-config status, wherever it is asked for.
+
+    `GET /desktop/config/status` answers it, and `GET /agent/capability` carries
+    the same block so the two reads a page makes at startup can be one. Keeping
+    the projection here is what stops the second caller from re-deriving it.
+
+    ``state`` is ``configured`` or ``unconfigured`` only: ``connected`` and
+    ``failed`` came from a persisted probe result, which the unified model does
+    not keep, so ``configured`` reflects authentication readiness instead.
+    """
+
+    return ConfigStatus(
+        configured=view.configured,
+        provider=view.provider_id,
+        has_api_key=bool(view.credential_configured),
+        base_url=view.base_url if view.provider_id is not None else None,
+        model=view.model if view.provider_id is not None else None,
+        llm_enabled=view.provider_id is not None,
+        state="configured" if view.configured else "unconfigured",
+        last_test_message=None,
+    )

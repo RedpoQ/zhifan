@@ -5,7 +5,7 @@ import type { AgentCapability } from '@/lib/api-types'
 import { AGENT_RUN_START_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 import {
-  peekConversationArtifactSeed,
+  takeConversationArtifactSeed,
   takeConversationTranscriptSeed,
   takeLearningContextSeed,
 } from '@/lib/clients/thread-read-seed'
@@ -842,12 +842,12 @@ export async function listMessages(
  * from an older run (including a database written before messages carried
  * artifact refs), and it can never return another conversation's card.
  */
-export function listConversationArtifacts(
+export async function listConversationArtifacts(
   conversationId: string,
   signal?: AbortSignal,
 ): Promise<ConversationArtifactRef[]> {
-  const seeded = peekConversationArtifactSeed(conversationId)
-  if (seeded) return Promise.resolve(seeded)
+  const seeded = await takeConversationArtifactSeed(conversationId)
+  if (seeded) return seeded
   return request<ConversationArtifacts>(
     'GET',
     `/api/conversations/${encodeURIComponent(conversationId)}/artifacts`,

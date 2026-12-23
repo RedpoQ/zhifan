@@ -193,12 +193,16 @@ def _get(client: TestClient, path: str) -> dict:
     return response.json()
 
 
-def test_bootstrap_returns_all_facts_without_model_and_without_writes(
+def test_bootstrap_answers_the_first_screen_without_model_and_without_writes(
     client: TestClient, isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The first-screen read carries the bundle, the explainer and the release.
+
+    It must not read the facts that are answered after first paint: doing so is
+    what made the entry slower than the reads it replaced.
+    """
     _refuse_model(monkeypatch)
     thread_id = _create_thread(client)
-    objective_id = _seal_objective(client, thread_id)
 
     before = checkpointed_bytes(isolated)
     response = client.get(f"/api/study-threads/{thread_id}/bootstrap")
@@ -210,39 +214,34 @@ def test_bootstrap_returns_all_facts_without_model_and_without_writes(
     assert data["threadId"] == thread_id
     assert data["threadRevision"] == 1
     assert data["bundle"] == _get(client, f"/api/study-threads/{thread_id}")
-    projection = _get(client, f"/api/study-threads/{thread_id}/workspace-projection")
-    assert data["projectionVersion"] == projection["projectionVersion"]
-    assert data["workspaceRevision"] == projection["revision"]
-    assert data["workspaceStamp"] == projection["stamp"]
-    assert data["sourceRecovery"] == _get(
-        client, f"/api/study-threads/{thread_id}/source-recovery"
-    )
-    assert data["practicePack"] == _get(
-        client, f"/api/study-threads/{thread_id}/practice-pack"
-    )
-    assert data["practiceQuestions"] == _get(
-        client, f"/api/study-threads/{thread_id}/practice-questions"
-    )
-    assert data["sourceReading"] is None
-    assert data["release"] is None
-    assert data["explainer"]["status"] == "model_unavailable"
-    assert data["explainer"]["modelAvailable"] is False
-    assert data["explainer"]["error"]["code"] == "MODEL_NOT_CONFIGURED"
-    assert data["explainer"]["error"]["reason"] == "no_profile"
+    # The first screen is the bundle and nothing else. The explainer and the
+    # released chapter sit here no longer: on the baseline they were reads that
+    # ran *beside* the bundle, so folding them in put them in series in front of
+    # the first paint and made opening slower (#1226).
+    assert data.keys() == {"threadId", "threadRevision", "bundle"}
 
-    assert data["objective"]["versionId"] == objective_id
-    assert data["objective"]["version"] == _get(
-        client, f"/api/objectives/{objective_id}"
-    )
-    assert data["objective"]["evidence"] == _get(
-        client, f"/api/objectives/{objective_id}/evidence"
-    )
-    assert data["objective"]["claimProfile"] == _get(
-        client, f"/api/objectives/{objective_id}/claim-profile"
-    )
+    # Neither they nor the other auxiliary facts are in the first-screen read.
+    for absent in (
+        "explainer",
+        "release",
+        "sourceRecovery",
+        "practicePack",
+        "practiceQuestions",
+        "sourceReading",
+        "objective",
+        "threads",
+        "workspaceSnapshot",
+        "conversation",
+        "learningContext",
+        "workspaceProjection",
+        "workspaceStamp",
+        "projectionVersion",
+        "workspaceRevision",
+    ):
+        assert absent not in data, absent
 
 
-def test_bootstrap_matches_each_existing_read_for_a_source_thread(
+def test_entry_extras_carry_each_owner_read_on_a_source_thread(
     client: TestClient, isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     thread_id, document_id, unit_id = _open_source_thread(client)
@@ -263,23 +262,24 @@ def test_bootstrap_matches_each_existing_read_for_a_source_thread(
     )
     assert packed["status"] == "applied"
 
-    # The bootstrap read must not ask for a model even when a provider is absent.
+    # Neither read may ask for a model even when a provider is absent.
     def _forbidden(**_kwargs):
-        raise AssertionError("bootstrap read must not call the model")
+        raise AssertionError("entry reads must not call the model")
 
     monkeypatch.setattr(model_access, "require_client", _forbidden)
 
     before = checkpointed_bytes(isolated)
-    response = client.get(f"/api/study-threads/{thread_id}/bootstrap")
+    extras = client.get(
+        f"/api/study-threads/{thread_id}/entry-extras", params={"thread_limit": 20}
+    )
+    bootstrap = client.get(f"/api/study-threads/{thread_id}/bootstrap")
     after = checkpointed_bytes(isolated)
-    assert response.status_code == 200, response.text
+    assert extras.status_code == 200, extras.text
+    assert bootstrap.status_code == 200, bootstrap.text
     assert before == after
-    data = response.json()
+    data = extras.json()
 
-    assert data["bundle"] == _get(client, f"/api/study-threads/{thread_id}")
-    projection = _get(client, f"/api/study-threads/{thread_id}/workspace-projection")
-    assert data["workspaceRevision"] == projection["revision"]
-    assert data["workspaceStamp"] == projection["stamp"]
+    assert data["threadId"] == thread_id
     assert data["sourceRecovery"] == _get(
         client, f"/api/study-threads/{thread_id}/source-recovery"
     )
@@ -296,14 +296,11 @@ def test_bootstrap_matches_each_existing_read_for_a_source_thread(
     assert data["release"] == _get(
         client, f"/api/learning-units/{unit_id}/release"
     )
-    assert data["explainer"] == {
-        "status": "ready",
-        "response": _get(
-            client,
-            f"/api/artifacts/explainers?studyThreadId={thread_id}&checkModel=true",
-        ),
-    }
     assert data["objective"] is None
+    assert data["threads"] == _get(client, "/api/study-threads?limit=20")
+    assert data["workspaceSnapshot"] == _get(
+        client, "/api/workspaces/workspace_local/snapshot"
+    )
 
 
 @pytest.fixture()
@@ -325,7 +322,7 @@ def wired_agent(isolated: Path):
         wiring.reset()
 
 
-def test_bootstrap_carries_the_shell_reads_it_replaces(
+def test_entry_extras_carry_the_shell_reads_they_replace(
     client: TestClient, wired_agent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Thread list, layout snapshot, transcript and coach preview in one read.
@@ -337,8 +334,8 @@ def test_bootstrap_carries_the_shell_reads_it_replaces(
     """
 
     thread_id = _create_thread(client)
-    data = _get(client, f"/api/study-threads/{thread_id}/bootstrap")
-    bundle = data["bundle"]
+    data = _get(client, f"/api/study-threads/{thread_id}/entry-extras")
+    bundle = _get(client, f"/api/study-threads/{thread_id}")
     conversation_id = bundle["thread"]["conversationId"]
 
     assert data["threads"] == _get(client, "/api/study-threads?limit=20")
@@ -365,10 +362,10 @@ def test_bootstrap_carries_the_shell_reads_it_replaces(
     )
 
 
-def test_bootstrap_thread_limit_is_forwarded(client: TestClient) -> None:
+def test_entry_extras_thread_limit_is_forwarded(client: TestClient) -> None:
     thread_id = _create_thread(client)
     response = client.get(
-        f"/api/study-threads/{thread_id}/bootstrap", params={"thread_limit": 1}
+        f"/api/study-threads/{thread_id}/entry-extras", params={"thread_limit": 1}
     )
     assert response.status_code == 200, response.text
     assert response.json()["threads"] == _get(client, "/api/study-threads?limit=1")
@@ -394,18 +391,25 @@ def test_bootstrap_checkpoint_limit_is_forwarded(client: TestClient) -> None:
 def test_bootstrap_reports_revision_conflict_when_thread_moves_mid_read(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A thread that moved while the payload was assembled is a refusal.
+
+    The check is the thread's own revision, read again just before answering:
+    the payload is a snapshot, so a write that landed inside the read window
+    would otherwise be published as if it were current.
+    """
+
     thread_id = _create_thread(client)
     original = __import__(
-        "app.services.learning_workspace_projection", fromlist=["read_learning_workspace_projection"]
-    ).read_learning_workspace_projection
+        "app.services.study_thread_service", fromlist=["get_thread_bundle"]
+    ).get_thread_bundle
 
-    def _moved(thread_id_arg: str, *, db_path):
-        result = original(thread_id_arg, db_path=db_path)
-        return {**result, "revision": int(result["revision"]) + 1}
+    def _moved(thread_id_arg: str, **kwargs):
+        result = original(thread_id_arg, **kwargs)
+        # The write lands after the bundle was read, before it is re-checked.
+        return {**result, "thread": {**result["thread"], "revision": 999}}
 
     monkeypatch.setattr(
-        "app.services.learning_workspace_projection.read_learning_workspace_projection",
-        _moved,
+        "app.services.study_thread_service.get_thread_bundle", _moved
     )
     response = client.get(f"/api/study-threads/{thread_id}/bootstrap")
     assert response.status_code == 409

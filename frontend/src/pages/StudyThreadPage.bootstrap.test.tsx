@@ -68,19 +68,40 @@ const BUNDLE = {
 const BOOTSTRAP = {
   threadId: THREAD_ID,
   threadRevision: 3,
-  projectionVersion: 'learning_workspace_projection_v1',
-  workspaceRevision: 3,
-  workspaceStamp: 'sha256:abc',
   bundle: BUNDLE,
-  workspaceProjection: {
-    projectionVersion: 'learning_workspace_projection_v1',
-    revision: 3,
-    stamp: 'sha256:abc',
-    thread: { id: THREAD_ID, revision: 3 },
-    source: { status: 'ready' },
-    objective: null,
-    practice: null,
-    schedule: null,
+}
+
+const EXTRAS = {
+  threadId: THREAD_ID,
+  explainer: {
+    status: 'ready',
+    response: {
+      status: 'cached',
+      complexity: 'static_card',
+      provenance: 'model',
+      materialScope: 'material',
+      artifact: {
+        artifactId: 'artifact-explainer',
+        kind: 'lesson',
+        title: '网络分层',
+        rendererKind: 'static_card',
+        schemaVersion: 1,
+        catalogVersion: 1,
+        raw: '',
+        document: {
+          kind: 'static_card',
+          complexity: 'static_card',
+          materialScope: 'material',
+          title: '网络分层',
+          summaryMarkdown: '每一层只依赖下一层提供的服务。',
+          steps: [{ label: '分层', text: '网络分层把通信问题拆成若干层。', page: null }],
+          fallbackBlocks: [],
+          provenance: 'model',
+        },
+        sources: [{ kind: 'study_thread', id: THREAD_ID }],
+        ephemeral: false,
+      },
+    },
   },
   sourceRecovery: {
     threadId: THREAD_ID,
@@ -142,36 +163,6 @@ const BOOTSTRAP = {
         reason: null,
       },
     ],
-  },
-  explainer: {
-    status: 'ready',
-    response: {
-      status: 'cached',
-      complexity: 'static_card',
-      provenance: 'model',
-      materialScope: 'material',
-      artifact: {
-        artifactId: 'artifact-explainer',
-        kind: 'lesson',
-        title: '网络分层',
-        rendererKind: 'static_card',
-        schemaVersion: 1,
-        catalogVersion: 1,
-        raw: '',
-        document: {
-          kind: 'static_card',
-          complexity: 'static_card',
-          materialScope: 'material',
-          title: '网络分层',
-          summaryMarkdown: '每一层只依赖下一层提供的服务。',
-          steps: [{ label: '分层', text: '网络分层把通信问题拆成若干层。', page: null }],
-          fallbackBlocks: [],
-          provenance: 'model',
-        },
-        sources: [{ kind: 'study_thread', id: THREAD_ID }],
-        ephemeral: false,
-      },
-    },
   },
   sourceReading: {
     documentId: DOCUMENT_ID,
@@ -253,6 +244,10 @@ const BOOTSTRAP = {
       limitations: [],
     },
   },
+  threads: { threads: [], nextCursor: null },
+  workspaceSnapshot: null,
+  conversation: null,
+  learningContext: { status: 'unavailable', error: { code: null, message: '' } },
 }
 
 const LEGACY_READ_SUFFIXES = [
@@ -287,10 +282,12 @@ function renderPage() {
 describe('StudyThreadPage bootstrap read path', () => {
   const requests: string[] = []
   let bootstrapBody: unknown = BOOTSTRAP
+  let extrasBody: unknown = EXTRAS
 
   beforeEach(() => {
     requests.length = 0
     bootstrapBody = BOOTSTRAP
+    extrasBody = EXTRAS
     localStorage.clear()
     resetChromeLayout()
     resetStudyThreadBootstrapForTests()
@@ -309,6 +306,9 @@ describe('StudyThreadPage bootstrap read path', () => {
         requests.push(path)
         if (url.pathname === `/api/study-threads/${THREAD_ID}/bootstrap`) {
           return jsonResponse(bootstrapBody)
+        }
+        if (url.pathname === `/api/study-threads/${THREAD_ID}/entry-extras`) {
+          return jsonResponse(extrasBody)
         }
         if (url.pathname === '/api/agent/capability') {
           return jsonResponse({
@@ -376,7 +376,7 @@ describe('StudyThreadPage bootstrap read path', () => {
     vi.unstubAllGlobals()
   })
 
-  it('opens every workbench view from one bootstrap request without legacy reads', async () => {
+  it('opens every workbench view from the lightweight entry reads without legacy reads', async () => {
     renderPage()
     await screen.findByTestId('release-badge')
 
@@ -387,6 +387,7 @@ describe('StudyThreadPage bootstrap read path', () => {
     }
     await waitFor(() => {
       expect(requests.filter((path) => path.includes('/bootstrap'))).toHaveLength(1)
+      expect(requests.filter((path) => path.includes('/entry-extras'))).toHaveLength(1)
     })
 
     const legacy = requests.filter((path) =>
@@ -396,7 +397,7 @@ describe('StudyThreadPage bootstrap read path', () => {
     expect(requests.filter((path) => path === `/api/study-threads/${THREAD_ID}`)).toEqual([])
   })
 
-  it('seeds the sealed objective from bootstrap without rereading objective endpoints', async () => {
+  it('seeds the sealed objective from the auxiliary read without rereading objective endpoints', async () => {
     bootstrapBody = {
       ...BOOTSTRAP,
       bundle: {
@@ -440,6 +441,7 @@ describe('StudyThreadPage bootstrap read path', () => {
     )
     await waitFor(() => {
       expect(requests.filter((path) => path.includes('/bootstrap'))).toHaveLength(1)
+      expect(requests.filter((path) => path.includes('/entry-extras'))).toHaveLength(1)
     })
     expect(
       requests.filter(

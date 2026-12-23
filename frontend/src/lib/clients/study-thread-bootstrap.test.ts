@@ -9,14 +9,17 @@ vi.mock('@/lib/transport', () => ({
 }))
 
 import {
-  peekConversationArtifactSeed,
+  bindEntryReadScope,
   resetThreadReadSeedsForTests,
   takeConversationTranscriptSeed,
   takeThreadListSeed,
 } from '@/lib/clients/thread-read-seed'
+import { listConversationArtifacts } from '@/lib/clients/agent'
 import {
   getStudyThreadBootstrap,
   getStudyThreadBundle,
+  getStudyThreadEntryExtras,
+  invalidateStudyThreadBootstrap,
   peekStudyThreadBootstrap,
   resetStudyThreadBootstrapForTests,
   STUDY_THREAD_BOOTSTRAP_CACHE_MAX_AGE_MS,
@@ -50,14 +53,18 @@ const BUNDLE = {
   schedule: null,
 }
 
+// The first-screen read is the bundle and nothing else: the explainer and the
+// released chapter used to be here and made opening slower than not composing at
+// all, because they ran in parallel on the baseline (#1226).
 const BOOTSTRAP = {
   threadId: THREAD_ID,
   threadRevision: 3,
-  projectionVersion: 'learning_workspace_projection_v1',
-  workspaceRevision: 3,
-  workspaceStamp: 'sha256:abc',
   bundle: BUNDLE,
-  workspaceProjection: { projectionVersion: 'learning_workspace_projection_v1', revision: 3, stamp: 'sha256:abc' },
+}
+
+const EXTRAS = {
+  threadId: THREAD_ID,
+  explainer: { status: 'missing', modelAvailable: true },
   sourceRecovery: { threadId: THREAD_ID, source: null, oldReference: {}, currentVersion: null, candidates: [] },
   practicePack: {
     threadId: THREAD_ID,
@@ -79,7 +86,6 @@ const BOOTSTRAP = {
   workspaceSnapshot: null,
   conversation: null,
   learningContext: { status: 'unavailable', error: { code: null, message: '' } },
-  explainer: { status: 'missing', modelAvailable: true },
   sourceReading: null,
   release: {
     learning_unit_id: 'unit-1',
@@ -155,20 +161,50 @@ describe('study-thread bootstrap session', () => {
     expect(peekStudyThreadBootstrap(THREAD_ID)?.threadRevision).toBe(3)
   })
 
-  it('normalizes every bootstrap fact and serves later reads from the session cache', async () => {
+  it('normalizes the first-screen facts and serves later reads from the session cache', async () => {
     sendMock.mockResolvedValue(jsonResponse(BOOTSTRAP))
 
     const bootstrap = await getStudyThreadBootstrap(THREAD_ID)
-    expect(bootstrap.release?.learningUnitId).toBe('unit-1')
-    expect(bootstrap.release?.conditions.requiredCrossDayIndependentPasses).toBe(2)
-    expect(bootstrap.objective?.version.actionText).toBe('说明分层')
-    expect(bootstrap.practicePack.status).toBe('missing')
-    expect(bootstrap.sourceReading).toBeNull()
-    expect(bootstrap.explainer).toEqual({ status: 'missing', modelAvailable: true })
+    expect(bootstrap.threadId).toBe(THREAD_ID)
+    expect(bootstrap.threadRevision).toBe(3)
+    expect(bootstrap.bundle).toEqual(BUNDLE)
+    // Everything else is in the auxiliary read, not on the first screen (#1226).
+    for (const absent of (
+      [
+        'practicePack',
+        'learningContext',
+        'explainer',
+        'release',
+        'workspaceProjection',
+        'workspaceStamp',
+      ] as const
+    )) {
+      expect(bootstrap).not.toHaveProperty(absent)
+    }
 
     const again = await getStudyThreadBundle(THREAD_ID)
     expect(again).toEqual(BUNDLE)
     expect(sendMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('normalizes the auxiliary projection and coalesces concurrent readers', async () => {
+    sendMock.mockResolvedValue(jsonResponse(EXTRAS))
+
+    const [a, b] = await Promise.all([
+      getStudyThreadEntryExtras(THREAD_ID),
+      getStudyThreadEntryExtras(THREAD_ID),
+    ])
+
+    expect(a).toBe(b)
+    expect(sendMock).toHaveBeenCalledTimes(1)
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: `/api/study-threads/${THREAD_ID}/entry-extras`,
+        query: { thread_limit: '20' },
+      }),
+    )
+    expect(a.objective?.version.actionText).toBe('说明分层')
+    expect(a.practicePack.status).toBe('missing')
   })
 
   it('replaces the cached snapshot on explicit refresh and coalesces concurrent refreshes', async () => {
@@ -301,7 +337,7 @@ describe('study-thread bootstrap session', () => {
     expect(sendMock).toHaveBeenCalledTimes(2)
   })
 
-  it('seeds the shell reads it answered so they are not requested twice', async () => {
+  it('parks the auxiliary projection for the shell readers that want a slice', async () => {
     const conversation = {
       conversationId: 'conversation-1',
       messages: [],
@@ -309,17 +345,30 @@ describe('study-thread bootstrap session', () => {
       hasMore: false,
       artifacts: [{ artifactId: 'artifact-1' }],
     }
-    sendMock.mockResolvedValue(
-      jsonResponse({ ...BOOTSTRAP, threads: { threads: [], nextCursor: null }, conversation }),
-    )
+    let payload: Record<string, unknown> = { ...EXTRAS, conversation }
+    bindEntryReadScope({
+      threadId: THREAD_ID,
+      threadLimit: 20,
+      ensureExtras: () => getStudyThreadEntryExtras(THREAD_ID),
+    })
+    sendMock.mockImplementation(async () => jsonResponse(payload))
 
-    await getStudyThreadBootstrap(THREAD_ID)
+    await getStudyThreadEntryExtras(THREAD_ID)
 
     expect(await takeThreadListSeed(20)).toEqual({ threads: [], nextCursor: null })
     await expect(takeConversationTranscriptSeed('conversation-1', 0)).resolves.toMatchObject({
       hasMore: false,
     })
-    expect(peekConversationArtifactSeed('conversation-1')).toEqual([{ artifactId: 'artifact-1' }])
+    expect(await listConversationArtifacts('conversation-1')).toEqual([{ artifactId: 'artifact-1' }])
+
+    // A thread write invalidates the projection, so a stale slice cannot survive it.
+    payload = { ...EXTRAS, threads: { threads: [{ id: 'thread-2' }], nextCursor: null } }
+    invalidateStudyThreadBootstrap(THREAD_ID)
+    await getStudyThreadEntryExtras(THREAD_ID, { fresh: true })
+    expect(await takeThreadListSeed(20)).toEqual({
+      threads: [{ id: 'thread-2' }],
+      nextCursor: null,
+    })
   })
 
   it('bounds the number of cached thread snapshots', async () => {

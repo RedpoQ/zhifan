@@ -217,26 +217,43 @@ release() {
   blocked "preview on $UI_PORT did not release the port"
 }
 
+# Two entry flows, both measured on the same page:
+#
+#   direct  the thread URL loaded the way a bookmark does, straight to the page
+#   click   the learner presses 开始学习 on the unit and lands on the workbench
+#
+# `click` is the one that answers "how long until I can start learning", because
+# it covers the press itself; `direct` stays as the original yardstick so this
+# round stays comparable with the last one.
 run_side() {
   local side="$1"
   local index="$2"
-  local out="$EVIDENCE/$side-$index.json"
+  local flow="$3"
+  local out="$EVIDENCE/$side-$flow-$index.json"
+  local args=(--url "$UI_URL" --label "$side-$flow-$index" --out "$out" --flow "$flow")
+  if [ "$flow" = "click" ]; then
+    args+=(--document-id "$document_id")
+  else
+    args+=(--thread-id "$thread_id")
+  fi
   env ZHIFAN_PLAYWRIGHT_ENTRY="$ROOT/frontend/node_modules/playwright/index.js" \
   "$ROOT/scripts/frontend-node.sh" node "$ROOT/scripts/perf/study-thread-bootstrap/drive.mjs" \
-    --url "$UI_URL" --thread-id "$thread_id" --label "$side-$index" --out "$out" \
-    >"$EVIDENCE/$side-$index.stdout" 2>"$EVIDENCE/$side-$index.stderr" \
-    || blocked "$side run $index failed: $(tail -3 "$EVIDENCE/$side-$index.stderr")"
+    "${args[@]}" \
+    >"$EVIDENCE/$side-$flow-$index.stdout" 2>"$EVIDENCE/$side-$flow-$index.stderr" \
+    || blocked "$side $flow run $index failed: $(tail -3 "$EVIDENCE/$side-$flow-$index.stderr")"
 }
 
 for index in $(seq 1 "$PAIRS"); do
   serve "$CANDIDATE_DIST" "$EVIDENCE/serve-candidate-$index.log"
   candidate_pid="${PIDS[${#PIDS[@]}-1]}"
-  run_side candidate "$index"
+  run_side candidate "$index" direct
+  run_side candidate "$index" click
   release "$candidate_pid"
 
   serve "$BASE_DIST" "$EVIDENCE/serve-baseline-$index.log"
   baseline_pid="${PIDS[${#PIDS[@]}-1]}"
-  run_side baseline "$index"
+  run_side baseline "$index" direct
+  run_side baseline "$index" click
   release "$baseline_pid"
 done
 
@@ -255,10 +272,10 @@ base_ref, thread_id, pairs, candidate_dist, base_dist = (
 def median(values):
     return statistics.median(values) if values else None
 
-def load(side):
+def load(side, flow="direct"):
     runs = []
     for index in range(1, pairs + 1):
-        path = evidence / f"{side}-{index}.json"
+        path = evidence / f"{side}-{flow}-{index}.json"
         runs.append(json.loads(path.read_text()))
     return runs
 
@@ -314,7 +331,7 @@ def slowest(run, limit=3):
 
 summary = {}
 for side in ("candidate", "baseline"):
-    runs = load(side)
+    runs = load(side, "direct")
     summary[side] = {
         "runs": len(runs),
         "requests": median([run["totals"]["requests"] for run in runs]),
@@ -347,6 +364,33 @@ for side in ("candidate", "baseline"):
         "pageErrors": [error for run in runs for error in run["pageErrors"]],
     }
 
+# The click flow answers a different question - "how long from pressing 开始学习
+# to a usable workbench" - so it is summarised beside the direct numbers rather
+# than blended into them. Both sides take the same path, so the pair is fair.
+click = {}
+for side in ("candidate", "baseline"):
+    runs = load(side, "click")
+    click[side] = {
+        "runs": len(runs),
+        "requests": median([run["totals"]["requests"] for run in runs]),
+        "bytes": median([run["totals"]["bytes"] for run in runs]),
+        "clickToUsableMs": median(
+            [
+                run["clickToUsableMs"]
+                for run in runs
+                if run.get("clickToUsableMs") is not None
+            ]
+        ),
+        "clickToUsableMsAll": [run.get("clickToUsableMs") for run in runs],
+        "apiMs": median([api_ms(run) for run in runs]),
+        "scoped": {
+            scope: median([scoped_counts(run, thread_id)[0][scope] for run in runs])
+            for scope in ("entry", "shell")
+        },
+        "pageErrors": [error for run in runs for error in run["pageErrors"]],
+    }
+
+
 def drop(baseline, candidate):
     if not baseline:
         return None
@@ -370,6 +414,17 @@ result = {
         "excluded": "static assets, fonts, images and the dev server HMR channel are not counted as /api/",
     },
     "summary": summary,
+    "clickFlow": {
+        **click,
+        "drop": {
+            "requestsPercent": drop(click["baseline"]["requests"], click["candidate"]["requests"]),
+            "bytesPercent": drop(click["baseline"]["bytes"], click["candidate"]["bytes"]),
+            "clickToUsableMsPercent": drop(
+                click["baseline"]["clickToUsableMs"], click["candidate"]["clickToUsableMs"]
+            ),
+            "apiMsPercent": drop(click["baseline"]["apiMs"], click["candidate"]["apiMs"]),
+        },
+    },
     "drop": {
         "requestsPercent": drop(summary["baseline"]["requests"], summary["candidate"]["requests"]),
         "bytesPercent": drop(summary["baseline"]["bytes"], summary["candidate"]["bytes"]),
@@ -390,10 +445,17 @@ result = {
 (evidence / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 print(json.dumps({
-    "baseline": {key: summary["baseline"][key] for key in ("requests", "reads", "bytes", "visibleMs", "apiMs", "scoped", "scopedBytes")},
-    "candidate": {key: summary["candidate"][key] for key in ("requests", "reads", "bytes", "visibleMs", "apiMs", "scoped", "scopedBytes")},
-    "drop": result["drop"],
-    "candidateSlowest": summary["candidate"]["slowestFirstRun"],
+    "direct": {
+        "baseline": {key: summary["baseline"][key] for key in ("requests", "reads", "bytes", "visibleMs", "apiMs", "scoped", "scopedBytes")},
+        "candidate": {key: summary["candidate"][key] for key in ("requests", "reads", "bytes", "visibleMs", "apiMs", "scoped", "scopedBytes")},
+        "drop": result["drop"],
+        "candidateSlowest": summary["candidate"]["slowestFirstRun"],
+    },
+    "click": {
+        "baseline": {key: click["baseline"][key] for key in ("requests", "bytes", "clickToUsableMs", "apiMs", "scoped")},
+        "candidate": {key: click["candidate"][key] for key in ("requests", "bytes", "clickToUsableMs", "apiMs", "scoped")},
+        "drop": result["clickFlow"]["drop"],
+    },
 }, ensure_ascii=False, indent=2))
 PY
 

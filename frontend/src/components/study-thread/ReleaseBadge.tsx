@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ShieldCheck } from 'lucide-react'
 
 import { Icon } from '@/components/ui/icon'
-import { useStudyThreadBootstrap } from '@/lib/study-thread/bootstrap-context'
+import { useStudyThreadEntryExtras } from '@/lib/study-thread/entry-extras-context'
 import {
   releaseConditionRows,
   releaseBadgeText,
@@ -27,10 +27,10 @@ const TONE: Record<UnitReleaseRead['status'], string> = {
 }
 
 export function ReleaseBadge({ learningUnitId }: { learningUnitId: string | null }) {
-  const bootstrap = useStudyThreadBootstrap()
+  const { extras } = useStudyThreadEntryExtras()
   const seededRelease =
-    bootstrap?.release && bootstrap.release.learningUnitId === learningUnitId
-      ? bootstrap.release
+    extras?.release && extras.release.learningUnitId === learningUnitId
+      ? extras.release
       : null
   const read = useUnitRelease(learningUnitId, seededRelease)
   const [open, setOpen] = useState(false)
