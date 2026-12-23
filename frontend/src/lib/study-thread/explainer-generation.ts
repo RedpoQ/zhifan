@@ -23,7 +23,6 @@ import {
   isSettledSession,
   isUnproductiveSession,
   pollExplainerSession,
-  readExplainerPreview,
   startExplainerSession,
   type ExplainerPreview,
   type ExplainerSession,
@@ -178,47 +177,24 @@ async function finishGeneration(
 ): Promise<UnitExplainerResponse> {
   const signal = options.signal
   let settled = session
-  const pendingPreviews: Promise<void>[] = []
   if (!isSettledSession(settled) && settled.sessionId) {
     settled = await pollExplainerSession(settled.sessionId, {
-      onTick: tick => {
-        options.onSession?.(tick)
-        if (options.onPreview) pendingPreviews.push(publishPreview(tick, options))
-      },
+      onTick: tick => options.onSession?.(tick),
+      ...(options.onPreview ? { onPreview: options.onPreview } : {}),
       ...(signal ? { signal } : {}),
       ...(options.intervalMs === undefined ? {} : { intervalMs: options.intervalMs }),
     })
   }
   // 收敛之后不再有预览：这一屏该换成正讲解（或失败文案），留着半句正文会让
-  // 「这次没成」和「这次成了」看起来一样。先等这些读取全部落地，否则迟到的回调
-  // 把刚清掉的正文又写回去，面板会同时显示失败文案和半句正文。
-  await Promise.all(pendingPreviews)
+  // 「这次没成」和「这次成了」看起来一样。这一句放在轮询之后，不是与它并行的
+  // 一堆 promise 之后：预览跟随每一拍的会话返回，收敛那一拍已经给出 `null`，
+  // 这里只是让「一次都没读到预览」的路径也落到同一个终点。
   options.onPreview?.(null)
 
   if (settled.state === 'cancelled') throw abortError()
   if (isUnproductiveSession(settled)) throw new ExplainerGenerationUnproductive(settled)
 
   return readPublishedExplainer(input, signal)
-}
-
-/**
- * 一次预览读取；失败就是「这次没有预览」，不成为生成失败的理由。
- *
- * 预览是锦上添花：读它超时、被取消或后端出错都不能让一次正在进行的生成失败，
- * 否则这个功能会让本来能成的讲解因为一条边角请求而报错。
- */
-async function publishPreview(
-  session: ExplainerSession,
-  options: RunExplainerGenerationOptions,
-): Promise<void> {
-  if (session.state !== 'running' || !session.sessionId) return
-  try {
-    const preview = await readExplainerPreview(session.sessionId, options.signal)
-    if (options.signal?.aborted) return
-    options.onPreview?.(preview)
-  } catch {
-    // 预览读失败不影响这次生成；下一次轮询还会再试。
-  }
 }
 
 /** 完成之后读正文：只读、0 次模型调用、不写库。 */

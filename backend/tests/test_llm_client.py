@@ -825,6 +825,71 @@ class TestStreamingReply:
         assert excinfo.value.http_status == 500
         assert isinstance(excinfo.value, LLMRequestError)
 
+    def test_a_streamed_request_asks_for_usage(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Switching to SSE must not cost the accounting row its token usage."""
+        fake = _StreamingFake(_sse_response(["二分查找"]))
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_USE00001", stream=True)
+
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert fake.streamed[0]["json"]["stream_options"] == {"include_usage": True}
+
+    def test_a_plain_request_sends_no_stream_options(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _Capture(_StreamingFake):
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured.update(kwargs["json"])
+                return _ok_response("普通答复")
+
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: _Capture(_ok_response()))
+        client = DeepSeekClient(api_key="SI_SECRET_APIKEY_USE00002", stream=False)
+
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert "stream_options" not in captured, "a non-streaming call has no stream"
+
+    def test_the_final_chunk_usage_reaches_the_accounting_row(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A totals-only final chunk is where an SSE reply reports its usage."""
+        body = (
+            'data: {"choices": [{"delta": {"content": "二分查找"}}]}\n\n'
+            'data: {"choices": [], "usage": {"prompt_tokens": 11, '
+            '"completion_tokens": 22, "total_tokens": 33}}\n\n'
+            "data: [DONE]\n\n"
+        )
+        response = httpx.Response(
+            status_code=200,
+            content=body.encode("utf-8"),
+            headers={"content-type": "text/event-stream"},
+            request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+        )
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", lambda **kw: _StreamingFake(response)
+        )
+        settled: list[dict[str, Any]] = []
+        client = DeepSeekClient(
+            api_key="SI_SECRET_APIKEY_USE00003",
+            stream=True,
+            on_settled=lambda **kwargs: settled.append(kwargs),
+        )
+
+        reply = client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert reply == "二分查找"
+        assert client.last_response_metadata["tokenUsage"] == {
+            "prompt_tokens": 11,
+            "completion_tokens": 22,
+            "total_tokens": 33,
+        }
+        assert settled[0]["usage"]["completion_tokens"] == 22
+
     def test_a_refused_stream_is_one_failed_request_not_a_second_one(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -157,6 +157,56 @@ class TestPresentableBlock:
         assert "alert(1)" not in block["text"]
         assert "取中点" in block["text"]
 
+    def test_an_unfinished_title_is_not_shown_at_all(self) -> None:
+        """Half a title reads as a heading the reply does not have."""
+        # The title's own quote never closes, so the scanner has no title at all.
+        unfinished = '{"title": "二分查, "summaryMarkdown": "## 边界\\n\\n取正中点比较。"}'
+        block = explainer_preview.presentable_block(unfinished)
+        assert block is None or block["title"] == "", block
+
+    def test_a_title_that_closed_is_shown(self) -> None:
+        block = explainer_preview.presentable_block(
+            '{"title": "二分查找", "summaryMarkdown": "## 边界\\n\\n取中点比较。'
+        )
+
+        assert block is not None
+        assert block["title"] == "二分查找"
+
+    def test_a_markdown_link_target_never_reaches_the_learner(self) -> None:
+        """An unverified URL is the same false reference as an unverified page."""
+        block = explainer_preview.presentable_block(
+            '{"title": "T", "summaryMarkdown": '
+            '"## 边界\\n\\n看[这里](https://evil.example/x)就懂了。"}'
+        )
+
+        assert block is not None
+        assert "evil.example" not in str(block["text"])
+        assert "这里" in str(block["text"])
+
+    def test_a_still_open_markdown_link_is_not_presented(self) -> None:
+        block = explainer_preview.presentable_block(
+            '{"title": "T", "summaryMarkdown": "## 边界\\n\\n看[这里](https://evil.exa'
+        )
+
+        assert block is None or "evil" not in str(block["text"])
+
+    def test_an_internal_diagnostic_marker_never_reaches_the_learner(self) -> None:
+        for marker in (
+            "fallbackRetryReason: provider",
+            "demoFallbackReason: retry:x",
+            "fallbackDiagnostic: text_alternative:missing",
+        ):
+            block = explainer_preview.presentable_block(
+                '{"title": "T", "summaryMarkdown": "## 边界\\n\\n正文。'
+                + marker
+                + '。"}'
+            )
+            if block is not None:
+                text = str(block["text"])
+                assert "fallbackRetryReason" not in text
+                assert "demoFallbackReason" not in text
+                assert "fallbackDiagnostic" not in text
+
     def test_the_block_carries_no_field_but_the_presentable_three(self) -> None:
         block = explainer_preview.presentable_block(_reply(FULL_RESPONSE))
 

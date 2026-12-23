@@ -204,6 +204,37 @@ export async function readExplainerPreview(
   return { title: typeof preview.title === 'string' ? preview.title : '', text: preview.text }
 }
 
+/**
+ * 一拍：会话与它的预览来自同一个响应。
+ *
+ * 预览路由回答的是 `{...session, preview}`，所以把 `state` 与正文拆开读没有意义：
+ * 拆开之后两次请求之间会话可能已经收敛，正文就落在了一个已经结束的会话上。
+ */
+async function readSessionWithPreview(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<{ session: ExplainerSession; preview: ExplainerPreview | null }> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `${BASE}/${encodeURIComponent(sessionId)}/preview`,
+    ...(signal ? { signal } : {}),
+  })
+  if (response.status !== 200) {
+    return { session: await getExplainerSession(sessionId, signal), preview: null }
+  }
+  const body = parse<ExplainerSession & { preview?: ExplainerPreview | null }>(
+    response,
+    '读取讲解预览',
+  )
+  const preview = body.preview
+  const usable =
+    preview && typeof preview.text === 'string' && preview.text
+      ? { title: typeof preview.title === 'string' ? preview.title : '', text: preview.text }
+      : null
+  const { preview: _ignored, ...session } = body
+  return { session: session as ExplainerSession, preview: usable }
+}
+
 /** 会话已收敛（不会再变）的判定：只有 `running` 还会前进。 */
 export function isSettledSession(session: ExplainerSession): boolean {
   return session.state !== 'running'
@@ -228,20 +259,34 @@ export function isUnproductiveSession(session: ExplainerSession): boolean {
  *
  * 用递归 `setTimeout` 而不是 `setInterval`：一个慢响应的轮询不该在返回时立刻
  * 再叠一个在飞的请求。`signal` 中止后不再发起新请求，也不回调。
+ *
+ * 给了 `onPreview` 时**只读预览路由**：它已经带着完整会话（`state` 是其中的
+ * 字段），所以一次请求既回答「结束了没有」又给出这一拍该显示的正文。以前是
+ * 每拍读两次（会话 + 预览）并把预览读挂起成 promise 收尾时再 `await`，那样
+ * 一个慢预览能把正式完成拖上几十秒，而且两次读之间会话可能已经收敛。
+ *
+ * 预览路由读失败时退回读会话：预览是锦上添花，不该成为「读不到状态」的理由。
+ * 这条回退只影响这一拍，会话与预览都由同一个响应决定，所以不存在两拍交错把
+ * 旧正文写回去的窗口。
  */
 export async function pollExplainerSession(
   sessionId: string,
   handlers: {
     onTick: (session: ExplainerSession) => void
+    onPreview?: (preview: ExplainerPreview | null) => void
     signal?: AbortSignal
     intervalMs?: number
   },
 ): Promise<ExplainerSession> {
   const interval = handlers.intervalMs ?? EXPLAINER_SESSION_POLL_MS
+  const withPreview = handlers.onPreview !== undefined
   for (;;) {
     if (handlers.signal?.aborted) throw new DOMException('轮询已取消。', 'AbortError')
-    const session = await getExplainerSession(sessionId, handlers.signal)
+    const { session, preview } = withPreview
+      ? await readSessionWithPreview(sessionId, handlers.signal)
+      : { session: await getExplainerSession(sessionId, handlers.signal), preview: null }
     handlers.onTick(session)
+    handlers.onPreview?.(preview)
     if (isSettledSession(session)) return session
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {

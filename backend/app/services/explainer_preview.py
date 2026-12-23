@@ -79,6 +79,13 @@ _SCRIPT_OPENED = re.compile(r"<(script|style)\b", re.IGNORECASE)
 _TAG = re.compile(r"<[^>]*>")
 _CITATION_ANCHOR = re.compile(r"\[原文[^\]]*\]")
 _CITATION_TAIL = re.compile(r"\[原文[^\]]*$")
+_MARKDOWN_LINK = re.compile(r"\[([^\]\n]*)\]\([^()\n]*\)")
+_MARKDOWN_IMAGE = re.compile(r"!\[([^\]\n]*)\]\([^()\n]*\)")
+_LINK_TAIL = re.compile(r"\[[^\]\n]*\]\([^()\n]*$")
+_DIAGNOSTIC = re.compile(
+    r"(?:fallbackRetryReason|demoFallbackReason|fallbackDiagnostic)\s*[:=][^\n]*",
+    re.IGNORECASE,
+)
 
 _ESCAPES = {
     '"': '"',
@@ -210,13 +217,27 @@ def _parses(text: str) -> bool:
 
 
 def plain_text(value: str) -> str:
-    """``value`` with markup, scripts and unverified citation anchors removed."""
+    """``value`` reduced to reader-facing plain text.
+
+    Removed: ``script``/``style`` blocks (and anything after an unclosed one), any
+    other tag, unverified ``[原文 p.X]`` anchors, markdown link *targets* (the
+    label stays, the URL does not), and internal diagnostic markers such as
+    ``fallbackRetryReason: …``. What is left is what a learner may read: text that
+    makes no claim the artifact writer has not verified. A link target is dropped
+    for the same reason an anchoring page number is: the preview has verified
+    nothing, so a URL taken from a still-open reply would be a fabricated
+    reference.
+    """
     without_blocks = _SCRIPT_BLOCK.sub("", value)
     opened = _SCRIPT_OPENED.search(without_blocks)
     if opened is not None:
         without_blocks = without_blocks[: opened.start()]
     without_tags = _TAG.sub("", without_blocks)
-    without_tail = _CITATION_TAIL.sub("", without_tags)
+    without_images = _MARKDOWN_IMAGE.sub(r"\1", without_tags)
+    without_links = _MARKDOWN_LINK.sub(r"\1", without_images)
+    without_open_link = _LINK_TAIL.sub("", without_links)
+    without_diagnostics = _DIAGNOSTIC.sub("", without_open_link)
+    without_tail = _CITATION_TAIL.sub("", without_diagnostics)
     return _CITATION_ANCHOR.sub("", without_tail)
 
 
@@ -235,6 +256,11 @@ def presentable_block(raw: str) -> dict[str, object] | None:
     includes every malformed prefix: a caller shows nothing and asks again after
     the next fragment. ``complete`` is true only for a whole reply that really
     parses, so a caller can use this rule to recognise the finished answer too.
+
+    The title is shown only once its own string closed. A still-open title is a
+    fragment of the model's next word, and printing it above a finished body reads
+    as a heading this reply does not have, so it is left out rather than
+    half-shown.
     """
     text = (raw or "").lstrip("\ufeff" + _WHITESPACE)
     if not text.startswith("{"):
@@ -252,8 +278,11 @@ def presentable_block(raw: str) -> dict[str, object] | None:
     if not body:
         return None
     title = fields.get("title")
+    title_text = ""
+    if title is not None and title[1]:
+        title_text = plain_text(title[0]).strip()
     return {
-        "title": plain_text(title[0]).strip() if title is not None else "",
+        "title": title_text,
         "text": body,
         "complete": bool(closed) and _parses(text),
     }

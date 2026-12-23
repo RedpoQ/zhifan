@@ -468,6 +468,8 @@ class DeepSeekClient:
             "temperature": self._temperature,
         }
         payload["stream"] = bool(self._stream)
+        if self._stream:
+            payload["stream_options"] = {"include_usage": True}
         if self._max_completion_tokens_key:
             payload["max_completion_tokens"] = budget.max_tokens
         else:
