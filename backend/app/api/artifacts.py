@@ -72,6 +72,7 @@ class ExplainerSessionStartRequest(BaseModel):
     studyThreadId: str | None = Field(default=None, max_length=200)
     forceInteractive: bool = False
     regenerate: bool = False
+    idempotencyKey: str | None = Field(default=None, max_length=200)
 
 
 class RevisionEditRequest(BaseModel):
@@ -149,6 +150,7 @@ def start_explainer_session(body: ExplainerSessionStartRequest):
         study_thread_id=body.studyThreadId,
         force_interactive=body.forceInteractive,
         regenerate=body.regenerate,
+        idempotency_key=body.idempotencyKey,
     )
 
 

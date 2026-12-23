@@ -28,6 +28,7 @@ import pytest
 
 from app.services import (
     explainer_session_service as sessions,
+    explainer_slots as slots,
     model_access,
     model_budget,
 )
@@ -321,13 +322,13 @@ def test_the_legacy_sync_route_keeps_its_envelope(
     assert replay.json()["status"] == "cache_hit"
     assert len(model.calls) == 1
 
-    rows = _sessions(db_path)
-    # One row per request attempt, including the 0-token replay: it records that
-    # this request happened and which revision it answered with, and it is why the
-    # second call could not have called the model twice.
-    assert [row["state"] for row in rows] == ["completed", "completed"]
-    assert [row["artifact_id"] for row in rows] == [body["artifact"]["artifactId"]] * 2
-    assert [row["artifact_revision"] for row in rows] == [body["artifact"]["revision"]] * 2
+    # The legacy route stays 0-write: it is what the #1225 explainer baseline
+    # measures, where a no-model and a cache-hit request must record zero
+    # statements. Durable session rows belong to the session routes.
+    assert _sessions(db_path) == []
+    assert [row[0] for row in _artifact_copies(db_path)] == [
+        body["artifact"]["artifactId"]
+    ]
 
 
 def test_a_failed_session_keeps_the_previous_artifact_readable(
@@ -360,7 +361,7 @@ def test_a_failed_session_keeps_the_previous_artifact_readable(
     assert still_readable.json()["artifact"]["revision"] == published["artifactRevision"]
 
 
-def test_a_legacy_sync_failure_reports_the_model_error_and_records_it(
+def test_a_legacy_sync_failure_reports_the_model_error_and_writes_nothing(
     api, db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def _refuse(**_kwargs) -> None:
@@ -372,9 +373,8 @@ def test_a_legacy_sync_failure_reports_the_model_error_and_records_it(
 
     assert response.status_code == 503, response.text
     assert response.json()["detail"]["code"] == "MODEL_NOT_CONFIGURED"
-    rows = _sessions(db_path)
-    assert [row["state"] for row in rows] == ["failed"]
-    assert rows[0]["error_code"] == "MODEL_NOT_CONFIGURED"
+    assert _sessions(db_path) == [], "the legacy route records no session row"
+    assert _artifact_copies(db_path) == [], "and no fabricated placeholder (#391)"
 
 
 def test_cancel_keeps_the_old_artifact_and_settles_the_session(
@@ -393,6 +393,7 @@ def test_cancel_keeps_the_old_artifact_and_settles_the_session(
         json={"learningUnitId": UNIT_ID, "regenerate": True},
     ).json()
 
+    _wait_calls(model, 1)
     cancelled = api.post(
         f"/api/artifacts/explainers/sessions/{started['sessionId']}/cancel"
     )
@@ -403,7 +404,127 @@ def test_cancel_keeps_the_old_artifact_and_settles_the_session(
     settled = _wait_settled(api, started["sessionId"])
     assert settled["state"] == "cancelled"
     assert _artifact_copies(db_path) == before, "a cancel must not publish a revision"
+    assert len(model.calls) == 1, "the cancel stopped this attempt, not a new one"
+
+
+def _start(api, **payload):
+    return api.post("/api/artifacts/explainers/sessions", json=payload)
+
+
+def test_a_replayed_idempotency_key_reuses_the_result_instead_of_paying_again(
+    api, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lost response packet is the case in-flight dedup cannot cover.
+
+    The generation succeeded, the caller never saw the answer, so it retries with
+    the same key. The row already decided this request; the replay reads that
+    decision and calls the model zero times more.
+    """
+    model = _stub_model(monkeypatch, [RESPONSE])
+
+    first = _start(api, learningUnitId=UNIT_ID, idempotencyKey="ask-1").json()
+    settled = _wait_settled(api, first["sessionId"])
     assert len(model.calls) == 1
+
+    replay = _start(api, learningUnitId=UNIT_ID, idempotencyKey="ask-1").json()
+
+    assert replay["sessionId"] == first["sessionId"]
+    assert replay["state"] == "completed"
+    assert replay["artifactRevision"] == settled["artifactRevision"]
+    assert len(model.calls) == 1, "the replay must not pay for a second call"
+    assert len(_sessions(db_path)) == 1, "and must not open a second row"
+
+
+def test_the_same_key_with_other_parameters_conflicts_instead_of_substituting(
+    api, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A key names one request; asking something else under it is a caller bug.
+
+    Answering with the first request's revision would hand the learner an
+    explanation for a chapter they did not ask about, so it is refused.
+    """
+    _stub_model(monkeypatch, [RESPONSE])
+    first = _start(api, learningUnitId=UNIT_ID, idempotencyKey="ask-2").json()
+    _wait_settled(api, first["sessionId"])
+
+    conflict = _start(
+        api,
+        learningUnitId=UNIT_ID,
+        forceInteractive=True,
+        idempotencyKey="ask-2",
+    )
+
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+    assert [row["state"] for row in _sessions(db_path)] == ["completed"]
+
+
+def test_a_second_key_for_the_same_chapter_still_shares_the_running_attempt(
+    api, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Different keys, same work: the request key still merges them."""
+    model = _stub_model(monkeypatch, [RESPONSE], latency=0.3)
+
+    first = _start(api, learningUnitId=UNIT_ID, idempotencyKey="a").json()
+    second = _start(api, learningUnitId=UNIT_ID, idempotencyKey="b").json()
+
+    assert second["sessionId"] == first["sessionId"]
+    assert _wait_settled(api, first["sessionId"])["state"] == "completed"
+    assert len(model.calls) == 1
+    assert len(_sessions(db_path)) == 1
+
+
+def test_a_settle_refused_inside_the_publish_rolls_the_revision_back(
+    api, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The publish and the completion share one transaction.
+
+    If a cancel won the race, the settle hook returns ``False`` *inside* that
+    transaction and the revision is rolled back: there is no window in which a
+    published revision sits beside a ``cancelled`` row - the state a learner was
+    told could not happen.
+    """
+    _stub_model(monkeypatch, [RESPONSE])
+    monkeypatch.setattr(
+        sessions,
+        "_settle_completed_in_transaction",
+        lambda conn, *, session_id, view: False,
+    )
+
+    started = api.post(
+        "/api/artifacts/explainers/sessions", json={"learningUnitId": UNIT_ID}
+    ).json()
+    settled = _wait_settled(api, started["sessionId"])
+
+    assert settled["state"] == "cancelled"
+    assert settled["artifactRevision"] is None
+    assert _artifact_copies(db_path) == [], "the refused publish left no row behind"
+    assert [row["state"] for row in _sessions(db_path)] == ["cancelled"]
+    read = api.get("/api/artifacts/explainers", params={"learningUnitId": UNIT_ID})
+    assert read.status_code == 404, "nothing published, so nothing to read"
+
+
+def test_a_cancel_landing_after_the_commit_changes_nothing(
+    api, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A committed revision stands: cancelling after it cannot rewrite history."""
+    _stub_model(monkeypatch, [RESPONSE])
+
+    started = api.post(
+        "/api/artifacts/explainers/sessions", json={"learningUnitId": UNIT_ID}
+    ).json()
+    settled = _wait_settled(api, started["sessionId"])
+    assert settled["state"] == "completed"
+    before = _artifact_copies(db_path)
+
+    cancelled = api.post(
+        f"/api/artifacts/explainers/sessions/{started['sessionId']}/cancel"
+    )
+
+    assert cancelled.json()["state"] == "completed"
+    assert cancelled.json()["artifactRevision"] == settled["artifactRevision"]
+    assert _artifact_copies(db_path) == before
+    assert [row["state"] for row in _sessions(db_path)] == ["completed"]
 
 
 def test_a_restart_interrupts_an_unfinished_session_and_the_next_request_runs(
@@ -496,9 +617,12 @@ def test_a_cancelled_session_does_not_block_the_next_request(
     api.post(f"/api/artifacts/explainers/sessions/{stale}/cancel")
 
     model = _stub_model(monkeypatch, [RESPONSE])
-    result = api.post("/api/artifacts/explainers", json={"learningUnitId": UNIT_ID})
+    result = api.post(
+        "/api/artifacts/explainers/sessions", json={"learningUnitId": UNIT_ID}
+    )
 
     assert result.status_code == 200, result.text
+    assert _wait_settled(api, result.json()["sessionId"])["state"] == "completed"
     assert len(model.calls) == 1
     assert [row["state"] for row in _sessions(db_path)] == ["cancelled", "completed"]
 
@@ -537,7 +661,7 @@ def test_a_cancel_between_the_claim_and_the_thread_reaches_the_model_zero_times(
 def test_the_in_flight_bound_refuses_instead_of_queueing_without_limit(
     api, db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sessions, "MAX_IN_FLIGHT_MODEL_TASKS", 1)
+    monkeypatch.setattr(slots, "MAX_IN_FLIGHT_MODEL_TASKS", 1)
     model = _stub_model(monkeypatch, [RESPONSE, SECOND_RESPONSE], latency=0.4)
 
     first = api.post(
@@ -565,7 +689,7 @@ def test_a_cancelled_attempt_still_counts_until_its_thread_exits(
     api, db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The provider is still answering it, so the slot cannot be handed on yet."""
-    monkeypatch.setattr(sessions, "MAX_IN_FLIGHT_MODEL_TASKS", 1)
+    monkeypatch.setattr(slots, "MAX_IN_FLIGHT_MODEL_TASKS", 1)
     model = _stub_model(monkeypatch, [RESPONSE], latency=0.3)
 
     started = api.post(

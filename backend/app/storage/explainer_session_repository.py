@@ -13,6 +13,8 @@ from typing import Any
 COLUMNS = (
     "id",
     "request_key",
+    "idempotency_key",
+    "request_fingerprint",
     "learning_unit_id",
     "study_thread_id",
     "force_interactive",
@@ -40,6 +42,8 @@ def insert_running(
     force_interactive: bool,
     regenerate: bool,
     created_at: str,
+    idempotency_key: str | None = None,
+    request_fingerprint: str | None = None,
 ) -> dict[str, Any] | None:
     """Claim the request key, or return ``None`` when another attempt holds it.
 
@@ -51,13 +55,16 @@ def insert_running(
     cursor = conn.execute(
         """
         INSERT OR IGNORE INTO explainer_generation_sessions
-          (id, request_key, learning_unit_id, study_thread_id,
+          (id, request_key, idempotency_key, request_fingerprint,
+           learning_unit_id, study_thread_id,
            force_interactive, regenerate, state, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?);
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?);
         """,
         (
             session_id,
             request_key,
+            idempotency_key,
+            request_fingerprint,
             learning_unit_id,
             study_thread_id,
             1 if force_interactive else 0,
@@ -69,6 +76,18 @@ def insert_running(
     if cursor.rowcount != 1:
         return None
     return get_session(conn, session_id)
+
+
+def by_idempotency_key(
+    conn: sqlite3.Connection, idempotency_key: str
+) -> dict[str, Any] | None:
+    """The attempt this caller already made under its own key, if any."""
+    row = conn.execute(
+        f"SELECT {_COLUMN_LIST} FROM explainer_generation_sessions"
+        " WHERE idempotency_key = ?;",
+        (idempotency_key,),
+    ).fetchone()
+    return None if row is None else dict(row)
 
 
 def get_session(conn: sqlite3.Connection, session_id: str) -> dict[str, Any] | None:

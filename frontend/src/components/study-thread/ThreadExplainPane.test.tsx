@@ -18,7 +18,8 @@ import {
   type UnitExplainerResponse,
 } from '@/lib/clients/artifacts'
 import {
-  cancelExplainerGeneration,
+  cancelLatestExplainerGeneration,
+  resumeExplainerGeneration,
   runExplainerGeneration,
 } from '@/lib/study-thread/explainer-generation'
 import { listConversationArtifacts } from '@/lib/clients/agent'
@@ -56,6 +57,8 @@ vi.mock('@/lib/study-thread/explainer-generation', async (importOriginal) => {
     ...actual,
     runExplainerGeneration: vi.fn(),
     cancelExplainerGeneration: vi.fn(),
+    cancelLatestExplainerGeneration: vi.fn(),
+    resumeExplainerGeneration: vi.fn(),
   }
 })
 
@@ -66,7 +69,8 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
 
 const getExplanationMock = vi.mocked(getUnitExplanation)
 const generateExplanationMock = vi.mocked(runExplainerGeneration)
-const cancelSessionMock = vi.mocked(cancelExplainerGeneration)
+const cancelSessionMock = vi.mocked(cancelLatestExplainerGeneration)
+const resumeGenerationMock = vi.mocked(resumeExplainerGeneration)
 const getArtifactMock = vi.mocked(getArtifact)
 const listArtifactsMock = vi.mocked(listConversationArtifacts)
 
@@ -186,6 +190,8 @@ beforeEach(() => {
   getExplanationMock.mockReset()
   generateExplanationMock.mockReset()
   cancelSessionMock.mockReset()
+  resumeGenerationMock.mockReset()
+  resumeGenerationMock.mockResolvedValue(null)
   cancelSessionMock.mockResolvedValue({
     sessionId: 'exs_cancelled',
     state: 'cancelled',
@@ -298,7 +304,7 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
 
     // 后端那次会话必须真的被取消：只 abort 本地请求会留下一次在跑的生成。
     await waitFor(() => {
-      expect(cancelSessionMock).toHaveBeenCalledWith('exs_running')
+      expect(cancelSessionMock).toHaveBeenCalledWith({ studyThreadId: THREAD.id })
     })
     expect(abortSeen).not.toBeNull()
     // 取消不是失败：旧内容仍在，也不出现失败条。
@@ -307,6 +313,44 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
       expect(screen.queryByTestId('explainer-failure')).not.toBeInTheDocument()
     })
     expect(paneContentStore.read(THREAD.id).explain.phase).toBe('ready')
+  })
+
+  it('刷新后重新挂载会接上还在跑的那次生成，不需要用户再点一次', async () => {
+    getExplanationMock.mockRejectedValue(new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404))
+    const resumeGate: { resolve?: (value: UnitExplainerResponse | null) => void } = {}
+    resumeGenerationMock.mockImplementation(
+      (_input, options) => {
+        options?.onSession?.({
+          sessionId: 'exs_backend_running',
+          state: 'running',
+          artifactId: null,
+          artifactRevision: null,
+          forceInteractive: false,
+          regenerate: false,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: 't',
+          updatedAt: 't',
+          finishedAt: null,
+        })
+        return new Promise<UnitExplainerResponse | null>((resolve) => {
+          resumeGate.resolve = resolve
+        })
+      },
+    )
+
+    renderPane()
+
+    // 没有点击生成，面板自己进入生成中并显示取消入口：后端那次真的还在跑。
+    expect(await screen.findByTestId('explainer-cancel-generate')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD.id).explain.phase).toBe('generating')
+
+    resumeGate.resolve?.(explainerResponse('恢复出来的讲解'))
+
+    expect(await screen.findByText('恢复出来的讲解')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD.id).explain.phase).toBe('ready')
+    // 用户没有点，就不该替他去开一次新的模型调用。
+    expect(generateExplanationMock).not.toHaveBeenCalled()
   })
 
   it('失败时保留已有讲解、给出重试，且不显示原始 HTTP 文案', async () => {

@@ -15,7 +15,9 @@ import {
   type ExplainerSession,
 } from '@/lib/clients/explainer-sessions'
 import {
+  cancelLatestExplainerGeneration,
   ExplainerGenerationUnproductive,
+  resumeExplainerGeneration,
   runExplainerGeneration,
 } from '@/lib/study-thread/explainer-generation'
 
@@ -303,6 +305,122 @@ describe('一次生成的完整链路', () => {
     await expect(cancelled).rejects.toThrow(/取消/u)
     await expect(cancelled).rejects.not.toBeInstanceOf(ExplainerGenerationUnproductive)
     expect(artifacts.getUnitExplanation).not.toHaveBeenCalled()
+  })
+
+  it('刷新后按绑定接上还在跑的那次生成，而不是新开一次', async () => {
+    transport.send
+      .mockResolvedValueOnce(respond(200, session()))
+      .mockResolvedValueOnce(
+        respond(
+          200,
+          session({ state: 'completed', artifactId: 'art_1', artifactRevision: 1, finishedAt: 't' }),
+        ),
+      )
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+    const seen: string[] = []
+
+    const resumed = await resumeExplainerGeneration(
+      { studyThreadId: 'thread-1' },
+      { onSession: s => seen.push(s.state), intervalMs: 0 },
+    )
+
+    expect(transport.send).toHaveBeenNthCalledWith(1, {
+      method: 'GET',
+      path: '/api/artifacts/explainers/sessions',
+      query: { studyThreadId: 'thread-1' },
+    })
+    expect(resumed?.artifact.document.summaryMarkdown).toBe('正文')
+    expect(seen).toEqual(['running', 'completed'])
+  })
+
+  it('没有进行中的尝试时不恢复，也不替用户开一次生成', async () => {
+    transport.send.mockResolvedValueOnce(
+      respond(200, {
+        sessionId: null,
+        state: 'idle',
+        artifactId: null,
+        artifactRevision: null,
+        forceInteractive: false,
+        regenerate: false,
+        errorCode: null,
+        errorMessage: null,
+        createdAt: null,
+        updatedAt: null,
+        finishedAt: null,
+      }),
+    )
+
+    await expect(resumeExplainerGeneration({ learningUnitId: 'unit-1' })).resolves.toBeNull()
+    expect(artifacts.getUnitExplanation).not.toHaveBeenCalled()
+    expect(transport.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('重挂载时接上一次已经完成的生成，直接给出那一版正文', async () => {
+    transport.send.mockResolvedValueOnce(
+      respond(
+        200,
+        session({ state: 'completed', artifactId: 'art_1', artifactRevision: 2, finishedAt: 't' }),
+      ),
+    )
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+
+    const resumed = await resumeExplainerGeneration({ studyThreadId: 'thread-1' })
+
+    expect(resumed?.artifact.revision).toBe(1)
+    expect(transport.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('会话 id 还不知道时按绑定取消，取消也能到达后端', async () => {
+    transport.send
+      .mockResolvedValueOnce(respond(200, session({ sessionId: 'exs_running' })))
+      .mockResolvedValueOnce(
+        respond(200, session({ sessionId: 'exs_running', state: 'cancelled', finishedAt: 't' })),
+      )
+
+    const cancelled = await cancelLatestExplainerGeneration({ studyThreadId: 'thread-1' })
+
+    expect(cancelled?.state).toBe('cancelled')
+    expect(transport.send).toHaveBeenNthCalledWith(2, {
+      method: 'POST',
+      path: '/api/artifacts/explainers/sessions/exs_running/cancel',
+    })
+  })
+
+  it('按绑定取消没有会话时什么也不做', async () => {
+    transport.send.mockResolvedValueOnce(
+      respond(200, {
+        sessionId: null,
+        state: 'idle',
+        artifactId: null,
+        artifactRevision: null,
+        forceInteractive: false,
+        regenerate: false,
+        errorCode: null,
+        errorMessage: null,
+        createdAt: null,
+        updatedAt: null,
+        finishedAt: null,
+      }),
+    )
+
+    await expect(
+      cancelLatestExplainerGeneration({ learningUnitId: 'unit-1' }),
+    ).resolves.toBeNull()
+    expect(transport.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('已经收敛的会话不会被再取消一次', async () => {
+    transport.send.mockResolvedValueOnce(
+      respond(
+        200,
+        session({ sessionId: 'exs_done', state: 'completed', artifactId: 'art_1', finishedAt: 't' }),
+      ),
+    )
+
+    const settled = await cancelLatestExplainerGeneration({ studyThreadId: 'thread-1' })
+
+    expect(settled?.state).toBe('completed')
+    expect(transport.send).toHaveBeenCalledTimes(1)
   })
 
   it('已经中止的调用不发起任何请求', async () => {

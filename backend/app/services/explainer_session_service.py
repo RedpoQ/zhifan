@@ -34,16 +34,20 @@ explanation from the artifact routes it already uses.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.services import explainer_session_view, explainer_slots
 from app.storage import (
     database,
     explainer_session_repository as repository,
@@ -65,50 +69,15 @@ CANCELLED_MESSAGE = "用户取消了这次讲解生成。"
 BUSY_CODE = "CONVERSATION_BUSY"
 BUSY_MESSAGE = "同时进行的讲解生成太多，等其中一个结束后再重试。"
 
-MAX_IN_FLIGHT_MODEL_TASKS = 4
-
 WAIT_POLL_SECONDS = 0.02
 
 _LIFECYCLE_LOCK = threading.Lock()
 _SCOPES: dict[str, write_scope.WriteScope] = {}
 
-_IN_FLIGHT_LOCK = threading.Lock()
-_IN_FLIGHT = 0
-
-
-def _acquire_slot() -> bool:
-    """Reserve one in-flight model slot, or report that none is free.
-
-    A generation runs on a thread of its own, so without a bound every click on
-    "重新生成" adds one more live model call and one more daemon thread: the
-    provider and the process both absorb an unbounded fan-out that no single
-    learner asked for. The slot is held until that thread has really exited, which
-    is why a cancelled attempt still counts - the provider is still answering it
-    and its write still has to be refused.
-
-    A full bound refuses (``CONVERSATION_BUSY``) instead of queueing: the learner
-    asked for one explanation, not for a place in a queue they cannot see, and the
-    run routes next door answer the same way.
-    """
-    global _IN_FLIGHT
-    with _IN_FLIGHT_LOCK:
-        if _IN_FLIGHT >= MAX_IN_FLIGHT_MODEL_TASKS:
-            return False
-        _IN_FLIGHT += 1
-        return True
-
-
-def _release_slot() -> None:
-    global _IN_FLIGHT
-    with _IN_FLIGHT_LOCK:
-        _IN_FLIGHT = max(0, _IN_FLIGHT - 1)
-
 
 def in_flight_count() -> int:
     """How many model tasks this process currently holds a slot for."""
-    with _IN_FLIGHT_LOCK:
-        return _IN_FLIGHT
-
+    return explainer_slots.in_flight_count()
 
 
 def _now() -> str:
@@ -137,6 +106,33 @@ def request_key(
     return "|".join((binding, str(bool(force_interactive)), str(bool(regenerate))))
 
 
+def fingerprint(
+    *,
+    learning_unit_id: str | None,
+    study_thread_id: str | None,
+    force_interactive: bool,
+    regenerate: bool,
+) -> str:
+    """What a caller asked for, hashed, so a key cannot be reused for something else.
+
+    The key names *one request*; this names *what that request asked*. Reusing a key
+    with another binding or another flag is a bug at the call site, and answering it
+    with the first request's result would hand the learner a revision for a chapter
+    they did not ask about - so it is ``IDEMPOTENCY_CONFLICT``, not a substitution.
+    """
+    material = json.dumps(
+        {
+            "learningUnitId": learning_unit_id,
+            "studyThreadId": study_thread_id,
+            "forceInteractive": bool(force_interactive),
+            "regenerate": bool(regenerate),
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
 class Claim:
     """The outcome of asking for one request key.
@@ -157,6 +153,7 @@ def claim(
     regenerate: bool,
     db_path: Path | str,
     conn: sqlite3.Connection | None = None,
+    idempotency_key: str | None = None,
 ) -> Claim:
     """Claim this request key, or report the attempt that already holds it.
 
@@ -172,6 +169,18 @@ def claim(
     )
 
     def _claim_in(target: sqlite3.Connection) -> Claim:
+        incoming = fingerprint(
+            learning_unit_id=learning_unit_id,
+            study_thread_id=study_thread_id,
+            force_interactive=force_interactive,
+            regenerate=regenerate,
+        )
+        if idempotency_key is not None:
+            replay = _replay(
+                target, idempotency_key=idempotency_key, incoming=incoming
+            )
+            if replay is not None:
+                return replay
         mine = repository.insert_running(
             target,
             session_id=f"exs_{uuid.uuid4().hex}",
@@ -181,6 +190,8 @@ def claim(
             force_interactive=force_interactive,
             regenerate=regenerate,
             created_at=_now(),
+            idempotency_key=idempotency_key,
+            request_fingerprint=None if idempotency_key is None else incoming,
         )
         if mine is not None:
             return Claim(owned=True, session=mine)
@@ -193,6 +204,23 @@ def claim(
         return _claim_in(own)
 
 
+def _replay(
+    conn: sqlite3.Connection, *, idempotency_key: str, incoming: str
+) -> Claim | None:
+    """Answer a replay of a known key with what that key already decided.
+
+    A key whose attempt finished - however it finished - is a replay of *that*
+    request, so the caller gets that row instead of a second model call. A
+    fingerprint mismatch is the caller contradicting itself.
+    """
+    existing = repository.by_idempotency_key(conn, idempotency_key)
+    if existing is None:
+        return None
+    if existing["request_fingerprint"] != incoming:
+        raise _conflict()
+    return Claim(owned=False, session=existing)
+
+
 def start(
     *,
     learning_unit_id: str | None,
@@ -200,6 +228,7 @@ def start(
     force_interactive: bool,
     regenerate: bool,
     db_path: Path | str,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Start (or join) one generation and answer with a session right away.
 
@@ -214,14 +243,15 @@ def start(
         force_interactive=force_interactive,
         regenerate=regenerate,
         db_path=db_path,
+        idempotency_key=idempotency_key,
     )
     session = claimed.session
     if not claimed.owned or session is None:
         if session is None:
             raise _not_found("这次讲解生成没有建立会话。")
-        return project(session)
+        return explainer_session_view.project(session)
     session_id = str(session["id"])
-    if not _acquire_slot():
+    if not explainer_slots.acquire():
         settle_failed(
             session_id=session_id,
             error_code=BUSY_CODE,
@@ -231,7 +261,7 @@ def start(
         raise _busy()
     scope = write_scope.WriteScope()
     if not _attach_scope(session_id=session_id, scope=scope, db_path=db_path):
-        _release_slot()
+        explainer_slots.release()
         return read_session(session_id, db_path=db_path)
     worker = threading.Thread(
         target=_run,
@@ -240,7 +270,7 @@ def start(
         daemon=True,
     )
     worker.start()
-    return project(session)
+    return explainer_session_view.project(session)
 
 
 def _attach_scope(
@@ -276,52 +306,22 @@ def run_synchronously(
     regenerate: bool,
     db_path: Path | str,
 ) -> dict[str, Any]:
-    """The legacy synchronous contract, now recorded as one session.
+    """The legacy synchronous contract, unchanged and still 0-write on a hit.
 
     Callers of ``POST /api/artifacts/explainers`` asked for the envelope and a
-    finished explanation, and they still get exactly that. What changes is that the
-    work runs under a claimed session: a parallel request for the same key joins it
-    instead of calling the model a second time, and the attempt leaves one row
-    saying how it ended. A holder that failed leaves the key free, so the joined
-    request generates for itself instead of inheriting the failure.
+    finished explanation, and they get exactly that, from the same path as before:
+    a cache hit writes nothing, and a generation calls the model at most once.
+
+    Deliberately *not* routed through a session row. The #1225 explainer baseline
+    records ``writeStatements == 0`` for its no-model and cache-hit scenarios, and
+    this route is what it measures; opening a durable row here would make a
+    free request pay a write and would make that evidence false. The durable
+    session belongs to the routes whose caller asked for one
+    (``start``/``read_latest``/``cancel``), and the in-process lease in
+    ``explainer_turn_registry`` keeps today's same-process dedup.
     """
     from app.services import interactive_explainer_service as explainer
 
-    claimed = claim(
-        learning_unit_id=learning_unit_id,
-        study_thread_id=study_thread_id,
-        force_interactive=force_interactive,
-        regenerate=regenerate,
-        db_path=db_path,
-    )
-    if claimed.owned and claimed.session is not None:
-        session_id = str(claimed.session["id"])
-        if not _acquire_slot():
-            settle_failed(
-                session_id=session_id,
-                error_code=BUSY_CODE,
-                error_message=BUSY_MESSAGE,
-                db_path=db_path,
-            )
-            raise _busy()
-        try:
-            return _run_synchronously(
-                claimed.session,
-                learning_unit_id=learning_unit_id,
-                study_thread_id=study_thread_id,
-                force_interactive=force_interactive,
-                regenerate=regenerate,
-                db_path=db_path,
-            )
-        finally:
-            _release_slot()
-    key = request_key(
-        learning_unit_id=learning_unit_id,
-        study_thread_id=study_thread_id,
-        force_interactive=force_interactive,
-        regenerate=regenerate,
-    )
-    wait_until_settled(key=key, db_path=db_path)
     return explainer.get_or_generate_unit_explanation(
         learning_unit_id=learning_unit_id,
         study_thread_id=study_thread_id,
@@ -374,6 +374,9 @@ def _generate(
             force_interactive=force_interactive,
             regenerate=regenerate,
             db_path=db_path,
+            settle=lambda conn, view: _settle_completed_in_transaction(
+                conn, session_id=session_id, view=view
+            ),
         )
 
     try:
@@ -390,11 +393,35 @@ def _generate(
             getattr(exc, "message", None) or str(exc),
         )
     except explainer.ExplainerError as exc:
+        if exc.code == CANCELLED_CODE:
+            logger.info("session %s publish was refused by a cancel", session_id)
+            return Outcome("cancelled", None, None, CANCELLED_CODE, CANCELLED_MESSAGE)
         return Outcome("failed", None, exc, exc.code, str(exc))
     except Exception as exc:
         logger.warning("explainer session %s failed: %r", session_id, exc)
         return Outcome("failed", None, exc, "PROVIDER_UNAVAILABLE", FAILED_MESSAGE)
     return Outcome("completed", result, None, None, None)
+
+
+def _settle_completed_in_transaction(
+    conn: sqlite3.Connection, *, session_id: str, view: Mapping[str, Any]
+) -> bool:
+    """Publish-and-settle: the row that names this revision is written with it.
+
+    Returns ``False`` when this attempt was already settled another way (a cancel
+    that won the race), which makes the caller roll the publish back. A publish
+    that landed beside a ``cancelled`` row is the exact contradiction a learner was
+    promised could not happen, so the two writes share one transaction instead of
+    one following the other.
+    """
+    return repository.finish(
+        conn,
+        session_id=session_id,
+        state="completed",
+        finished_at=_now(),
+        artifact_id=str(view["artifactId"]),
+        artifact_revision=int(view["revision"]),
+    )
 
 
 def _scoped(scope: write_scope.WriteScope, run: Any) -> dict[str, Any]:
@@ -411,7 +438,12 @@ def _record(
     background thread has nobody to raise at and settles quietly, which is what
     keeps a row from being left ``running`` with no thread behind it.
     """
-    settle = _settle_quietly if quiet else _settle
+    def settle(**kwargs: Any) -> None:
+        kwargs.pop("detached", None)
+        if quiet:
+            _settle_quietly(**kwargs)
+        else:
+            _settle(**kwargs)
     if outcome.state == "completed" and outcome.result is not None:
         settle(
             session_id=session_id,
@@ -483,7 +515,7 @@ def _run(
     finally:
         with _LIFECYCLE_LOCK:
             _SCOPES.pop(session_id, None)
-        _release_slot()
+        explainer_slots.release()
 
 
 def _settle_quietly(
@@ -625,7 +657,7 @@ def read_session(session_id: str, *, db_path: Path | str) -> dict[str, Any]:
         row = repository.get_session(conn, session_id)
     if row is None:
         raise _not_found("这次讲解生成已不存在。")
-    return project(row)
+    return explainer_session_view.project(row)
 
 
 def read_latest(
@@ -646,7 +678,7 @@ def read_latest(
             learning_unit_id=learning_unit_id,
             study_thread_id=study_thread_id,
         )
-    return None if row is None else project(row)
+    return None if row is None else explainer_session_view.project(row)
 
 
 def wait_until_settled(
@@ -697,28 +729,14 @@ def interrupt_unfinished_after_restart(*, db_path: Path | str) -> list[str]:
     return ids
 
 
-def project(row: dict[str, Any]) -> dict[str, Any]:
-    """The wire shape of one session. Explicit fields, never the row spread.
+def _conflict() -> Exception:
+    from app.services.artifact_service import ArtifactError
 
-    ``artifactId`` and ``artifactRevision`` are what a client needs to know whether
-    the explanation it already shows is the one this attempt published; the error
-    pair is what a failure surface needs. The binding columns are not exposed - the
-    caller already knows what it asked for - and neither is the document, which
-    belongs to the artifact routes.
-    """
-    return {
-        "sessionId": row["id"],
-        "state": row["state"],
-        "artifactId": row["artifact_id"],
-        "artifactRevision": row["artifact_revision"],
-        "forceInteractive": bool(row["force_interactive"]),
-        "regenerate": bool(row["regenerate"]),
-        "errorCode": row["error_code"],
-        "errorMessage": row["error_message"],
-        "createdAt": row["created_at"],
-        "updatedAt": row["updated_at"],
-        "finishedAt": row["finished_at"],
-    }
+    return ArtifactError(
+        "IDEMPOTENCY_CONFLICT",
+        "这个幂等键已经用于另一组参数，请换一个键或按原参数重试。",
+        409,
+    )
 
 
 def _busy() -> Exception:
@@ -738,15 +756,14 @@ __all__ = [
     "CANCELLED_CODE",
     "INTERRUPTED_CODE",
     "INTERRUPTED_MESSAGE",
-    "MAX_IN_FLIGHT_MODEL_TASKS",
     "STATES",
     "WAIT_POLL_SECONDS",
     "Claim",
     "cancel",
-    "claim",
     "in_flight_count",
+    "fingerprint",
+    "claim",
     "interrupt_unfinished_after_restart",
-    "project",
     "read_latest",
     "read_session",
     "request_key",

@@ -53,8 +53,8 @@
     "m0876_artifact_revision_append.py": "cf8b9da60de2c8de19d67871234666a1524082b00761ca32015d9621981e1ffe",
     "m0877_provider_call_cached_tokens.py": "09e6c2e665dd0dc9dd2a639c03ae6b5b29a2753c978d3989aa088e011b8949cf",
     "m1186_note_source_anchors.py": "ebcadace3e58b9390157d74cf41b522993641ce5aad06e52e9f496ce957a59f3",
-    "m1228_explainer_generation_sessions.py": "80bd3915ed462491de5d02bd15881714f21fc0c207c8a0e14a7a41ea7ef44386"
+    "m1228_explainer_generation_sessions.py": "3481562485421ea837edee456f5e59c4192ac777a67b569010d8066b3dc30b96"
   },
   "schema": "1b27d7ace480f70d8fdcf7c4bbd7dfb253d85f53fff259338d474f7c78e25ca8",
-  "digest": "3fe03b0b149d0d0259198e6b52507e1c5a1ef9e577daa86d75ccc6531ce9b843"
+  "digest": "2946cff4014f3749e2b6ffd638efd2e8f4b708b7900611589a3a39b74915e051"
 }

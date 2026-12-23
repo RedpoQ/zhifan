@@ -16,6 +16,14 @@ Why a table and not the process-local turn registry it now sits beside:
   again. A key whose rows are all terminal is free - a retry after a failure must
   not be blocked by history.
 
+``idempotency_key`` is the caller's own name for one request, and
+``request_fingerprint`` is what that key asked for. A retry that lost its answer
+- the completion reached nobody, the page reloaded, the tab died - replays the key
+so it gets the published revision instead of paying for a second model call; the
+same key asking something else is ``IDEMPOTENCY_CONFLICT``, never a silent
+substitution. Both columns are nullable because a request without a key is legal;
+the unique index is partial so terminal rows of the same key stay historical facts.
+
 ``artifact_id`` is nullable and written only when the attempt publishes: an
 attempt is a record of *intent*, and one that never published has nothing to
 point at. It is deliberately not a foreign key - a row must outlive the artifact
@@ -40,6 +48,10 @@ STATEMENTS: tuple[str, ...] = (
     CREATE TABLE IF NOT EXISTS explainer_generation_sessions (
       id TEXT PRIMARY KEY NOT NULL CHECK(length(trim(id)) > 0),
       request_key TEXT NOT NULL CHECK(length(trim(request_key)) > 0),
+      idempotency_key TEXT CHECK(
+        idempotency_key IS NULL OR length(trim(idempotency_key)) > 0),
+      request_fingerprint TEXT CHECK(
+        request_fingerprint IS NULL OR length(trim(request_fingerprint)) > 0),
       learning_unit_id TEXT CHECK(
         learning_unit_id IS NULL OR length(trim(learning_unit_id)) > 0),
       study_thread_id TEXT CHECK(
@@ -68,6 +80,11 @@ STATEMENTS: tuple[str, ...] = (
     CREATE UNIQUE INDEX IF NOT EXISTS idx_explainer_sessions_running
     ON explainer_generation_sessions(request_key)
     WHERE state = 'running'
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_explainer_sessions_idempotency
+    ON explainer_generation_sessions(idempotency_key)
+    WHERE idempotency_key IS NOT NULL
     """,
     """
     CREATE INDEX IF NOT EXISTS idx_explainer_sessions_binding

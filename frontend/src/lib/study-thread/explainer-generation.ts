@@ -19,10 +19,13 @@
  */
 import {
   cancelExplainerSession,
+  isSettledSession,
   isUnproductiveSession,
   pollExplainerSession,
+  readExplainerSession,
   startExplainerSession,
   type ExplainerSession,
+  type ExplainerSessionTarget,
 } from '@/lib/clients/explainer-sessions'
 import { getUnitExplanation, type UnitExplainerResponse } from '@/lib/clients/artifacts'
 
@@ -89,10 +92,52 @@ export async function runExplainerGeneration(
   )
   options.onSession?.(started)
 
-  let settled = started
-  if (started.state === 'running' && started.sessionId) {
-    settled = await pollExplainerSession(started.sessionId, {
-      onTick: session => options.onSession?.(session),
+  return finishGeneration(started, input, options)
+}
+
+/**
+ * 接上一个已经开始的生成：刷新、重连、或者第二个窗口。
+ *
+ * 这条路径是本单的一半价值。发起请求在一次刷新里就丢了，但后端那次生成还在
+ * 跑——面板重新挂载时唯一的恢复依据是「这个绑定最近一次尝试」，也就是
+ * `readExplainerSession`。它不触发模型调用、不写库：
+ *
+ * - 没有尝试过（`null`）：没有可接的东西，返回 `null`，面板照旧显示「未生成」；
+ * - 已经收敛：直接把终态交给同一条收尾逻辑（完成 → 读正文；失败/中断 → 抛）；
+ * - 还在跑：接着轮询那一行，`onSession` 照常上报每一次。
+ *
+ * 调用方拿到 `null` 时不该自己猜，也不该自动开一次新生成：用户没有点，模型就
+ * 不该被调用（DEF-07）。
+ */
+export async function resumeExplainerGeneration(
+  input: RunExplainerGenerationInput,
+  options: RunExplainerGenerationOptions = {},
+): Promise<UnitExplainerResponse | null> {
+  const signal = options.signal
+  if (signal?.aborted) throw abortError()
+  const target: ExplainerSessionTarget = {
+    ...(input.learningUnitId ? { learningUnitId: input.learningUnitId } : {}),
+    ...(input.studyThreadId ? { studyThreadId: input.studyThreadId } : {}),
+  }
+
+  const latest = await readExplainerSession(target, signal)
+  if (latest === null) return null
+  options.onSession?.(latest)
+
+  return finishGeneration(latest, input, options)
+}
+
+/** 从任意一个会话状态收尾：轮询到收敛，然后读正文、抛出取消或失败。 */
+async function finishGeneration(
+  session: ExplainerSession,
+  input: RunExplainerGenerationInput,
+  options: RunExplainerGenerationOptions,
+): Promise<UnitExplainerResponse> {
+  const signal = options.signal
+  let settled = session
+  if (!isSettledSession(settled) && settled.sessionId) {
+    settled = await pollExplainerSession(settled.sessionId, {
+      onTick: tick => options.onSession?.(tick),
       ...(signal ? { signal } : {}),
       ...(options.intervalMs === undefined ? {} : { intervalMs: options.intervalMs }),
     })
@@ -129,4 +174,24 @@ export async function cancelExplainerGeneration(
   signal?: AbortSignal,
 ): Promise<ExplainerSession> {
   return cancelExplainerSession(sessionId, signal)
+}
+
+/**
+ * 取消这个绑定上的生成，即使面板还不知道会话 id。
+ *
+ * 「用户按取消」和「面板拿到会话 id」是两件可以错开的事：刷新后重新挂载的面板
+ * 在第一次读回来之前没有 id，点击却已经发生了。只按 id 取消会让这次点击落空，
+ * 后台生成继续跑、下次刷新又冒出结果——正是用户说「停了」却没停的那种。
+ *
+ * 所以先按绑定读最近一次尝试，再取消它。读不到（从未生成、或读取失败）就没有
+ * 可取消的东西：这是正常结果，不是错误。
+ */
+export async function cancelLatestExplainerGeneration(
+  target: ExplainerSessionTarget,
+  signal?: AbortSignal,
+): Promise<ExplainerSession | null> {
+  const latest = await readExplainerSession(target, signal)
+  if (latest === null || latest.sessionId === null) return null
+  if (isSettledSession(latest)) return latest
+  return cancelExplainerSession(latest.sessionId, signal)
 }

@@ -26,7 +26,9 @@ import {
 } from '@/components/workspace-host/explainer-frame-protocol'
 import { getArtifact } from '@/lib/clients/artifacts'
 import {
-  cancelExplainerGeneration,
+  cancelLatestExplainerGeneration,
+  ExplainerGenerationUnproductive,
+  resumeExplainerGeneration,
   runExplainerGeneration,
 } from '@/lib/study-thread/explainer-generation'
 import type { ExplainerSession } from '@/lib/clients/explainer-sessions'
@@ -408,6 +410,8 @@ export function ThreadExplainPane({
   const savedScrollRef = useRef<{ target: HTMLElement | Window; top: number } | null>(null)
   const prevShowingSelectedRef = useRef(false)
   const onAppendToNoteRef = useRef(onAppendToNote)
+  /** 恢复路径要用最新的刷新回调，但只在换线程时重新接一次。 */
+  const onRefreshThreadRef = useRef(onRefreshThread)
   const pendingSnapshotRef = useRef<{ requestId: string; timer: number } | null>(null)
   const generateAbortRef = useRef<AbortController | null>(null)
   /** 本轮生成的会话；取消时要拿它的 id 去取消后端那次尝试。 */
@@ -430,7 +434,8 @@ export function ThreadExplainPane({
 
   useLayoutEffect(() => {
     onAppendToNoteRef.current = onAppendToNote
-  }, [onAppendToNote])
+    onRefreshThreadRef.current = onRefreshThread
+  }, [onAppendToNote, onRefreshThread])
 
   const doc = explainer?.artifact.document
   const mainDegradation = decodeExplainerDegradation(doc)
@@ -713,18 +718,72 @@ export function ThreadExplainPane({
     // 先让后端取消这次会话，再收掉本地轮询：只 abort 本地请求会留下一次在后端
     // 继续跑的生成，下次刷新又冒出结果。取消在途时不阻塞 UI —— 按钮要立刻回到
     // 可点状态，后端的答复只是确认。
-    const sessionId = sessionRef.current?.sessionId
+    //
+    // 用绑定而不是会话 id 去取消：刷新后重新挂载的面板在第一次读回来之前没有 id，
+    // 用户的点击却已经发生了。按 id 取消会让这次点击落空，而后台那次生成继续跑，
+    // 下次刷新又冒出结果。
     sessionRef.current = null
-    if (sessionId) {
-      cancelExplainerGeneration(sessionId).catch(() => {
-        // 取消失败不改变本地的「已取消」：后端会在下次启动收敛成中断。
-      })
-    }
+    cancelLatestExplainerGeneration({ studyThreadId: thread.id }).catch(() => {
+      // 取消失败不改变本地的「已取消」：后端会在下次启动收敛成中断。
+    })
     generateAbortRef.current?.abort()
     generateAbortRef.current = null
     setGenerateStartedAt(null)
     paneContentStore.cancelExplainerGeneration(thread.id)
   }
+
+  /**
+   * 重新挂载时接上后端还在跑的那次生成（刷新、切走再回来、第二个窗口）。
+   *
+   * 这里的依据只有「这个绑定最近一次尝试」，也就是只读的 `readExplainerSession`：
+   * 它不触发模型调用、不写库。三种情况分开处理，都不许自动开一次新生成——
+   * 用户没有点，模型就不该被调用。
+   *
+   * 完成的那次直接读正文并落进面板，所以刷新后看到的是已发布的那一版，而不是
+   * 空白的「未生成」。
+   */
+  useEffect(() => {
+    if (paneContentStore.read(thread.id).explain.phase === 'generating') return
+    const controller = new AbortController()
+    let resumed = false
+    resumeExplainerGeneration(
+      { studyThreadId: thread.id },
+      {
+        signal: controller.signal,
+        onSession: (session) => {
+          if (session.state !== 'running') return
+          resumed = true
+          sessionRef.current = session
+          setGenerateStartedAt((prev) => prev ?? Date.now())
+          paneContentStore.beginExplainerGeneration(thread.id)
+        },
+      },
+    )
+      .then(async (res) => {
+        if (controller.signal.aborted || res === null) return
+        sessionRef.current = null
+        setGenerateStartedAt(null)
+        setSelectedArtifactId(null)
+        paneContentStore.resolveExplainerGeneration(thread.id, res)
+        try {
+          await onRefreshThreadRef.current?.()
+        } catch {
+          // 刷新线程失败不影响已经恢复出来的讲解。
+        }
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return
+        // 只在确实接上过在跑的生成时才画失败：一次没有进行中的尝试不该在面板上
+        // 留下一句「生成失败」。
+        if (!resumed && !(reason instanceof ExplainerGenerationUnproductive)) return
+        sessionRef.current = null
+        setGenerateStartedAt(null)
+        paneContentStore.failExplainer(thread.id, reason, 'generate')
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [thread.id, setSelectedArtifactId])
 
   useEffect(() => {
     if (!generating || generateStartedAt === null) return
