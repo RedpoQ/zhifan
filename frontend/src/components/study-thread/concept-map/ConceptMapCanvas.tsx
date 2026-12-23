@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -47,6 +48,49 @@ const MIN_ZOOM = 0.5
 const MAX_ZOOM = 2.5
 const ZOOM_STEP = 0.2
 const LOCAL_FOCUS_AUTO_LABEL_LIMIT = 6
+const NODE_HALF_WIDTH = 96
+const NODE_HALF_HEIGHT = 48
+const FIT_PADDING = 40
+
+function fitViewport(
+  positions: ReadonlyMap<string, ConceptNodePosition>,
+  stageWidth: number,
+  stageHeight: number,
+): { zoom: number; pan: { x: number; y: number } } {
+  if (positions.size === 0 || stageWidth <= 0 || stageHeight <= 0) {
+    return { zoom: 1, pan: { x: 0, y: 0 } }
+  }
+  const frameScale = Math.min(stageWidth / CONCEPT_MAP_WIDTH, stageHeight / CONCEPT_MAP_HEIGHT)
+  const frameWidth = CONCEPT_MAP_WIDTH * frameScale
+  const frameHeight = CONCEPT_MAP_HEIGHT * frameScale
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const pos of positions.values()) {
+    minX = Math.min(minX, (pos.x / CONCEPT_MAP_WIDTH) * frameWidth - NODE_HALF_WIDTH)
+    maxX = Math.max(maxX, (pos.x / CONCEPT_MAP_WIDTH) * frameWidth + NODE_HALF_WIDTH)
+    minY = Math.min(minY, (pos.y / CONCEPT_MAP_HEIGHT) * frameHeight - NODE_HALF_HEIGHT)
+    maxY = Math.max(maxY, (pos.y / CONCEPT_MAP_HEIGHT) * frameHeight + NODE_HALF_HEIGHT)
+  }
+  const contentWidth = Math.max(1, maxX - minX)
+  const contentHeight = Math.max(1, maxY - minY)
+  const targetZoom = Math.min(
+    (stageWidth - FIT_PADDING * 2) / contentWidth,
+    (stageHeight - FIT_PADDING * 2) / contentHeight,
+    1.25,
+  )
+  const nextZoom = Math.round(clamp(targetZoom, MIN_ZOOM, MAX_ZOOM) * 100) / 100
+  const centerX = (minX + maxX) / 2
+  const centerY = (minY + maxY) / 2
+  return {
+    zoom: nextZoom,
+    pan: {
+      x: Math.round((frameWidth / 2 - centerX) * nextZoom),
+      y: Math.round((frameHeight / 2 - centerY) * nextZoom),
+    },
+  }
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
@@ -133,12 +177,16 @@ export function ConceptMapCanvas({
   overlayByConcept?: ReadonlyMap<string, ConceptOverlay>
   focusConceptId?: string | null
 }) {
-  const positions = layoutConceptMap(concepts, focusConceptId)
+  const positions = useMemo(
+    () => layoutConceptMap(concepts, focusConceptId),
+    [concepts, focusConceptId],
+  )
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
   const [hoveredRelationId, setHoveredRelationId] = useState<string | null>(null)
   const [focusedRelationId, setFocusedRelationId] = useState<string | null>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null)
 
   const selectedConceptId = selection?.kind === 'concept' ? selection.id : null
@@ -173,9 +221,33 @@ export function ConceptMapCanvas({
   }, [])
 
   const handleFitCanvas = useCallback(() => {
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
-  }, [])
+    const rect = stageRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      setZoom(1)
+      setPan({ x: 0, y: 0 })
+      return
+    }
+    const next = fitViewport(positions, rect.width, rect.height)
+    setZoom(next.zoom)
+    setPan(next.pan)
+  }, [positions])
+
+  const handleStageKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget) return
+      if (event.key === '+' || event.key === '=') {
+        event.preventDefault()
+        handleZoomIn()
+      } else if (event.key === '-') {
+        event.preventDefault()
+        handleZoomOut()
+      } else if (event.key === '0') {
+        event.preventDefault()
+        handleFitCanvas()
+      }
+    },
+    [handleFitCanvas, handleZoomIn, handleZoomOut],
+  )
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -233,6 +305,7 @@ export function ConceptMapCanvas({
   return (
     <div className="concept-map-shell">
       <div
+        ref={stageRef}
         className="concept-map-stage"
         role="group"
         aria-label="学习地图画布"
@@ -243,6 +316,7 @@ export function ConceptMapCanvas({
         data-pan-x={String(Math.round(pan.x))}
         data-pan-y={String(Math.round(pan.y))}
         data-dragging={dragging ? 'true' : 'false'}
+        onKeyDown={handleStageKeyDown}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd}
@@ -390,7 +464,9 @@ export function ConceptMapCanvas({
                 }}
                 onClick={(event) => onSelect({ kind: 'concept', id: concept.id }, event.currentTarget)}
               >
-                <span className="concept-map-node-label">{concept.label}</span>
+                <span className="concept-map-node-label" title={concept.label}>
+                  {concept.label}
+                </span>
                 <span
                   data-testid="concept-node-overlay-state"
                   data-overlay-state={overlayTone}

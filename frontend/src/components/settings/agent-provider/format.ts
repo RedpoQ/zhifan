@@ -119,7 +119,12 @@ export function describeConnectionTest(test: AgentProviderConnectionTest): strin
       parts.push('连接正常（未验证对话）')
       if (test.httpStatus !== null) parts.push(`HTTP ${test.httpStatus}`)
     }
-    if (test.latencyMs !== null) parts.push(`耗时 ${test.latencyMs}ms`)
+    if (test.chatLatencyMs != null) {
+      parts.push(`对话耗时 ${test.chatLatencyMs}ms`)
+      if (test.latencyMs !== null) parts.push(`列表 ${test.latencyMs}ms`)
+    } else if (test.latencyMs !== null) {
+      parts.push(`耗时 ${test.latencyMs}ms`)
+    }
     parts.push(`获取到 ${test.modelIds.length} 个模型`)
     const summary = parts.join(' · ')
     return test.chatVerified === false && test.chatErrorCode && ctx ? `${summary}${ctx}` : summary

@@ -613,6 +613,8 @@ export type AgentProviderConnectionTest = {
   chatVerified?: boolean
   /** HTTP status of the chat probe; `null` when it was skipped or not made. */
   chatHttpStatus?: number | null
+  /** Elapsed time (ms) of the chat probe itself; distinct from `/models` latency. */
+  chatLatencyMs?: number | null
   /** Backend-authored one-liner for the chat dimension (may be empty). */
   chatMessage?: string
   /** Frozen domain code when the chat probe was refused (`AUTH_INVALID`, ...). */

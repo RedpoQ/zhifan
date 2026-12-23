@@ -127,6 +127,8 @@ function ExplainerArticle({
   visualization = null,
   onAppendToNote,
   onRegenerate,
+  onCancelGenerate,
+  elapsedSeconds = 0,
   iframeRef,
   generating = false,
 }: {
@@ -144,6 +146,8 @@ function ExplainerArticle({
   visualization?: ExplainerArtifact['visualization']
   onAppendToNote: (text: string) => void
   onRegenerate?: () => void
+  onCancelGenerate?: () => void
+  elapsedSeconds?: number
   iframeRef?: RefObject<HTMLIFrameElement | null>
   generating?: boolean
 }) {
@@ -177,14 +181,27 @@ function ExplainerArticle({
       data-visualization-medium={visualization?.medium}
     >
       {generating && (
-        <p
+        <div
           role="status"
           aria-live="polite"
           data-testid="explainer-regenerating"
-          className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+          className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
         >
-          正在生成新版本，当前讲解保留到新版本返回。
-        </p>
+          <span>
+            正在生成新版本，当前讲解保留到新版本返回
+            {elapsedSeconds > 0 ? ` · 已用 ${elapsedSeconds}s` : ''}…
+          </span>
+          {onCancelGenerate && (
+            <button
+              type="button"
+              data-testid="explainer-cancel-generate"
+              onClick={onCancelGenerate}
+              className="rounded-control px-2 py-0.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            >
+              取消
+            </button>
+          )}
+        </div>
       )}
 
       <ExplainerDegradedNotice
@@ -387,7 +404,10 @@ export function ThreadExplainPane({
   const prevShowingSelectedRef = useRef(false)
   const onAppendToNoteRef = useRef(onAppendToNote)
   const pendingSnapshotRef = useRef<{ requestId: string; timer: number } | null>(null)
+  const generateAbortRef = useRef<AbortController | null>(null)
   const snapshotSeqRef = useRef(0)
+  const [generateStartedAt, setGenerateStartedAt] = useState<number | null>(null)
+  const [nowTick, setNowTick] = useState<number>(0)
   const [snapshotNotice, setSnapshotNotice] = useState<{
     key: string
     kind: 'requesting' | 'saved' | 'unavailable' | 'write-failed'
@@ -636,13 +656,23 @@ export function ThreadExplainPane({
   async function handleGenerate(options: GenerateOptions = {}) {
     if (paneContentStore.read(thread.id).explain.phase === 'generating') return
     const retry = retryActionOf(options)
+    generateAbortRef.current?.abort()
+    const controller = new AbortController()
+    generateAbortRef.current = controller
+    const startedAt = Date.now()
+    setGenerateStartedAt(startedAt)
+    setNowTick(startedAt)
     paneContentStore.beginExplainerGeneration(thread.id)
     try {
-      const res = await generateUnitExplanation({
-        studyThreadId: thread.id,
-        forceInteractive: options.forceInteractive,
-        regenerate: options.regenerate,
-      })
+      const res = await generateUnitExplanation(
+        {
+          studyThreadId: thread.id,
+          forceInteractive: options.forceInteractive,
+          regenerate: options.regenerate,
+        },
+        controller.signal,
+      )
+      if (controller.signal.aborted) return
       // 新版本就是本节讲解：回到「本节讲解」，不要停在旧模型上。
       setSelectedArtifactId(null)
       paneContentStore.resolveExplainerGeneration(thread.id, res)
@@ -655,10 +685,34 @@ export function ThreadExplainPane({
         // 刷新失败不影响本次生成结果。
       }
     } catch (reason: unknown) {
+      if (controller.signal.aborted) return
       // 失败保留上一次的讲解，重试按钮重复同一个动作。
       paneContentStore.failExplainer(thread.id, reason, retry)
+    } finally {
+      if (generateAbortRef.current === controller) {
+        generateAbortRef.current = null
+        setGenerateStartedAt(null)
+      }
     }
   }
+
+  function handleCancelGenerate() {
+    generateAbortRef.current?.abort()
+    generateAbortRef.current = null
+    setGenerateStartedAt(null)
+    paneContentStore.cancelExplainerGeneration(thread.id)
+  }
+
+  useEffect(() => {
+    if (!generating || generateStartedAt === null) return
+    const timer = window.setInterval(() => setNowTick(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [generating, generateStartedAt])
+
+  const elapsedSeconds =
+    generating && generateStartedAt !== null
+      ? Math.max(0, Math.floor((nowTick - generateStartedAt) / 1000))
+      : 0
 
   function handleSnapshotToNote() {
     if (!activeInteractive) return
@@ -1005,16 +1059,33 @@ export function ThreadExplainPane({
               )}
               <div className="flex flex-wrap items-center gap-2">
                 {!modelBlocked && !modelPending && (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-                    disabled={generating}
-                    onClick={() => void handleGenerate()}
-                  >
-                    <Icon icon={Cpu} className="h-5 w-5" />
-                    {generating ? '正在生成讲解…' : '生成本节讲解'}
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                      disabled={generating}
+                      onClick={() => void handleGenerate()}
+                    >
+                      <Icon icon={Cpu} className="h-5 w-5" />
+                      {generating
+                        ? elapsedSeconds > 0
+                          ? `正在生成讲解… 已用 ${elapsedSeconds}s`
+                          : '正在生成讲解…'
+                        : '生成本节讲解'}
+                    </Button>
+                    {generating && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        data-testid="explainer-cancel-generate"
+                        className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                        onClick={handleCancelGenerate}
+                      >
+                        取消生成
+                      </Button>
+                    )}
+                  </>
                 )}
                 {modelPending && (
                   <span role="status" data-testid="explainer-model-loading" className="text-xs text-[var(--secondary)]">
@@ -1088,6 +1159,8 @@ export function ThreadExplainPane({
               textAlternative={mainDegradation.textAlternative}
               visualization={doc.visualization ?? null}
               noMaterial={noMaterial}
+              onCancelGenerate={handleCancelGenerate}
+              elapsedSeconds={elapsedSeconds}
               iframeRef={mainIframeRef}
               onAppendToNote={onAppendToNote}
               onRegenerate={modelBlocked ? undefined : () => void handleGenerate({ regenerate: true })}

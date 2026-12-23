@@ -209,6 +209,10 @@
 }
 
 .concept-map-node-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   font-size: var(--text-xs);
   font-weight: 600;
   line-height: 16px;

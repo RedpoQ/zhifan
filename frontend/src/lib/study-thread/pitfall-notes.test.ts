@@ -88,4 +88,14 @@ describe('pitfall-notes（坑点笔记正文的唯一解析规则）', () => {
     expect(displayUserAgentMessage(prompt)).toBe(NOTE_QUIZ_BUBBLE_DISPLAY)
     expect(displayUserAgentMessage('为什么相关性不能推因果？')).toBe('为什么相关性不能推因果？')
   })
+
+  it('纯 Markdown 标题块不计为坑点条目，删除其余条目时按原块定位', () => {
+    const body = ['# 链式法则', '', '- 局部导数连乘容易消失', '', '# 残差连接', '', '- 提供直达梯度通道'].join('\n')
+    const entries = parsePitfallEntries(body)
+    expect(entries.map((entry) => entry.text)).toEqual(['局部导数连乘容易消失', '提供直达梯度通道'])
+    const afterRemove = removePitfallEntry(body, entries[0]!.id)
+    expect(afterRemove).toContain('# 链式法则')
+    expect(afterRemove).not.toContain('局部导数连乘容易消失')
+    expect(afterRemove).toContain('提供直达梯度通道')
+  })
 })

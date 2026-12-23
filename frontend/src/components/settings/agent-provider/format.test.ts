@@ -76,6 +76,22 @@ describe('describeConnectionTest', () => {
     ).toBe('已就绪 · 对话 HTTP 200 · 耗时 321ms · 获取到 2 个模型')
   })
 
+  it('shows separate chat latency instead of misreporting /models latency', () => {
+    expect(
+      describeConnectionTest({
+        reachable: true,
+        httpStatus: 200,
+        latencyMs: 5,
+        chatLatencyMs: 3710,
+        modelIds: ['a', 'b'],
+        message: '',
+        chatVerified: true,
+        chatHttpStatus: 200,
+        chatMessage: 'HTTP 200，对话可用',
+      }),
+    ).toBe('已就绪 · 对话 HTTP 200 · 对话耗时 3710ms · 列表 5ms · 获取到 2 个模型')
+  })
+
   it('does not call a readable list but refused chat "ready"', () => {
     const text = describeConnectionTest({
       reachable: true,
