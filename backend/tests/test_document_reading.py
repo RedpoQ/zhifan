@@ -378,3 +378,70 @@ def test_unknown_section_anchor_is_rejected_without_reading(tmp_path, anchor):
     assert missing_document.status_code == 404
     assert missing_document.json()["detail"]["code"] == "READING_ANCHOR_NOT_FOUND"
     assert client.get(f"/api/documents/{document_id}/reading").status_code == 422
+
+
+def test_one_retained_revision_is_parsed_once_per_read(tmp_path, monkeypatch):
+    """N retained units of one revision must not parse the sidecar N times.
+
+    Re-parsing a document keeps its old units pointing at one revision directory.
+    Checking readability per unit used to read `metadata.json` and parse the whole
+    `chunks.jsonl` again for every unit of that revision.
+    """
+    from app.services import document_reading as reading
+
+    directory = tmp_path / "rev-1"
+    directory.mkdir()
+    (directory / "metadata.json").write_text(
+        json.dumps({"title": "资料", "fileName": "a.md"}), encoding="utf-8"
+    )
+    rows = [
+        {
+            "id": chunk_id,
+            "documentId": "doc-1",
+            "contentRevisionId": "rev-1",
+            "content": text,
+            "section": None,
+        }
+        for chunk_id, text in (("c1", "abc"), ("c2", "def"))
+    ]
+    (directory / "chunks.jsonl").write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+    parsed_revisions: list[str] = []
+
+    def directory_for(_document_id, revision, _file_path):
+        parsed_revisions.append(revision)
+        return directory
+
+    monkeypatch.setattr(reading, "_revision_sidecar_directory", directory_for)
+    monkeypatch.setattr(
+        reading,
+        "get_chunk_sources",
+        lambda _document_id, _revision, chunk_id, **_kwargs: {
+            "status": "RESOLVED",
+            "sources": [
+                {
+                    "blockId": f"block-{chunk_id}",
+                    "chunkCharRange": [0, 3],
+                    "blockCharRange": [0, 3],
+                    "locator": {"format": "md", "chunkId": chunk_id},
+                    "quoteSha256": chunk_id,
+                }
+            ],
+        },
+    )
+    cache: dict = {}
+
+    for chunk_id in ("c1", "c2"):
+        refs = json.dumps([{"chunkId": chunk_id}])
+        assert reading.revision_blocks_are_readable(
+            "doc-1", "rev-1", refs, "/a.md", tmp_path, cache
+        )
+
+    assert parsed_revisions == ["rev-1"]
+    missing = json.dumps([{"chunkId": "missing"}])
+    assert not reading.revision_blocks_are_readable(
+        "doc-1", "rev-1", missing, "/a.md", tmp_path, cache
+    )
+    assert parsed_revisions == ["rev-1"]

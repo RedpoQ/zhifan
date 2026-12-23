@@ -2,16 +2,25 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES
-from app.services import document_reading, fsrs_card_service
+from app.services import (
+    document_reading,
+    fsrs_card_service,
+    projection_identity,
+    today_needs_review,
+)
 from app.storage import fsrs_repository
 from app.storage.database import readonly_connection
 from app.storage.repositories import get_document, get_learning_unit
+
+if TYPE_CHECKING:
+    from app.services.release_projection_service import TodayReviews
 
 RecoveryReason = Literal["MATERIAL_CONTENT_CHANGED", "SOURCE_NOT_READABLE"]
 ComparisonCache = dict[
@@ -74,7 +83,10 @@ def _connection_database_path(conn: sqlite3.Connection) -> Path | None:
 
 
 def _unit_revision_readable(
-    conn: sqlite3.Connection, unit: Any, document: Any
+    conn: sqlite3.Connection,
+    unit: Any,
+    document: Any,
+    cache: document_reading.SidecarCache | None = None,
 ) -> bool:
     db_path = _connection_database_path(conn)
     if db_path is None:
@@ -85,6 +97,7 @@ def _unit_revision_readable(
         str(unit["source_refs_json"] or "[]"),
         str(document["file_path"]),
         db_path,
+        cache,
     )
 
 
@@ -104,6 +117,7 @@ def unit_review_state(
     *,
     comparison_cache: ComparisonCache | None = None,
     resolve_readability: bool = True,
+    readability_cache: document_reading.SidecarCache | None = None,
 ) -> UnitReviewState:
     unit = get_learning_unit(conn, learning_unit_id)
     if unit is None or unit["status"] in HIDDEN_UNIT_STATUSES:
@@ -133,7 +147,7 @@ def unit_review_state(
     else:
         reason = "SOURCE_NOT_READABLE"
     can_read = (
-        _unit_revision_readable(conn, unit, document)
+        _unit_revision_readable(conn, unit, document, readability_cache)
         if resolve_readability
         else False
     )
@@ -267,6 +281,136 @@ def read_recoverable_review_card(
             due_at=str(card["due_at"]),
             state=state,
         )
+
+
+def queue_tokens(
+    *,
+    ranked: Sequence[tuple],
+    recoverable: Sequence[RecoverableReview],
+    needs_review: Sequence[Any],
+) -> list[dict[str, Any]]:
+    """The identity of every row the queue read consumed, reported or not.
+
+    ``ranked`` and ``recoverable_slots`` are the sets the read built before the
+    daily capacity cut, so a card that the page never shows still moves the
+    fingerprint: dropping it changes ``deferred_reason`` and ``remaining_today``,
+    and a stamp that ignored it would report "same inputs" for two different
+    reads. Each due token also carries the rank the page was cut on: the cut is
+    ``ranked[:capacity]``, so a card that outranks another moves the page
+    membership without changing any of its own fields. Titles, unit titles and
+    prompt summaries stay out; a written title must never move a fingerprint.
+
+    ``needs_review`` is the one surface that arrives already cut to its page by
+    its owner (``today_needs_review``) and has no daily capacity of its own, so
+    its tokens describe that page; unlike the due rows, a hidden extra item
+    changes nothing else in the payload.
+    """
+    tokens: list[dict[str, Any]] = [
+        {
+            "kind": "due",
+            "priority": priority,
+            "cardId": due.card_id,
+            "targetKind": due.target_kind,
+            "learningUnitId": due.learning_unit_id,
+            "objectiveVersionId": due.objective_version_id,
+            "dueAt": due.due_at,
+            "materialState": due.material_state,
+            "coverage": (
+                None
+                if due.coverage is None
+                else projection_identity.digest(due.coverage)
+            ),
+        }
+        for priority, _due_at, _card_id, due in ranked
+    ]
+    tokens.extend(
+        {
+            "kind": "recoverable",
+            "cardId": entry.card_id,
+            "learningUnitId": entry.learning_unit_id,
+            "dueAt": entry.due_at,
+            "contentRevisionId": entry.content_revision_id,
+            "reason": entry.reason,
+            "canRead": entry.can_read,
+        }
+        for entry in recoverable
+    )
+    tokens.extend(
+        {
+            "kind": "needs_review",
+            "threadId": entry.thread_id,
+            "itemId": entry.item_id,
+            "lastRevealedAt": entry.last_revealed_at,
+        }
+        for entry in needs_review
+    )
+    return tokens
+
+
+def assemble_today_queue(
+    conn: sqlite3.Connection,
+    *,
+    ranked: Sequence[tuple],
+    recoverable_slots: Sequence[tuple],
+    comparison_cache: ComparisonCache,
+    reviewed_count: int,
+    limit: int,
+    now: datetime,
+) -> TodayReviews:
+    """Cut the ranked rows to the daily page and stamp the read as one identity.
+
+    The cut lives here rather than beside the ranking because the page and its
+    fingerprint have to be decided together: a caller that trimmed afterwards
+    would publish a stamp describing rows it had already thrown away.
+    """
+    from app.services import release_projection_service as service
+
+    capacity = max(0, min(limit, service.DAILY_REVIEW_LIMIT) - reviewed_count)
+    window = max(0, min(limit, service.DAILY_REVIEW_LIMIT))
+    items = [row[3] for row in ranked[:capacity]]
+    ordered_slots = sorted(recoverable_slots, key=lambda item: (item[0], item[1]))
+    readability_cache: document_reading.SidecarCache = {}
+    consumed_recoverable = [
+        recoverable_review(
+            conn, card_id=card_id, unit_id=unit_id, unit_title=unit_title,
+            due_at=due_at,
+            state=unit_review_state(
+                conn,
+                unit_id,
+                comparison_cache=comparison_cache,
+                readability_cache=readability_cache,
+            ),
+        )
+        for due_at, card_id, unit_id, unit_title in ordered_slots
+    ]
+    recoverable = consumed_recoverable[:window]
+    needs_review = today_needs_review.read_today_needs_review(conn, limit=limit)
+    identity = projection_identity.descriptor(
+        kind="release_today_queue",
+        version=service.TodayReviews.QUEUE_PROJECTION_VERSION,
+        identity=queue_tokens(
+            ranked=ranked,
+            recoverable=consumed_recoverable,
+            needs_review=needs_review,
+        ),
+        as_of=now.astimezone(UTC).isoformat(),
+        scope={
+            "limit": limit,
+            "capacity": capacity,
+            "reviewedCount": reviewed_count,
+            "eligibleDue": len(ranked),
+            "recoverableConsumed": len(ordered_slots),
+            "reported": len(items) + len(recoverable) + len(needs_review),
+        },
+    )
+    return service.TodayReviews(
+        items,
+        len(items),
+        "daily_limit" if len(ranked) > capacity else None,
+        identity,
+        recoverable,
+        needs_review,
+    )
 
 
 def read_today_reviews(

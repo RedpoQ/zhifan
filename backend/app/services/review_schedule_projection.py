@@ -21,19 +21,28 @@ Boundaries:
   as zero due items, and a failed read never renders as "nothing due";
 * nothing is copied into FSRS, no second persistent queue is created, and no
   schedule row is written, reopened or rewritten. Returns a fresh read only
-  (ARCHITECTURE_CONTRACT §6).
+  (ARCHITECTURE_CONTRACT §6);
+* the response carries an ``identity`` descriptor (``projection_identity``) next
+  to the items; it covers the schedule rows read **and** the source sessions read
+  for them, because ``sessionState`` / ``title`` / ``threadId`` come from those
+  sessions. ``PROJECTION_VERSION`` is bumped when the classification or the
+  shape changes meaning, so two reads of two versions never compare equal even
+  when their rows happen to match.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.services import review_session_service
+from app.services import projection_identity, review_session_service
 from app.services.review_session_service import ReviewSessionError
 from app.storage.database import get_readonly_connection
 from app.storage.study_thread_repository import thread_id_for_review_session
+
+PROJECTION_VERSION = "review_schedule_projection_v1"
 
 #: The only schedule state the desk may show. ``deferred`` / ``ignored`` /
 #: ``reviewed`` are explicit decisions recorded in the schedule itself; the desk
@@ -48,8 +57,60 @@ READY = "ready"
 MISSING = "missing"
 
 DEFAULT_LIMIT = 20
+READ_WINDOW = 200
 
 _STATUS_ORDER = {DUE: 0, FUTURE: 1, UNKNOWN: 2}
+BUCKETS = (DUE, FUTURE, UNKNOWN)
+
+
+def _identity_token(row: dict[str, Any]) -> dict[str, Any]:
+    """The stored facts a reading of this schedule can be traced to.
+
+    No title, no session title, no display field: the desk renders text, the
+    stamp identifies rows and their revisions.
+    """
+    return {
+        "scheduleId": row["id"],
+        "revision": row["revision"],
+        "dueAt": row["dueAt"],
+        "state": row["state"],
+        "sessionId": row["sessionId"],
+        "scopeKind": row["scopeKind"],
+    }
+
+
+def _source_tokens(
+    source_cache: Mapping[str, tuple[dict[str, Any] | None, str, str | None]],
+) -> list[dict[str, Any]]:
+    """The identity of every session the desk read on behalf of those rows.
+
+    ``sessionState`` and ``title`` come from the session, and ``threadId`` from
+    the binding of that session, so the session's revision is an input of this
+    read. A rename changes a rendered title and leaves the revision alone, which
+    is why the token carries the revision and not the title.
+    """
+    return [
+        {
+            "kind": "source",
+            "sessionId": session_id,
+            "revision": None if session is None else session["revision"],
+            "threadId": thread_id,
+        }
+        for session_id, (session, _status, thread_id) in source_cache.items()
+    ]
+
+
+def _bucket_counts(items: list[dict[str, Any]]) -> dict[str, int]:
+    """Buckets over the page that is actually returned, not over everything read.
+
+    ``total`` carries the count before ``limit`` truncation, inside the
+    ``READ_WINDOW`` rows this projection reads, so a caller that needs today's
+    whole due set reads ``total`` instead of adding these up.
+    """
+    counts = dict.fromkeys(BUCKETS, 0)
+    for item in items:
+        counts[item["dueStatus"]] += 1
+    return counts
 
 
 def _instant(value: str | None) -> datetime | None:
@@ -138,7 +199,7 @@ def read_today_checks(
     current = (datetime.now(UTC) if now is None else now).astimezone(UTC)
     clamped_limit = max(1, min(int(limit), 200))
     rows = review_session_service.list_schedules(
-        db_path=db_path, states=DESK_STATES, limit=200
+        db_path=db_path, states=DESK_STATES, limit=READ_WINDOW
     )
 
     items: list[dict[str, Any]] = []
@@ -201,4 +262,21 @@ def read_today_checks(
             item["scheduleId"],
         )
     )
-    return {"items": items[:clamped_limit]}
+    shown = items[:clamped_limit]
+    identity = projection_identity.descriptor(
+        kind="review_schedule",
+        version=PROJECTION_VERSION,
+        identity=[_identity_token(row) for row in rows] + _source_tokens(source_cache),
+        as_of=current.isoformat(),
+        scope={
+            "limit": clamped_limit,
+            "window": READ_WINDOW,
+            "states": list(DESK_STATES),
+        },
+    )
+    return {
+        **identity,
+        "counts": _bucket_counts(shown),
+        "total": len(items),
+        "items": shown,
+    }

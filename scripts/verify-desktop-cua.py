@@ -115,7 +115,7 @@ def _counted_reviews(ctx, card_id: str, now: datetime) -> list[dict]:
     answer is learning and files nothing there, so it does not spend the day's
     review quota. A row with ``counts_toward_daily_limit = 1`` is what
     ``reviewed_release_targets_since`` counts, and that set is what keeps a target
-    off the rest of today's queue (``_select_today_reviews``) and what
+    off the rest of today's queue (``select_today_reviews_in_connection``) and what
     ``review_card_eligible_in_connection`` re-checks before the next submission.
     """
     midnight = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
