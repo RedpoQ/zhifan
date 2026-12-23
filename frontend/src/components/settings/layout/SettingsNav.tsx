@@ -50,9 +50,19 @@ export function SettingsNav({ activeSection }: SettingsNavProps) {
       data-testid="settings-nav"
       className="flex shrink-0 flex-col border-b border-[var(--border)] bg-[var(--desk-sidebar,var(--surface))] md:w-[206px] md:border-b-0 md:border-r"
     >
+      <div className="shrink-0 border-b border-[var(--border-soft)] px-2 py-2 md:border-0 md:pb-1">
+        <Link
+          to={returnTo}
+          data-testid="settings-back-to-workspace"
+          className="inline-flex min-h-9 items-center gap-2 whitespace-nowrap rounded-control px-3 py-2 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] md:flex"
+        >
+          <Icon icon={ArrowLeft} />
+          返回工作台
+        </Link>
+      </div>
       <nav
         aria-label="设置分类"
-        className="flex min-w-0 justify-between gap-1 overflow-x-auto px-3 py-2 sm:justify-start md:flex-none md:flex-col md:overflow-x-visible md:px-1.5 md:pt-1"
+        className="flex min-w-0 justify-between gap-1 overflow-x-auto px-3 py-2 sm:justify-start md:flex-none md:flex-col md:overflow-x-visible md:px-2 md:pt-1"
       >
         {SETTINGS_SECTIONS.map((section) => {
           const active = section.id === activeSection
@@ -71,22 +81,12 @@ export function SettingsNav({ activeSection }: SettingsNavProps) {
                   : 'border border-transparent text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]',
               )}
             >
-              <Icon icon={SectionIcon} className={cn('hidden md:inline-flex', active && 'text-[var(--primary)]')} />
+              <Icon icon={SectionIcon} className={cn('inline-flex size-4', active && 'text-[var(--primary)]')} iconClassName="size-4" />
               {section.label}
             </Link>
           )
         })}
       </nav>
-      <div className="order-first shrink-0 border-b border-[var(--border-soft)] px-2 py-2 md:border-0 md:pb-1">
-        <Link
-          to={returnTo}
-          data-testid="settings-back-to-workspace"
-          className="inline-flex min-h-9 items-center gap-2 whitespace-nowrap rounded-control px-3 py-2 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] md:flex"
-        >
-          <Icon icon={ArrowLeft} />
-          返回工作台
-        </Link>
-      </div>
     </aside>
   )
 }

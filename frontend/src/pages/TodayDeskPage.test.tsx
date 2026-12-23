@@ -1399,7 +1399,7 @@ describe('首页推荐线程续学进度与落点（#949）', () => {
     renderTodayDesk()
 
     const hero = await screen.findByRole('region', { name: '现在先做' })
-    expect(hero.textContent).toContain('这条学习记录还没有断点或下一步。')
+    expect(hero.textContent).toContain('还没有记录断点，进入后可继续阅读或记下问题。')
     expect(hero.textContent).not.toContain('来自最近的一条学习记录')
   })
 

@@ -1,12 +1,48 @@
-.concept-map-stage {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 960 / 560;
-  min-height: 320px;
+.concept-map-shell {
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   border-radius: var(--radius-card);
   border: 1px solid var(--border-soft);
   background: var(--paper);
+}
+
+.concept-map-stage {
+  position: relative;
+  width: 100%;
+  min-height: 360px;
+  aspect-ratio: 960 / 560;
+  overflow: hidden;
+  background: var(--paper);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.concept-map-stage[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.concept-map-viewport {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  transition: transform var(--duration-micro) var(--ease-desktop);
+}
+
+.concept-map-stage[data-dragging="true"] .concept-map-viewport {
+  transition: none;
+}
+
+.concept-map-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  max-width: calc(100vh * 960 / 560);
+  aspect-ratio: 960 / 560;
 }
 
 .concept-map-edges {
@@ -16,9 +52,31 @@
   height: 100%;
 }
 
+.concept-map-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-bg);
+  padding: 8px 12px;
+}
+
 .concept-map-relation {
   cursor: pointer;
   outline: none;
+  transition: opacity var(--duration-micro) var(--ease-desktop);
+}
+
+.concept-map-relation[data-hop="dimmed"] {
+  opacity: 0.4;
+}
+
+.concept-map-relation-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
 }
 
 .concept-map-relation-path {
@@ -26,24 +84,24 @@
   stroke: var(--field-border);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
+  transition: stroke-opacity var(--duration-micro) var(--ease-desktop), stroke-width var(--duration-micro) var(--ease-desktop);
 }
 
 .concept-map-relation--unconfirmed .concept-map-relation-path {
-  stroke-dasharray: 7 5;
-  stroke: var(--warning-text, var(--secondary));
+  stroke-dasharray: 6 4;
 }
 
-/* Stable tone per relation type; the data attribute is the assertion surface. */
+/* Neutral non-red/green tones per relation type */
 .concept-map-relation--prerequisite .concept-map-relation-path {
   stroke: var(--primary);
 }
 
 .concept-map-relation--contrast .concept-map-relation-path {
-  stroke: var(--warning-text, var(--secondary));
+  stroke: var(--warning-text);
 }
 
 .concept-map-relation--association .concept-map-relation-path {
-  stroke: var(--success-text);
+  stroke: var(--info-text);
 }
 
 .concept-map-relation--co_occurrence .concept-map-relation-path {
@@ -51,76 +109,92 @@
 }
 
 .concept-map-relation--other .concept-map-relation-path {
-  stroke: var(--border-strong, var(--field-border));
+  stroke: var(--border-strong);
+}
+
+.concept-map-relation:hover .concept-map-relation-path,
+.concept-map-relation:focus-visible .concept-map-relation-path,
+.concept-map-relation[data-selected="true"] .concept-map-relation-path,
+.concept-map-relation[data-hop="incident"] .concept-map-relation-path {
+  stroke-width: 2.5;
 }
 
 .concept-map-relation:focus-visible .concept-map-relation-path {
-  stroke: var(--primary);
-  stroke-width: 2.25;
+  stroke: var(--ring);
 }
 
 .concept-map-relation[data-selected="true"] .concept-map-relation-path {
   stroke: var(--primary);
-  stroke-width: 2.25;
 }
 
-.concept-map-relation-label {
+.concept-map-relation-pill {
+  pointer-events: none;
+}
+
+.concept-map-relation-pill-bg {
+  fill: var(--panel-bg);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.concept-map-relation-pill-text {
   fill: var(--ink);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
 }
 
-.concept-map-relation-meta {
-  fill: var(--secondary);
-  font-size: 12px;
-}
-
-.concept-map-relation--unconfirmed .concept-map-relation-meta {
-  fill: var(--warning-text, var(--secondary));
-}
-
-.concept-map-relation-type {
-  fill: var(--ink);
-  font-size: 11px;
-  font-weight: 600;
-  paint-order: stroke;
-  stroke: var(--paper);
-  stroke-width: 3px;
-}
-
-.concept-map-relation[data-relation-type-tone="prerequisite"] .concept-map-relation-type {
+.concept-map-relation-pill-text--prerequisite {
   fill: var(--primary);
 }
 
-.concept-map-relation[data-relation-type-tone="contrast"] .concept-map-relation-type {
-  fill: var(--warning-text, var(--secondary));
+.concept-map-relation-pill-text--contrast {
+  fill: var(--warning-text);
 }
 
-.concept-map-relation[data-relation-type-tone="association"] .concept-map-relation-type {
-  fill: var(--success-text);
+.concept-map-relation-pill-text--association {
+  fill: var(--info-text);
 }
 
 .concept-map-node {
   position: absolute;
   display: flex;
-  max-width: 180px;
-  min-width: 110px;
+  max-width: 184px;
+  min-width: 112px;
   transform: translate(-50%, -50%);
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border-strong, var(--field-border));
+  border: 1px solid var(--border-strong);
   background: var(--panel-bg);
-  padding: 8px 10px;
+  padding: 8px 12px;
   text-align: left;
   color: var(--ink);
   box-shadow: var(--shadow-card, none);
   cursor: pointer;
+  transition: opacity var(--duration-micro) var(--ease-desktop), border-color var(--duration-micro) var(--ease-desktop), background-color var(--duration-micro) var(--ease-desktop);
 }
 
 .concept-map-node[data-confirmed="false"] {
   border-style: dashed;
-  border-color: var(--warning-text, var(--border-strong, var(--field-border)));
+  border-color: var(--field-border);
+}
+
+.concept-map-node[data-uncertainty-tone="unknown"],
+.concept-map-node[data-uncertainty-tone="unavailable"] {
+  border-style: dotted;
+  border-color: var(--border-strong);
+}
+
+.concept-map-node[data-hop="dimmed"] {
+  opacity: 0.62;
+}
+
+:root[data-theme="ink"] .concept-map-node[data-hop="dimmed"] {
+  opacity: 0.72;
+}
+
+.concept-map-node[data-hop="neighbor"] {
+  border-color: var(--info-text);
 }
 
 .concept-map-node[data-selected="true"],
@@ -132,78 +206,160 @@
 .concept-map-node[data-focused="true"] {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
-  box-shadow: var(--shadow-card, none);
-}
-
-.concept-map-node[data-uncertainty-tone="unknown"],
-.concept-map-node[data-uncertainty-tone="unavailable"] {
-  border-style: dotted;
 }
 
 .concept-map-node-label {
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
+  line-height: 16px;
   overflow-wrap: anywhere;
 }
 
 .concept-map-node-meta {
   color: var(--secondary);
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  white-space: nowrap;
 }
 
-.concept-map-node-state {
+/* Layer 1: Learning state pills — neutral palette, zero red/green mastery coding */
+.concept-map-state-pill {
+  display: inline-flex;
   align-self: flex-start;
-  border: 1px solid var(--border);
+  align-items: center;
+  gap: 4px;
   border-radius: 999px;
+  border: 1px solid transparent;
+  padding: 2px 8px;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  font-weight: 500;
+}
+
+.concept-map-state-pill--untouched {
   background: var(--surface-soft);
-  padding: 1px 6px;
   color: var(--secondary);
-  font-size: 11px;
-  line-height: 1.4;
 }
 
-.concept-map-node[data-overlay-state="touched"] .concept-map-node-state {
-  border-color: var(--success-text);
-  color: var(--success-text);
+.concept-map-state-pill--touched {
+  background: var(--surface-container);
+  color: var(--ink);
 }
 
-.concept-map-node[data-overlay-state="learning"] .concept-map-node-state {
-  border-color: var(--primary);
-  color: var(--primary);
+.concept-map-state-pill--learning {
+  background: var(--info-bg);
+  color: var(--info-text);
 }
 
-.concept-map-node[data-overlay-state="difficulty"] .concept-map-node-state {
-  border-color: var(--error-text);
-  color: var(--error-text);
+.concept-map-state-pill--difficulty {
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
-.concept-map-node[data-overlay-state="untouched"] .concept-map-node-state {
-  border-style: dashed;
-  border-color: var(--border-strong, var(--field-border));
-}
-
-.concept-map-node[data-overlay-state="unavailable"] .concept-map-node-state {
+.concept-map-state-pill--unavailable {
   border-style: dotted;
-  border-color: var(--border-strong, var(--field-border));
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--secondary);
+}
+
+/* Layer 2: Trust / confirmation chips */
+.concept-map-trust-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  padding: 2px 8px;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.concept-map-trust-chip--unconfirmed {
+  border-style: dashed;
+  border-color: var(--field-border);
+  color: var(--secondary);
+}
+
+.concept-map-trust-chip--unknown,
+.concept-map-trust-chip--unavailable {
+  border-style: dotted;
+  border-color: var(--border-strong);
   color: var(--secondary);
 }
 
 .concept-map-node-uncertainty {
   align-self: flex-start;
-  border: 1px dotted var(--warning-text, var(--border));
+  border: 1px dotted var(--border-strong);
   border-radius: 999px;
-  padding: 1px 6px;
-  color: var(--warning-text, var(--secondary));
-  font-size: 11px;
-  line-height: 1.4;
+  padding: 2px 8px;
+  color: var(--secondary);
+  font-size: var(--text-xs);
+  line-height: 16px;
+}
+
+/* Layer 3: Source type dots and badges */
+.concept-map-source-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+.concept-map-source-dot--material {
+  background: var(--primary);
+}
+
+.concept-map-source-dot--note {
+  background: var(--info-text);
+}
+
+.concept-map-source-dot--inference {
+  background: var(--warning-text);
+}
+
+.concept-map-source-dot--record {
+  background: var(--secondary);
+}
+
+.concept-map-source-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  font-weight: 500;
+  background: var(--panel-bg);
+  color: var(--secondary);
+}
+
+.concept-map-source-badge--material {
+  color: var(--primary);
+}
+
+.concept-map-source-badge--note {
+  color: var(--info-text);
+}
+
+.concept-map-source-badge--inference {
+  color: var(--warning-text);
+}
+
+.concept-map-source-badge--stale {
+  color: var(--secondary);
+  border: 1px dotted var(--border-strong);
 }
 
 .concept-map-relation-type-chip {
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--panel-bg);
-  padding: 1px 8px;
+  padding: 2px 8px;
+  font-size: var(--text-xs);
+  line-height: 16px;
 }
 
 .concept-map-relation-type-chip--prerequisite {
@@ -217,11 +373,43 @@
 }
 
 .concept-map-relation-type-chip--association {
-  border-color: var(--success-text);
-  color: var(--success-text);
+  border-color: var(--info-border);
+  color: var(--info-text);
 }
 
 .concept-map-relation-type-chip--co_occurrence {
   border-color: var(--field-border);
   color: var(--secondary);
+}
+
+/* Responsive overlay drawer (760px–1023px) */
+.concept-map-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  justify-content: flex-end;
+  background: color-mix(in srgb, var(--ink) 24%, transparent);
+  transition: opacity var(--duration-panel) var(--ease-desktop);
+}
+
+.concept-map-drawer-panel {
+  width: min(360px, 92vw);
+  height: 100%;
+  overflow-y: auto;
+  background: var(--panel-bg);
+  box-shadow: var(--shadow-panel);
+  padding: 16px;
+  transition: transform var(--duration-panel) var(--ease-desktop);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .concept-map-viewport,
+  .concept-map-relation,
+  .concept-map-relation-path,
+  .concept-map-node,
+  .concept-map-drawer-backdrop,
+  .concept-map-drawer-panel {
+    transition: none;
+  }
 }

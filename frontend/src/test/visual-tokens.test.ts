@@ -184,7 +184,6 @@ const SPACING_ALLOWED_GROUPS: Array<{ reason: string; files: Record<string, numb
       'components/layout/CoachRecommendations.tsx': 6,
       'components/settings/agent-provider/AgentProviderSettings.tsx': 8,
       'components/settings/agent-provider/ProviderModelEditor.tsx': 1,
-      'components/settings/layout/SettingsNav.tsx': 1,
     },
   },
   {

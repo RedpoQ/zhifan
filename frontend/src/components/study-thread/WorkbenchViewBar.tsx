@@ -5,7 +5,7 @@
  * 文案与快捷键数字**不在这里定义**（`lib/study-thread/workbench-view.ts` 是唯一所有者）。
  * 「导图」在现有视图旁打开项目导图。
  */
-import { GitBranch } from 'lucide-react'
+import { ListTree } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -104,7 +104,7 @@ export function WorkbenchViewBar({
                   id={`workbench-view-status-${spec.id}`}
                   data-testid={`workbench-view-status-${spec.id}`}
                   data-state={status.phase}
-                  className="ml-1 hidden whitespace-nowrap text-[var(--muted)] @[1080px]:inline"
+                  className="ml-1 hidden whitespace-nowrap text-[var(--muted)] @[760px]:inline"
                 >
                   {status.text}
                 </span>
@@ -123,7 +123,7 @@ export function WorkbenchViewBar({
         data-testid="workbench-view-map"
         className="h-8 min-h-8 shrink-0 gap-1 whitespace-nowrap px-2 text-xs @[720px]:px-3"
       >
-        <Icon icon={GitBranch} className="size-3.5" iconClassName="size-3.5" />
+        <Icon icon={ListTree} className="size-3.5" iconClassName="size-3.5" />
         <span className="hidden @[520px]:inline">导图</span>
       </Button>
     </div>

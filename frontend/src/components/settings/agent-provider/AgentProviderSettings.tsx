@@ -576,7 +576,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
           </Button>
         </div>
       ) : (
-        /* C + A：顶部轻服务商选择条 + 下方全宽单栏配置卡（释放完整 880px 宽度） */
+        /* C + A：顶部轻服务商选择条 + 下方全宽单栏配置卡（释放完整 820px 宽度） */
         <div className={`${SURFACE_SECTION} mt-4 flex flex-col overflow-hidden`}>
           {/* 窄屏折叠下拉选择器 */}
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-soft)] bg-[var(--surface)] p-3 lg:hidden">
@@ -619,7 +619,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
           {/* 桌面宽屏顶部服务商胶囊条（替代占宽度的左侧 220px 目录） */}
           <div
             data-testid="provider-catalog-sidebar"
-            className="hidden flex-col gap-3 border-b border-[var(--border-soft)] bg-[var(--surface)] p-4 lg:flex"
+            className="hidden flex-col gap-2 border-b border-[var(--border-soft)] bg-[var(--surface)] p-3 lg:flex"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-1 items-center gap-2 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--ring)] sm:max-w-xs">
@@ -664,6 +664,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                         <button
                           key={item.key}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => requestSelection(item.key)}
                           className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                           style={{

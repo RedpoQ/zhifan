@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
@@ -60,7 +60,16 @@ function formatCount(value: number | null): string {
 }
 
 function formatBytes(value: number | null): string {
-  return value === null ? '未知' : `${NUMBER.format(value)} 字节`
+  if (value === null) return '未知'
+  if (value < 1024) return `${NUMBER.format(value)} 字节`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function formatBytesDetailed(value: number | null): string {
+  if (value === null) return '未知'
+  if (value < 1024) return `${NUMBER.format(value)} 字节`
+  return `${formatBytes(value)}（${NUMBER.format(value)} 字节）`
 }
 
 function formatVersion(value: number | null): string {
@@ -187,7 +196,7 @@ export function BackupsCard() {
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className={SUBSECTION_TITLE}>备份</h3>
+          <h2 className={SUBSECTION_TITLE}>备份</h2>
           <p className={DESCRIPTION}>
             将学习数据与已导入资料原件一起复制到本机备份目录；仅保存在本地，不会自动清理。只有点击「创建备份」或确认「恢复」时才会写入。
           </p>
@@ -384,36 +393,75 @@ function BackupRow({
         </Button>
       </div>
       {confirming ? (
-        <div
-          role="group"
-          aria-label={`确认恢复 ${entry.snapshotId}`}
-          data-testid={`backups-restore-confirm-${entry.snapshotId}`}
-          className={`${SURFACE_BLOCK} mt-2 w-full px-4 py-3 text-sm text-[var(--secondary)]`}
-        >
-          <p className="text-[var(--ink)]">
-            恢复会覆盖当前数据：学习数据与资料会被这份备份替换，备份之后新增或修改的内容会丢失，且不能撤销。
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Button
-              variant="primary"
-              onClick={onConfirmRestore}
-              disabled={disabled}
-              aria-busy={restoring}
-              data-testid="backups-restore-confirm"
-            >
-              {restoring ? '正在恢复…' : '确认恢复'}
-            </Button>
-            <Button
-              onClick={onCancelRestore}
-              disabled={disabled}
-              data-testid="backups-restore-cancel"
-            >
-              取消
-            </Button>
-          </div>
-        </div>
+        <BackupRestoreConfirm
+          snapshotId={entry.snapshotId}
+          disabled={disabled}
+          restoring={restoring}
+          onConfirmRestore={onConfirmRestore}
+          onCancelRestore={onCancelRestore}
+        />
       ) : null}
     </li>
+  )
+}
+
+function BackupRestoreConfirm({
+  snapshotId,
+  disabled,
+  restoring,
+  onConfirmRestore,
+  onCancelRestore,
+}: {
+  snapshotId: string
+  disabled: boolean
+  restoring: boolean
+  onConfirmRestore: () => void
+  onCancelRestore: () => void
+}) {
+  const cancelRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    cancelRef.current?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !restoring) {
+        event.preventDefault()
+        onCancelRestore()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onCancelRestore, restoring])
+
+  return (
+    <div
+      role="group"
+      aria-label={`确认恢复 ${snapshotId}`}
+      data-testid={`backups-restore-confirm-${snapshotId}`}
+      className={`${SURFACE_BLOCK} mt-2 w-full px-4 py-3 text-sm text-[var(--secondary)]`}
+    >
+      <p className="text-[var(--ink)]">
+        恢复会覆盖当前数据：学习数据与资料会被这份备份替换，备份之后新增或修改的内容会丢失，且不能撤销。
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button
+          variant="destructive"
+          onClick={onConfirmRestore}
+          disabled={disabled}
+          aria-busy={restoring}
+          data-testid="backups-restore-confirm"
+        >
+          {restoring ? '正在恢复…' : '确认恢复'}
+        </Button>
+        <Button
+          ref={cancelRef}
+          onClick={onCancelRestore}
+          disabled={disabled}
+          data-testid="backups-restore-cancel"
+        >
+          取消
+        </Button>
+      </div>
+    </div>
   )
 }
 
@@ -427,7 +475,7 @@ function BackupDetailBlock({ detail }: { detail: BackupDetail }) {
       <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
         <Fact label="备份时间" value={detail.createdAt ?? '未知'} />
         <Fact label="文件数" value={formatCount(detail.fileCount)} />
-        <Fact label="总字节" value={formatBytes(detail.totalBytes)} />
+        <Fact label="总字节" value={formatBytesDetailed(detail.totalBytes)} />
         <Fact
           label="校验结论"
           value={

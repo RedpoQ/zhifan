@@ -166,14 +166,14 @@ function threadActionBasis(thread: StudyThreadSummary | undefined): string {
   const checkpoint = thread?.checkpointSummary?.trim()
   if (checkpoint) return `上次断点：${checkpoint}`
   const next = thread?.nextAction?.trim()
-  if (next) return `线程里写下的下一步：${next}`
-  return '这条学习记录还没有断点或下一步。'
+  if (next) return `已记下的下一步：${next}`
+  return '还没有记录断点，进入后可继续阅读或记下问题。'
 }
 
 function threadActionCompletion(thread: StudyThreadSummary | undefined): string {
   const next = thread?.nextAction?.trim()
   if (next) return `完成这一步：${next}`
-  return '打开这条学习记录，写下新的进展或下一步。'
+  return '写下新的进展或下一步。'
 }
 
 function practiceActionCompletion(
@@ -745,7 +745,9 @@ export function TodayDeskPage() {
           </div>
           <div className="space-y-1">
             <h2 className="text-xl font-semibold leading-7 text-[var(--ink)]" aria-live="polite">{suggestion.title}</h2>
-            <p className="whitespace-pre-wrap text-base leading-6 text-[var(--ink)]">{suggestion.detail}</p>
+            {suggestion.detail && !suggestion.detail.includes(suggestion.title) ? (
+              <p className="whitespace-pre-wrap text-base leading-6 text-[var(--ink)]">{suggestion.detail}</p>
+            ) : null}
           </div>
           <dl className="space-y-2 border-t border-[var(--border-soft)] pt-4 text-sm leading-6">
             {suggestion.selectionBasis && (

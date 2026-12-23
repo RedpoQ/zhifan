@@ -95,7 +95,7 @@ describe('Concept Map source navigation (#1192)', () => {
     ).toMatchObject({
       kind: 'reading',
       status: 'unavailable',
-      statusLabel: '来源不可用',
+      statusLabel: '来源暂不可用',
       to: null,
       actionLabel: null,
     })
@@ -142,19 +142,19 @@ describe('Concept Map source navigation (#1192)', () => {
         { sourceType: 'model_inference', revision: null, locator: {} },
         MOUNTS,
       ),
-    ).toMatchObject({ kind: 'unsupported', status: 'unavailable', reason: expect.stringContaining('模型推断') })
+    ).toMatchObject({ kind: 'unsupported', status: 'unavailable', statusLabel: '仅作线索', reason: expect.stringContaining('系统推断') })
     expect(
       resolveSourceNavigation(
         { sourceType: 'checkpoint', revision: 1, locator: { threadId: 't-1', checkpointId: 'cp-1' } },
         MOUNTS,
       ),
-    ).toMatchObject({ kind: 'unsupported', status: 'unavailable' })
+    ).toMatchObject({ kind: 'unsupported', status: 'unavailable', statusLabel: '暂不支持直达' })
     expect(
       resolveSourceNavigation(
         { sourceType: 'custom_vendor', revision: 1, locator: { id: 'x' } },
         MOUNTS,
       ),
-    ).toMatchObject({ kind: 'unsupported', status: 'unknown', statusLabel: '来源类型未知' })
+    ).toMatchObject({ kind: 'unsupported', status: 'unknown', statusLabel: '未知来源' })
   })
 
   it('collects unique locatable learning units for the StudyThread action', () => {

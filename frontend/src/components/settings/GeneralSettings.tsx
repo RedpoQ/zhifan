@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
 
 const ROWS = `${SURFACE_GROUP} divide-y divide-[var(--border-soft)]`
 const CHOICES = 'inline-flex shrink-0 gap-1 rounded-control bg-[var(--surface-soft)] p-1 text-xs'
-const CHOICE = 'flex min-h-6 min-w-9 items-center justify-center rounded-[6px] px-2 text-[var(--secondary)] hover:text-[var(--ink)] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--ring)] peer-checked:bg-[var(--panel-bg)] peer-checked:font-semibold peer-checked:text-[var(--ink)] peer-checked:shadow-sm'
+const CHOICE = 'flex min-h-8 min-w-9 items-center justify-center rounded-control px-2 text-[var(--secondary)] hover:text-[var(--ink)] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--ring)] peer-checked:bg-[var(--panel-bg)] peer-checked:font-semibold peer-checked:text-[var(--ink)] peer-checked:shadow-sm'
 
 function SettingsGroup({ title, children, flat = false }: { title: string; children: ReactNode; flat?: boolean }) {
   return (
@@ -58,18 +58,18 @@ function ThemeCards() {
             )}>
               <span
                 aria-hidden="true"
-                className="relative block h-[60px] overflow-hidden rounded-[6px] px-4 pt-3"
+                className="relative block h-[60px] overflow-hidden rounded-control px-4 pt-3"
                 style={
                   option.id === 'system'
-                    ? { background: 'linear-gradient(90deg, #F5F6F8 50%, #14181F 50%)' }
+                    ? { background: 'linear-gradient(90deg, var(--desk-canvas, var(--app-bg)) 50%, var(--inverse-surface) 50%)' }
                     : { backgroundColor: option.swatches.bg }
                 }
               >
                 <span
-                  className="block min-h-12 rounded-t-[6px] px-2 pt-1"
+                  className="block min-h-12 rounded-t-control px-2 pt-1"
                   style={
                     option.id === 'system'
-                      ? { background: 'linear-gradient(90deg, #FFFFFF 50%, #1E242E 50%)', color: option.swatches.accent }
+                      ? { background: 'linear-gradient(90deg, var(--panel-bg) 50%, var(--inverse-surface) 50%)', color: option.swatches.accent }
                       : { backgroundColor: option.swatches.panel, color: option.swatches.accent }
                   }
                 >

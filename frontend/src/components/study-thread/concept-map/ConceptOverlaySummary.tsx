@@ -1,17 +1,20 @@
 import type { ConceptMapOverlayObjective, ConceptOverlay } from '@/lib/clients/study-threads'
-import { SURFACE_BLOCK } from '@/components/ui/surface'
-import { overlayStateLabel } from './concept-map-labels'
+import { Disclosure } from '@/components/ui/collapse'
+import { SURFACE_FLAT } from '@/components/ui/surface'
+import { overlayStateLabel, overlayStateMarker } from './concept-map-labels'
 
-const LEGEND_STATES = ['touched', 'learning', 'difficulty', 'untouched'] as const
+const LEGEND_STATES = ['untouched', 'touched', 'learning', 'difficulty', 'unavailable'] as const
 
 export function ConceptOverlaySummary({
   objective,
   concepts,
+  totalConceptCount,
   limitations,
   stamp,
 }: {
   objective: ConceptMapOverlayObjective
   concepts: readonly ConceptOverlay[]
+  totalConceptCount?: number
   limitations: readonly string[]
   stamp: string
 }) {
@@ -19,64 +22,74 @@ export function ConceptOverlaySummary({
   for (const concept of concepts) {
     counts.set(concept.state, (counts.get(concept.state) ?? 0) + 1)
   }
+  const unavailableCount =
+    totalConceptCount !== undefined ? Math.max(0, totalConceptCount - concepts.length) : 0
+  counts.set('unavailable', (counts.get('unavailable') ?? 0) + unavailableCount)
+
   return (
     <section
-      aria-label="学习覆盖层摘要"
+      aria-label="学习状态图例"
       data-testid="concept-map-overlay-summary"
-      className={`${SURFACE_BLOCK} space-y-2 px-4 py-3 text-xs text-[var(--secondary)]`}
+      className={`${SURFACE_FLAT} space-y-2 px-4 py-3 text-xs text-[var(--secondary)]`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xs font-medium text-[var(--ink)]">学习覆盖层（只读）</h2>
-        <span data-testid="concept-map-overlay-stamp">
-          覆盖层印章 {stamp}
-        </span>
+      <div className="space-y-2">
+        <div className="min-w-0 space-y-1">
+          <h2 className="text-xs font-medium text-[var(--ink)]">学习状态</h2>
+          {objective.actionText || objective.contentText ? (
+            <p
+              data-testid="concept-map-overlay-objective"
+              className="text-xs text-[var(--secondary)]"
+            >
+              关联目标：{[objective.actionText, objective.contentText].filter(Boolean).join(' · ')}
+            </p>
+          ) : objective.available ? null : (
+            <p
+              data-testid="concept-map-overlay-objective-unavailable"
+              data-objective-available="false"
+              className="text-xs text-[var(--secondary)]"
+            >
+              学习目标暂不可用：当前没有可关联的学习目标，不表示未对齐。
+            </p>
+          )}
+        </div>
+        <ul
+          data-testid="concept-map-overlay-state-legend"
+          className="flex flex-wrap items-center gap-2"
+        >
+          {LEGEND_STATES.map((state) => (
+            <li
+              key={state}
+              data-testid="concept-map-overlay-state-legend-item"
+              data-overlay-state={state}
+              className={`concept-map-state-pill concept-map-state-pill--${state}`}
+            >
+              <span aria-hidden="true">{overlayStateMarker(state)}</span>
+              <span>
+                {overlayStateLabel(state)} {counts.get(state) ?? 0}
+              </span>
+            </li>
+          ))}
+        </ul>
       </div>
-      <div data-testid="concept-map-overlay-objective" className="space-y-1">
+
+      <Disclosure
+        title="查看技术详情"
+        data-testid="concept-map-overlay-tech-details"
+        summaryClassName="text-xs text-[var(--secondary)]"
+        contentClassName="pt-2 space-y-1 text-xs text-[var(--secondary)]"
+      >
+        <p data-testid="concept-map-overlay-stamp">状态投影印章：{stamp}</p>
         <p
           data-testid="concept-map-overlay-objective-version"
           data-objective-version-id={objective.objectiveVersionId ?? ''}
-          className="text-[var(--ink)]"
         >
-          {objective.objectiveVersionId
-            ? `当前 ObjectiveVersion ${objective.objectiveVersionId}`
-            : '当前工作区尚未关联 ObjectiveVersion'}
+          目标版本：{objective.objectiveVersionId ?? '无'}
         </p>
-        {objective.actionText || objective.contentText ? (
-          <p>
-            {[objective.actionText, objective.contentText].filter(Boolean).join(' · ')}
-          </p>
+        <p data-testid="concept-map-overlay-objective-basis">关联依据：{objective.basis}</p>
+        {limitations.length > 0 ? (
+          <p data-testid="concept-map-overlay-limitations">限制说明：{limitations.join('；')}</p>
         ) : null}
-        <p data-testid="concept-map-overlay-objective-basis">依据：{objective.basis}</p>
-        {objective.available ? null : (
-          <p
-            data-testid="concept-map-overlay-objective-unavailable"
-            data-objective-available="false"
-            className="text-[var(--warning-text,var(--secondary))]"
-          >
-            Objective 关联不可用：当前投影没有可用的 ObjectiveVersion，不表示未对齐。
-          </p>
-        )}
-      </div>
-      <ul
-        data-testid="concept-map-overlay-state-legend"
-        className="flex flex-wrap items-center gap-2"
-      >
-        {LEGEND_STATES.map((state) => (
-          <li
-            key={state}
-            data-testid="concept-map-overlay-state-legend-item"
-            data-overlay-state={state}
-            className="rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1"
-          >
-            {overlayStateLabel(state)} {counts.get(state) ?? 0}
-          </li>
-        ))}
-      </ul>
-      {limitations.length > 0 ? (
-        <p data-testid="concept-map-overlay-limitations">
-          {limitations.join('；')}
-        </p>
-      ) : null}
+      </Disclosure>
     </section>
   )
 }

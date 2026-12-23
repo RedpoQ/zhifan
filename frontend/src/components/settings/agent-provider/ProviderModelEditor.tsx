@@ -140,19 +140,21 @@ export function ProviderModelEditor({
         </div>
       ) : null}
 
-      {!modelsVerified ? (
+      {!modelsVerified && enabledModels.length > 0 ? (
         <p
           data-testid="models-unverified-note"
           className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
         >
-          这些模型 ID 还没有经过该服务商校验：先保存并点「测试连接并获取模型」，再从返回列表里选，
-          可以避免对话时才发现模型不存在。
+          模型列表尚未通过该服务商校验：填写密钥后会自动探测可用模型，也可保存后点「测试连接并获取模型」核对。
         </p>
       ) : null}
 
       {enabledModels.length === 0 ? (
-        <p className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]">
-          还没有启用任何模型。从下方推荐中点「+」逐个启用，或在输入框里填写模型 ID；至少启用一个才能保存。
+        <p
+          data-testid={modelsVerified ? 'models-empty-guide' : 'models-unverified-note'}
+          className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+        >
+          填写密钥后会自动读取可用模型列表；也可以先从下方推荐中点「+」启用一个模型再保存。
         </p>
       ) : visibleEnabled.length === 0 ? (
         <p className="px-1 text-xs text-[var(--secondary)]">已启用的模型都不匹配「{query.trim()}」。</p>

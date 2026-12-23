@@ -524,6 +524,9 @@ export function ProviderDetailForm({
               <Icon icon={showKey ? EyeOff : Eye} className="size-4" iconClassName="size-4" />
             </button>
           </div>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            密钥仅保存在本机，切换服务地址时不会发送到新地址。
+          </p>
           {provider?.credentialConfigured ? (
             <label className="mt-2 flex min-h-8 items-center gap-2 text-xs text-[var(--secondary)]">
               <input
@@ -745,7 +748,7 @@ export function ProviderDetailForm({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+      <div className="sticky bottom-0 z-10 -mx-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-soft)] bg-[var(--panel-bg)] px-5 py-3 sm:-mx-6 sm:px-6">
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" variant="primary" disabled={saving || deleting}>
             {saving ? (shouldActivate ? '启用中…' : '保存中…') : primaryLabel}
@@ -791,7 +794,7 @@ export function ProviderDetailForm({
       </div>
       {provider ? (
         <p className="text-xs leading-relaxed text-[var(--muted)]">
-          「验证对话」会发送 1 次轻量请求（max_tokens=1），可能产生少量模型用量；「测试连接并获取模型」只读取模型列表。
+          「验证对话」会发送 1 次极短测试请求（最多 1 个输出词元），可能产生少量用量；「测试连接并获取模型」只读取模型列表。
         </p>
       ) : null}
     </form>

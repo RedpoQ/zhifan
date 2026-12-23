@@ -6,6 +6,7 @@ import { ExternalLearningForm } from '@/components/goals/ExternalLearningForm'
 import { NoteSearch } from '@/components/notes/NoteSearch'
 import { reportTabTitle } from '@/components/workspace-host/tab-titles'
 import { Button } from '@/components/ui/button'
+import { Disclosure } from '@/components/ui/collapse'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page-header'
@@ -306,7 +307,13 @@ export function NotesPage() {
         </p>
       </div>
 
-      <div data-testid="notes-external-capture">
+      <Disclosure
+        title="粘贴保存外部学习原文"
+        data-testid="notes-external-capture"
+        className="rounded-card border border-[var(--border-soft)] bg-[var(--panel-bg)] px-4 py-3"
+        summaryClassName="text-sm font-medium text-[var(--ink)]"
+        contentClassName="pt-3"
+      >
         <ExternalLearningForm
           mode="record"
           saveVariant="secondary"
@@ -319,7 +326,7 @@ export function NotesPage() {
             void navigate(WORKSPACE_PATH)
           }}
         />
-      </div>
+      </Disclosure>
 
       <section className="space-y-3">
         <div className="sr-only">

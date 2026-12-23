@@ -209,7 +209,7 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
 
     // 预设是推荐候选：不自动启用，用户逐个启用后才进请求体（#170）。
     expect(screen.queryByTestId('enabled-model-list')).toBeNull()
-    expect(screen.getByText('还没有启用任何模型。从下方推荐中点「+」逐个启用，或在输入框里填写模型 ID；至少启用一个才能保存。')).toBeInTheDocument()
+    expect(screen.getByText('填写密钥后会自动读取可用模型列表；也可以先从下方推荐中点「+」启用一个模型再保存。')).toBeInTheDocument()
     // 没经过该服务商 /models 校验时，模型区明说「未验证」（#75/#153）。
     expect(screen.getByTestId('models-verified-state')).toHaveAttribute('data-verified', 'false')
     expect(screen.getByTestId('models-unverified-note')).toBeInTheDocument()
@@ -626,7 +626,7 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     const runtimeRow = screen.getByTestId('agent-runtime-row')
     expect(runtimeRow).toHaveTextContent('已配置（未验证对话）')
     expect(runtimeRow.textContent).not.toContain('AI 教练已就绪')
-    expect(screen.getByText(/max_tokens=1.*可能产生少量模型用量/)).toBeInTheDocument()
+    expect(screen.getByText(/最多 1 个输出词元.*可能产生少量用量/)).toBeInTheDocument()
 
     // 2) Models probe only: verifyChat=false, status becomes models-reachable.
     fireEvent.click(screen.getByRole('button', { name: /测试连接并获取模型/ }))
