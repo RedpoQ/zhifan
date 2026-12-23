@@ -46,6 +46,11 @@ function firstLine(value: string | null | undefined): string | null {
   return line || null
 }
 
+export function formatCheckpointSummary(checkpoint: string): string {
+  const trimmed = checkpoint.trim()
+  return trimmed.startsWith('待开始：') ? trimmed : `上次断点：${trimmed}`
+}
+
 function statusFor(
   projection: LearningWorkspaceProjection,
 ): { text: string; latest: ThreadRecordSummaryItem | null; withdrawn: boolean } {
@@ -71,7 +76,7 @@ function statusFor(
   const nextAction = cleanText(projection.nextAction)
   if (checkpoint || nextAction) {
     const parts: string[] = []
-    if (checkpoint) parts.push(`上次断点：${checkpoint}`)
+    if (checkpoint) parts.push(formatCheckpointSummary(checkpoint))
     if (nextAction) parts.push(`下一步：${nextAction}`)
     return { text: parts.join(' · '), latest: null, withdrawn: false }
   }

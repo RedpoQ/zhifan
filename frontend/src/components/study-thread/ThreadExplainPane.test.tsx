@@ -1191,6 +1191,25 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
     expect(notice).toHaveTextContent('未能写入笔记')
     expect(notice).not.toHaveTextContent('已将当前演示状态记入笔记')
   })
+
+  it('未生成讲解前隐藏「换种直觉讲」快捷芯片，生成后恢复展示 (#1221)', async () => {
+    getExplanationMock.mockRejectedValueOnce(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
+    const { unmount } = renderPane(false)
+    const bar = await screen.findByTestId('explain-coach-quick-actions')
+    await waitFor(() => {
+      expect(within(bar).queryByRole('button', { name: '换种直觉讲' })).toBeNull()
+    })
+    expect(within(bar).getByRole('button', { name: '举个边界反例' })).toBeInTheDocument()
+    expect(within(bar).getByRole('button', { name: '带我推一遍' })).toBeInTheDocument()
+    unmount()
+
+    getExplanationMock.mockResolvedValueOnce(interactiveResponse('已有讲解'))
+    renderPane(false)
+    const barAfter = await screen.findByTestId('explain-coach-quick-actions')
+    expect(await within(barAfter).findByRole('button', { name: '换种直觉讲' })).toBeInTheDocument()
+  })
 })
 
 describe('无模型降级：原文优先、配置次要（#946）', () => {

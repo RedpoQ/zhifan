@@ -124,4 +124,20 @@ describe('ProviderModelEditor', () => {
     expect(onAdd).toHaveBeenCalledWith('custom-model-7')
     expect(input).toHaveValue('')
   })
+
+  it('labels verified gateway probe results as available models instead of recommended models', () => {
+    const many = Array.from({ length: 9 }, (_, index) => `model-${index}`)
+    renderEditor({
+      enabledModels: [many[0]],
+      defaultModelId: many[0],
+      recommendedModels: many,
+      modelsVerified: true,
+    })
+
+    expect(screen.getByText('可用模型列表')).toBeInTheDocument()
+    expect(screen.queryByText('推荐模型')).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'model-8' } })
+    expect(screen.getByText('匹配「model-8」的可用模型')).toBeInTheDocument()
+  })
 })

@@ -1168,4 +1168,40 @@ describe('练习页优先级、进度文案与练习方式（#950）', () => {
     expect(due).not.toHaveTextContent('重复笔记旧')
     await waitFor(() => expect(result.current).toBe(3))
   })
+
+  it('clarifies quiz threads that also appear in due reviews and forwards AbortSignal (#1221)', async () => {
+    vi.mocked(getTodayReviews).mockResolvedValue(emptyToday)
+    vi.mocked(listTodayChecks).mockResolvedValue([{
+      scheduleId: 'sch-t1',
+      sessionId: 'rs-t1',
+      dueAt: '2026-12-18T00:00:00Z',
+      dueStatus: 'due',
+      state: 'scheduled',
+      revision: 1,
+      scopeKind: 'note',
+      scope: { noteId: 'note-t1', title: '反向传播直观理解' },
+      title: '反向传播直观理解',
+      sessionState: 'active',
+      sourceStatus: 'ready',
+      threadId: 't-1',
+      mastery: null,
+      capabilityConclusion: null,
+    }])
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [makeSummaryThread('t-1', { title: '反向传播直观理解' })],
+      nextCursor: null,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const quiz = await screen.findByTestId('practice-quiz-threads')
+    expect(within(quiz).getByText(/与上方到期复习独立计次/)).toBeInTheDocument()
+    expect(vi.mocked(getTodayReviews)).toHaveBeenCalledWith(
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+  })
 })

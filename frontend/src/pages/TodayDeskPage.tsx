@@ -51,6 +51,7 @@ import {
   studyThreadPracticeItemPath,
   studyThreadPracticeSummaryPath,
 } from '@/lib/routes'
+import { formatCheckpointSummary } from '@/lib/study-thread/sidebar-workspace-summary'
 import {
   readPracticePackProgress,
   type PracticePackProgress,
@@ -150,7 +151,7 @@ function formatRelativeTime(iso: string | undefined): string {
 function threadCheckpointLine(thread: StudyThreadSummary): string {
   const parts: string[] = []
   if (thread.checkpointSummary) {
-    parts.push(`上次断点：${thread.checkpointSummary}`)
+    parts.push(formatCheckpointSummary(thread.checkpointSummary))
   }
   if (thread.nextAction) {
     parts.push(`下一步：${thread.nextAction}`)
@@ -164,7 +165,7 @@ function threadCheckpointLine(thread: StudyThreadSummary): string {
 
 function threadActionBasis(thread: StudyThreadSummary | undefined): string {
   const checkpoint = thread?.checkpointSummary?.trim()
-  if (checkpoint) return `上次断点：${checkpoint}`
+  if (checkpoint) return formatCheckpointSummary(checkpoint)
   const next = thread?.nextAction?.trim()
   if (next) return `已记下的下一步：${next}`
   return '还没有记录断点，进入后可继续阅读或记下问题。'
