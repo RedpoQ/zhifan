@@ -48,16 +48,29 @@ if not Path(_app.__file__).resolve().is_relative_to(BACKEND):
     )
 
 PATHS = ("start-learning", "generate-explainer", "consolidation-test")
-KNOWN_SCENARIOS = {
-    "fresh_thread_create",
-    "existing_thread_reuse",
-    "no_model_miss",
-    "cache_hit",
-    "isolated_fake_model_generate",
-    "isolated_fake_model_retry",
-    "isolated_fake_model_generate_and_submit",
-    "real_provider",
+PATH_SCENARIOS = {
+    "start-learning": (
+        "fresh_thread_create",
+        "existing_thread_reuse",
+    ),
+    "generate-explainer": (
+        "no_model_miss",
+        "cache_hit",
+        "isolated_fake_model_generate",
+        "isolated_fake_model_retry",
+    ),
+    "consolidation-test": (
+        "no_model_miss",
+        "cache_hit",
+        "isolated_fake_model_generate_and_submit",
+        "isolated_fake_model_retry",
+    ),
 }
+KNOWN_SCENARIOS = {
+    scenario
+    for scenarios in PATH_SCENARIOS.values()
+    for scenario in scenarios
+} | {"real_provider"}
 NETWORK_GUARD_SCOPE = (
     "sync_httpx_http_transport_blocked_in_process_asgi_allowed; "
     "other_protocols_not_intercepted"
@@ -673,50 +686,89 @@ def _run_step(
     sink = RequestSink()
     global _ACTIVE_SINK
     _ACTIVE_SINK = sink
-    started = time.perf_counter()
-    try:
-        response = client.request(step.method, path, content=body_bytes or None, headers=headers)
-    finally:
-        http_s = time.perf_counter() - started
-        _ACTIVE_SINK = None
+    http_s = 0.0
     decode_s = 0.0
-    payload: Any = None
-    if response.content:
+    response_bytes = 0
+    result: StepResult | None = None
+    try:
         started = time.perf_counter()
         try:
-            payload = json.loads(response.content.decode("utf-8"))
+            response = client.request(
+                step.method, path, content=body_bytes or None, headers=headers
+            )
         finally:
-            decode_s = time.perf_counter() - started
-    result = StepResult(response.status_code, payload, len(body_bytes), len(response.content))
-    if response.status_code not in step.expected_status:
-        raise AssertionError(
-            f"{step.method} {path} returned {response.status_code}, "
-            f"expected {step.expected_status}: {response.text[:300]}"
+            http_s = time.perf_counter() - started
+            _ACTIVE_SINK = None
+        payload: Any = None
+        if response.content:
+            started = time.perf_counter()
+            try:
+                payload = json.loads(response.content.decode("utf-8"))
+            finally:
+                decode_s = time.perf_counter() - started
+        response_bytes = len(response.content)
+        result = StepResult(
+            response.status_code, payload, len(body_bytes), response_bytes
         )
-    if step.validate is not None:
-        step.validate(payload, response.status_code)
-    with sink.lock:
-        model_calls = len(sink.model_calls)
-        retry_calls = max(0, model_calls - 1)
-        retry_s = sum(seconds for _, seconds in sink.model_calls[1:])
-        model_s = sum(seconds for _, seconds in sink.model_calls)
-        persistence_s = sink.persistence_statement_s + sink.persistence_commit_s
-        totals["modelCalls"] += model_calls
-        totals["retries"] += retry_calls
-        totals["modelCallMs"] += model_s * 1000.0
-        totals["retryMs"] += retry_s * 1000.0
-        totals["persistenceMs"] += persistence_s * 1000.0
-        totals["writeStatements"] += sink.write_statement_count
-        totals["serverRequestParseMs"] += sink.server_request_parse_s * 1000.0
-        totals["serverResponseEncodeMs"] += sink.server_response_encode_s * 1000.0
-    totals["clientRequestEncodeMs"] += request_encode_s * 1000.0
-    totals["clientResponseDecodeMs"] += decode_s * 1000.0
-    totals["requestBytes"] += result.bytes_in
-    totals["responseBytes"] += result.bytes_out
-    totals["httpMs"] += http_s * 1000.0
+        if response.status_code not in step.expected_status:
+            raise AssertionError(
+                f"{step.method} {path} returned {response.status_code}, "
+                f"expected {step.expected_status}: {response.text[:300]}"
+            )
+        if step.validate is not None:
+            step.validate(payload, response.status_code)
+    finally:
+        _ACTIVE_SINK = None
+        with sink.lock:
+            model_calls = len(sink.model_calls)
+            retry_calls = max(0, model_calls - 1)
+            retry_s = sum(seconds for _, seconds in sink.model_calls[1:])
+            model_s = sum(seconds for _, seconds in sink.model_calls)
+            persistence_s = sink.persistence_statement_s + sink.persistence_commit_s
+            totals["modelCalls"] += model_calls
+            totals["retries"] += retry_calls
+            totals["modelCallMs"] += model_s * 1000.0
+            totals["retryMs"] += retry_s * 1000.0
+            totals["persistenceMs"] += persistence_s * 1000.0
+            totals["writeStatements"] += sink.write_statement_count
+            totals["serverRequestParseMs"] += sink.server_request_parse_s * 1000.0
+            totals["serverResponseEncodeMs"] += (
+                sink.server_response_encode_s * 1000.0
+            )
+        totals["clientRequestEncodeMs"] += request_encode_s * 1000.0
+        totals["clientResponseDecodeMs"] += decode_s * 1000.0
+        totals["requestBytes"] += len(body_bytes)
+        totals["responseBytes"] += response_bytes
+        totals["httpMs"] += http_s * 1000.0
+    assert result is not None
     context["steps"].append(result)
     context["last"] = result
-    return result, http_s, request_encode_s, decode_s, sink.server_request_parse_s * 1000.0
+    return (
+        result,
+        http_s,
+        request_encode_s,
+        decode_s,
+        sink.server_request_parse_s * 1000.0,
+    )
+
+
+def _inject_validation_failure(
+    step: Step, scenario: str, run_index: int, step_index: int
+) -> Step:
+    def validate(payload: Any, status_code: int) -> None:
+        del payload, status_code
+        raise AssertionError(
+            "injected response validation failure at "
+            f"{scenario} run {run_index} step {step_index}"
+        )
+
+    return Step(
+        method=step.method,
+        path=step.path,
+        body=step.body,
+        expected_status=step.expected_status,
+        validate=validate,
+    )
 
 
 def _scenario_result(
@@ -810,7 +862,7 @@ def run_scenario(
     spec: ScenarioSpec,
     runs: int,
     *,
-    simulate_failures: Mapping[int, int] | None = None,
+    simulate_failures: Mapping[int, tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
     machine_start = load_snapshot()
     samples: list[dict[str, Any]] = []
@@ -839,6 +891,17 @@ def run_scenario(
             if spec.setup is not None:
                 spec.setup(context)
             steps = spec.steps_for_run(run_index, context)
+            injected = (
+                simulate_failures.get(run_index)
+                if simulate_failures is not None
+                else None
+            )
+            if injected is not None and not 1 <= injected[0] <= len(steps):
+                raise RuntimeError(
+                    f"simulated failure target {spec.name} run {run_index} "
+                    f"requested step {injected[0]}, but scenario has "
+                    f"{len(steps)} step(s)"
+                )
             started = time.perf_counter()
             fake_context: Any = None
             if spec.model_mode == "isolated_fake":
@@ -846,13 +909,14 @@ def run_scenario(
                 fake_context.__enter__()
             try:
                 for step_index, step in enumerate(steps, start=1):
-                    if (
-                        simulate_failures is not None
-                        and simulate_failures.get(run_index) == step_index
-                    ):
-                        raise RuntimeError(
-                            "injected benchmark failure at run "
-                            f"{run_index} step {step_index}"
+                    if injected is not None and injected[0] == step_index:
+                        if injected[1] == "before":
+                            raise RuntimeError(
+                                "injected benchmark failure at run "
+                                f"{run_index} step {step_index}"
+                            )
+                        step = _inject_validation_failure(
+                            step, spec.name, run_index, step_index
                         )
                     _run_step(client, step, context, totals)
             finally:
@@ -1577,28 +1641,45 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--simulate-failure",
         action="append",
         default=[],
-        metavar="SCENARIO:RUN:STEP",
+        metavar="SCENARIO:RUN:STEP[:before|validate]",
         help=(
-            "test-only fault injection: raise before the 1-based STEP of the "
-            "1-based RUN in SCENARIO (repeatable)"
+            "test-only fault injection: fail at the 1-based STEP of the 1-based "
+            "RUN in SCENARIO; before raises before the step, validate fails "
+            "response validation after the response (repeatable)"
         ),
     )
     return parser.parse_args(argv)
 
 
 def _parse_simulated_failures(
-    values: list[str], *, runs: int
-) -> dict[str, dict[int, int]]:
-    failures: dict[str, dict[int, int]] = {}
+    values: list[str], *, runs: int, selected_paths: list[str]
+) -> dict[str, dict[int, tuple[int, str]]]:
+    failures: dict[str, dict[int, tuple[int, str]]] = {}
+    allowed_scenarios = {
+        scenario
+        for path_name in selected_paths
+        for scenario in PATH_SCENARIOS[path_name]
+    }
     for raw in values:
         parts = raw.split(":")
-        if len(parts) != 3:
+        if len(parts) not in (3, 4):
             raise SystemExit(
-                f"--simulate-failure must be SCENARIO:RUN:STEP, got {raw!r}"
+                "--simulate-failure must be "
+                f"SCENARIO:RUN:STEP[:before|validate], got {raw!r}"
             )
-        scenario, run_text, step_text = parts
+        scenario, run_text, step_text = parts[:3]
+        mode = parts[3] if len(parts) == 4 else "before"
+        if mode not in ("before", "validate"):
+            raise SystemExit(
+                f"unknown --simulate-failure mode {mode!r}; expected before or validate"
+            )
         if scenario not in KNOWN_SCENARIOS:
             raise SystemExit(f"unknown scenario in --simulate-failure: {scenario!r}")
+        if scenario not in allowed_scenarios:
+            raise SystemExit(
+                f"scenario {scenario!r} is not run by selected path(s): "
+                f"{', '.join(selected_paths)}"
+            )
         try:
             run_number = int(run_text)
             step_number = int(step_text)
@@ -1612,7 +1693,7 @@ def _parse_simulated_failures(
             )
         if step_number < 1:
             raise SystemExit("--simulate-failure step must be >= 1")
-        failures.setdefault(scenario, {})[run_number] = step_number
+        failures.setdefault(scenario, {})[run_number] = (step_number, mode)
     return failures
 
 
@@ -1620,7 +1701,10 @@ def main(argv: list[str]) -> int:
     args = parse_args(argv)
     if args.runs < 1:
         raise SystemExit("--runs must be >= 1")
-    failures = _parse_simulated_failures(args.simulate_failure, runs=args.runs)
+    selected = list(PATHS) if args.path == "all" else [args.path]
+    failures = _parse_simulated_failures(
+        args.simulate_failure, runs=args.runs, selected_paths=selected
+    )
     workdir = Path(args.workdir).resolve()
     if (workdir / "data").exists() and any((workdir / "data").iterdir()):
         raise SystemExit(
@@ -1644,7 +1728,6 @@ def main(argv: list[str]) -> int:
     db_path = database.get_default_database_path()
     database.init_database(db_path)
 
-    selected = list(PATHS) if args.path == "all" else [args.path]
     sections_needed = max(12, 6 * args.runs + 4)
     instrumentation = Instrumentation()
     instrumentation.install()

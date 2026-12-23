@@ -477,3 +477,94 @@ def test_machine_load_marks_unknown_values_null(tmp_path: Path) -> None:
     assert partial["memAvailableKiB"] == 1024.0
     assert partial["memTotalKiB"] == 2048.0
 
+
+def test_model_call_evidence_survives_response_validation_failure(tmp_path: Path) -> None:
+    result, payload, _ = _run_bench(
+        tmp_path,
+        "--path",
+        "generate-explainer",
+        "--runs",
+        "1",
+        "--simulate-failure",
+        "isolated_fake_model_generate:1:2:validate",
+        expect_success=False,
+    )
+    assert result.returncode != 0
+    scenario = payload["paths"]["generate-explainer"]["scenarios"][
+        "isolated_fake_model_generate"
+    ]
+    assert scenario["status"] == "FAILED"
+    assert scenario["performanceClaim"] is False
+    assert scenario["validRuns"] == 0
+    assert scenario["failedRuns"] == 1
+    assert scenario["errors"] == 1
+    assert scenario["modelCalls"] == 1
+    assert "stageMetrics" not in scenario
+
+    sample = scenario["samples"][0]
+    assert sample["status"] == "error"
+    assert sample["errors"] == 1
+    assert sample["excludedFromStatistics"] is True
+    assert "injected response validation failure" in sample["error"]
+    assert sample["modelCalls"] == 1
+    assert sample["modelCallMs"] > 0
+    assert sample["retries"] == 0
+    assert sample["writeStatements"] > 0
+    assert sample["persistenceMs"] > 0
+    assert sample["httpMs"] > 0
+    assert sample["responseBytes"] > 0
+    assert sample["serverRequestParseMs"] >= 0
+    assert sample["serverResponseEncodeMs"] >= 0
+    assert sample["serializationMs"] > 0
+
+
+def test_simulate_failure_missing_step_reports_error_and_fails_cli(
+    tmp_path: Path,
+) -> None:
+    result, payload, _ = _run_bench(
+        tmp_path,
+        "--path",
+        "start-learning",
+        "--runs",
+        "1",
+        "--simulate-failure",
+        "fresh_thread_create:1:99",
+        expect_success=False,
+    )
+    assert result.returncode != 0
+    scenario = payload["paths"]["start-learning"]["scenarios"]["fresh_thread_create"]
+    assert scenario["status"] == "FAILED"
+    assert scenario["performanceClaim"] is False
+    assert scenario["validRuns"] == 0
+    assert scenario["failedRuns"] == 1
+    error = scenario["samples"][0]["error"]
+    assert "requested step 99" in error
+    assert "2 step" in error
+
+
+def test_simulate_failure_rejects_scenario_outside_selected_path(
+    tmp_path: Path,
+) -> None:
+    workdir = tmp_path / "bench-data"
+    output = tmp_path / "result.json"
+    command = [
+        str(WRAPPER),
+        str(SCRIPT),
+        "--path",
+        "start-learning",
+        "--runs",
+        "1",
+        "--simulate-failure",
+        "isolated_fake_model_generate:1:1",
+        "--workdir",
+        str(workdir),
+        "--output",
+        str(output),
+    ]
+    result = subprocess.run(
+        command, cwd=ROOT, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode != 0
+    assert "not run by selected path" in result.stderr
+    assert not output.exists()
+

@@ -154,8 +154,12 @@ A failed run is recorded with its partial evidence in `samples`, marked
 failed run makes the scenario `FAILED` with `performanceClaim: false`; when all
 runs fail, `stageMetrics` is omitted rather than reporting an empty or partial
 statistic, and the CLI exits non-zero after writing the result. The test-only
-`--simulate-failure SCENARIO:RUN:STEP` option injects a failure to verify this
-accounting; normal measurement runs must not pass it.
+`--simulate-failure SCENARIO:RUN:STEP[:before|validate]` option injects a
+failure to verify this accounting (`before` fails before a step, `validate`
+fails response validation after a model call or other completed response);
+normal measurement runs must not pass it. An injected scenario outside the
+selected `--path`, or a step number the target run does not have, fails with a
+non-zero exit instead of being silently ignored.
 
 `machineLoad.load1/load5/load15` and `memAvailableKiB/memTotalKiB` are `null`
 when the platform cannot provide them (`availability` is `available`, `partial`
