@@ -256,7 +256,10 @@ def _read_learning_context(
             db_path=db_path, study_thread_id=thread_id
         )
     except AgentError as exc:
-        return {"status": "unavailable", "error": {"code": exc.code, "message": str(exc)}}
+        return {
+            "status": "unavailable",
+            "error": {"code": exc.code, "message": str(exc)},
+        }
     return {"status": "ready", "context": context.to_wire()}
 
 
