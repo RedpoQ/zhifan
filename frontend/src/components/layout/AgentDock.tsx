@@ -11,16 +11,14 @@ import { ProviderSwitchHint } from '@/components/model/ProviderSwitchHint'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Spinner } from '@/components/ui/spinner'
-import { getAgentCapability } from '@/lib/clients/agent'
-import type { AgentCapability } from '@/lib/clients/agent'
 import { agentReadiness, type AgentReadiness } from '@/lib/agent-status'
 import { agentSession, type AgentDetachReason } from '@/lib/agent/session-store'
-import { getConfigStatus } from '@/lib/desktop-config-api'
 import { getChromeLayout, setAgentOpen, useAgentFocusSeq, useChromeLayout } from '@/lib/chrome/layout-preferences'
 import { currentShellRouteFamily } from '@/lib/chrome/shell-route'
 import { SHELL_AGENT_RAIL_WIDTH } from '@/lib/chrome/shell-layout'
 import { modelGuidance, type ModelUnavailableReason } from '@/lib/model-guidance'
 import { explainerReadFailureReason, usePaneContent } from '@/lib/study-thread/pane-content-state'
+import { useModelCapabilityFacts } from '@/lib/use-model-readiness'
 import { cn } from '@/lib/utils'
 
 /**
@@ -29,8 +27,11 @@ import { cn } from '@/lib/utils'
  * 边界（`DESKTOP_V1_CONTRACTS.md` §4：`components/agent/**` 归 W2）：
  * - 这里是**壳层的抽屉与就绪判定**，不是第二套 Agent 领域 UI；
  * - 就绪判定读两份只读事实：`/api/desktop/config/status`（有没有 Key）与
- *   `/api/agent/capability`（runtime / profile / 凭证三元状态）。就绪不等于
- *   “有 Key”：运行时未装配时只显示空状态与原因，不渲染可发送的输入框；
+ *   `/api/agent/capability`（runtime / profile / 凭证三元状态）。这两份事实的读取
+ *   归 `lib/use-model-readiness.ts`：面板与线程页、工作区标签**共享同一次读取**
+ *   （#1227），面板只保留自己的展示语义——任何一份读不到就说「无法读取模型配置」，
+ *   装配中的退避重读也由那个模块统一负责。就绪不等于“有 Key”：运行时未装配时只
+ *   显示空状态与原因，不渲染可发送的输入框；
  * - 就绪时复用既有 client（`lib/clients/agent`）与 `AgentRunTracker` 轮询，
  *   不在这里自建计时器或事件去重规则；
  * - 一次只跟踪一个 run：运行中不给第二次发送留出"静默丢 run"的路径；
@@ -53,9 +54,6 @@ import { cn } from '@/lib/utils'
  */
 type AgentPanelReadiness = { status: 'loading' } | { status: 'error'; message: string } | AgentReadiness
 type Readiness = AgentPanelReadiness | { status: 'explainer-model-unavailable'; reason: ModelUnavailableReason }
-
-/** 装配进行中的重读间隔：足够快让用户看不到“暂不可用”，也不至于打满接口。 */
-const RUNTIME_LOADING_RETRY_MS = 400
 
 /**
  * 未就绪/错误状态共用的容器：面板高度由外壳决定，内容超出时只在这里滚，
@@ -127,8 +125,22 @@ function AgentStateArea({
   )
 }
 
-function describeError(reason: unknown): string {
-  return reason instanceof Error && reason.message ? reason.message : '请求失败，请稍后重试'
+/**
+ * 面板的就绪视图：共享事实只给「读到了什么」，怎么说由面板决定。
+ *
+ * 面板比线程页更严格——两份事实里任何一份读不到都算「无法读取模型配置」，因为
+ * 用户在面板里要做的是「发一条请求」，那需要两份都在。这与线程页只关心阻塞原因
+ * 的宽松读法（配置读不到时按能力端点自己报的事实走）不矛盾：同一次读取，两处各自
+ * 说明自己关心的那部分。
+ */
+function panelStatusOf(facts: ReturnType<typeof useModelCapabilityFacts>): AgentPanelReadiness {
+  if (facts.status === 'loading') return { status: 'loading' }
+  if (facts.status === 'error') {
+    return { status: 'error', message: facts.capabilityError ?? '请求失败，请稍后重试' }
+  }
+  if (facts.configError) return { status: 'error', message: facts.configError }
+  if (!facts.capability) return { status: 'error', message: '请求失败，请稍后重试' }
+  return agentReadiness(facts.capability, { credentialFallback: facts.credentialFallback })
 }
 
 function AgentPanel({
@@ -141,45 +153,14 @@ function AgentPanel({
   /** 输入区在不在：标题行据此决定要不要摆「填一句话」的入口（预设问题）。 */
   onReadinessChange?: (ready: boolean) => void
 }) {
-  const [agentStatus, setReadiness] = useState<AgentPanelReadiness>({ status: 'loading' })
+  const facts = useModelCapabilityFacts()
   const modelBlocker = explainerReadFailureReason(usePaneContent(threadId ?? '').explain)
+  const agentStatus = panelStatusOf(facts)
   const readiness: Readiness = modelBlocker
     ? { status: 'explainer-model-unavailable', reason: modelBlocker }
     : agentStatus
-  const [capability, setCapability] = useState<AgentCapability | null>(null)
-  const [reloadToken, setReloadToken] = useState(0)
   const stateAreaRef = useRef<HTMLDivElement | null>(null)
   const lastHandledFocusTokenRef = useRef(0)
-
-  const load = useCallback(() => {
-    let cancelled = false
-    // 两份事实一起读：`config` 说“有没有 Key”，能力端点说“能不能跑”。
-    // 任何一份读不到都不假装就绪。
-    Promise.all([getConfigStatus(), getAgentCapability()])
-      .then(([config, next]) => {
-        if (cancelled) return
-        setCapability(next)
-        // 旧后端不带凭证字段时，`config/status` 的 `configured` 是同一判据的另一份读法。
-        setReadiness(agentReadiness(next, { credentialFallback: config.configured }))
-      })
-      .catch((reason: unknown) => {
-        if (cancelled) return
-        setReadiness({ status: 'error', message: describeError(reason) })
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  useEffect(() => load(), [load, reloadToken])
-
-  // 装配进行中：后端在启动后自己装完，不需要用户刷新或重开面板。只在这一个
-  // 可区分状态下重读；变成 ready 或一个确定的失败原因后就停。
-  useEffect(() => {
-    if (capability?.runtime_state !== 'assembling') return
-    const timer = window.setTimeout(() => setReloadToken((value) => value + 1), RUNTIME_LOADING_RETRY_MS)
-    return () => window.clearTimeout(timer)
-  }, [capability])
 
   useEffect(() => {
     onReadinessChange?.(readiness.status === 'ready')
@@ -292,8 +273,10 @@ function AgentPanel({
       <AgentStateArea areaRef={stateAreaRef} testId="agent-unconfigured" title={guidance.title} stateLabel={guidance.stateLabel} state="no-credential">
         <ModelGuidance reason="no_credential" heading={false} actionVariant="primary" />
         {/* 点名「是谁缺凭据」：用户刚给另一个服务商填完密钥时，泛指的文案会被
-            读成「刚填的那条没生效」。有可切换目标时就地给出那一步。 */}
-        <ProviderSwitchHint capability={capability} onSwitched={() => load()} />
+            读成「刚填的那条没生效」。有可切换目标时就地给出那一步。
+            不传 `onSwitched`：`setAgentActiveProvider` 自己已经发了配置变更通知，
+            共享状态会跟着重读；再给一个刷新回调就是同一份事实连读两轮（#1227）。 */}
+        <ProviderSwitchHint capability={facts.capability} />
       </AgentStateArea>
     )
   }
