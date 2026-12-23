@@ -5,6 +5,7 @@ import { getAgentCapability } from '@/lib/clients/agent'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 import {
   MODEL_ASSEMBLING_RETRY_DELAYS_MS,
+  MODEL_ASSEMBLING_SLOW_PROBE_MS,
   modelBlockedReasonOf,
   notifyModelConfigChanged,
   resetModelReadinessForTests,
@@ -63,7 +64,7 @@ afterEach(() => {
 })
 
 describe('useModelReadiness', () => {
-  it('assembling 时按 400/800/1600/3200/5000ms 退避重试并有上限，refresh 重置计数', async () => {
+  it('assembling 时按 400/800/1600/3200/5000ms 退避，预算用尽后转低频探测，refresh 重置计数', async () => {
     vi.useFakeTimers()
     getCapabilityMock.mockResolvedValue({ runtime_state: 'assembling' } as never)
     const { result } = renderHook(() => useModelReadiness())
@@ -87,17 +88,42 @@ describe('useModelReadiness', () => {
       expect(getCapabilityMock).toHaveBeenCalledTimes(index + 2)
     }
 
+    // 预算用尽不等于停手：「正在准备」是过渡态，用户能做的只有等（文案不给动作），
+    // 所以换成低频探测。快到间隔时仍然不发；到点就再问一次。
+    const fastBudget = 1 + MODEL_ASSEMBLING_RETRY_DELAYS_MS.length
     await act(async () => {
-      vi.advanceTimersByTime(60_000)
+      vi.advanceTimersByTime(MODEL_ASSEMBLING_SLOW_PROBE_MS - 1)
       await Promise.resolve()
     })
-    expect(getCapabilityMock).toHaveBeenCalledTimes(1 + MODEL_ASSEMBLING_RETRY_DELAYS_MS.length)
+    expect(getCapabilityMock).toHaveBeenCalledTimes(fastBudget)
 
+    await act(async () => {
+      vi.advanceTimersByTime(1)
+      await Promise.resolve()
+    })
+    expect(getCapabilityMock).toHaveBeenCalledTimes(fastBudget + 1)
+
+    // 低频探测是持续的低频，不是只补一次：每过一个间隔就再问一次。
+    for (const expected of [fastBudget + 2, fastBudget + 3]) {
+      await act(async () => {
+        vi.advanceTimersByTime(MODEL_ASSEMBLING_SLOW_PROBE_MS)
+        await Promise.resolve()
+      })
+      expect(getCapabilityMock).toHaveBeenCalledTimes(expected)
+    }
+
+    // 用户主动 refresh 回到快速节奏：重读一次并把预算重新算起。
     await act(async () => {
       result.current.refresh()
       await Promise.resolve()
     })
-    expect(getCapabilityMock).toHaveBeenCalledTimes(2 + MODEL_ASSEMBLING_RETRY_DELAYS_MS.length)
+    expect(getCapabilityMock).toHaveBeenCalledTimes(fastBudget + 4)
+
+    await act(async () => {
+      vi.advanceTimersByTime(MODEL_ASSEMBLING_RETRY_DELAYS_MS[0])
+      await Promise.resolve()
+    })
+    expect(getCapabilityMock).toHaveBeenCalledTimes(fastBudget + 5)
   })
 
   it('把 no_credential + 密钥不可读映射为 credential_unreadable 并调用 onLoaded', async () => {
@@ -462,7 +488,7 @@ describe('useModelReadiness 失败与订阅', () => {
     })
     expect(getCapabilityMock).toHaveBeenCalledTimes(1)
 
-    // 预算没有被 focus 打散：间隔按原序列逐段到点，到顶就停。
+    // 预算没有被 focus 打散：间隔按原序列逐段到点，之后交给低频探测。
     for (const [index, delay] of MODEL_ASSEMBLING_RETRY_DELAYS_MS.entries()) {
       await act(async () => {
         vi.advanceTimersByTime(delay)
@@ -471,10 +497,11 @@ describe('useModelReadiness 失败与订阅', () => {
       expect(getCapabilityMock).toHaveBeenCalledTimes(index + 2)
     }
 
+    const fastBudget = 1 + MODEL_ASSEMBLING_RETRY_DELAYS_MS.length
     await act(async () => {
-      vi.advanceTimersByTime(60_000)
+      vi.advanceTimersByTime(MODEL_ASSEMBLING_SLOW_PROBE_MS)
       await Promise.resolve()
     })
-    expect(getCapabilityMock).toHaveBeenCalledTimes(1 + MODEL_ASSEMBLING_RETRY_DELAYS_MS.length)
+    expect(getCapabilityMock).toHaveBeenCalledTimes(fastBudget + 1)
   })
 })

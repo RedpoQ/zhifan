@@ -273,8 +273,10 @@ function AgentPanel({
       <AgentStateArea areaRef={stateAreaRef} testId="agent-unconfigured" title={guidance.title} stateLabel={guidance.stateLabel} state="no-credential">
         <ModelGuidance reason="no_credential" heading={false} actionVariant="primary" />
         {/* 点名「是谁缺凭据」：用户刚给另一个服务商填完密钥时，泛指的文案会被
-            读成「刚填的那条没生效」。有可切换目标时就地给出那一步。 */}
-        <ProviderSwitchHint capability={facts.capability} onSwitched={facts.refresh} />
+            读成「刚填的那条没生效」。有可切换目标时就地给出那一步。
+            不传 `onSwitched`：`setAgentActiveProvider` 自己已经发了配置变更通知，
+            共享状态会跟着重读；再给一个刷新回调就是同一份事实连读两轮（#1227）。 */}
+        <ProviderSwitchHint capability={facts.capability} />
       </AgentStateArea>
     )
   }

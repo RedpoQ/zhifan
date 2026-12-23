@@ -31,6 +31,18 @@ import type { ModelUnavailableReason } from '@/lib/model-guidance'
 
 export const MODEL_ASSEMBLING_RETRY_DELAYS_MS = [400, 800, 1600, 3200, 5000] as const
 
+/**
+ * 快速预算用尽后的低频探测间隔。
+ *
+ * 「正在准备」是一个**会有结局**的过渡态（后端装配完就是 ready 或一个确定原因），
+ * 所以不能像失败那样停手：
+ * 预算只在「用户正在看、且每一秒都在等」时合理，过了它就该换成一种几乎不花钱的
+ * 问法。文案那边（`lib/model-guidance.ts`）对这个状态明确不给任何动作，用户唯一能做的
+ * 就是等，所以必须有人替他等。取 15 s：与启动门自己的等待上限同量级，装配通常几秒完成，
+ * 漏掉的概率很低，而单个窗口的开销是每分钟 4 次只读请求。
+ */
+export const MODEL_ASSEMBLING_SLOW_PROBE_MS = 15_000
+
 export { notifyModelConfigChanged, subscribeModelConfigChanged }
 
 /**
@@ -102,8 +114,10 @@ function assembling(): boolean {
 }
 
 /**
- * `assembling` 是「再读一次就好」，不是失败：按固定退避序列重读，次数到顶就停。
- * 只有还有人订阅时才排计时器——没人看的时候不该继续打接口。
+ * `assembling` 是「再读一次就好」，不是失败：先按 {@link MODEL_ASSEMBLING_RETRY_DELAYS_MS}
+ * 快速重读，预算用尽后换成 {@link MODEL_ASSEMBLING_SLOW_PROBE_MS} 的低频探测，一直问到
+ * 出现 ready 或其他可靠运行时信号为止——「正在准备」是过渡态，用户能做的只有等。
+ * 只有还有人订阅时才排计时器：没人看的时候不排，也不会继续打接口。
  */
 function scheduleAssemblingRetry(): void {
   if (!assembling()) {
@@ -116,12 +130,16 @@ function scheduleAssemblingRetry(): void {
   }
   if (retryTimer !== null) return
   const attempt = retryAttempt
-  if (attempt >= MODEL_ASSEMBLING_RETRY_DELAYS_MS.length) return
+  const delay =
+    attempt < MODEL_ASSEMBLING_RETRY_DELAYS_MS.length
+      ? MODEL_ASSEMBLING_RETRY_DELAYS_MS[attempt]
+      : MODEL_ASSEMBLING_SLOW_PROBE_MS
   retryTimer = window.setTimeout(() => {
     retryTimer = null
-    retryAttempt = attempt + 1
+    // 只推进快速预算的计数：后面的慢探测不再累积，否则数字会无界增长。
+    retryAttempt = attempt < MODEL_ASSEMBLING_RETRY_DELAYS_MS.length ? attempt + 1 : attempt
     void load(true)
-  }, MODEL_ASSEMBLING_RETRY_DELAYS_MS[attempt])
+  }, delay)
 }
 
 function load(force: boolean): Promise<void> {

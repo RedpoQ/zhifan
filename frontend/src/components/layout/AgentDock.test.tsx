@@ -414,6 +414,74 @@ describe('AgentDock 与其它消费者共享同一次模型事实读取 (#1227)'
     expect(await screen.findByRole('textbox')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-config-error')).not.toBeInTheDocument()
   })
+
+  it('就地切换服务商只重读一轮模型事实，不重复请求', async () => {
+    // 写入方法自己会发变更通知（共享状态跟着重读）；面板不能再叠一个刷新回调。
+    getAgentCapability
+      .mockResolvedValueOnce(
+        capability({
+          credential_configured: false,
+          reason: 'no_credential',
+          activeProviderId: 'deepseek',
+          selectionReady: true,
+          authStatus: 'credential_unreadable',
+          credentialReadable: false,
+          authentication_ready: false,
+        }),
+      )
+      .mockResolvedValue(capability())
+    getConfigStatus.mockResolvedValue({
+      configured: true,
+      provider: 'opencode-go',
+      has_api_key: true,
+      base_url: 'https://api.opencode.ai/v1',
+      model: 'opencode-go',
+      llm_enabled: true,
+      state: 'configured',
+      last_test_message: null,
+    })
+    // 服务商列表与切换走真实 client：切换会经 `notifyModelConfigChanged` 触发共享重读。
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (path === '/api/agent/providers' && method === 'GET') {
+          return Response.json({
+            providers: [
+              { providerId: 'deepseek', name: 'DeepSeek', credentialReadable: false, authStatus: 'credential_unreadable' },
+              { providerId: 'opencode-go', name: 'OpenCode Go', credentialReadable: true, authStatus: 'ready' },
+            ],
+            activeProviderId: 'deepseek',
+          })
+        }
+        if (path === '/api/agent/active-provider' && method === 'PUT') {
+          return Response.json({ activeProviderId: 'opencode-go' })
+        }
+        return new Response('not found', { status: 404 })
+      }),
+    )
+
+    try {
+      renderDock()
+      fireEvent.click(agentTrigger())
+
+      const hint = await screen.findByTestId('provider-switch-hint')
+      expect(getAgentCapability).toHaveBeenCalledTimes(1)
+      expect(getConfigStatus).toHaveBeenCalledTimes(1)
+
+      fireEvent.click(within(hint).getByRole('button', { name: /切换到/ }))
+      expect(await screen.findByRole('textbox')).toBeInTheDocument()
+
+      // 一轮：写入本身发的变更通知。之前是两轮（写入通知 + onSwitched 回调）。
+      await waitFor(() => expect(getAgentCapability).toHaveBeenCalledTimes(2))
+      await wait(200)
+      expect(getAgentCapability).toHaveBeenCalledTimes(2)
+      expect(getConfigStatus).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('AgentDock run lifecycle', () => {
