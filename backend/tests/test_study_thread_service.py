@@ -95,6 +95,17 @@ def _add_hint(db_path: Path, session_id: str, prompt_id: str) -> None:
         conn.commit()
 
 
+def test_create_projects_a_historical_refusal_title_from_the_problem(db_path: Path) -> None:
+    result = _create(
+        db_path,
+        title="资料中没有足够依据",
+        problem_statement="AI Agent 的一般学习路线\n先理解循环",
+    )
+
+    assert result["bundle"]["thread"]["title"] == "AI Agent 的一般学习路线"
+    assert result["bundle"]["thread"]["sourceRef"] is None
+
+
 def test_create_binds_thread_note_and_conversation_in_one_command(db_path: Path) -> None:
     result = _create(db_path)
 
