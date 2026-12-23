@@ -196,7 +196,7 @@ function ExplainerArticle({
               type="button"
               data-testid="explainer-cancel-generate"
               onClick={onCancelGenerate}
-              className="rounded-control px-2 py-0.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              className="rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
               取消
             </button>

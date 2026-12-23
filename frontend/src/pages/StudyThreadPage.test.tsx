@@ -812,11 +812,14 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(screen.getByTestId('explainer-no-material')).toHaveTextContent(
       '不是来自你的资料',
     )
-    expect(generateExplanationMock).toHaveBeenCalledWith({
-      studyThreadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
-      forceInteractive: undefined,
-      regenerate: undefined,
-    })
+    expect(generateExplanationMock).toHaveBeenCalledWith(
+      {
+        studyThreadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
+        forceInteractive: undefined,
+        regenerate: undefined,
+      },
+      expect.any(AbortSignal),
+    )
   })
 
   it('renders interactive_html explainer in sandboxed iframe and appends to unified note', async () => {
