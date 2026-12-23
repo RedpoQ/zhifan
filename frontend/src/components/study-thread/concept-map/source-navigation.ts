@@ -1,11 +1,27 @@
-import type { ConceptCandidateSource } from '@/lib/clients/study-threads'
+import type {
+  ConceptCandidateSource,
+  ConceptOverlayNextActivity,
+} from '@/lib/clients/study-threads'
+import { studyThreadPath } from '@/lib/routes'
 import {
   STALE_REVISION_NOT_LINKABLE,
   STALE_REVISION_STATUS_LABEL,
   unitReadingPath,
 } from '@/lib/workspace/note-excerpt'
 
-import { sourceTypeLabel } from './concept-map-labels'
+export function nextActivityPath(threadId: string, next: ConceptOverlayNextActivity): string {
+  const params = new URLSearchParams()
+  if (next.activityType === 'question' || next.activityType === 'review') {
+    params.set('tab', 'challenge')
+  } else if (next.activityType === 'explanation' || next.activityType === 'diagram') {
+    params.set('tab', 'explainer')
+  }
+  if (next.objectiveVersionId) {
+    params.set('objective', next.objectiveVersionId)
+  }
+  const query = params.toString()
+  return `${studyThreadPath(threadId)}${query ? `?${query}` : ''}`
+}
 
 export type LearningUnitMountView = {
   documentId: string
@@ -111,8 +127,8 @@ function resolveLearningUnit(
   if (!documentId || !learningUnitId) {
     return readingUnavailable(
       'unavailable',
-      '来源不可用',
-      '来源缺少学习单元定位信息（documentId / learningUnitId），不做跳转。',
+      '来源暂不可用',
+      '来源缺少原文定位信息，不做跳转。',
     )
   }
   const revision = revisionText(source.revision)
@@ -120,7 +136,7 @@ function resolveLearningUnit(
     return readingUnavailable(
       'unknown',
       '修订未知',
-      '来源缺少 contentRevisionId，无法确认原文修订，不做跳转。',
+      '来源缺少修订信息，无法确认原文版本，不做跳转。',
     )
   }
   const mount = mounts.find(
@@ -152,9 +168,9 @@ function resolveNote(source: ConceptCandidateSource): SourceNavigation {
     return {
       kind: 'note',
       status: 'unavailable',
-      statusLabel: '来源不可用',
+      statusLabel: '来源暂不可用',
       actionLabel: null,
-      reason: '来源缺少 noteId，无法打开笔记。',
+      reason: '来源缺少笔记标识，无法打开笔记。',
       noteId: null,
       noteRevision: null,
     }
@@ -175,26 +191,29 @@ function resolveUnsupported(source: ConceptCandidateSource): SourceNavigation {
     return {
       kind: 'unsupported',
       status: 'unavailable',
-      statusLabel: '来源不可用',
+      statusLabel: '仅作线索',
       actionLabel: null,
-      reason: '模型推断来源没有可跳转的原文或笔记，不自动跳转。',
+      reason: '系统推断仅作线索参考，没有可跳转的原文或笔记，不自动跳转。',
     }
   }
   if (source.sourceType === 'checkpoint' || source.sourceType === 'study_thread') {
     return {
       kind: 'unsupported',
       status: 'unavailable',
-      statusLabel: '来源不可用',
+      statusLabel: '暂不支持直达',
       actionLabel: null,
-      reason: `来源类型“${sourceTypeLabel(source.sourceType)}”暂不支持导航，不自动跳转。`,
+      reason:
+        source.sourceType === 'study_thread'
+          ? '关联学习空间记录，可从下方「继续学习」进入。'
+          : '记录摘要暂不支持直达跳转。',
     }
   }
   return {
     kind: 'unsupported',
     status: 'unknown',
-    statusLabel: '来源类型未知',
+    statusLabel: '未知来源',
     actionLabel: null,
-    reason: `未知来源类型“${source.sourceType}”，不自动跳转。`,
+    reason: '未知来源类型，不自动跳转。',
   }
 }
 
