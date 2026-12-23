@@ -475,6 +475,30 @@ const RUN_STATE_LABELS: Record<RunState, string> = {
   interrupted: '本轮回复已中断',
 }
 
+function RunElapsedSuffix({ active }: { active: boolean }) {
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+
+  useEffect(() => {
+    if (!active) return
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((current) => current + 1)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [active])
+
+  if (!active || elapsedSeconds <= 0) return null
+
+  return (
+    <span
+      data-testid="agent-run-elapsed"
+      className="tabular-nums text-[var(--secondary)]"
+    >
+      {' · '}已用 {elapsedSeconds}s
+      {elapsedSeconds >= 10 ? ' · 模型思考中，可随时停止' : ''}
+    </span>
+  )
+}
+
 /**
  * 点评基准的短提示。
  *
@@ -720,12 +744,24 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
                 : 'flex flex-wrap items-center justify-between gap-2 py-1'
             }
           >
-            <p className="flex min-w-0 items-center gap-2 text-detail text-[var(--secondary)]" data-testid="agent-run-state" data-state={visibleSnapshot.state}>
+            <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-detail text-[var(--secondary)]" data-testid="agent-run-state" data-state={visibleSnapshot.state}>
               {canStop ? <span className="chat-thinking-dot shrink-0" aria-hidden="true" /> : null}
-              <span className={canStop ? 'chat-shimmer-text min-w-0 truncate' : 'min-w-0 truncate'}>
-                {RUN_STATE_LABELS[visibleSnapshot.state] ?? '处理中…'}
+              <span className={canStop ? 'chat-shimmer-text min-w-0' : 'min-w-0 truncate'}>
+                {canStop &&
+                (visibleSnapshot.state === 'queued' || visibleSnapshot.state === 'running') &&
+                !transcriptHasRun &&
+                !reply.trim() &&
+                visibleToolActions.length > 0
+                  ? '正在结合当前内容准备回复…'
+                  : (RUN_STATE_LABELS[visibleSnapshot.state] ?? '处理中…')}
                 {visibleSnapshot.error ? ` · ${visibleSnapshot.error}` : ''}
               </span>
+              {canStop &&
+              (visibleSnapshot.state === 'queued' || visibleSnapshot.state === 'running') &&
+              !transcriptHasRun &&
+              !reply.trim() ? (
+                <RunElapsedSuffix key={visibleSnapshot.runId} active />
+              ) : null}
             </p>
           </div>
           {basisNotice ? (
