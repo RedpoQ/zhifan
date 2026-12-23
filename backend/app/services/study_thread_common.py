@@ -11,6 +11,7 @@ from typing import Any
 
 from app.services.note_service import NoteError
 from app.services.review_session_service import ReviewSessionError
+from app.services.study_thread_title_policy import display_learning_title
 from app.storage.database import connection, get_readonly_connection
 from app.storage.study_thread_repository import get_thread as _get_thread_row
 
@@ -144,7 +145,7 @@ def thread_dict(row: sqlite3.Row) -> dict[str, Any]:
     """One thread row as the wire shape. Every caller gets the same keys."""
     return {
         "id": row["id"],
-        "title": row["title"],
+        "title": display_learning_title(row["title"], row["problem_statement"]),
         "problemStatement": row["problem_statement"],
         "checkpointSummary": row["checkpoint_summary"],
         "nextAction": row["next_action"],
