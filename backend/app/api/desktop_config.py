@@ -38,10 +38,8 @@ from app.models.desktop_config import (
     ModelFetchResult,
     ProviderInfo,
 )
-from app.services import (
-    desktop_config_service as config_service,
-    desktop_llm_projection,
-)
+from app.services import desktop_config_service as config_service
+from app.services import desktop_llm_projection
 from app.services.agent.provider_service import CREDENTIAL_MASK
 
 router = APIRouter(prefix="/desktop", tags=["desktop"])
@@ -141,7 +139,19 @@ def update_config(config: DesktopConfigRequest) -> DesktopConfigResponse:
 
 @router.get("/config/status", response_model=ConfigStatus)
 def get_config_status() -> ConfigStatus:
-    return config_service.project_status(desktop_llm_projection.current_llm())
+    view = desktop_llm_projection.current_llm()
+    return ConfigStatus(
+        configured=view.configured,
+        provider=view.provider_id,
+        has_api_key=view.credential_configured,
+        base_url=view.base_url if view.provider_id is not None else None,
+        model=view.model if view.provider_id is not None else None,
+        llm_enabled=view.provider_id is not None,
+        # "connected"/"failed" came from a persisted probe result, which the
+        # unified model does not keep; configured reflects authentication readiness.
+        state="configured" if view.configured else "unconfigured",
+        last_test_message=None,
+    )
 
 
 @router.put("/config/llm", response_model=DesktopConfigResponse)
