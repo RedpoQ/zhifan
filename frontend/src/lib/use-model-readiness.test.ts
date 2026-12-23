@@ -35,17 +35,12 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-// The capability read carries the desktop-config block, so these fixtures answer
-// the way the backend now does and the separate read never fires (#1226).
-const carriedDesktopConfig = { configured: true } as never
-
 const readyCapability = {
   runtime_ready: true,
   profile_ready: true,
   credential_configured: true,
   reason: null,
   selectionReady: true,
-  desktopConfig: carriedDesktopConfig,
 }
 
 const noCredentialCapability = {
@@ -54,7 +49,6 @@ const noCredentialCapability = {
   credential_configured: false,
   reason: 'no_credential',
   selectionReady: false,
-  desktopConfig: carriedDesktopConfig,
 }
 
 beforeEach(() => {
@@ -172,7 +166,7 @@ describe('useModelReadiness 共享状态与配置变化', () => {
     const second = renderHook(() => useModelReadiness())
 
     expect(getCapabilityMock).toHaveBeenCalledTimes(1)
-    expect(getConfigStatusMock).not.toHaveBeenCalled()
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
     expect(first.result.current.loading).toBe(true)
     expect(second.result.current.loading).toBe(true)
 
@@ -186,22 +180,6 @@ describe('useModelReadiness 共享状态与配置变化', () => {
     expect(second.result.current.blockedReason).toBe('no_credential')
   })
 
-  it('只在能力端点不带凭证事实时才回落到桌面配置读取', async () => {
-    getCapabilityMock.mockResolvedValue({
-      runtime_ready: true,
-      profile_ready: true,
-      reason: null,
-      selectionReady: true,
-    } as never)
-
-    const { result } = renderHook(() => useModelReadiness())
-    await waitFor(() => expect(result.current.loading).toBe(false))
-
-    expect(getCapabilityMock).toHaveBeenCalledTimes(1)
-    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
-    expect(result.current.blockedReason).toBeNull()
-  })
-
   it('同一应用生命周期内卸载再挂载复用缓存，不重复请求', async () => {
     getCapabilityMock.mockResolvedValue(readyCapability as never)
 
@@ -213,7 +191,7 @@ describe('useModelReadiness 共享状态与配置变化', () => {
     expect(second.result.current.loading).toBe(false)
     expect(second.result.current.blockedReason).toBeNull()
     expect(getCapabilityMock).toHaveBeenCalledTimes(1)
-    expect(getConfigStatusMock).not.toHaveBeenCalled()
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
   })
 
   it('refresh 会重新读取并同步所有消费者', async () => {
@@ -232,7 +210,7 @@ describe('useModelReadiness 共享状态与配置变化', () => {
 
     await waitFor(() => expect(second.result.current.blockedReason).toBeNull())
     expect(getCapabilityMock).toHaveBeenCalledTimes(2)
-    expect(getConfigStatusMock).not.toHaveBeenCalled()
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(2)
   })
 
   it('配置变化通知会刷新所有消费者', async () => {
@@ -250,7 +228,7 @@ describe('useModelReadiness 共享状态与配置变化', () => {
 
     await waitFor(() => expect(second.result.current.blockedReason).toBeNull())
     expect(getCapabilityMock).toHaveBeenCalledTimes(2)
-    expect(getConfigStatusMock).not.toHaveBeenCalled()
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(2)
   })
 
   it('没有消费者时配置变化会作废缓存，下次挂载重新读取', async () => {
@@ -278,19 +256,19 @@ describe('useModelReadiness 共享状态与配置变化', () => {
     await waitFor(() => expect(first.result.current.loading).toBe(false))
     first.unmount()
     expect(getCapabilityMock).toHaveBeenCalledTimes(1)
-    expect(getConfigStatusMock).not.toHaveBeenCalled()
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
 
     // 没人看的时候不许继续打接口：通知只作废缓存，不发请求。
     act(() => {
       notifyModelConfigChanged()
     })
     expect(getCapabilityMock).toHaveBeenCalledTimes(1)
-    expect(getConfigStatusMock).not.toHaveBeenCalled()
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
 
     const second = renderHook(() => useModelReadiness())
     await waitFor(() => expect(second.result.current.loading).toBe(false))
     expect(getCapabilityMock).toHaveBeenCalledTimes(2)
-    expect(getConfigStatusMock).not.toHaveBeenCalled()
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(2)
   })
 
   it('刷新后旧响应晚到不会覆盖新结果', async () => {
@@ -476,7 +454,7 @@ describe('useModelReadiness 失败与订阅', () => {
     })
 
     expect(getCapabilityMock).toHaveBeenCalledTimes(1)
-    expect(getConfigStatusMock).not.toHaveBeenCalled()
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
   })
 
   it('结论不可用时回到前台仍要重读，不从设置返回就停在「没有模型」', async () => {

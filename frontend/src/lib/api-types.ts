@@ -747,14 +747,6 @@ export type AgentCapability = {
    * `undefined` = server predates the field, so nothing is claimed.
    */
   providerConnectivity?: AgentProviderConnectivity
-  /**
-   * The same block `GET /desktop/config/status` answers (#1226).
-   *
-   * A page reads both at startup and every consumer of one is a consumer of the
-   * other, so the capability read carries it and the second request goes away.
-   * `undefined` = server predates the block, and then the separate read stays.
-   */
-  desktopConfig?: ConfigStatus
 }
 
 /** One startup probe result; `providerId` is who was asked, not who is selected. */

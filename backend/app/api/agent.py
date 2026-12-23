@@ -23,12 +23,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.api import agent_context_request as ctx
 from app.api.agent_drafts import to_provider_draft as _draft
-from app.models.desktop_config import ConfigStatus as DesktopConfigStatus
-from app.services import (
-    desktop_config_service,
-    desktop_llm_projection,
-    study_thread_coach_recommendation as coach_recommendation,
-)
+from app.services import study_thread_coach_recommendation as coach_recommendation
 from app.services.agent import learning_context
 from app.services.agent.action_dispatcher import (
     ActionDispatcher,
@@ -398,18 +393,6 @@ class ProviderConnectivityPayload(BaseModel):
     checkedAt: str | None = None
 
 
-def default_desktop_config() -> DesktopConfigStatus:
-    """The unconfigured status block, for when no composition is wired.
-
-    The configured block is ``desktop_config_service.project_status``, the same
-    projection ``GET /desktop/config/status`` answers. A page reads both that
-    endpoint and this one at startup, and every consumer of one is a consumer of
-    the other, so carrying it here is what lets the two reads be one (#1226).
-    """
-
-    return DesktopConfigStatus(configured=False, state="unconfigured")
-
-
 class AgentCapabilityResponse(BaseModel):
     """What this build can actually do, as independent facts.
 
@@ -461,7 +444,6 @@ class AgentCapabilityResponse(BaseModel):
     providerConnectivity: ProviderConnectivityPayload = Field(
         default_factory=ProviderConnectivityPayload
     )
-    desktopConfig: DesktopConfigStatus = Field(default_factory=default_desktop_config)
 
 
 class UsageResponse(BaseModel):
@@ -1109,9 +1091,6 @@ def get_capability() -> AgentCapabilityResponse:
         ),
         authentication_ready=credential_configured,
         providerConnectivity=ProviderConnectivityPayload(**connectivity.to_wire()),
-        desktopConfig=desktop_config_service.project_status(
-            desktop_llm_projection.current_llm(services)
-        ),
     )
 
 

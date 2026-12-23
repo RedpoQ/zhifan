@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
-from app.services import desktop_config_service, desktop_llm_projection, goal_intent_service
+from app.services import goal_intent_service
 from app.services.agent import prompt as agent_prompt
 from app.services.agent import wiring
 from app.services.agent.learning_context import LearningContext, ThreadContext
@@ -792,38 +792,6 @@ def test_capability_reports_all_three_facts_when_everything_is_wired(
     assert body["reason"] is None
     assert body["activeProviderId"] == "alpha"
     assert body["selectionReady"] is True
-
-
-def test_capability_carries_the_desktop_config_status_it_replaced(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """#1226: the startup pair of reads becomes one.
-
-    A page reads `GET /agent/capability` and `GET /desktop/config/status` at the
-    same moment, and every consumer of one is a consumer of the other. The block
-    is carried here, and it must be the *same* block the desktop endpoint
-    answers - one projection, two callers, not two rules.
-    """
-
-    _wire_persisted(tmp_path, monkeypatch, runtime=FakeRuntime())
-    client = _client()
-
-    carried = client.get("/api/agent/capability").json()["desktopConfig"]
-    standalone = desktop_config_service.project_status(
-        desktop_llm_projection.current_llm()
-    ).model_dump()
-
-    assert carried == standalone
-    assert set(carried) == {
-        "configured",
-        "provider",
-        "has_api_key",
-        "base_url",
-        "model",
-        "llm_enabled",
-        "state",
-        "last_test_message",
-    }
 
 
 def test_capability_separates_missing_runtime_from_missing_credential(

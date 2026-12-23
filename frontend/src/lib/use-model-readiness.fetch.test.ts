@@ -26,18 +26,6 @@ const readyCapability = {
   credential_configured: true,
   reason: null,
   selectionReady: true,
-  // The capability read carries the desktop-config block, so a page that needs
-  // both facts makes one request (#1226). This is the shape the backend answers.
-  desktopConfig: {
-    configured: true,
-    provider: 'deepseek',
-    has_api_key: true,
-    base_url: 'https://api.deepseek.com',
-    model: 'deepseek-chat',
-    llm_enabled: true,
-    state: 'configured',
-    last_test_message: null,
-  },
 }
 
 type Counts = { capability: number; configStatus: number }
@@ -103,7 +91,7 @@ describe('useModelReadiness 真实请求次数 (#1227)', () => {
 
     expect(first.result.current.blockedReason).toBeNull()
     expect(second.result.current.blockedReason).toBeNull()
-    expect(counts).toEqual({ capability: 1, configStatus: 0 })
+    expect(counts).toEqual({ capability: 1, configStatus: 1 })
 
     first.unmount()
     second.unmount()
@@ -111,7 +99,7 @@ describe('useModelReadiness 真实请求次数 (#1227)', () => {
     const remounted = renderHook(() => useModelReadiness())
     await waitFor(() => expect(remounted.result.current.loading).toBe(false))
     expect(remounted.result.current.blockedReason).toBeNull()
-    expect(counts).toEqual({ capability: 1, configStatus: 0 })
+    expect(counts).toEqual({ capability: 1, configStatus: 1 })
   })
 
   it('没有消费者时的配置变更不发请求，下次挂载才读一次', async () => {
@@ -121,16 +109,16 @@ describe('useModelReadiness 真实请求次数 (#1227)', () => {
     const first = renderHook(() => useModelReadiness())
     await waitFor(() => expect(first.result.current.loading).toBe(false))
     first.unmount()
-    expect(counts).toEqual({ capability: 1, configStatus: 0 })
+    expect(counts).toEqual({ capability: 1, configStatus: 1 })
 
     act(() => {
       notifyModelConfigChanged()
     })
-    expect(counts).toEqual({ capability: 1, configStatus: 0 })
+    expect(counts).toEqual({ capability: 1, configStatus: 1 })
 
     const second = renderHook(() => useModelReadiness())
     await waitFor(() => expect(second.result.current.loading).toBe(false))
-    expect(counts).toEqual({ capability: 2, configStatus: 0 })
+    expect(counts).toEqual({ capability: 2, configStatus: 2 })
   })
 
   it('已就绪配置上切窗口不再发请求；配置读不到时回到前台自己重读', async () => {
@@ -139,54 +127,27 @@ describe('useModelReadiness 真实请求次数 (#1227)', () => {
 
     const { result } = renderHook(() => useModelReadiness())
     await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(counts).toEqual({ capability: 1, configStatus: 0 })
+    expect(counts).toEqual({ capability: 1, configStatus: 1 })
 
     act(() => {
       window.dispatchEvent(new Event('focus'))
     })
-    expect(counts).toEqual({ capability: 1, configStatus: 0 })
+    expect(counts).toEqual({ capability: 1, configStatus: 1 })
 
-    // 能力端点不再带配置块（旧后端）：没有第二份答案可携带，才回落到单独读一次。
-    const { desktopConfig: _carried, ...withoutBlock } = readyCapability
+    // 同一份事实里配置读不到：少了凭证回落读法，回到前台要再问一次。
     respond = (path) =>
       path === CAPABILITY_PATH
-        ? { status: 200, body: withoutBlock }
+        ? { status: 200, body: { ...readyCapability, credential_configured: null } }
         : { status: 500, body: { detail: 'config unreadable' } }
     act(() => {
       result.current.refresh()
     })
-    await waitFor(() => expect(counts).toEqual({ capability: 2, configStatus: 1 }))
+    await waitFor(() => expect(counts.configStatus).toBe(2))
 
     act(() => {
       window.dispatchEvent(new Event('focus'))
     })
-    await waitFor(() => expect(counts).toEqual({ capability: 3, configStatus: 2 }))
-  })
-
-  it('能力端点不带凭证事实时才回落读桌面配置，带事实时不读（#1226）', async () => {
-    const origin = await startServer()
-    const { useModelReadiness } = await loadReadiness(origin)
-
-    // 旧后端：能力端点既没有 `credential_configured` 也没有 `authentication_ready`。
-    respond = (path) =>
-      path === CAPABILITY_PATH
-        ? {
-            status: 200,
-            body: {
-              runtime_ready: true,
-              runtime_state: 'ready',
-              profile_ready: true,
-              reason: null,
-              selectionReady: true,
-            },
-          }
-        : { status: 200, body: { configured: true } }
-
-    const { result } = renderHook(() => useModelReadiness())
-    await waitFor(() => expect(result.current.loading).toBe(false))
-
-    expect(result.current.blockedReason).toBeNull()
-    expect(counts).toEqual({ capability: 1, configStatus: 1 })
+    await waitFor(() => expect(counts).toEqual({ capability: 3, configStatus: 3 }))
   })
 
   it('assembling 的快速退避有预算，之后转低频探测而不是停手', async () => {
