@@ -15,6 +15,7 @@ import * as desktopConfig from '@/lib/desktop-config-api'
 import { openAgentAndFocus, resetChromeLayout, setAgentOpen } from '@/lib/chrome/layout-preferences'
 import { resetShellRouteFamily } from '@/lib/chrome/shell-route'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import { useModelReadiness } from '@/lib/use-model-readiness'
 import { findOpenContentTab } from '@/lib/workspace/open-content'
 
 // 用 importOriginal 保留真实导出（尤其 TERMINAL_RUN_STATES）：缺它时 tracker.start()
@@ -364,6 +365,54 @@ describe('AgentDock readiness', () => {
     expect(screen.getByTestId('agent-config-error')).toHaveAttribute('data-state', 'error')
     expect(screen.queryByTestId('agent-unconfigured')).not.toBeInTheDocument()
     expect(createRun).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #1227：面板与线程页/工作区标签读的是同一份能力与配置事实。共享读取由
+// `lib/use-model-readiness.ts` 拥有，面板只保留自己的展示与重试语义——两条都不许
+// 因为「共用一份事实」而退化：读不到时仍要老实报错，回到前台仍要自己重读。
+// ---------------------------------------------------------------------------
+
+/** 另一处同时挂载的同事实消费者（线程页/工作区标签的形状）。 */
+function ModelReadinessConsumer() {
+  useModelReadiness()
+  return null
+}
+
+describe('AgentDock 与其它消费者共享同一次模型事实读取 (#1227)', () => {
+  it('面板与另一处消费者同时挂载时只读一次能力与配置', async () => {
+    configureModel()
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <TopNav actions={<AgentToggle />} />
+        <AgentDock />
+        <ModelReadinessConsumer />
+      </MemoryRouter>,
+    )
+    fireEvent.click(agentTrigger())
+
+    expect(await screen.findByRole('textbox')).toBeInTheDocument()
+    expect(getAgentCapability).toHaveBeenCalledTimes(1)
+    expect(getConfigStatus).toHaveBeenCalledTimes(1)
+  })
+
+  it('读不到模型配置时报错，回到前台后自己重读并恢复输入框', async () => {
+    configureModel()
+    getConfigStatus.mockRejectedValueOnce(new Error(IPC_ERROR))
+    renderDock()
+    fireEvent.click(agentTrigger())
+
+    const failure = await screen.findByTestId('agent-config-error')
+    expect(failure).toHaveTextContent(IPC_ERROR)
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    expect(await screen.findByRole('textbox')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-config-error')).not.toBeInTheDocument()
   })
 })
 

@@ -5,6 +5,7 @@
  * without binding an HTTP port.
  */
 
+import { notifyModelConfigChanged } from './model-config-events'
 import { getTransport } from './transport'
 
 /**
@@ -120,18 +121,22 @@ export function getDesktopConfig(): Promise<DesktopConfig> {
   return requestJson<DesktopConfig>('/api/desktop/config', '获取配置失败')
 }
 
-export function updateDesktopConfig(config: DesktopConfigUpdateRequest): Promise<DesktopConfig> {
-  return requestJson<DesktopConfig>('/api/desktop/config', '保存配置失败', {
+export async function updateDesktopConfig(
+  config: DesktopConfigUpdateRequest,
+): Promise<DesktopConfig> {
+  const result = await requestJson<DesktopConfig>('/api/desktop/config', '保存配置失败', {
     method: 'PUT',
     json: config,
   })
+  notifyModelConfigChanged()
+  return result
 }
 
 export function getConfigStatus(): Promise<ConfigStatus> {
   return requestJson<ConfigStatus>('/api/desktop/config/status', '获取配置状态失败')
 }
 
-export function updateLLMConfig(params: {
+export async function updateLLMConfig(params: {
   provider?: string
   api_key?: string
   base_url?: string
@@ -145,10 +150,12 @@ export function updateLLMConfig(params: {
   if (params.model !== undefined) query.model = params.model
   if (params.enabled !== undefined) query.enabled = String(params.enabled)
 
-  return requestJson<DesktopConfig>('/api/desktop/config/llm', '更新配置失败', {
+  const result = await requestJson<DesktopConfig>('/api/desktop/config/llm', '更新配置失败', {
     method: 'PUT',
     query,
   })
+  notifyModelConfigChanged()
+  return result
 }
 
 export function listProviders(): Promise<ProviderInfo[]> {

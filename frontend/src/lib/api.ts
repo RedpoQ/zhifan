@@ -52,6 +52,7 @@ import {
   LEARNING_UNIT_GENERATION_TIMEOUT_MS,
   QUESTION_GENERATION_TIMEOUT_MS,
 } from '@/lib/request-timeouts'
+import { notifyModelConfigChanged } from '@/lib/model-config-events'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 export { API_BASE_URL } from '@/lib/transport'
@@ -867,27 +868,40 @@ export function listAgentProviders(): Promise<AgentProviderListResponse> {
  * deletion clears it through the foreign key, so the settings screen must not
  * invent a second selection by ordering the list.
  */
-export function setAgentActiveProvider(
+export async function setAgentActiveProvider(
   providerId: string,
 ): Promise<AgentActiveProviderResponse> {
-  return agentProviderRequest<AgentActiveProviderResponse>('PUT', '/api/agent/active-provider', {
-    json: { providerId },
+  const result = await agentProviderRequest<AgentActiveProviderResponse>(
+    'PUT',
+    '/api/agent/active-provider',
+    { json: { providerId } },
+  )
+  notifyModelConfigChanged()
+  return result
+}
+
+export async function createAgentProvider(request: AgentProviderRequest): Promise<AgentProvider> {
+  const result = await agentProviderRequest<AgentProvider>('POST', '/api/agent/providers', {
+    json: request,
   })
+  notifyModelConfigChanged()
+  return result
 }
 
-export function createAgentProvider(request: AgentProviderRequest): Promise<AgentProvider> {
-  return agentProviderRequest<AgentProvider>('POST', '/api/agent/providers', { json: request })
-}
-
-export function updateAgentProvider(
+export async function updateAgentProvider(
   providerId: string,
   request: AgentProviderRequest,
 ): Promise<AgentProvider> {
-  return agentProviderRequest<AgentProvider>('PUT', providerPath(providerId), { json: request })
+  const result = await agentProviderRequest<AgentProvider>('PUT', providerPath(providerId), {
+    json: request,
+  })
+  notifyModelConfigChanged()
+  return result
 }
 
-export function deleteAgentProvider(providerId: string): Promise<void> {
-  return agentProviderRequest<void>('DELETE', providerPath(providerId))
+export async function deleteAgentProvider(providerId: string): Promise<void> {
+  await agentProviderRequest<void>('DELETE', providerPath(providerId))
+  notifyModelConfigChanged()
 }
 
 export function testAgentProvider(
