@@ -300,7 +300,17 @@ def start_async(
         name=f"practice-pack-session-{session_id}",
         daemon=True,
     )
-    worker.start()
+    try:
+        worker.start()
+    except BaseException:
+        explainer_slots.release()
+        settle_failed(
+            session_id=session_id,
+            error_code=FAILED_CODE,
+            error_message=FAILED_MESSAGE,
+            db_path=db_path,
+        )
+        raise
     return read_session(session_id, db_path=db_path)
 
 

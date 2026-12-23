@@ -684,3 +684,35 @@ def test_an_answer_from_the_cache_still_settles_the_attempt(
     assert cached["pack"]["packId"] == first["pack"]["packId"]
     states = [row["state"] for row in _rows(db_path)]
     assert states == ["completed", "completed"]
+
+
+def test_a_thread_that_cannot_start_releases_its_slot_and_settles(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that never reached the thread must not hold the pool forever.
+
+    ``start_async`` answers with a running row as soon as the worker exists. If the
+    worker cannot be created, nobody is left to release the slot or settle that row -
+    the process would leak one of its four provider slots per failure and keep
+    answering "in flight" for an attempt that never runs.
+    """
+    import threading
+
+    thread = _thread(db_path)
+    _stub_model(monkeypatch, [RAW_PACK])
+
+    class _RefusesToStart:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("cannot start new thread")
+
+    monkeypatch.setattr(threading, "Thread", _RefusesToStart)
+    before = sessions.in_flight_count()
+
+    with pytest.raises(RuntimeError):
+        sessions.start_async(thread_id=thread["id"], db_path=db_path)
+
+    assert sessions.in_flight_count() == before
+    assert [row["state"] for row in _rows(db_path)] == ["failed"]

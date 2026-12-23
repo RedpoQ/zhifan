@@ -30,9 +30,11 @@ import { workspaceStore } from '@/lib/workspace/workspace-store'
 // #1229：出题走会话链（发起 → 轮询 → 读题包）。这些用例断言的是面板行为，所以
 // 把编排层接到同一个 `generatePracticePack` mock 上：一次返回即一次已完成的会话。
 // 会话语义本身在 `lib/study-thread/practice-pack-generation.test.ts` 里断言。
-vi.mock('@/lib/study-thread/practice-pack-generation', async () => {
+vi.mock('@/lib/study-thread/practice-pack-generation', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/lib/study-thread/practice-pack-generation')>()
   const { practicePackGenerationShim } = await import('@/test/practice-pack-session-shim')
-  return practicePackGenerationShim
+  return { ...actual, ...practicePackGenerationShim }
 })
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
