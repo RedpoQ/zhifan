@@ -51,6 +51,7 @@ type TestNote = {
   folderId: string | null
   tags: never[]
   goalIds: string[]
+  studyThread?: { id: string; title: string } | null
 }
 
 function note(overrides: Partial<TestNote> = {}): TestNote {
@@ -523,5 +524,51 @@ describe('NotesPage external capture entry', () => {
     expect(fold).not.toHaveAttribute('open')
     expect(screen.getByText('更多：关联其他来源记录')).toBeInTheDocument()
     expect(screen.getByTestId('linked-note-record-id-input')).toBeInTheDocument()
+  })
+})
+
+describe('NotesPage thread pitfall attribution (#1217)', () => {
+  it('shows thread badge, clean snippet, source filters, and link back to study thread', async () => {
+    readyNotes(
+      [
+        note({
+          id: 'note_standalone',
+          title: '独立学习笔记',
+          bodyMarkdown: '# 标题\n\n这是独立笔记的正文摘要。',
+          studyThread: null,
+        }),
+        note({
+          id: 'note_thread',
+          title: '反向传播与链式法则',
+          bodyMarkdown: '# 链式法则\n出处：原文第 2 页\n\n- 残差连接提供直达梯度通道',
+          studyThread: { id: 'thread-bp-1', title: '反向传播直观理解' },
+        }),
+      ],
+      2,
+    )
+
+    renderNotes()
+
+    expect(await screen.findByTestId('notes-thread-badge-note_thread')).toHaveTextContent(
+      '线程笔记 · 反向传播直观理解',
+    )
+    expect(screen.getByTestId('notes-snippet-note_thread')).toHaveTextContent(
+      '残差连接提供直达梯度通道',
+    )
+    expect(screen.getByTestId('notes-snippet-note_standalone')).toHaveTextContent(
+      '这是独立笔记的正文摘要。',
+    )
+    expect(screen.getByTestId('notes-open-thread-note_thread')).toHaveAttribute(
+      'href',
+      '/threads/thread-bp-1',
+    )
+
+    fireEvent.click(screen.getByTestId('notes-source-filter-thread'))
+    expect(screen.getByTestId('notes-list')).toHaveTextContent('反向传播与链式法则')
+    expect(screen.getByTestId('notes-list')).not.toHaveTextContent('独立学习笔记')
+
+    fireEvent.click(screen.getByTestId('notes-source-filter-standalone'))
+    expect(screen.getByTestId('notes-list')).toHaveTextContent('独立学习笔记')
+    expect(screen.getByTestId('notes-list')).not.toHaveTextContent('反向传播与链式法则')
   })
 })

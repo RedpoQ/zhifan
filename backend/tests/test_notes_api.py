@@ -403,3 +403,40 @@ def test_link_endpoints_report_structured_errors(api: TestClient) -> None:
 
     blank = api.get("/api/notes/link-candidates", params={"label": ""})
     assert blank.status_code == 422
+
+
+def test_list_notes_reports_bound_study_thread_attribution(
+    api: TestClient, notes_db: Path
+) -> None:
+    from app.services import study_thread_service
+
+    standalone = _create(api, title="独立笔记", bodyMarkdown="正文", idempotencyKey="st-1")["note"]
+    existing = _create(api, title="已有笔记", bodyMarkdown="原内容", idempotencyKey="ex-1")["note"]
+
+    auto_thread = study_thread_service.create_thread(
+        db_path=notes_db,
+        title="自动笔记线程",
+        problem_statement="理解自动创建的坑点笔记",
+        idempotency_key="th-auto-1",
+    )["bundle"]["thread"]
+
+    reused_thread = study_thread_service.create_thread(
+        db_path=notes_db,
+        title="绑定已有笔记线程",
+        problem_statement="复用已有笔记",
+        note_id=existing["id"],
+        idempotency_key="th-bound-1",
+    )["bundle"]["thread"]
+
+    items = api.get("/api/notes", params={"limit": 50}).json()["items"]
+    by_id = {item["id"]: item for item in items}
+
+    assert by_id[standalone["id"]]["studyThread"] is None
+    assert by_id[auto_thread["noteId"]]["studyThread"] == {
+        "id": auto_thread["id"],
+        "title": "自动笔记线程",
+    }
+    assert by_id[existing["id"]]["studyThread"] == {
+        "id": reused_thread["id"],
+        "title": "绑定已有笔记线程",
+    }
