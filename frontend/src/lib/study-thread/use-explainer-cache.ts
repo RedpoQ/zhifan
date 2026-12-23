@@ -2,23 +2,59 @@ import { useEffect } from 'react'
 
 import { ModelNotConfiguredError } from '@/lib/api-errors'
 import { ArtifactApiError, getUnitExplanation } from '@/lib/clients/artifacts'
-import type { SourceState } from '@/lib/clients/study-threads'
+import type { SourceState, StudyThreadBootstrap } from '@/lib/clients/study-threads'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadSourceBindingKey } from '@/lib/study-thread/thread-source-state'
+
+function resolveExplainerFromBootstrap(
+  threadId: string,
+  bootstrap: StudyThreadBootstrap,
+  checkModel: boolean,
+  readToken: number,
+): void {
+  const explainer = bootstrap.explainer
+  if (explainer.status === 'ready') {
+    paneContentStore.resolveExplainerRead(threadId, explainer.response ?? null, readToken)
+    return
+  }
+  if (explainer.status === 'missing') {
+    paneContentStore.resolveExplainerRead(
+      threadId,
+      checkModel ? 'model-available' : null,
+      readToken,
+    )
+    return
+  }
+  if (explainer.status === 'model_unavailable') {
+    const error = new ModelNotConfiguredError(explainer.error.reason, explainer.error.message)
+    paneContentStore.resolveExplainerRead(threadId, checkModel ? error : null, readToken)
+    return
+  }
+  paneContentStore.resolveExplainerRead(threadId, null, readToken)
+}
 
 export function useExplainerCache(
   threadId: string | undefined,
   checkModel = false,
   sourceState?: SourceState | null,
+  bootstrap?: StudyThreadBootstrap | null,
 ): void {
   const sourceKey = sourceState
     ? threadSourceBindingKey(threadId, sourceState)
     : (threadId ?? '')
+  const seeded = bootstrap && bootstrap.threadId === threadId ? bootstrap : null
 
   useEffect(() => {
     if (!threadId) return
     const controller = new AbortController()
     const readToken = paneContentStore.beginExplainerRead(threadId)
+
+    if (seeded) {
+      resolveExplainerFromBootstrap(threadId, seeded, checkModel, readToken)
+      return () => {
+        controller.abort()
+      }
+    }
 
     async function readCached(id: string) {
       try {
@@ -43,5 +79,5 @@ export function useExplainerCache(
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [threadId, checkModel, sourceKey])
+  }, [threadId, checkModel, sourceKey, seeded])
 }

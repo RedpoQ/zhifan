@@ -20,6 +20,7 @@ import {
   type ObjectiveVersion,
 } from '@/lib/clients/objectives'
 import { useOperationGate } from '@/lib/single-flight'
+import { useStudyThreadBootstrap } from '@/lib/study-thread/bootstrap-context'
 
 /**
  * 「能力目标」区（#288 P2 自由探索旅程的前端接线）。
@@ -118,6 +119,11 @@ export function ThreadObjectiveSection({
   onObjectiveVersionChange,
 }: ThreadObjectiveSectionProps) {
   const operations = useOperationGate()
+  const bootstrap = useStudyThreadBootstrap()
+  const seededObjective =
+    bootstrap?.objective && bootstrap.objective.versionId === objectiveVersionId
+      ? bootstrap.objective
+      : null
   const [actionText, setActionText] = useState('')
   const [contentText, setContentText] = useState('')
   const [criterionTexts, setCriterionTexts] = useState<string[]>([''])
@@ -200,10 +206,26 @@ export function ThreadObjectiveSection({
       // 真正发起读取时才记下这个 ID：effect 被反复触发（含开发期双调用）时，
       // 提前记下会让第二次调用直接跳过，永远读不到。
       requestedVersionRef.current = objectiveVersionId
+      if (seededObjective) {
+        versionSeqRef.current += 1
+        readSeqRef.current += 1
+        setVersion(seededObjective.version)
+        setVersionError(null)
+        setInstrument({ status: 'idle' })
+        setAnswerReceipt(null)
+        setAnswerText('')
+        setAnswerError(null)
+        setEvidence({
+          status: 'ready',
+          records: seededObjective.evidence.records ?? [],
+          profile: seededObjective.claimProfile,
+        })
+        return
+      }
       void readVersion(objectiveVersionId)
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [objectiveVersionId, readVersion])
+  }, [objectiveVersionId, readVersion, seededObjective])
 
   function updateCriterionText(index: number, value: string) {
     setCriterionTexts((current) => current.map((text, at) => (at === index ? value : text)))

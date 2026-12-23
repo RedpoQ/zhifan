@@ -22,6 +22,7 @@ import {
   type StudyThreadSourceRecovery,
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
+import { useStudyThreadBootstrap } from '@/lib/study-thread/bootstrap-context'
 import {
   THREAD_SOURCE_COPY,
   threadSourceBindingKey,
@@ -125,6 +126,17 @@ export function ThreadSourcePane({
   )
   const needsRecovery = sourceState.status === 'missing' || sourceState.status === 'unlocatable'
   const recoveryKey = threadSourceBindingKey(threadId, sourceState)
+  const bootstrap = useStudyThreadBootstrap()
+  const seededReading =
+    bootstrap?.sourceReading &&
+    bootstrap.sourceReading.documentId === documentId &&
+    bootstrap.sourceReading.learningUnitId === learningUnitId
+      ? bootstrap.sourceReading
+      : null
+  const seededRecovery =
+    bootstrap?.sourceRecovery && bootstrap.sourceRecovery.threadId === threadId
+      ? bootstrap.sourceRecovery
+      : null
   const [recoveryState, setRecoveryState] = useState<{
     key: string
     data: StudyThreadSourceRecovery | null
@@ -144,6 +156,16 @@ export function ThreadSourcePane({
   useEffect(() => {
     if (!needsRecovery) return
     let cancelled = false
+    if (seededRecovery) {
+      const timer = window.setTimeout(() => {
+        if (cancelled) return
+        setRecoveryState({ key: recoveryKey, data: seededRecovery, error: null })
+      }, 0)
+      return () => {
+        cancelled = true
+        window.clearTimeout(timer)
+      }
+    }
     getStudyThreadSourceRecovery(threadId)
       .then((data) => {
         if (cancelled) return
@@ -160,7 +182,7 @@ export function ThreadSourcePane({
     return () => {
       cancelled = true
     }
-  }, [needsRecovery, threadId, recoveryKey])
+  }, [needsRecovery, threadId, recoveryKey, seededRecovery])
 
   const handleRetryReading = useCallback(() => {
     setReadingError(null)
@@ -173,6 +195,18 @@ export function ThreadSourcePane({
       return
     }
     let cancelled = false
+    if (reloadTick === 0 && seededReading) {
+      const timer = window.setTimeout(() => {
+        if (cancelled) return
+        setReading(seededReading)
+        setReadingError(null)
+        setLoadingReading(false)
+      }, 0)
+      return () => {
+        cancelled = true
+        window.clearTimeout(timer)
+      }
+    }
     getLearningUnitReading(documentId, learningUnitId)
       .then((data) => {
         if (cancelled) return
@@ -189,7 +223,7 @@ export function ThreadSourcePane({
     return () => {
       cancelled = true
     }
-  }, [sourceState.status, documentId, learningUnitId, reloadTick])
+  }, [sourceState.status, documentId, learningUnitId, reloadTick, seededReading])
 
   useEffect(() => {
     if (reading && chunkId) {

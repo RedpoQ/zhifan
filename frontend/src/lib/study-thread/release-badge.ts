@@ -125,13 +125,46 @@ async function readSingleRelease(ids: readonly string[], signal: AbortSignal) {
   return new Map([[id, await getLearningUnitRelease(id, signal)]])
 }
 
-function useReleaseReads(learningUnitIds: readonly string[], readBatch: ReadReleaseBatch): UnitReleaseReads {
+function useReleaseReads(
+  learningUnitIds: readonly string[],
+  readBatch: ReadReleaseBatch,
+  seed?: UnitRelease | null,
+): UnitReleaseReads {
   const key = JSON.stringify([...new Set(learningUnitIds)])
-  const [loaded, setLoaded] = useState<{ key: string; reads: UnitReleaseReads }>({ key, reads: {} })
-  if (loaded.key !== key) setLoaded({ key, reads: {} })
+  const seededReads = (): UnitReleaseReads => {
+    const unitIds = unitIdsFromKey(key)
+    if (!seed || !unitIds.includes(seed.learningUnitId)) return {}
+    return { [seed.learningUnitId]: { status: 'ready', release: seed } }
+  }
+  const [loaded, setLoaded] = useState<{ key: string; reads: UnitReleaseReads }>(() => ({
+    key,
+    reads: seededReads(),
+  }))
+  if (loaded.key !== key) setLoaded({ key, reads: seededReads() })
 
   useEffect(() => {
     const unitIds = unitIdsFromKey(key)
+    if (!seed || !unitIds.includes(seed.learningUnitId)) return
+    const timer = window.setTimeout(() => {
+      setLoaded((previous) => {
+        if (previous.key !== key) return previous
+        const current = previous.reads[seed.learningUnitId]
+        if (current?.status === 'ready' && current.release === seed) return previous
+        return {
+          key,
+          reads: {
+            ...previous.reads,
+            [seed.learningUnitId]: { status: 'ready', release: seed },
+          },
+        }
+      })
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [key, seed])
+
+  useEffect(() => {
+    const unitIds = unitIdsFromKey(key)
+    const seeded = Boolean(seed && unitIds.includes(seed.learningUnitId))
     const batchByUnit = new Map<string, string[]>()
     const queued = new Set<string[]>()
     const active = new Map<string[], AbortController>()
@@ -183,13 +216,13 @@ function useReleaseReads(learningUnitIds: readonly string[], readBatch: ReadRele
     }
 
     const unsubscribe = subscribeUnitReleaseChanged(refresh)
-    startQueued()
+    if (!seeded) startQueued()
     return () => {
       unsubscribe()
       queued.clear()
       for (const controller of active.values()) controller.abort()
     }
-  }, [key, readBatch])
+  }, [key, readBatch, seed])
 
   return loaded.key === key ? loaded.reads : {}
 }
@@ -203,8 +236,11 @@ export function useUnitReleases(learningUnitIds: readonly string[]): UnitRelease
  * 只读投影的读取状态。`learningUnitId` 为空（线程没绑原文）时是 `unbound`：
  * 没有单元就没有释放条件，不显示「未开始」。
  */
-export function useUnitRelease(learningUnitId: string | null): UnitReleaseRead {
-  const reads = useReleaseReads(learningUnitId ? [learningUnitId] : [], readSingleRelease)
+export function useUnitRelease(
+  learningUnitId: string | null,
+  seed?: UnitRelease | null,
+): UnitReleaseRead {
+  const reads = useReleaseReads(learningUnitId ? [learningUnitId] : [], readSingleRelease, seed)
   if (!learningUnitId) return { status: 'unbound' }
   return reads[learningUnitId] ?? { status: 'loading' }
 }

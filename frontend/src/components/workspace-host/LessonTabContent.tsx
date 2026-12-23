@@ -7,10 +7,13 @@ import {
   getStudyThreadBundle,
   nextIdempotencyKey,
   notifyStudyThreadsChanged,
+  peekStudyThreadBootstrap,
   updateStudyThread,
+  type StudyThreadBootstrap,
   type StudyThreadBundle,
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
+import { StudyThreadBootstrapContext } from '@/lib/study-thread/bootstrap-context'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { useModelReadiness } from '@/lib/use-model-readiness'
@@ -19,6 +22,7 @@ import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   const threadId = content.kind === 'lesson' ? content.id : ''
   const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
+  const [bootstrap, setBootstrap] = useState<StudyThreadBootstrap | null>(null)
   // 工作区标签是独立宿主：它自己的「原文对照」开合不会跟线程页互相牵动。
   const [sourceOpen, setSourceOpen] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -27,9 +31,9 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   const mountedRef = useRef(true)
   const loadedThreadIdRef = useRef<string | null>(null)
   const { blockedReason: modelBlockedReason, loading: modelCapabilityLoading } = useModelReadiness()
-  useExplainerCache(!loading && !error ? bundle?.thread.id : undefined, false, bundle?.sourceState)
+  useExplainerCache(!loading && !error ? bundle?.thread.id : undefined, false, bundle?.sourceState, bootstrap)
 
-  const loadBundle = useCallback(async () => {
+  const loadBundle = useCallback(async (options?: { fresh?: boolean }) => {
     if (!threadId) return
     const isInitialLoad = loadedThreadIdRef.current !== threadId
     if (isInitialLoad) {
@@ -38,9 +42,12 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
     }
     setRefreshError(null)
     try {
-      const next = await getStudyThreadBundle(threadId)
+      const next = options?.fresh
+        ? await getStudyThreadBundle(threadId, { fresh: true })
+        : await getStudyThreadBundle(threadId)
       if (!mountedRef.current) return
       loadedThreadIdRef.current = threadId
+      setBootstrap(peekStudyThreadBootstrap(threadId))
       setBundle(next)
       reportTitle?.(next.thread.title ? `讲解 · ${next.thread.title}` : '讲解')
     } catch (reason: unknown) {
@@ -76,7 +83,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
     })
     notifyStudyThreadsChanged()
     paneContentStore.resetExplainerForSourceChange(bundle.thread.id)
-    await loadBundle()
+    await loadBundle({ fresh: true })
   }
 
   const handleAppendToNote = useCallback(
@@ -114,6 +121,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   }
 
   return (
+    <StudyThreadBootstrapContext.Provider value={bootstrap}>
     <div className="h-full min-h-0 overflow-y-auto bg-[var(--panel-bg)] p-5" data-testid="lesson-tab-content">
       {refreshError && (
         <p role="alert" data-testid="lesson-tab-refresh-error" className="mb-3 text-xs text-[var(--error-text)]">
@@ -132,5 +140,6 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
         modelCapabilityLoading={modelCapabilityLoading}
       />
     </div>
+    </StudyThreadBootstrapContext.Provider>
   )
 }

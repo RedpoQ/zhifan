@@ -3,7 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ThreadChallengeSection } from '@/components/study-thread/ThreadChallengeSection'
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
 import type { TabRendererProps } from '@/components/workspace-host/registry'
-import { getStudyThreadBundle, type StudyThreadBundle } from '@/lib/clients/study-threads'
+import {
+  getStudyThreadBundle,
+  peekStudyThreadBootstrap,
+  type StudyThreadBootstrap,
+  type StudyThreadBundle,
+} from '@/lib/clients/study-threads'
+import { StudyThreadBootstrapContext } from '@/lib/study-thread/bootstrap-context'
 import { snapshotFromSaved, visibleChallengeSnapshot, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
 import { studyThreadDraftStore, useStudyThreadDraft } from '@/lib/study-thread/draft-persistence'
 import {
@@ -16,6 +22,7 @@ import { openContent } from '@/lib/workspace/open-content'
 export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
   const threadId = content.kind === 'practice' ? content.id : ''
   const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
+  const [bootstrap, setBootstrap] = useState<StudyThreadBootstrap | null>(null)
   const [challengeSnapshot, setChallengeSnapshot] = useState<ChallengeSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -26,13 +33,16 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
     bundle?.artifactNoteState.status === 'ready' ? bundle.artifactNoteState.note.id : null
   const draft = useStudyThreadDraft(activeNoteId)
 
-  const loadBundle = useCallback(async () => {
+  const loadBundle = useCallback(async (options?: { fresh?: boolean }) => {
     if (!threadId) return
     setLoading(true)
     setError(null)
     try {
-      const next = await getStudyThreadBundle(threadId)
+      const next = options?.fresh
+        ? await getStudyThreadBundle(threadId, { fresh: true })
+        : await getStudyThreadBundle(threadId)
       if (!mountedRef.current) return
+      setBootstrap(peekStudyThreadBootstrap(threadId))
       if (next.artifactNoteState.status === 'ready') {
         studyThreadDraftStore.hydrateFromServer(next.thread.id, next.artifactNoteState.note)
       }
@@ -109,6 +119,7 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
   })
 
   return (
+    <StudyThreadBootstrapContext.Provider value={bootstrap}>
     <div
       className="h-full min-h-0 space-y-4 overflow-y-auto bg-[var(--panel-bg)] p-5"
       data-testid="practice-tab-content"
@@ -120,9 +131,9 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
         onAppendToNote={handleAppendToNote}
         noteSync={noteSync}
         onSubmitted={() => {
-          void loadBundle()
+          void loadBundle({ fresh: true })
         }}
-        onRefreshThread={loadBundle}
+        onRefreshThread={() => loadBundle({ fresh: true })}
         modelBlockedReason={modelBlockedReason}
         modelCapabilityLoading={modelCapabilityLoading}
       />
@@ -132,7 +143,7 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
         schedule={bundle.schedule}
         isPrimaryFocus={false}
         onFlushDraftSave={handleFlushDraftSave}
-        onRefreshBundle={loadBundle}
+        onRefreshBundle={() => loadBundle({ fresh: true })}
         snapshot={challengeSnapshot}
         setSnapshot={setChallengeSnapshot}
         onOpenExplainer={() => {
@@ -142,5 +153,6 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
         modelCapabilityLoading={modelCapabilityLoading}
       />
     </div>
+    </StudyThreadBootstrapContext.Provider>
   )
 }

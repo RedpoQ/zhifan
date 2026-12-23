@@ -21,6 +21,7 @@ import { createNote, updateNote } from '@/lib/clients/notes'
 import { getStudySelection, getTodayReviews } from '@/lib/clients/release'
 import { getReviewSession, listReviewSessions, listTodayChecks } from '@/lib/clients/review'
 import {
+  compressStudyThreadTitle,
   createStudyThread,
   getStudyThreadBundle,
   listStudyThreads,
@@ -61,6 +62,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   return {
     ...actual,
     listStudyThreads: vi.fn(),
+    compressStudyThreadTitle: vi.fn(),
     createStudyThread: vi.fn(),
     getStudyThreadBundle: vi.fn(),
   }
@@ -76,6 +78,7 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
   return { ...actual, getAgentCapability: vi.fn() }
 })
 
+const compressTitleMock = vi.mocked(compressStudyThreadTitle)
 const createThreadMock = vi.mocked(createStudyThread)
 const listThreadsMock = vi.mocked(listStudyThreads)
 const getBundleMock = vi.mocked(getStudyThreadBundle)
@@ -172,6 +175,7 @@ beforeEach(() => {
   paneContentStore.resetForTests()
   resetUnitsPolicyCache()
 
+  compressTitleMock.mockResolvedValue({ title: SENTENCE })
   listThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
   listReviewsMock.mockResolvedValue([])
   listChecksMock.mockResolvedValue([])

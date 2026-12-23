@@ -25,6 +25,7 @@ from app.models.schemas import CreateObjectiveRequest
 from app.services import (
     learning_workspace_projection as workspace_projection,
     learning_workspace_service as workspace,
+    study_thread_bootstrap,
     study_thread_challenge as challenge,
     study_thread_challenge_projection as challenge_projection,
     study_thread_continuity as continuity,
@@ -346,6 +347,20 @@ def get_study_thread(
 ):
     return _call(
         service.get_thread_bundle,
+        thread_id,
+        checkpoint_limit=checkpoint_limit,
+    )
+
+
+@router.get("/study-threads/{thread_id}/bootstrap")
+def get_study_thread_bootstrap(
+    thread_id: str,
+    checkpoint_limit: int = Query(
+        default=service.DEFAULT_CHECKPOINT_LIMIT, ge=1, le=service.MAX_CHECKPOINT_LIMIT
+    ),
+):
+    return _call(
+        study_thread_bootstrap.read_study_thread_bootstrap,
         thread_id,
         checkpoint_limit=checkpoint_limit,
     )

@@ -49,6 +49,7 @@ import {
   usePaneContent,
   type PracticePaneState,
 } from '@/lib/study-thread/pane-content-state'
+import { useStudyThreadBootstrap } from '@/lib/study-thread/bootstrap-context'
 import { packResponseMatchesThread } from '@/lib/study-thread/practice-pack-progress'
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
@@ -364,6 +365,9 @@ export function ThreadPracticePackPane({
     onRefreshThread ?? (bridge.threadId === threadId ? bridge.onRefreshBundle ?? undefined : undefined)
   // 题包内容、作答判定与内容相位只有一份，归 `paneContentStore`（#189）。
   // 本组件只剩纯 UI 状态（提示是否展开、哪道题在看）。
+  const bootstrap = useStudyThreadBootstrap()
+  const seededPack =
+    bootstrap && bootstrap.practicePack.threadId === threadId ? bootstrap.practicePack : null
   const pane = usePaneContent(threadId).practice
   const pack = pane.pack
   const results = pane.submissions
@@ -794,13 +798,25 @@ export function ThreadPracticePackPane({
       }
     }
     const timer = window.setTimeout(() => {
+      if (seededPack) {
+        if (!packResponseMatchesThread({ id: threadId }, seededPack)) {
+          resolveCached(null, {}, readToken)
+          return
+        }
+        resolveCached(
+          seededPack.status === 'ready' ? seededPack.pack : null,
+          seededPack.submissions ?? {},
+          readToken,
+        )
+        return
+      }
       void readCached()
     }, 0)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [threadId, resolveCached])
+  }, [threadId, resolveCached, seededPack])
 
   async function performGenerate() {
     if (paneContentStore.read(threadId).practice.pendingSubmission) return
