@@ -33,6 +33,15 @@ import { getReviewSession, recordReviewPrompt } from '@/lib/clients/review'
 import { pitfallReviewDedupeKey } from '@/lib/review/review-facts'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 
+
+// #1229：出题走会话链（发起 → 轮询 → 读题包）。这些用例断言的是面板行为，所以
+// 把编排层接到同一个 `generatePracticePack` mock 上：一次返回即一次已完成的会话。
+// 会话语义本身在 `lib/study-thread/practice-pack-generation.test.ts` 里断言。
+vi.mock('@/lib/study-thread/practice-pack-generation', async () => {
+  const { practicePackGenerationShim } = await import('@/test/practice-pack-session-shim')
+  return practicePackGenerationShim
+})
+
 vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
 import {
   generatePracticePack,

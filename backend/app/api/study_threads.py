@@ -25,6 +25,7 @@ from app.models.schemas import CreateObjectiveRequest
 from app.services import (
     learning_workspace_projection as workspace_projection,
     learning_workspace_service as workspace,
+    practice_pack_session_service as pack_sessions,
     study_thread_challenge as challenge,
     study_thread_challenge_projection as challenge_projection,
     study_thread_continuity as continuity,
@@ -232,6 +233,12 @@ class GeneratePracticePackRequest(BaseModel):
     idempotencyKey: str | None = Field(default=None, max_length=MAX_ID)
 
 
+class StartPracticePackSessionRequest(BaseModel):
+    focusHint: str | None = Field(default=None, max_length=MAX_SUMMARY)
+    regenerate: bool = False
+    idempotencyKey: str | None = Field(default=None, max_length=MAX_ID)
+
+
 class SubmitPracticePackItemRequest(BaseModel):
     idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
     selectedKey: str | None = Field(default=None, max_length=MAX_ID)
@@ -246,6 +253,24 @@ class PracticePackCoachRevealRequest(BaseModel):
 
 class PracticePackRetestVariantRequest(BaseModel):
     idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+
+
+def _empty_pack_session() -> dict[str, Any]:
+    """The ``idle`` projection: no attempt exists for this thread yet."""
+    return {
+        "sessionId": None,
+        "state": "idle",
+        "threadId": None,
+        "regenerate": False,
+        "focusHint": None,
+        "packId": None,
+        "errorCode": None,
+        "errorReason": None,
+        "errorMessage": None,
+        "createdAt": None,
+        "updatedAt": None,
+        "finishedAt": None,
+    }
 
 
 def _call(fn, *args, **kwargs) -> Any:
@@ -621,6 +646,52 @@ def generate_study_thread_practice_pack(
 def get_study_thread_practice_pack(thread_id: str):
     """Pure read of the committed pack; never generates, writes or calls a model."""
     return _call(practice_pack.get_practice_pack, thread_id)
+
+
+@router.post("/study-threads/{thread_id}/practice-pack/sessions")
+def start_study_thread_practice_pack_session(
+    thread_id: str, body: StartPracticePackSessionRequest
+):
+    """Start (or join) one pack generation and answer with the session at once.
+
+    Same acceptance rules as the legacy POST: two clicks on one thread share the
+    running attempt instead of paying for a second model call, and the pack itself
+    is still read from the committed receipt. The session is what makes a reloaded
+    pane resume the observation instead of starting a second generation.
+    """
+    return _call(
+        pack_sessions.start_async,
+        thread_id,
+        regenerate=body.regenerate,
+        focus_hint=body.focusHint,
+        idempotency_key=body.idempotencyKey,
+    )
+
+
+@router.get("/study-threads/{thread_id}/practice-pack/sessions")
+def read_study_thread_practice_pack_session(thread_id: str):
+    """The thread's latest pack attempt, or ``idle`` when there is none.
+
+    A read never creates work: a pane that reloaded asks this to tell "生成中"
+    from "这里还没生成过".
+    """
+    latest = _call(pack_sessions.read_latest, thread_id)
+    return latest if latest is not None else _empty_pack_session()
+
+
+@router.get("/study-threads/{thread_id}/practice-pack/sessions/{session_id}")
+def get_study_thread_practice_pack_session(thread_id: str, session_id: str):
+    return _call(pack_sessions.read_session, session_id, thread_id=thread_id)
+
+
+@router.post(
+    "/study-threads/{thread_id}/practice-pack/sessions/{session_id}/cancel"
+)
+def cancel_study_thread_practice_pack_session(thread_id: str, session_id: str):
+    """Cancel this attempt; a pack that already committed stands."""
+    return _call(
+        pack_sessions.cancel, session_id=session_id, thread_id=thread_id
+    )
 
 
 @router.post("/study-threads/{thread_id}/practice-pack/items/{item_id}/coach-reveal")

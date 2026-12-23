@@ -24,7 +24,6 @@ import { Dialog } from '@/components/ui/dialog'
 import { Icon } from '@/components/ui/icon'
 import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import {
-  generatePracticePack,
   getPracticePack,
   correctKeysOf,
   recordPracticePackCoachReveal,
@@ -40,6 +39,7 @@ import {
   type PracticePackRetestVariantResult,
   type SourceState,
   type StudyThreadCheckpoint,
+  type StudyThreadPracticePackGeneration,
   type SubmitPracticePackItemResult,
   type SubmitPracticePackRetestVariantResult,
 } from '@/lib/clients/study-threads'
@@ -49,6 +49,11 @@ import {
   usePaneContent,
   type PracticePaneState,
 } from '@/lib/study-thread/pane-content-state'
+import {
+  resumePracticePackGeneration,
+  runPracticePackGeneration,
+  type PracticePackSessionResolution,
+} from '@/lib/study-thread/practice-pack-generation'
 import { packResponseMatchesThread } from '@/lib/study-thread/practice-pack-progress'
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
@@ -82,6 +87,14 @@ interface ThreadPracticePackPaneProps {
   onOpenSource?: () => void
   focusRequest?: { id: number; itemId: string | null; summary: boolean } | null
   onFocusRequestHandled?: (requestId: number) => void
+  /**
+   * 这个线程当前正在进行的出题（#1229），没有则为 `null`/缺省。
+   *
+   * 刷新会丢掉面板的本地相位，但丢不掉后端那次尝试：会话行在结算之前一直是
+   * `running`。随 bundle 一起读出来，重新挂载的面板才能**继续观察**一次不是自己
+   * 发起的出题——不额外发请求，更不新开一次（读接口绝不造出用户没要的工作）。
+   */
+  inFlightGeneration?: StudyThreadPracticePackGeneration | null
 }
 
 /**
@@ -344,6 +357,7 @@ export function ThreadPracticePackPane({
   onOpenSource,
   focusRequest = null,
   onFocusRequestHandled,
+  inFlightGeneration = null,
 }: ThreadPracticePackPaneProps) {
   const hasExplicitSourceState = sourceState !== undefined
   const sourceMode = hasExplicitSourceState
@@ -414,6 +428,12 @@ export function ThreadPracticePackPane({
   // 本轮读取的 token：内存旧缓存先渲染出题包时，服务端最新数据还没回来，
   // 定位请求必须等这一轮读取落地再判定，否则会按旧缓存提前消费（#971）。
   const ownPracticeReadTokenRef = useRef<number | null>(null)
+  // 本次出题的会话 id（#1229）：拿到之后取消才精确到那一次，而不是猜「最近的」。
+  const inFlightSessionRef = useRef<string | null>(null)
+  // 正在跑的那次出题的 AbortController：卸载时才中止本地等待，会话本身不因此
+  // 被后端取消（用户没有取消，只是离开了这个面板）。
+  const generationAbortRef = useRef<AbortController | null>(null)
+
   // 用户在本轮读取完成前已手动跳题/聚焦别的题时，新数据到达不得抢回焦点。
   const noticedFocusRequestRef = useRef<{ id: number; manualSeq: number } | null>(null)
   const manualNavigationSeqRef = useRef(0)
@@ -802,6 +822,72 @@ export function ThreadPracticePackPane({
     }
   }, [threadId, resolveCached])
 
+  /**
+   * 一次出题的收尾：把读到的题包交给 store，或把失败交回面板。
+   *
+   * 会话链与恢复链都走这里，所以「成功后切到新题组」与「失败保留旧题组」只有
+   * 一份判定（`paneContentStore` 的相位 token 仍然是唯一所有者）。
+   */
+  const settleGeneration = useCallback((
+    generationToken: number,
+    resolution: PracticePackSessionResolution,
+  ) => {
+    if (!paneContentStore.resolvePracticeGeneration(
+      threadId,
+      resolution.pack,
+      generationToken,
+    )) {
+      return
+    }
+    const nextPackKey = practicePackKey(resolution.pack)
+    setHintView({ packKey: nextPackKey, shown: false })
+    setActiveView({
+      packKey: nextPackKey,
+      itemId: resolution.pack?.items[0]?.itemId ?? null,
+    })
+  }, [threadId])
+
+  /**
+   * 重新挂载时继续观察一次在途出题（刷新、切走再回来、第二个窗口）。
+   *
+   * 依据只有一个：bundle 说这个线程有在途尝试。没有就什么都不做——一次普通挂载
+   * 不该产生任何请求，更不该替用户开一次出题（DEF-07）。已经结束的尝试也不走
+   * 这里：它的题包由正常的题包读接口给出。
+   */
+  const inFlightSessionId = inFlightGeneration?.sessionId ?? null
+  const recoveryStartRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!inFlightSessionId) return
+    if (recoveryStartRef.current === inFlightSessionId) return
+    if (paneContentStore.read(threadId).practice.phase === 'generating') return
+    recoveryStartRef.current = inFlightSessionId
+    const generationToken = paneContentStore.beginPracticeGeneration(threadId)
+    const controller = new AbortController()
+    inFlightSessionRef.current = inFlightSessionId
+    resumePracticePackGeneration(threadId, inFlightSessionId, {
+      signal: controller.signal,
+      onSession: (session) => {
+        if (session.sessionId) inFlightSessionRef.current = session.sessionId
+      },
+    })
+      .then((resolution) => {
+        if (controller.signal.aborted) return
+        settleGeneration(generationToken, resolution)
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return
+        paneContentStore.failPractice(threadId, reason, 'generate', generationToken)
+      })
+      .finally(() => {
+        inFlightSessionRef.current = null
+      })
+    return () => {
+      controller.abort()
+    }
+    // 依赖稳定的标量而不是父组件每次 render 新建的对象：否则父组件一重渲染，
+    // 这次恢复就会被中止，出题中的面板无故回到空态。
+  }, [inFlightSessionId, threadId, settleGeneration])
+
   async function performGenerate() {
     if (paneContentStore.read(threadId).practice.pendingSubmission) return
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
@@ -809,25 +895,37 @@ export function ThreadPracticePackPane({
     const intent = JSON.stringify([threadId, practicePackKey(current)])
     return operations.run('practice-pack', intent, async (idempotencyKey) => {
       const generationToken = paneContentStore.beginPracticeGeneration(threadId)
+      const controller = new AbortController()
+      generationAbortRef.current = controller
       try {
         // 已经有题包时，「换一组 / 重试」要真的出一组新题：后端把
         // `regenerate=true` + 幂等键当作追加一个新版本（失败不覆盖旧题包）。
         // 首次出题仍走内容寻址，已有同内容题包时免费回放。
-        const res = await generatePracticePack(
+        //
+        // 走会话链（#1229）：后端用一个持久会话行裁决「这次出题由谁跑」，所以
+        // 重复点击、刷新、第二个窗口都汇到同一次模型调用；完成后题包仍然从既有
+        // 读接口拿（`resolvePracticePackSession` 调用注入的读函数）。
+        const resolution = await runPracticePackGeneration(
           threadId,
           current
             ? { regenerate: true, idempotencyKey }
-            : {},
+            : { idempotencyKey },
+          {
+            signal: controller.signal,
+            onSession: (session) => {
+              if (session.sessionId) inFlightSessionRef.current = session.sessionId
+            },
+          },
         )
-        if (!paneContentStore.resolvePracticeGeneration(threadId, res.pack, generationToken)) {
-          return
-        }
-        const nextPackKey = practicePackKey(res.pack)
-        setHintView({ packKey: nextPackKey, shown: false })
-        setActiveView({ packKey: nextPackKey, itemId: res.pack?.items[0]?.itemId ?? null })
+        if (controller.signal.aborted) return
+        settleGeneration(generationToken, resolution)
       } catch (reason: unknown) {
+        if (controller.signal.aborted) return
         // 失败保留上一组题；重试按钮再发起一次同样的出题。
         paneContentStore.failPractice(threadId, reason, 'generate', generationToken)
+      } finally {
+        if (generationAbortRef.current === controller) generationAbortRef.current = null
+        inFlightSessionRef.current = null
       }
     })
   }

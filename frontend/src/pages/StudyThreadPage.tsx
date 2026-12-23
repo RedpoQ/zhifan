@@ -1231,6 +1231,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   onOpenNote={() => selectView('pitfall')}
                   onContinueLearning={() => selectView('model')}
                   onRefreshThread={loadBundle}
+                  inFlightGeneration={bundle.practicePackGeneration ?? null}
                   focusRequest={practiceFocusRequest}
                   onFocusRequestHandled={(requestId) => {
                     setPracticeFocusRequest((current) =>
