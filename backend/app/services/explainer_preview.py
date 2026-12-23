@@ -289,6 +289,17 @@ class PreviewBuffer:
         if candidate is not None:
             self._block = candidate
 
+    def reset(self) -> None:
+        """Forget everything; the next fragment starts a different reply.
+
+        The explainer retries inside one session (a refused reply, a missing text
+        alternative), so a buffer outlives the model call that filled it. Without
+        this, the second reply would be read on top of the first one's prefix, and
+        the block shown would belong to neither.
+        """
+        self._raw = ""
+        self._block = None
+
     def read(self) -> dict[str, object] | None:
         return self._block
 

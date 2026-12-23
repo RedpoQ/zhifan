@@ -984,6 +984,57 @@ class TestStreamingReply:
         with pytest.raises(LLMResponseError, match="finish_reason=length"):
             client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
+    def test_each_call_resets_the_accumulator_before_it_sends(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One client, two calls: the second reply must not read on the first's.
+
+        The explainer retries inside one session with the same client, and the two
+        replies answer different questions. The reset is the client's job, not the
+        caller's, so the sink is emptied before anything is sent.
+        """
+        events: list[str] = []
+
+        class _Sink:
+            def reset(self) -> None:
+                events.append("reset")
+
+            def __call__(self, fragment: str) -> None:
+                events.append(fragment)
+
+        fake = _StreamingFake(_sse_response(["二分查找"]))
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        sink = _Sink()
+        client = DeepSeekClient(
+            api_key="SI_SECRET_APIKEY_RST00001",
+            stream=True,
+            on_fragment=sink,
+            on_reply_start=sink.reset,
+        )
+
+        client.answer_with_context(question="Q1", context="C", budget=BUDGET)
+        client.answer_with_context(question="Q2", context="C", budget=BUDGET)
+
+        assert events == ["reset", "二分查找", "reset", "二分查找"], (
+            "every call resets before its own fragments arrive"
+        )
+
+    def test_a_broken_reset_cannot_stop_the_reply(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def reset() -> None:
+            raise RuntimeError("caller bookkeeping failed")
+
+        fake = _StreamingFake(_sse_response(["二分查找"]))
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", lambda **kw: fake)
+        client = DeepSeekClient(
+            api_key="SI_SECRET_APIKEY_RST00002", stream=True, on_reply_start=reset
+        )
+
+        reply = client.answer_with_context(question="Q", context="C", budget=BUDGET)
+
+        assert reply == "二分查找"
+
     def test_a_declared_non_streaming_client_still_sends_one_plain_request(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

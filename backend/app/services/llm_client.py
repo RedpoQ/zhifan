@@ -260,6 +260,12 @@ class DeepSeekClient:
       unset and this client owns the timeout; a caller that must supply its own
       transport (an isolated baseline, a probe with a stub) hands the factory over
       instead of patching ``httpx``, so the streaming rules stay exercised.
+
+    ``on_reply_start`` is called before each attempt sends anything. One client can
+    serve several calls - the explainer retries inside one session - and each call
+    receives a *different* reply, so the place that accumulates fragments must be
+    emptied here rather than by every caller remembering to. A sink left holding
+    the refused reply's sentences would show them beside the retry's.
     """
 
     def __init__(
@@ -277,6 +283,7 @@ class DeepSeekClient:
         conversation_id: str | None = None,
         on_settled: Callable[..., None] | None = None,
         on_fragment: Callable[[str], None] | None = None,
+        on_reply_start: Callable[[], None] | None = None,
         http_client_factory: Callable[..., Any] | None = None,
     ) -> None:
         if not api_key or not api_key.strip():
@@ -305,6 +312,7 @@ class DeepSeekClient:
         self.last_response_metadata: dict | None = None
         self._on_settled: Callable[..., None] | None = on_settled
         self._on_fragment: Callable[[str], None] | None = on_fragment
+        self._on_reply_start = on_reply_start
         self._http_client_factory = http_client_factory
 
     # ------------------------------------------------------------------
@@ -335,6 +343,7 @@ class DeepSeekClient:
         """
         started_at = datetime.now(UTC)
         started = time.monotonic()
+        _emit_reply_start(self._on_reply_start)
         try:
             result = self._attempt(
                 question=question, context=context, budget=budget, system=system
@@ -647,6 +656,19 @@ class DeepSeekClient:
                 position=model_call_record.POSITION_CONTENT,
             )
         return str(content).strip()
+
+
+def _emit_reply_start(sink: Callable[[], None] | None) -> None:
+    """Tell the accumulator a new reply begins; a failure here cannot stop it.
+
+    The reset is bookkeeping about what a *poller* sees, so a caller's broken sink
+    must not turn into a failed model call - and must not leave the previous
+    reply's text standing, which is why the attempt still runs.
+    """
+    if sink is None:
+        return
+    with contextlib.suppress(Exception):
+        sink()
 
 
 def _emit_fragment(sink: Callable[[str], None] | None, fragment: str) -> None:

@@ -176,6 +176,7 @@ def resolve(
                 and on_fragment is not None
                 and _supports_streaming(selected),
                 on_fragment=on_fragment,
+                on_reply_start=getattr(on_fragment, "reset", None),
                 conversation_id=conversation_id,
                 on_settled=_settled_recorder(snapshot),
             ),

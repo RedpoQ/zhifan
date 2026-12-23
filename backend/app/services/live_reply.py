@@ -49,11 +49,19 @@ MAX_LIVE_ATTEMPTS = 16
 class FragmentConsumer(Protocol):
     """What an action must offer to read its own partial reply.
 
-    ``feed`` takes text as it arrives; ``wire`` answers the shape a poller reads,
-    or ``None`` when nothing is presentable yet. The explainer's
+    ``reset`` forgets the previous reply, ``feed`` takes text as it arrives, and
+    ``wire`` answers the shape a poller reads (or ``None`` when nothing is
+    presentable yet). The explainer's
     :class:`~app.services.explainer_preview.PreviewBuffer` satisfies it, and so can
     a practice pack's reader without this module learning any field name.
+
+    ``reset`` is part of the contract rather than something the caller remembers to
+    do, because a session that retries asks the model twice and the two replies
+    answer different questions. A consumer that cannot forget would keep showing
+    the refused reply's sentences beside the retry's.
     """
+
+    def reset(self) -> None: ...
 
     def feed(self, fragment: str) -> None: ...
 
@@ -73,6 +81,18 @@ class LiveReply:
     def __call__(self, fragment: str) -> None:
         """The client's ``on_fragment``: one piece of text arrived."""
         self._consumer.feed(fragment)
+
+    def reset(self) -> None:
+        """Discard what has been read so far; a new reply is about to arrive.
+
+        A session that retries calls the model a second time, and the second reply
+        answers a different question (a refusal, a missing field, a truncated
+        body). Keeping the first reply's sentences beside the second's would show
+        the learner a body that was never published, and a block glued from two
+        replies is not a prefix of either. Resetting at the start of every model
+        call is what keeps "the preview is this attempt's own reply" true.
+        """
+        self._consumer.reset()
 
     def read(self) -> dict[str, str] | None:
         return self._consumer.wire()

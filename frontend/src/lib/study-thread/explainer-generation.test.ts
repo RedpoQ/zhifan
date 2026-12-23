@@ -448,6 +448,33 @@ describe('生成中的首次内容预览（#1230）', () => {
     expect(await readExplainerPreview('exs_1')).toBeNull()
   })
 
+  it('读到空预览时把清空交给调用方，旧正文不会留在面板上', async () => {
+    // 同一次生成里，模型重试会让会话的预览先变成空、再出现新的一段。后端
+    // 换了 attempt，前端必须跟着清掉旧块，否则面板会把上一次被拒的句子
+    // 摆在新句子前面。
+    let previewCalls = 0
+    route({
+      session: [session(), session(), completed()],
+      preview: () => {
+        previewCalls += 1
+        return previewCalls === 1
+          ? respond(200, { preview: { title: '第一次', text: '被拒的句子。' } })
+          : respond(200, { preview: null })
+      },
+    })
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+    const previews: (string | null)[] = []
+
+    await runExplainerGeneration(
+      { studyThreadId: 'thread-1' },
+      { onPreview: p => previews.push(p?.text ?? null), intervalMs: 0 },
+    )
+
+    expect(previews).toContain('被拒的句子。')
+    expect(previews).toContain(null)
+    expect(previews[previews.length - 1]).toBeNull()
+  })
+
   it('生成中把读到的预览交给调用方，收敛后再清空一次', async () => {
     route({
       session: [session(), completed()],

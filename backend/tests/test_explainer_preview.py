@@ -292,6 +292,22 @@ class TestPreviewBuffer:
         )
         assert buffer.read() == buffer.read(), "reading is stable"
 
+    def test_a_reset_buffer_forgets_the_previous_reply(self) -> None:
+        """A retry inside one session must not read the refused reply's sentence."""
+        buffer = explainer_preview.PreviewBuffer()
+        buffer.feed('{"title": "第一次", "summaryMarkdown": "## 第一次\\n\\n旧回复的句子。"')
+        assert buffer.read() is not None
+
+        buffer.reset()
+        assert buffer.read() is None
+        assert buffer.raw() == ""
+
+        buffer.feed('{"title": "第二次", "summaryMarkdown": "## 第二次\\n\\n新回复的句子。"')
+        block = buffer.read()
+        assert block is not None
+        assert block["text"] == "## 第二次\n\n新回复的句子。"
+        assert "旧回复" not in str(block["text"])
+
     def test_the_wire_shape_is_the_title_and_the_text_only(self) -> None:
         buffer = explainer_preview.PreviewBuffer()
         buffer.feed('{"title": "二分查找", "summaryMarkdown": "## 边界\\n\\n取中点比较。"')
@@ -377,6 +393,15 @@ class TestLiveReply:
             "text": '{"title": "题包", "problems": [',
         }
 
+    def test_resetting_the_sink_empties_what_a_poller_reads(self) -> None:
+        sink = live_reply.registry.open("exs_1")
+        sink('{"title": "第一次", "summaryMarkdown": "## 第一次\\n\\n旧回复的句子。"')
+        assert live_reply.registry.read("exs_1") is not None
+
+        sink.reset()
+
+        assert live_reply.registry.read("exs_1") is None
+
     def test_binding_with_no_reader_uses_the_explainer_rule(self) -> None:
         sink = live_reply.registry.open("exs_1")
         sink('{"title": "二分查找", "summaryMarkdown": "## 边界\\n\\n取中点比较。"')
@@ -407,6 +432,7 @@ class FakeModel:
         self.gates: list[threading.Event] = []
         self.streamed: list[bool] = []
         self.sinks: list[object] = []
+        self.starts: list[object] = []
 
     def open_gate(self, attempt: int = 0) -> None:
         deadline = time.monotonic() + 20.0
@@ -418,19 +444,25 @@ class FakeModel:
         raise AssertionError(f"attempt {attempt} never started")
 
     def client(
-        self, *, streaming: bool, on_fragment: object
+        self, *, streaming: bool, on_fragment: object, on_reply_start: object = None
     ) -> "FakeModelClient":
         self.streamed.append(streaming)
         self.sinks.append(on_fragment)
-        return FakeModelClient(self, on_fragment if streaming else None)
+        self.starts.append(on_reply_start)
+        return FakeModelClient(
+            self,
+            on_fragment if streaming else None,
+            on_reply_start,
+        )
 
 
 class FakeModelClient:
     """One client handed to a call; emits fragments only when it was asked to."""
 
-    def __init__(self, model: FakeModel, sink: object) -> None:
+    def __init__(self, model: FakeModel, sink: object, start: object = None) -> None:
         self._model = model
         self._sink = sink
+        self._start = start
 
     def answer_with_context(
         self, *, question, context, budget, system=None
@@ -444,6 +476,8 @@ class FakeModelClient:
         model.calls.append("explainer")
         gate = threading.Event()
         model.gates.append(gate)
+        if self._start is not None:
+            self._start()
         payload = model.payloads[min(index, len(model.payloads) - 1)]
         text = json.dumps(payload, ensure_ascii=False)
         if self._sink is None:
@@ -468,10 +502,15 @@ def _script_model(
         streaming=False,
         on_fragment=None,
     ):
+        """Mirror production: the reset seam is the sink's own ``reset`` (#1230)."""
         del services, conversation_id
         return model_access.ModelAccess(
             ready=True,
-            client=model.client(streaming=streaming, on_fragment=on_fragment),
+            client=model.client(
+                streaming=streaming,
+                on_fragment=on_fragment,
+                on_reply_start=getattr(on_fragment, "reset", None),
+            ),
             provenance="fake",
         )
 
@@ -608,6 +647,69 @@ def test_the_panel_reads_a_first_block_while_the_model_is_still_answering(
     published = api.get(f"/api/artifacts/explainers?learningUnitId={UNIT_ID}")
     assert published.status_code == 200, published.text
     assert "按结果舍弃一半区间" in json.dumps(published.json(), ensure_ascii=False)
+
+
+def test_a_retry_inside_one_session_never_shows_the_first_reply(
+    api, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second model call answers a different question; its preview is its own.
+
+    The explainer retries inside one session when a reply is unusable (here: a
+    ``complexity`` the contract does not declare, so the shorter prompt is asked
+    instead). Both replies travel through the same session's sink, so a sink that
+    is not emptied per call would leave the refused reply's sentence in front of
+    the retry's - a preview of text that was never published, glued to text that is
+    about to be.
+    """
+    refused = dict(
+        FULL_RESPONSE,
+        complexity="not-a-complexity",
+        summaryMarkdown="## 第一次答复\n\n第一次答复的句子。",
+    )
+    accepted = dict(
+        FULL_RESPONSE,
+        summaryMarkdown="## 第二次答复\n\n第二次答复的句子。",
+    )
+    model = _script_model(monkeypatch, [refused, accepted])
+
+    started = api.post(
+        "/api/artifacts/explainers/sessions", json={"learningUnitId": UNIT_ID}
+    )
+    session_id = started.json()["sessionId"]
+
+    first_block = _wait_preview(api, session_id)["preview"]
+    assert "第一次答复的句子" in first_block["text"]
+    model.open_gate(0)
+
+    second_block = _wait_preview_second(
+        api, session_id, forbidden="第一次答复的句子"
+    )
+    assert "第二次答复的句子" in second_block["text"]
+    assert "第一次答复的句子" not in second_block["text"], (
+        "the refused reply's sentence must not survive into the retry's preview"
+    )
+    model.open_gate(1)
+    _drain()
+
+    settled = api.get(f"/api/artifacts/explainers/sessions/{session_id}").json()
+    assert settled["state"] == "completed", settled
+    published = json.dumps(
+        api.get(f"/api/artifacts/explainers?learningUnitId={UNIT_ID}").json(),
+        ensure_ascii=False,
+    )
+    assert "第二次答复的句子" in published
+
+
+def _wait_preview_second(api, session_id: str, *, forbidden: str, timeout: float = 20.0):
+    """The first preview that no longer carries ``forbidden``."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        body = api.get(f"/api/artifacts/explainers/sessions/{session_id}/preview").json()
+        preview = body.get("preview")
+        if preview and forbidden not in preview["text"]:
+            return preview
+        time.sleep(0.01)
+    raise AssertionError("the retry's own preview never replaced the refused one")
 
 
 def test_the_synchronous_route_keeps_the_plain_protocol(
