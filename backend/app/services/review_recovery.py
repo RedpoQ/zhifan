@@ -83,7 +83,10 @@ def _connection_database_path(conn: sqlite3.Connection) -> Path | None:
 
 
 def _unit_revision_readable(
-    conn: sqlite3.Connection, unit: Any, document: Any
+    conn: sqlite3.Connection,
+    unit: Any,
+    document: Any,
+    cache: document_reading.SidecarCache | None = None,
 ) -> bool:
     db_path = _connection_database_path(conn)
     if db_path is None:
@@ -94,6 +97,7 @@ def _unit_revision_readable(
         str(unit["source_refs_json"] or "[]"),
         str(document["file_path"]),
         db_path,
+        cache,
     )
 
 
@@ -113,6 +117,7 @@ def unit_review_state(
     *,
     comparison_cache: ComparisonCache | None = None,
     resolve_readability: bool = True,
+    readability_cache: document_reading.SidecarCache | None = None,
 ) -> UnitReviewState:
     unit = get_learning_unit(conn, learning_unit_id)
     if unit is None or unit["status"] in HIDDEN_UNIT_STATUSES:
@@ -142,7 +147,7 @@ def unit_review_state(
     else:
         reason = "SOURCE_NOT_READABLE"
     can_read = (
-        _unit_revision_readable(conn, unit, document)
+        _unit_revision_readable(conn, unit, document, readability_cache)
         if resolve_readability
         else False
     )
@@ -290,12 +295,20 @@ def queue_tokens(
     daily capacity cut, so a card that the page never shows still moves the
     fingerprint: dropping it changes ``deferred_reason`` and ``remaining_today``,
     and a stamp that ignored it would report "same inputs" for two different
-    reads. Titles, unit titles and prompt summaries stay out; a written title
-    must never move a fingerprint.
+    reads. Each due token also carries the rank the page was cut on: the cut is
+    ``ranked[:capacity]``, so a card that outranks another moves the page
+    membership without changing any of its own fields. Titles, unit titles and
+    prompt summaries stay out; a written title must never move a fingerprint.
+
+    ``needs_review`` is the one surface that arrives already cut to its page by
+    its owner (``today_needs_review``) and has no daily capacity of its own, so
+    its tokens describe that page; unlike the due rows, a hidden extra item
+    changes nothing else in the payload.
     """
     tokens: list[dict[str, Any]] = [
         {
             "kind": "due",
+            "priority": priority,
             "cardId": due.card_id,
             "targetKind": due.target_kind,
             "learningUnitId": due.learning_unit_id,
@@ -308,7 +321,7 @@ def queue_tokens(
                 else projection_identity.digest(due.coverage)
             ),
         }
-        for _priority, _due_at, _card_id, due in ranked
+        for priority, _due_at, _card_id, due in ranked
     ]
     tokens.extend(
         {
@@ -356,11 +369,17 @@ def assemble_today_queue(
     window = max(0, min(limit, service.DAILY_REVIEW_LIMIT))
     items = [row[3] for row in ranked[:capacity]]
     ordered_slots = sorted(recoverable_slots, key=lambda item: (item[0], item[1]))
+    readability_cache: document_reading.SidecarCache = {}
     consumed_recoverable = [
         recoverable_review(
             conn, card_id=card_id, unit_id=unit_id, unit_title=unit_title,
             due_at=due_at,
-            state=unit_review_state(conn, unit_id, comparison_cache=comparison_cache),
+            state=unit_review_state(
+                conn,
+                unit_id,
+                comparison_cache=comparison_cache,
+                readability_cache=readability_cache,
+            ),
         )
         for due_at, card_id, unit_id, unit_title in ordered_slots
     ]

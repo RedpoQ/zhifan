@@ -108,8 +108,8 @@ def _due_review(card_id: str, *, due_at: str = PAST) -> DueReview:
     )
 
 
-def _ranked(card_id: str, *, due_at: str = PAST) -> tuple:
-    return (0, due_at, card_id, _due_review(card_id, due_at=due_at))
+def _ranked(card_id: str, *, due_at: str = PAST, priority: int = 0) -> tuple:
+    return (priority, due_at, card_id, _due_review(card_id, due_at=due_at))
 
 
 def _recoverable(card_id: str) -> RecoverableReview:
@@ -551,3 +551,53 @@ def test_a_changed_material_revision_moves_the_queue_stamp() -> None:
     )
 
     assert first != second
+
+
+def test_the_rank_the_page_is_cut_on_moves_the_queue_stamp(db_path: Path) -> None:
+    """Membership of the page is decided by priority, so priority is an input.
+
+    Two reads over the same six cards can show different five of them, with every
+    card field unchanged, because one card outranked another.
+    """
+    low = sorted(
+        (_ranked(f"release:cap-{index}", priority=index) for index in range(6)),
+        key=lambda row: (row[0], row[1], row[2]),
+    )
+    promoted = sorted(
+        [
+            *(_ranked(f"release:cap-{index}", priority=index) for index in range(5)),
+            _ranked("release:cap-5", priority=-1),
+        ],
+        key=lambda row: (row[0], row[1], row[2]),
+    )
+
+    before = review_recovery.assemble_today_queue(
+        _connection(db_path),
+        ranked=low,
+        recoverable_slots=[],
+        comparison_cache={},
+        reviewed_count=0,
+        limit=5,
+        now=NOW,
+    )
+    after = review_recovery.assemble_today_queue(
+        _connection(db_path),
+        ranked=promoted,
+        recoverable_slots=[],
+        comparison_cache={},
+        reviewed_count=0,
+        limit=5,
+        now=NOW,
+    )
+
+    assert [item.card_id for item in before.items] == [
+        f"release:cap-{index}" for index in range(5)
+    ]
+    assert [item.card_id for item in after.items] == [
+        "release:cap-5",
+        *[f"release:cap-{index}" for index in range(4)],
+    ]
+    assert before.identity["scope"]["eligibleDue"] == after.identity["scope"][
+        "eligibleDue"
+    ]
+    assert before.identity["stamp"] != after.identity["stamp"]

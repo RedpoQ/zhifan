@@ -185,12 +185,44 @@ def compare_revision_contents(
         return "unreadable"
 
 
+SidecarCache = dict[tuple[str, str], tuple[dict, list[dict]]]
+
+
+def _revision_sidecar_rows(
+    document_id: str,
+    revision: str,
+    file_path: str,
+    cache: SidecarCache | None,
+) -> tuple[dict, list[dict]]:
+    """One revision's metadata and chunks, parsed once per read.
+
+    Retained units of a re-parsed document share one revision directory, so a
+    reader that asks about N units would otherwise parse the same
+    ``chunks.jsonl`` N times. The cache is per read, not a module global: a
+    reprocessed document must not be answered from an older parse.
+    """
+    key = (document_id, revision)
+    cached = None if cache is None else cache.get(key)
+    if cached is not None:
+        return cached
+    directory = _revision_sidecar_directory(document_id, revision, file_path)
+    metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
+    rows = [
+        json.loads(line)
+        for line in (directory / "chunks.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    if cache is not None:
+        cache[key] = (metadata, rows)
+    return metadata, rows
+
+
 def _read_revision_blocks(
     document_id: str,
     revision: str | None,
     chunk_ids: list[str],
     file_path: str,
     db_path: Path | str,
+    cache: SidecarCache | None = None,
 ) -> tuple[str, str, list[dict], list[str]]:
     """Resolve one chunk interval of one retained revision into readable blocks.
 
@@ -206,12 +238,12 @@ def _read_revision_blocks(
 
     if not revision or not re.fullmatch(r"[A-Za-z0-9_-]+", revision):
         raise ValueError("missing revision")
-    directory = _revision_sidecar_directory(document_id, revision, file_path)
-    metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
+    metadata, rows = _revision_sidecar_rows(
+        document_id, revision, file_path, cache
+    )
     title = metadata["title"]
     if not isinstance(title, str):
         raise ValueError("invalid revision title")
-    rows = [json.loads(line) for line in (directory / "chunks.jsonl").read_text(encoding="utf-8").splitlines()]
     ids = set(chunk_ids)
     selected = [row for row in rows if row["id"] in ids]
     if not ids or len(selected) != len(ids):
@@ -256,6 +288,7 @@ def _read_revision_blocks(
                 raise ValueError("unattributed chunk tail")
         return title, "RESOLVED", blocks, ["文本型阅读；标题和表格以基础文本结构展示，不还原原始版面。"]
     if suffix in (".pdf", ".pptx"):
+        directory = _revision_sidecar_directory(document_id, revision, file_path)
         pages = [json.loads(line) for line in (directory / "pages.jsonl").read_text(encoding="utf-8").splitlines()]
         numbers = {n for row in selected for n in range(row["pageStart"], row["pageEnd"] + 1)}
         for page in pages:
@@ -288,12 +321,20 @@ def revision_blocks_are_readable(
     source_refs_json: str,
     file_path: str,
     db_path: Path | str,
+    cache: SidecarCache | None = None,
 ) -> bool:
-    """Whether read_learning_unit resolves readable blocks for this revision."""
+    """Whether read_learning_unit resolves readable blocks for this revision.
+
+    ``cache`` is the caller's per-read sidecar cache; pass one when several
+    retained units of the same revision are about to be checked, so the revision
+    directory is parsed once instead of once per unit.
+    """
     try:
         refs = json.loads(source_refs_json or "[]")
         chunk_ids = [ref["chunkId"] for ref in refs]
-        _read_revision_blocks(document_id, revision, chunk_ids, file_path, db_path)
+        _read_revision_blocks(
+            document_id, revision, chunk_ids, file_path, db_path, cache
+        )
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
         return False
     return True
