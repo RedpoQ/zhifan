@@ -234,7 +234,7 @@ export function LocalServiceDiagnostics() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className={SUBSECTION_TITLE}>本地服务状态</h3>
+            <h2 className={SUBSECTION_TITLE}>本地服务状态</h2>
             <span
               data-testid="local-service-status-badge"
               className="rounded-control px-2 py-1 text-xs font-medium"
@@ -287,7 +287,7 @@ export function LocalServiceDiagnostics() {
         <div>
           <dt className="text-xs text-[var(--muted)]">异常提示</dt>
           <dd className="mt-1 break-words text-[var(--secondary)]">
-            {issueText ?? '暂无'}
+            {issueText ?? '未发现异常'}
           </dd>
         </div>
       </dl>

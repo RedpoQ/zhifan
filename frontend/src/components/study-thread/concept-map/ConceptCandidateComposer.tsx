@@ -19,10 +19,10 @@ type DraftRelation = {
 }
 
 const RELATION_TYPE_OPTIONS = [
-  { value: 'related_to', label: '相关（related_to）' },
-  { value: 'prerequisite_for', label: '前置（prerequisite_for）' },
-  { value: 'co_occurs_in_source', label: '同源共现（co_occurs_in_source）' },
-  { value: 'contrasts_with', label: '对比（contrasts_with）' },
+  { value: 'related_to', label: '相关' },
+  { value: 'prerequisite_for', label: '前置' },
+  { value: 'co_occurs_in_source', label: '同源' },
+  { value: 'contrasts_with', label: '对比' },
 ]
 
 export function ConceptCandidateComposer({
@@ -259,7 +259,8 @@ export function ConceptCandidateComposer({
                   className="flex items-center justify-between gap-2 rounded-control bg-[var(--surface-soft)] px-2 py-1 text-xs text-[var(--ink)]"
                 >
                   <span>
-                    {relation.fromLabel} → {relation.toLabel} · {relation.relationType}
+                    {relation.fromLabel} → {relation.toLabel} ·{' '}
+                    {RELATION_TYPE_OPTIONS.find((item) => item.value === relation.relationType)?.label ?? '关联'}
                     {relation.expression ? ` · ${relation.expression}` : ''}
                   </span>
                   <button

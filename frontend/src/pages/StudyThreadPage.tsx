@@ -1166,7 +1166,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               <div className="mx-auto flex w-full max-w-[68ch] justify-end border-t border-[var(--border-soft)] pt-3">
                 <Button
                   type="button"
-                  variant="primary"
+                  variant="secondary"
                   data-testid="workbench-go-quiz"
                   className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
                   onClick={() => selectView('quiz')}

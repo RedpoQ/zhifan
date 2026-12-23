@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE, SUBSECTION_TITLE } from '@/components/ui/typography'
 import { useActiveSettingsSection } from '@/lib/chrome/use-settings-section'
+import { isDesktopMode } from '@/lib/desktop-api'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 const SECTION = 'scroll-mt-24 space-y-6'
@@ -59,7 +60,7 @@ export function SettingsPage() {
               当前版本
             </span>
             <h2 id="settings-about-heading" className={CARD_TITLE}>
-              {APP_DISPLAY_VERSION} 桌面版
+              {APP_DISPLAY_VERSION} {isDesktopMode() ? '桌面版' : '网页版'}
             </h2>
             <p className={`max-w-[68ch] ${DESCRIPTION}`}>
               知返是本地优先的主动学习工作台；未配置模型时，本地阅读、笔记与复习仍可完整使用。

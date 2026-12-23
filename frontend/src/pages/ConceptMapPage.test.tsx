@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -381,7 +383,7 @@ describe('ConceptMapPage (#1158)', () => {
     getUnifiedMock.mockResolvedValue(makeUnifiedProjection())
   })
 
-  it('shows an explicit Focus Question from the workspace and lets the user switch it', async () => {
+  it('shows an explicit 聚焦问题 from the workspace and lets the user switch it', async () => {
     renderPage()
 
     const focus = await screen.findByTestId('concept-map-focus-question')
@@ -390,28 +392,28 @@ describe('ConceptMapPage (#1158)', () => {
       '来自学习工作区 · 核心问题',
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '改用工作区标题' }))
+    fireEvent.click(screen.getByRole('button', { name: '改用学习空间标题' }))
     expect(screen.getByTestId('concept-map-focus-question')).toHaveTextContent('图 3 汇报')
     expect(screen.getByTestId('concept-map-focus-source')).toHaveTextContent(
-      '来自学习工作区 · 标题',
+      '来自学习空间标题',
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '恢复工作区问题' }))
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认聚焦问题' }))
     expect(screen.getByTestId('concept-map-focus-question')).toHaveTextContent('整理实验报告')
 
-    fireEvent.change(screen.getByLabelText('自定义 Focus Question'), {
+    fireEvent.change(screen.getByLabelText('自定义聚焦问题'), {
       target: { value: '为什么图 3 与摘要相关？' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '应用自定义 Focus Question' }))
+    fireEvent.click(screen.getByRole('button', { name: '应用聚焦问题' }))
     expect(screen.getByTestId('concept-map-focus-question')).toHaveTextContent(
       '为什么图 3 与摘要相关？',
     )
     expect(screen.getByTestId('concept-map-focus-source')).toHaveTextContent(
-      '用户自定义 Focus Question',
+      '来自你的自定义视角',
     )
   })
 
-  it('renders concept nodes and relation edges with expression and unconfirmed visual state', async () => {
+  it('renders concept nodes and relation edges with proportional SVG and unconfirmed visual state', async () => {
     renderPage()
 
     const nodes = await screen.findAllByTestId('concept-node')
@@ -420,46 +422,54 @@ describe('ConceptMapPage (#1158)', () => {
       '图 3',
       '摘要',
     ])
-    expect(screen.getByRole('button', { name: '图 3，未确认，2 个来源' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '摘要，未确认，3 个来源' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^图 3，有困难信号，未确认，2 个来源$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^摘要，学习中，未确认，3 个来源$/ })).toBeInTheDocument()
+
+    const svg = screen.getByRole('group', { name: '概念关系连线' })
+    expect(svg).toHaveAttribute('preserveAspectRatio', 'xMidYMid meet')
 
     const relation = screen.getByTestId('concept-relation')
     expect(relation).toHaveAttribute('data-relation-state', 'unconfirmed')
     expect(relation).toHaveAttribute('data-confirmed', 'false')
     expect(relation).toHaveAttribute('data-relation-type', 'co_occurs_in_source')
     expect(relation).toHaveClass('concept-map-relation--unconfirmed')
-    expect(within(relation).getByTestId('concept-relation-label')).toHaveTextContent(
-      '图 3 与摘要同源共现',
-    )
-    expect(within(relation).getByTestId('concept-relation-meta')).toHaveTextContent(
-      'co_occurs_in_source · 未确认 · 2 个来源',
-    )
-    expect(relation.querySelector('path')).toHaveClass('concept-map-relation-path')
-    expect(screen.getByTestId('concept-map-projection-info')).toHaveTextContent('只读候选投影')
-    expect(screen.getByTestId('concept-map-projection-info')).toHaveTextContent('不写入正式事实')
+    expect(relation.querySelector('path.concept-map-relation-path')).not.toBeNull()
+    expect(screen.queryByTestId('concept-relation-label-preview')).not.toBeInTheDocument()
+
+    fireEvent.mouseEnter(relation)
+    fireEvent.focus(relation)
+    expect(await screen.findByTestId('concept-relation-label-preview')).toHaveTextContent('同源 · 图 3 与摘要同源共现')
+
+    expect(screen.getByTestId('concept-map-page-tech-details')).toHaveAttribute('data-state', 'closed')
   })
 
-  it('shows cross-source provenance, source counts and uncertainty in node and relation detail', async () => {
+  it('shows cross-source provenance, SURFACE_FLAT source groups, and Chinese terms in node and relation detail', async () => {
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: '图 3，未确认，2 个来源' }))
-    const conceptDetail = screen.getByRole('region', { name: '概念节点详情' })
+    fireEvent.click(await screen.findByRole('button', { name: /^图 3，/ }))
+    const conceptDetail = screen.getByRole('region', { name: '概念详情' })
     expect(conceptDetail).toBe(screen.getByTestId('concept-map-detail'))
     expect(within(conceptDetail).getByText('跨 2 类来源 · 共 2 条')).toBeInTheDocument()
-    expect(within(conceptDetail).getByText('资料单元')).toBeInTheDocument()
-    expect(within(conceptDetail).getByText('笔记')).toBeInTheDocument()
+    expect(within(conceptDetail).getByText('资料原文')).toBeInTheDocument()
+    expect(within(conceptDetail).getByText('我的笔记')).toBeInTheDocument()
     expect(within(conceptDetail).getByTestId('concept-map-detail-status')).toHaveTextContent(
       '未确认',
     )
     expect(within(conceptDetail).getByTestId('concept-map-detail-uncertainty')).toHaveTextContent(
-      '仅为候选，未确认为正式事实',
+      '仅作候选线索，未确认为正式事实',
     )
+    expect(within(conceptDetail).getAllByTestId('concept-map-source-group')[0]).toHaveClass(
+      'rounded-card',
+      'bg-[var(--surface-soft)]',
+    )
+    expect(within(conceptDetail).getAllByTestId('concept-map-source-group')[0].className).not.toContain('border ')
+    expect(conceptDetail.textContent ?? '').not.toMatch(/StudyThread|sourceType|model_inference|ObjectiveVersion|当前状态/)
 
     fireEvent.click(screen.getByTestId('concept-relation'))
-    const relationDetail = screen.getByRole('region', { name: '关系边详情' })
+    const relationDetail = screen.getByRole('region', { name: '关系详情' })
     expect(within(relationDetail).getByText('图 3 → 摘要')).toBeInTheDocument()
     expect(within(relationDetail).getByText('图 3 与摘要同源共现')).toBeInTheDocument()
-    expect(within(relationDetail).getByText('关系类型：同源共现（co_occurs_in_source）')).toBeInTheDocument()
+    expect(within(relationDetail).getByText('关系类型：同源')).toBeInTheDocument()
     expect(within(relationDetail).getByText('跨 2 类来源 · 共 2 条')).toBeInTheDocument()
     expect(within(relationDetail).getByTestId('concept-map-detail-status')).toHaveTextContent(
       '未确认',
@@ -479,7 +489,7 @@ describe('ConceptMapPage (#1158)', () => {
       expect(node.textContent ?? '').not.toMatch(/Activity|挑战|断点/)
     }
     expect(screen.queryByText(/断点里记录的挑战回顾/)).not.toBeInTheDocument()
-    expect(screen.getByTestId('concept-map-counts')).toHaveTextContent('2 个 Concept · 1 条 Relation')
+    expect(screen.getByTestId('concept-map-counts')).toHaveTextContent('2 个概念 · 1 条关系')
   })
 
   it('keeps the structure visible with an empty state and creation entry when no material exists', async () => {
@@ -587,18 +597,15 @@ describe('ConceptMapPage (#1158)', () => {
     )
 
     expect(await screen.findByTestId('concept-map-preview-badge')).toHaveTextContent('预览')
-    expect(screen.getByRole('button', { name: '模型概念，未确认，0 个来源' })).toBeInTheDocument()
-    expect(screen.getByTestId('concept-relation')).toHaveAttribute(
-      'data-relation-type',
-      'prerequisite_for',
-    )
-    expect(within(screen.getByTestId('concept-relation')).getByTestId('concept-relation-label')).toHaveTextContent(
-      '先理解模型概念',
-    )
+    expect(screen.getByRole('button', { name: /^模型概念，学习状态暂不可用，未确认，0 个来源$/ })).toBeInTheDocument()
+    const relation = screen.getByTestId('concept-relation')
+    expect(relation).toHaveAttribute('data-relation-type', 'prerequisite_for')
+    fireEvent.focus(relation)
+    expect(await screen.findByTestId('concept-relation-label-preview')).toHaveTextContent('前置 · 先理解模型概念')
 
-    fireEvent.click(screen.getByRole('button', { name: '模型概念，未确认，0 个来源' }))
-    const detail = screen.getByRole('region', { name: '概念节点详情' })
-    expect(within(detail).getByText(/没有资料来源/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^模型概念，/ }))
+    const detail = screen.getByRole('region', { name: '概念详情' })
+    expect(within(detail).getByText(/没有来源/)).toBeInTheDocument()
   })
 
   it('reports a load failure with retry', async () => {
@@ -615,65 +622,54 @@ describe('ConceptMapPage (#1158)', () => {
       '整理实验报告',
     )
     expect(
-      await screen.findByRole('button', { name: '图 3，未确认，2 个来源' }),
+      await screen.findByRole('button', { name: /^图 3，/ }),
     ).toBeInTheDocument()
   })
 
-  it('shows the read-only overlay summary with four deterministic state regions', async () => {
+  it('shows the read-only learning state legend with technical metadata collapsed in Disclosure', async () => {
     renderPage()
 
     const summary = await screen.findByTestId('concept-map-overlay-summary')
-    expect(summary).toHaveTextContent('学习覆盖层（只读）')
-    expect(screen.getByTestId('concept-map-overlay-objective-version')).toHaveTextContent(
-      'ObjectiveVersion ov-1',
-    )
+    expect(summary).toHaveTextContent('学习状态')
     expect(screen.getByTestId('concept-map-overlay-objective')).toHaveTextContent(
       '整理实验报告 · 图 3 与摘要',
     )
     const legend = screen.getByTestId('concept-map-overlay-state-legend')
     const items = within(legend).getAllByTestId('concept-map-overlay-state-legend-item')
     expect(items.map((item) => [item.getAttribute('data-overlay-state'), item.textContent])).toEqual([
-      ['touched', '已接触 0'],
-      ['learning', '正在学习 1'],
-      ['difficulty', '存在困难 1'],
-      ['untouched', '待学习 0'],
+      ['untouched', '○未开始 0'],
+      ['touched', '◔已接触 0'],
+      ['learning', '●学习中 1'],
+      ['difficulty', '◆有困难信号 1'],
+      ['unavailable', '–学习状态暂不可用 0'],
     ])
+    expect(screen.getByTestId('concept-map-overlay-tech-details')).toHaveAttribute('data-state', 'closed')
+    fireEvent.click(within(screen.getByTestId('concept-map-overlay-tech-details')).getByRole('button'))
+    expect(screen.getByTestId('concept-map-overlay-objective-version')).toHaveTextContent('ov-1')
     expect(screen.getByTestId('concept-map-overlay-limitations')).toHaveTextContent(
       '不写入正式事实或掌握判定',
     )
 
     const nodes = await screen.findAllByTestId('concept-node')
     expect(nodes[0]).toHaveAttribute('data-overlay-state', 'difficulty')
-    expect(within(nodes[0]).getByTestId('concept-node-overlay-state')).toHaveTextContent(
-      '存在困难',
-    )
+    expect(within(nodes[0]).getByTestId('concept-node-overlay-state')).toHaveTextContent('有困难信号')
     expect(nodes[1]).toHaveAttribute('data-overlay-state', 'learning')
-    expect(within(nodes[1]).getByTestId('concept-node-overlay-state')).toHaveTextContent(
-      '正在学习',
-    )
+    expect(within(nodes[1]).getByTestId('concept-node-overlay-state')).toHaveTextContent('学习中')
   })
 
-  it('shows objective association, activity types, evidence facts and next activity entry', async () => {
+  it('shows a single Primary 继续学习 action, Chinese learning records, and technical details in Disclosure', async () => {
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: '图 3，未确认，2 个来源' }))
-    const detail = screen.getByRole('region', { name: '概念节点详情' })
-    const overlay = within(detail).getByTestId('concept-overlay-detail')
-    expect(within(overlay).getByTestId('concept-overlay-state')).toHaveTextContent('存在困难')
-    expect(within(overlay).getByTestId('concept-overlay-state-basis')).toHaveTextContent(
-      '使用了提示或作答结果为错误/部分正确',
-    )
-    expect(within(overlay).getByTestId('concept-overlay-state-facts')).toHaveTextContent(
-      'hint_used',
-    )
+    fireEvent.click(await screen.findByRole('button', { name: /^图 3，/ }))
+    const detail = screen.getByRole('region', { name: '概念详情' })
 
-    const objective = within(overlay).getByTestId('concept-overlay-objective-version')
-    expect(objective).toHaveAttribute('data-objective-version-id', 'ov-1')
-    expect(objective).toHaveAttribute('data-objective-match', 'definition')
-    expect(objective).toHaveTextContent('ObjectiveVersion ov-1')
-    expect(within(overlay).getByTestId('concept-overlay-objective-basis')).toHaveTextContent(
-      'contentText',
-    )
+    const primaryAction = within(detail).getByTestId('concept-map-continue-learning')
+    expect(primaryAction).toHaveTextContent('继续学习')
+    expect(primaryAction).toHaveAttribute('href', '/threads/t-1?tab=challenge&objective=ov-1')
+
+    const overlay = within(detail).getByTestId('concept-overlay-detail')
+    expect(within(overlay).getByTestId('concept-overlay-state')).toHaveTextContent('有困难信号')
+    expect(within(overlay).getByTestId('concept-overlay-state-basis')).toHaveTextContent('不作为掌握结论')
 
     const activities = within(overlay).getAllByTestId('concept-overlay-activity')
     expect(activities).toHaveLength(2)
@@ -681,33 +677,24 @@ describe('ConceptMapPage (#1158)', () => {
       'question',
       'diagram',
     ])
-    expect(activities[0]).toHaveTextContent('题目')
-    expect(activities[0]).toHaveTextContent('practice · completed'.replace('completed', '已完成'))
+    expect(activities[0]).toHaveTextContent('练习')
+    expect(activities[0]).toHaveTextContent('已完成')
     expect(activities[1]).toHaveTextContent('图解')
 
     const evidence = within(overlay).getByTestId('concept-overlay-evidence-item')
     expect(evidence).toHaveAttribute('data-observation-id', 'obs-1')
-    expect(evidence).toHaveAttribute('data-hint-used', 'true')
-    expect(evidence).toHaveAttribute('data-result', 'wrong')
     expect(evidence).toHaveTextContent('使用了提示')
-    expect(evidence).toHaveTextContent('错误（wrong）')
+    expect(evidence).toHaveTextContent('错误')
     expect(evidence).toHaveTextContent('不判定掌握')
     expect(evidence).not.toHaveTextContent('已掌握')
-    expect(within(overlay).getByTestId('concept-overlay-evidence-note')).toHaveTextContent(
-      '只显示表现事实，不给出掌握结论',
-    )
 
-    const next = within(overlay).getByTestId('concept-overlay-next-activity')
-    expect(next).toHaveAttribute('data-activity-kind', 'review')
-    expect(next).toHaveAttribute('data-activity-type', 'review')
-    expect(next).toHaveAttribute('data-objective-version-id', 'ov-1')
-    expect(next).toHaveAttribute('data-objective-aligned', 'true')
-    expect(within(next).getByTestId('concept-overlay-next-activity-objective')).toHaveTextContent(
-      '与当前 Objective ov-1 对齐',
-    )
-    expect(within(next).getByTestId('concept-overlay-next-activity-link')).toHaveAttribute(
-      'href',
-      '/threads/t-1?tab=challenge&objective=ov-1',
+    const techDetails = within(overlay).getByTestId('concept-overlay-tech-details')
+    expect(techDetails).toHaveAttribute('data-state', 'closed')
+    fireEvent.click(within(techDetails).getByRole('button'))
+    expect(within(overlay).getByTestId('concept-overlay-state-facts')).toHaveTextContent('hint_used')
+    expect(within(overlay).getByTestId('concept-overlay-objective-version')).toHaveAttribute(
+      'data-objective-version-id',
+      'ov-1',
     )
   })
 
@@ -728,15 +715,14 @@ describe('ConceptMapPage (#1158)', () => {
     expect(getUnifiedMock).toHaveBeenCalledTimes(2)
   })
 
-  it('shows the unified workspace revision and rollup stamp from the shared projection', async () => {
+  it('keeps revision and stamp inside the collapsed technical Disclosure', async () => {
     renderPage()
 
-    expect(await screen.findByTestId('concept-map-workspace-revision')).toHaveTextContent(
-      '工作区 revision 3',
-    )
-    expect(screen.getByTestId('concept-map-stamp')).toHaveTextContent(
-      '印章 sha256:unified',
-    )
+    const tech = await screen.findByTestId('concept-map-page-tech-details')
+    expect(tech).toHaveAttribute('data-state', 'closed')
+    fireEvent.click(within(tech).getByRole('button'))
+    expect(screen.getByTestId('concept-map-workspace-revision')).toHaveTextContent('工作区修订：3')
+    expect(screen.getByTestId('concept-map-stamp')).toHaveTextContent('投影印章：sha256:unified')
   })
 
   it('gives every relation type a stable tone on the default map', async () => {
@@ -765,11 +751,10 @@ describe('ConceptMapPage (#1158)', () => {
     ])
     expect(relations[0]).toHaveClass('concept-map-relation--prerequisite')
     expect(relations[1]).toHaveClass('concept-map-relation--contrast')
-    // The type badge belongs to the focused 1-hop view, not to the full map.
     expect(screen.queryAllByTestId('concept-relation-type')).toHaveLength(0)
   })
 
-  it('focuses the opened node and shows only its 1-hop in and out edges', async () => {
+  it('highlights 1-hop in place on click, then enters and exits 局部聚焦 explicitly without 继续展开', async () => {
     const focus = conceptNode('c-focus', '中心')
     const upstream = conceptNode('c-in', '上游')
     const downstream = conceptNode('c-out', '下游')
@@ -786,49 +771,69 @@ describe('ConceptMapPage (#1158)', () => {
     )
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: '中心，未确认，1 个来源' }))
+    const centerNode = await screen.findByRole('button', { name: /^中心，/ })
+    fireEvent.click(centerNode)
 
+    // Click keeps the full map and highlights 1-hop in place.
+    expect(screen.queryByTestId('concept-map-focus-view')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('concept-node')).toHaveLength(4)
+    expect(screen.getByTestId('concept-map-canvas')).toHaveAttribute('data-focus-concept-id', '')
+    const hopMap = Object.fromEntries(
+      screen.getAllByTestId('concept-node').map((node) => [
+        node.getAttribute('data-concept-id'),
+        node.getAttribute('data-hop'),
+      ]),
+    )
+    expect(hopMap).toEqual({
+      'c-focus': 'focus',
+      'c-in': 'neighbor',
+      'c-out': 'neighbor',
+      'c-far': 'dimmed',
+    })
+
+    // Explicitly enter 局部聚焦.
+    fireEvent.click(screen.getByTestId('concept-map-focus-enter'))
     const focusView = screen.getByTestId('concept-map-focus-view')
     expect(focusView).toHaveAttribute('data-focus-concept-id', 'c-focus')
     expect(screen.getByTestId('concept-map-focus-summary')).toHaveTextContent(
-      '聚焦「中心」：3 个 Concept · 2 条 1-hop 关系 · 相邻 Concept 2 个',
+      '局部聚焦「中心」：3 个概念 · 2 条关系',
     )
-    expect(screen.getByTestId('concept-map-canvas')).toHaveAttribute(
-      'data-focus-concept-id',
-      'c-focus',
-    )
-    const nodes = screen.getAllByTestId('concept-node')
-    expect(nodes.map((node) => node.getAttribute('data-concept-id'))).toEqual([
+    expect(screen.getAllByTestId('concept-node').map((n) => n.getAttribute('data-concept-id'))).toEqual([
       'c-focus',
       'c-in',
       'c-out',
     ])
-    expect(nodes[0]).toHaveAttribute('data-focused', 'true')
-
-    // Only the edges that touch the focused node belong to the 1-hop view.
     expect(screen.getAllByTestId('concept-relation')).toHaveLength(2)
-    const typeBadges = screen.getAllByTestId('concept-relation-type')
-    expect(typeBadges.map((badge) => badge.getAttribute('data-relation-type'))).toEqual([
-      'prerequisite_for',
-      'contrasts_with',
-    ])
-    expect(typeBadges.map((badge) => badge.getAttribute('data-relation-type-tone'))).toEqual([
-      'prerequisite',
-      'contrast',
-    ])
-    expect(typeBadges.map((badge) => badge.textContent)).toEqual(['前置', '对比'])
-    const legend = screen.getByTestId('concept-map-relation-type-legend')
-    expect(
-      within(legend)
-        .getAllByTestId('concept-map-relation-type-legend-item')
-        .map((item) => [item.getAttribute('data-relation-type'), item.getAttribute('data-relation-type-tone')]),
-    ).toEqual([
-      ['prerequisite_for', 'prerequisite'],
-      ['contrasts_with', 'contrast'],
-    ])
+    expect(screen.queryByRole('button', { name: /继续展开/ })).not.toBeInTheDocument()
+
+    // Return to full map.
+    fireEvent.click(screen.getByTestId('concept-map-focus-clear'))
+    expect(screen.queryByTestId('concept-map-focus-view')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('concept-node')).toHaveLength(4)
   })
 
-  it('caps the 1-hop view at 12 concepts and can expand or return to the full map', async () => {
+  it('supports zoom in, zoom out, and fit-to-canvas without losing nodes', async () => {
+    renderPage()
+
+    const canvas = await screen.findByTestId('concept-map-canvas')
+    expect(canvas).toHaveAttribute('data-zoom', '1')
+    expect(screen.getByTestId('concept-map-zoom-level')).toHaveTextContent('100%')
+
+    fireEvent.click(screen.getByTestId('concept-map-zoom-in'))
+    expect(canvas).toHaveAttribute('data-zoom', '1.2')
+    expect(screen.getByTestId('concept-map-zoom-level')).toHaveTextContent('120%')
+
+    fireEvent.click(screen.getByTestId('concept-map-zoom-out'))
+    expect(canvas).toHaveAttribute('data-zoom', '1')
+
+    fireEvent.click(screen.getByTestId('concept-map-zoom-in'))
+    fireEvent.click(screen.getByTestId('concept-map-fit-canvas'))
+    expect(canvas).toHaveAttribute('data-zoom', '1')
+    expect(canvas).toHaveAttribute('data-pan-x', '0')
+    expect(canvas).toHaveAttribute('data-pan-y', '0')
+  })
+
+  it('never renders 继续展开 when a node has more than 12 neighbors', async () => {
     const focus = conceptNode('c-focus', '中心')
     const neighbours = Array.from({ length: 14 }, (_, index) =>
       conceptNode('n-' + index, '邻接 ' + index),
@@ -843,20 +848,36 @@ describe('ConceptMapPage (#1158)', () => {
     )
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: '中心，未确认，1 个来源' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^中心，/ }))
+    fireEvent.click(screen.getByTestId('concept-map-focus-enter'))
     expect(screen.getAllByTestId('concept-node')).toHaveLength(12)
-    expect(screen.getByTestId('concept-map-focus-summary')).toHaveTextContent(
-      '相邻 Concept 14 个',
-    )
-
-    fireEvent.click(screen.getByTestId('concept-map-focus-expand'))
-    expect(screen.getAllByTestId('concept-node')).toHaveLength(15)
     expect(screen.queryByTestId('concept-map-focus-expand')).not.toBeInTheDocument()
+    expect(screen.getByTestId('concept-map-focus-limit-note')).toHaveTextContent(
+      '另有 3 个相邻概念未在局部视图中显示，可返回全图查看。',
+    )
 
     fireEvent.click(screen.getByTestId('concept-map-focus-clear'))
     expect(screen.queryByTestId('concept-map-focus-view')).not.toBeInTheDocument()
     expect(screen.getAllByTestId('concept-node')).toHaveLength(15)
-    expect(screen.getByTestId('concept-map-canvas')).toHaveAttribute('data-focus-concept-id', '')
+  })
+
+  it('supports keyboard selection of relations and layered Esc exit with focus restoration', async () => {
+    renderPage()
+
+    const relation = await screen.findByTestId('concept-relation')
+    relation.focus()
+    fireEvent.keyDown(relation, { key: 'Enter' })
+    expect(screen.getByRole('region', { name: '关系详情' })).toBeInTheDocument()
+
+    // Collapse desktop detail panel and re-expand it without losing selection.
+    fireEvent.click(screen.getByTestId('concept-map-detail-collapse'))
+    expect(screen.queryByTestId('concept-map-detail')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('concept-map-detail-expand'))
+    expect(screen.getByRole('region', { name: '关系详情' })).toBeInTheDocument()
+
+    // Esc clears selection and restores focus to the selected relation.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.getByRole('region', { name: '学习地图详情' })).toBeInTheDocument()
   })
 
   it('filters by the overlay difficulty state and by confirmed sources', async () => {
@@ -870,7 +891,7 @@ describe('ConceptMapPage (#1158)', () => {
         concepts: [difficult, inferred, plain],
         relations: [relationEdge('r-1', difficult, plain, 'related_to')],
         evidenceOverlays: [
-          { ...OVERLAYS.concepts[0], conceptId: 'c-difficult', label: '难点', state: 'difficulty', stateLabel: '存在困难' },
+          { ...OVERLAYS.concepts[0], conceptId: 'c-difficult', label: '难点', state: 'difficulty', stateLabel: '有困难信号' },
           { ...OVERLAYS.concepts[1], conceptId: 'c-plain', label: '普通' },
         ],
       }),
@@ -879,7 +900,7 @@ describe('ConceptMapPage (#1158)', () => {
 
     await screen.findAllByTestId('concept-node')
     const difficulty = screen.getByTestId('concept-map-filter-difficulty')
-    expect(difficulty).toHaveTextContent('只看困难（1）')
+    expect(difficulty).toHaveTextContent('只看有困难信号（1）')
     expect(difficulty).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(difficulty)
     expect(difficulty).toHaveAttribute('aria-pressed', 'true')
@@ -922,28 +943,28 @@ describe('ConceptMapPage (#1158)', () => {
     renderPage()
 
     expect(await screen.findByTestId('concept-map-overlay-objective-unavailable')).toHaveTextContent(
-      'Objective 关联不可用：当前投影没有可用的 ObjectiveVersion，不表示未对齐。',
+      '学习目标暂不可用：当前没有可关联的学习目标，不表示未对齐。',
     )
     expect(screen.getByTestId('concept-map-absent-state-note')).toHaveTextContent(
-      '状态未知与状态不可用只表示投影没有事实，不代表未掌握或已掌握。',
+      '状态未知与学习状态暂不可用仅表示当前没有相关记录，不表示未掌握或已掌握。',
     )
 
-    const unknownNode = await screen.findByRole('button', { name: '未知概念，状态未知，1 个来源' })
+    const unknownNode = await screen.findByRole('button', { name: /^未知概念，学习状态暂不可用，状态未知，1 个来源$/ })
     expect(unknownNode).toHaveAttribute('data-uncertainty-tone', 'unknown')
     const unknownChip = within(unknownNode).getByTestId('concept-node-uncertainty')
     expect(unknownChip).toHaveAttribute('data-uncertainty-tone', 'unknown')
     expect(unknownChip).toHaveTextContent('状态未知 · 不表示未掌握')
     expect(unknownNode.textContent ?? '').not.toMatch(/已掌握|未掌握$/)
 
-    const noOverlayNode = screen.getByRole('button', { name: '无覆盖，未确认，1 个来源' })
+    const noOverlayNode = screen.getByRole('button', { name: /^无覆盖，学习状态暂不可用，未确认，1 个来源$/ })
     expect(noOverlayNode).toHaveAttribute('data-overlay-state', 'unavailable')
     expect(within(noOverlayNode).getByTestId('concept-node-overlay-state')).toHaveTextContent(
-      '覆盖状态不可用',
+      '学习状态暂不可用',
     )
 
     fireEvent.click(noOverlayNode)
     expect(await screen.findByTestId('concept-map-overlay-unavailable')).toHaveTextContent(
-      '覆盖状态不可用：当前投影没有该 Concept 的活动与观察事实，不表示未掌握。',
+      '学习状态暂不可用：当前没有该概念的学习活动与观察记录，不表示未掌握。',
     )
   })
 
@@ -967,9 +988,9 @@ describe('ConceptMapPage (#1158)', () => {
     )
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: '图 3，未确认，2 个来源' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^图 3，/ }))
     expect(screen.getByTestId('concept-overlay-objective-unavailable')).toHaveTextContent(
-      'Objective 关联不可用：当前投影没有可关联的 ObjectiveVersion，不表示该 Concept 未对齐。',
+      '学习目标暂不可用：当前没有可关联的学习目标，不表示未对齐。',
     )
   })
 
@@ -979,5 +1000,92 @@ describe('ConceptMapPage (#1158)', () => {
     await screen.findAllByTestId('concept-node')
     expect(screen.queryByRole('button', { name: /盲区/ })).not.toBeInTheDocument()
     expect(screen.getByTestId('concept-map-filters')).not.toHaveTextContent('盲区')
+  })
+
+  it('uses an overlay drawer, collapsed 聚焦问题, and layered Esc focus restoration at narrow viewports', async () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 1023px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    try {
+      renderPage()
+
+      const focusToggle = await screen.findByTestId('concept-map-focus-toggle')
+      expect(focusToggle).toHaveAttribute('aria-expanded', 'false')
+
+      const node = await screen.findByRole('button', { name: /^图 3，/ })
+      fireEvent.click(node)
+
+      const drawer = screen.getByTestId('concept-map-drawer')
+      expect(drawer).toHaveAttribute('role', 'dialog')
+      expect(drawer).toHaveAttribute('aria-modal', 'true')
+
+      // Open technical Disclosure inside the drawer, then Esc closes only that layer first.
+      const techButton = within(within(drawer).getByTestId('concept-map-tech-details')).getByRole('button')
+      fireEvent.click(techButton)
+      expect(techButton).toHaveAttribute('aria-expanded', 'true')
+
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(techButton).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.getByTestId('concept-map-drawer')).toBeInTheDocument()
+
+      // Next Esc closes the drawer.
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.queryByTestId('concept-map-drawer')).not.toBeInTheDocument()
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
+  it('uses exactly one primary button (继续学习) in concept detail', async () => {
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: /^图 3，/ }))
+    const detail = screen.getByRole('region', { name: '概念详情' })
+    const primaryControls = detail.querySelectorAll('.bg-\\[var\\(--primary\\)\\]')
+    expect(primaryControls).toHaveLength(1)
+    expect(primaryControls[0]).toHaveTextContent('继续学习')
+  })
+
+  it('enforces neutral non-red/green state tokens, zero transition-all, and reduced-motion rules in CSS', () => {
+    const cssPath = path.resolve(
+      __dirname,
+      '../components/study-thread/concept-map/concept-map.css',
+    )
+    const css = readFileSync(cssPath, 'utf-8')
+    expect(css).not.toContain('--error-text')
+    expect(css).not.toContain('--success-text')
+    expect(css).not.toContain('transition-all')
+    expect(css).toContain('prefers-reduced-motion: reduce')
+    expect(css).toContain('var(--duration-micro)')
+    expect(css).toContain('var(--duration-panel)')
+    expect(css).toContain('var(--ease-desktop)')
+  })
+
+  it('supports pointer drag panning on the canvas background without dragging nodes', async () => {
+    renderPage()
+
+    const canvas = await screen.findByTestId('concept-map-canvas')
+    fireEvent.pointerDown(canvas, { button: 0, pointerId: 1, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 160, clientY: 130 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 160, clientY: 130 })
+
+    expect(canvas).toHaveAttribute('data-pan-x', '60')
+    expect(canvas).toHaveAttribute('data-pan-y', '30')
+
+    // Dragging starting on a node does not pan the canvas.
+    const node = screen.getAllByTestId('concept-node')[0]
+    fireEvent.pointerDown(node, { button: 0, pointerId: 2, clientX: 160, clientY: 130 })
+    fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 260, clientY: 230 })
+    fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 260, clientY: 230 })
+    expect(canvas).toHaveAttribute('data-pan-x', '60')
+    expect(canvas).toHaveAttribute('data-pan-y', '30')
   })
 })

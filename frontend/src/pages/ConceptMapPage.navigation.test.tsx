@@ -138,7 +138,7 @@ function renderPage() {
 
 async function selectConcept(label: string) {
   fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${label}，`) }))
-  return screen.getByRole('region', { name: '概念节点详情' })
+  return screen.getByRole('region', { name: '概念详情' })
 }
 
 function workspaceTabContents() {
@@ -228,11 +228,11 @@ describe('Concept Map node navigation (#1192)', () => {
     expect(within(stale).queryByTestId('concept-map-source-reading-link')).toBeNull()
 
     expect(items[2]).toHaveAttribute('data-source-status', 'unknown')
-    expect(within(items[2]!).getByText(/缺少 contentRevisionId/)).toBeInTheDocument()
+    expect(within(items[2]!).getByText(/缺少修订信息/)).toBeInTheDocument()
     expect(within(items[2]!).queryByTestId('concept-map-source-reading-link')).toBeNull()
 
     expect(items[3]).toHaveAttribute('data-source-status', 'unavailable')
-    expect(within(items[3]!).getByText(/缺少学习单元定位信息/)).toBeInTheDocument()
+    expect(within(items[3]!).getByText(/缺少原文定位信息/)).toBeInTheDocument()
     expect(within(items[3]!).queryByTestId('concept-map-source-reading-link')).toBeNull()
 
     const note = items[4]!
@@ -241,9 +241,9 @@ describe('Concept Map node navigation (#1192)', () => {
     expect(noteButton).toHaveAttribute('data-note-id', 'note-1')
 
     expect(items[5]).toHaveAttribute('data-source-status', 'unavailable')
-    expect(within(items[5]!).getByText(/模型推断/)).toBeInTheDocument()
+    expect(within(items[5]!).getByTestId('concept-map-source-reason')).toHaveTextContent(/系统推断/)
     expect(within(items[6]!).getByTestId('concept-map-source-status')).toHaveTextContent(
-      '来源类型未知',
+      '未知来源',
     )
     // Only the verified source has a navigation target; nothing fakes a jump.
     expect(within(detail).getAllByTestId('concept-map-source-reading-link')).toHaveLength(1)
@@ -284,7 +284,8 @@ describe('Concept Map node navigation (#1192)', () => {
     renderPage()
 
     const detail = await selectConcept('可学习单元')
-    const button = within(detail).getByTestId('concept-map-enter-thread')
+    const button = within(detail).getByTestId('concept-map-continue-learning')
+    expect(button).toHaveTextContent('继续学习')
     expect(button).toHaveAttribute('data-thread-unit-id', 'unit-1')
     fireEvent.click(button)
 
@@ -310,7 +311,7 @@ describe('Concept Map node navigation (#1192)', () => {
     renderPage()
 
     const detail = await selectConcept('可学习单元')
-    fireEvent.click(within(detail).getByTestId('concept-map-enter-thread'))
+    fireEvent.click(within(detail).getByTestId('concept-map-continue-learning'))
 
     const failure = await within(detail).findByTestId('concept-map-thread-error')
     expect(failure).toHaveTextContent('读取学习单元失败')
@@ -332,8 +333,8 @@ describe('Concept Map node navigation (#1192)', () => {
 
     const detail = await selectConcept('无单元概念')
     expect(within(detail).getByTestId('concept-map-thread-unavailable')).toHaveTextContent(
-      '缺少 learningUnitId',
+      '暂不能继续学习',
     )
-    expect(within(detail).queryByTestId('concept-map-enter-thread')).toBeNull()
+    expect(within(detail).queryByTestId('concept-map-continue-learning')).toBeNull()
   })
 })
