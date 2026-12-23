@@ -26,8 +26,8 @@ import {
 } from '@/components/workspace-host/explainer-frame-protocol'
 import { getArtifact } from '@/lib/clients/artifacts'
 import {
-  cancelLatestExplainerGeneration,
-  ExplainerGenerationUnproductive,
+  cancelExplainerGeneration,
+  newExplainerRequestKey,
   resumeExplainerGeneration,
   runExplainerGeneration,
 } from '@/lib/study-thread/explainer-generation'
@@ -96,11 +96,23 @@ interface ThreadExplainPaneProps {
   onOpenNote?: () => void
   /** 仅线程页中央主区同步中央工件上下文给教练；工作区独立标签页不覆盖线程状态。 */
   syncCentralContext?: boolean
+  /**
+   * 这个线程当前在途的讲解生成（来自 bundle，见 `StudyThreadBundle`）。
+   *
+   * 面板只**观察**它，不因为它存在就去创建或重发任何请求之外的写：刷新后重新
+   * 挂载时，这是「接着看那次生成」的唯一依据。已经结束的生成不会出现在这里。
+   */
+  inFlightGeneration?: { sessionId: string; startedAt: string } | null
 }
 
 type GenerateOptions = {
   forceInteractive?: boolean
   regenerate?: boolean
+  /**
+   * 重试同一次点击时要复用的请求键。出错后「重试生成」把同一个键再问一次，
+   * 后端据此重放而不是再付一次模型调用；用户重新点生成则不带它，得到新键。
+   */
+  idempotencyKey?: string
 }
 
 function retryActionOf(options: GenerateOptions): PaneRetryAction {
@@ -324,6 +336,7 @@ export function ThreadExplainPane({
   modelCapabilityLoading = false,
   onOpenNote,
   syncCentralContext = false,
+  inFlightGeneration = null,
 }: ThreadExplainPaneProps) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -665,12 +678,73 @@ export function ThreadExplainPane({
     }
   }, [selectedArtifactId, currentModelId, selectedReloadSeq])
 
+  /**
+   * 这一次生成的身份：谁发起、属于哪个线程、用哪个请求键。
+   *
+   * 单独一个 ref 而不是散在几处，是为了让三件事都有唯一的判据：
+   * 取消只能落在这一次上；第二次生成必须让第一次的回调失效；换线程后旧结果
+   * 不许写进新线程的面板。
+   */
+  const attemptRef = useRef<{
+    token: number
+    threadId: string
+    idempotencyKey: string
+    sessionId: string | null
+  } | null>(null)
+  const attemptSeqRef = useRef(0)
+  /** 恢复轮询的 controller：换线程或新生成时它必须失效，旧结果不许覆盖新的。 */
+  const resumeAbortRef = useRef<AbortController | null>(null)
+  /** 已取消但 start 还没回来：等 id 到了再精确取消，不能靠猜。 */
+  const cancelPendingRef = useRef<string | null>(null)
+  /**
+   * 上一次失败按下的那个动作与它的请求键。
+   *
+   * 重试必须复用同一个键：那是「同一次点击的第二次询问」，后端认出它会重放，
+   * 而不是当成一件新活再付一次模型调用。用户重新点一次生成则是一个新键。
+   */
+  const failedAttemptRef = useRef<{ key: string; action: PaneRetryAction } | null>(null)
+
+  /** 每一次生成尝试的序号：用来判断一个异步回调是否还属于当前这一次。 */
+  const beginAttempt = useCallback(
+    (idempotencyKey: string) => {
+      attemptSeqRef.current += 1
+      const attempt = {
+        token: attemptSeqRef.current,
+        threadId: thread.id,
+        idempotencyKey,
+        sessionId: null as string | null,
+      }
+      attemptRef.current = attempt
+      return attempt
+    },
+    [thread.id],
+  )
+
+  /** 这个回调是否仍然属于「当前这一次」生成；切换/取消/新生成之后都不是。 */
+  const attemptIsCurrent = useCallback(
+    (token: number, forThreadId: string) =>
+      attemptRef.current?.token === token && forThreadId === thread.id,
+    [thread.id],
+  )
+
   async function handleGenerate(options: GenerateOptions = {}) {
     if (paneContentStore.read(thread.id).explain.phase === 'generating') return
     const retry = retryActionOf(options)
+    // 新生成让恢复轮询和上一条取消意图都失效：它们观察的是另一次尝试。
+    resumeAbortRef.current?.abort()
+    resumeAbortRef.current = null
+    cancelPendingRef.current = null
     generateAbortRef.current?.abort()
     const controller = new AbortController()
     generateAbortRef.current = controller
+    // 每次点击都是一个新的请求键；重试同一次点击要复用同一个键，后端才认得出
+    // 「这是那一次的第二次询问」而不是「又来了一件新活」。
+    const remembered = failedAttemptRef.current
+    const idempotencyKey =
+      options.idempotencyKey
+      ?? (remembered && remembered.action === retry ? remembered.key : newExplainerRequestKey())
+    failedAttemptRef.current = null
+    const attempt = beginAttempt(idempotencyKey)
     const startedAt = Date.now()
     setGenerateStartedAt(startedAt)
     setNowTick(startedAt)
@@ -681,15 +755,32 @@ export function ThreadExplainPane({
           studyThreadId: thread.id,
           forceInteractive: options.forceInteractive,
           regenerate: options.regenerate,
+          idempotencyKey,
         },
         {
           signal: controller.signal,
           onSession: (session) => {
+            if (session.sessionId && cancelPendingRef.current === idempotencyKey) {
+              // 取消比会话 id 先到：现在 id 有了，按它精确取消那一次。猜「最近
+              // 一次」会取消掉别人刚发起的更新，只有这个 id 是我们自己那一次。
+              cancelPendingRef.current = null
+              cancelExplainerGeneration(session.sessionId).catch(() => {
+                paneContentStore.failExplainer(
+                  thread.id,
+                  new Error('取消没能送达，请重试。'),
+                  'generate',
+                )
+              })
+              return
+            }
+            if (!attemptIsCurrent(attempt.token, thread.id)) return
+            if (session.sessionId) attempt.sessionId = session.sessionId
             sessionRef.current = session
           },
         },
       )
       if (controller.signal.aborted) return
+      if (!attemptIsCurrent(attempt.token, thread.id)) return
       // 新版本就是本节讲解：回到「本节讲解」，不要停在旧模型上。
       setSelectedArtifactId(null)
       paneContentStore.resolveExplainerGeneration(thread.id, res)
@@ -703,7 +794,15 @@ export function ThreadExplainPane({
       }
     } catch (reason: unknown) {
       if (controller.signal.aborted) return
-      // 失败保留上一次的讲解，重试按钮重复同一个动作。
+      const awaitingCancelledId = cancelPendingRef.current === idempotencyKey
+      if (awaitingCancelledId) {
+        // 取消时还没有 id，而这次请求自己失败了：没有可取消的东西，也不能把
+        // 「取消」当成结果报出去——把真实失败交给面板。
+        cancelPendingRef.current = null
+      }
+      if (!attemptIsCurrent(attempt.token, thread.id) && !awaitingCancelledId) return
+      // 失败保留上一次的讲解，重试按钮重复同一个动作与同一个请求键。
+      failedAttemptRef.current = { key: idempotencyKey, action: retry }
       paneContentStore.failExplainer(thread.id, reason, retry)
     } finally {
       if (generateAbortRef.current === controller) {
@@ -715,52 +814,73 @@ export function ThreadExplainPane({
   }
 
   function handleCancelGenerate() {
-    // 先让后端取消这次会话，再收掉本地轮询：只 abort 本地请求会留下一次在后端
-    // 继续跑的生成，下次刷新又冒出结果。取消在途时不阻塞 UI —— 按钮要立刻回到
-    // 可点状态，后端的答复只是确认。
+    // 取消只落在**这一次**生成上：按会话 id，不按绑定。按绑定会取消掉另一个窗口
+    // 里刚发起的那次更新，而用户点的是自己屏幕上这一次。
     //
-    // 用绑定而不是会话 id 去取消：刷新后重新挂载的面板在第一次读回来之前没有 id，
-    // 用户的点击却已经发生了。按 id 取消会让这次点击落空，而后台那次生成继续跑，
-    // 下次刷新又冒出结果。
+    // 还不知道 id 时（刚点完、start 还没回来）不能靠猜：先认下这次点击已经取消，
+    // 等 start 返回后按那次返回的 id 精确取消（见下面的 settle）。
+    resumeAbortRef.current?.abort()
+    resumeAbortRef.current = null
+    const attempt = attemptRef.current
+    attemptRef.current = null
     sessionRef.current = null
-    cancelLatestExplainerGeneration({ studyThreadId: thread.id }).catch(() => {
-      // 取消失败不改变本地的「已取消」：后端会在下次启动收敛成中断。
-    })
-    generateAbortRef.current?.abort()
-    generateAbortRef.current = null
+    const sessionId = attempt?.sessionId
+    if (sessionId) {
+      cancelExplainerGeneration(sessionId).catch(() => {
+        // 取消失败不是「已取消」：把真实状态交回面板，别让学习者以为停了。
+        paneContentStore.failExplainer(thread.id, new Error('取消没能送达，请重试。'), 'generate')
+      })
+      generateAbortRef.current?.abort()
+      generateAbortRef.current = null
+    } else if (attempt) {
+      // 还不知道这次请求的会话 id：不猜、也不 abort。让 start 自己返回，拿到它
+      // 返回的 id 再精确取消（见 onSession）。abort 会让一次已经落库的请求失去
+      // 唯一能用来取消它的线索。
+      cancelPendingRef.current = attempt.idempotencyKey
+    } else {
+      generateAbortRef.current?.abort()
+      generateAbortRef.current = null
+    }
     setGenerateStartedAt(null)
     paneContentStore.cancelExplainerGeneration(thread.id)
   }
 
   /**
-   * 重新挂载时接上后端还在跑的那次生成（刷新、切走再回来、第二个窗口）。
+   * 重新挂载时继续观察一次在途生成（刷新、切走再回来、第二个窗口）。
    *
-   * 这里的依据只有「这个绑定最近一次尝试」，也就是只读的 `readExplainerSession`：
-   * 它不触发模型调用、不写库。三种情况分开处理，都不许自动开一次新生成——
-   * 用户没有点，模型就不该被调用。
-   *
-   * 完成的那次直接读正文并落进面板，所以刷新后看到的是已发布的那一版，而不是
-   * 空白的「未生成」。
+   * 依据只有一个：bundle 说这个线程有在途尝试。没有就什么都不做——一次普通
+   * 挂载不该产生任何请求，更不该替用户开一次生成（DEF-07）。已经结束的生成也
+   * 不走这里：它的产物由正常的讲解读接口给出。
    */
   useEffect(() => {
+    if (!inFlightGeneration) return
     if (paneContentStore.read(thread.id).explain.phase === 'generating') return
+    const startedAt = Date.parse(inFlightGeneration.startedAt) || Date.now()
+    paneContentStore.beginExplainerGeneration(thread.id)
     const controller = new AbortController()
-    let resumed = false
+    resumeAbortRef.current?.abort()
+    resumeAbortRef.current = controller
+    const attempt = beginAttempt(`resume:${inFlightGeneration.sessionId}`)
+    attempt.sessionId = inFlightGeneration.sessionId
     resumeExplainerGeneration(
+      inFlightGeneration.sessionId,
       { studyThreadId: thread.id },
       {
         signal: controller.signal,
         onSession: (session) => {
-          if (session.state !== 'running') return
-          resumed = true
+          if (session.state === 'running') {
+            setGenerateStartedAt(startedAt)
+            setNowTick(startedAt)
+          }
+          if (!attemptIsCurrent(attempt.token, thread.id)) return
+          if (session.sessionId) attempt.sessionId = session.sessionId
           sessionRef.current = session
-          setGenerateStartedAt((prev) => prev ?? Date.now())
-          paneContentStore.beginExplainerGeneration(thread.id)
         },
       },
     )
       .then(async (res) => {
-        if (controller.signal.aborted || res === null) return
+        if (controller.signal.aborted) return
+        if (!attemptIsCurrent(attempt.token, thread.id)) return
         sessionRef.current = null
         setGenerateStartedAt(null)
         setSelectedArtifactId(null)
@@ -773,9 +893,7 @@ export function ThreadExplainPane({
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return
-        // 只在确实接上过在跑的生成时才画失败：一次没有进行中的尝试不该在面板上
-        // 留下一句「生成失败」。
-        if (!resumed && !(reason instanceof ExplainerGenerationUnproductive)) return
+        if (!attemptIsCurrent(attempt.token, thread.id)) return
         sessionRef.current = null
         setGenerateStartedAt(null)
         paneContentStore.failExplainer(thread.id, reason, 'generate')
@@ -783,7 +901,13 @@ export function ThreadExplainPane({
     return () => {
       controller.abort()
     }
-  }, [thread.id, setSelectedArtifactId])
+  }, [
+    inFlightGeneration,
+    thread.id,
+    setSelectedArtifactId,
+    beginAttempt,
+    attemptIsCurrent,
+  ])
 
   useEffect(() => {
     if (!generating || generateStartedAt === null) return

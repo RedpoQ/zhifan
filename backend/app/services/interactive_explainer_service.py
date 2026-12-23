@@ -986,15 +986,14 @@ def _store_explainer(
     if settle is not None:
         from app.services import explainer_publish
 
-        return explainer_publish.publish(
-            binding=binding,
-            document=document,
-            title=title,
-            summary_markdown=summary_markdown,
-            sources=sources,
-            artifact_id=artifact_id,
-            db_path=db_path,
-            settle=settle,
+        degraded = is_degraded_interactive_candidate(
+            demo_shape or DEMO_SHAPE_STEPS, demo_fallback_reason
+        )
+        return explainer_publish.store_with_settlement(
+            binding=binding, document=document, title=title,
+            summary_markdown=summary_markdown, sources=sources,
+            artifact_id=artifact_id, db_path=db_path, settle=settle,
+            may_replace=lambda stored: not (degraded and is_usable_interactive(stored)),
         )
     existing = read_cached_explainer(binding, db_path)
     if existing is not None:

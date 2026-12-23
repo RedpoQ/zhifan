@@ -48,6 +48,12 @@ RESPONSE = {
     ],
 }
 
+DEGRADED_RESPONSE = {
+    **RESPONSE,
+    "summaryMarkdown": "## 二分查找的边界\n\n退化候选的正文，不该覆盖可用版本。",
+    "demo": {"shape": "mechanism", "nodes": [], "edges": []},
+}
+
 SECOND_RESPONSE = {
     **RESPONSE,
     "summaryMarkdown": "## 二分查找的边界\n\n第二次生成的讲解正文。",
@@ -474,6 +480,40 @@ def test_a_second_key_for_the_same_chapter_still_shares_the_running_attempt(
     assert len(_sessions(db_path)) == 1
 
 
+def test_a_degraded_candidate_never_replaces_a_usable_explanation(
+    api, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The content rule survives the session path.
+
+    ``degraded_kept`` is the explainer owner's decision: a model answer that fell
+    back to a step list must not overwrite a version that renders. The session path
+    writes a durable row around that decision, so the rule has to hold *and* the
+    attempt still has to reach a terminal state naming the version the learner keeps
+    reading - otherwise the panel waits on a generation whose result was decided.
+    """
+    _stub_model(monkeypatch, [RESPONSE])
+    seeded = api.post(
+        "/api/artifacts/explainers/sessions", json={"learningUnitId": UNIT_ID}
+    ).json()
+    settled_seed = _wait_settled(api, seeded["sessionId"])
+    before = _artifact_copies(db_path)
+    assert settled_seed["state"] == "completed"
+
+    _stub_model(monkeypatch, [DEGRADED_RESPONSE])
+    started = api.post(
+        "/api/artifacts/explainers/sessions",
+        json={"learningUnitId": UNIT_ID, "regenerate": True},
+    ).json()
+    settled = _wait_settled(api, started["sessionId"])
+
+    assert settled["state"] == "completed"
+    assert settled["artifactRevision"] == settled_seed["artifactRevision"]
+    assert _artifact_copies(db_path) == before, "the usable version stays byte-identical"
+    read = api.get("/api/artifacts/explainers", params={"learningUnitId": UNIT_ID})
+    assert "退化候选的正文" not in read.text
+    assert "取中点比较" in read.text
+
+
 def test_a_settle_refused_inside_the_publish_rolls_the_revision_back(
     api, db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -674,8 +714,8 @@ def test_the_in_flight_bound_refuses_instead_of_queueing_without_limit(
         json={"learningUnitId": UNIT_ID, "regenerate": True},
     )
 
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"]["code"] == "CONVERSATION_BUSY"
+    assert refused.status_code == 429, refused.text
+    assert refused.json()["detail"]["code"] == "MODEL_CONCURRENCY_LIMIT"
     _wait_calls(model, 1)
     assert len(model.calls) == 1, "the refused attempt never reached the provider"
     assert [row["state"] for row in _sessions(db_path)] == ["running", "failed"]

@@ -39,7 +39,6 @@ import json
 import logging
 import sqlite3
 import threading
-import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -66,8 +65,9 @@ INTERRUPTED_MESSAGE = "后端重启时这次讲解生成尚未完成。"
 CANCELLED_CODE = "RUN_CANCELLED"
 CANCELLED_MESSAGE = "用户取消了这次讲解生成。"
 
-BUSY_CODE = "CONVERSATION_BUSY"
-BUSY_MESSAGE = "同时进行的讲解生成太多，等其中一个结束后再重试。"
+BUSY_CODE = "MODEL_CONCURRENCY_LIMIT"
+BUSY_MESSAGE = "本机同时进行的讲解生成太多，等其中一个结束后再重试。"
+BUSY_STATUS = 429
 
 WAIT_POLL_SECONDS = 0.02
 
@@ -571,19 +571,6 @@ def cancel(*, session_id: str, db_path: Path | str) -> dict[str, Any]:
     return read_session(session_id, db_path=db_path)
 
 
-def settle_completed(
-    *, session_id: str, artifact_id: str, artifact_revision: int, db_path: Path | str
-) -> bool:
-    """Record the revision that landed. A lost compare-and-set changes nothing."""
-    return _settle(
-        session_id=session_id,
-        state="completed",
-        artifact_id=artifact_id,
-        artifact_revision=artifact_revision,
-        db_path=db_path,
-    )
-
-
 def settle_failed(
     *,
     session_id: str,
@@ -681,29 +668,6 @@ def read_latest(
     return None if row is None else explainer_session_view.project(row)
 
 
-def wait_until_settled(
-    *, key: str, db_path: Path | str, poll_seconds: float | None = None
-) -> dict[str, Any] | None:
-    """Block until no attempt holds ``key``; return that key's final row.
-
-    The wait ends when the holder settles its own row, not at a deadline this side
-    invents. A timeout here would have to either give up - the caller asked for an
-    explanation and gets none - or take the key over while the holder is still
-    generating, which is two model calls for one request: the defect this ticket
-    removes. A process that died under the holder is handled by restart
-    reconciliation, the only event that can prove nobody holds the row any more.
-    """
-    pause = WAIT_POLL_SECONDS if poll_seconds is None else poll_seconds
-    while True:
-        with database.readonly_connection(Path(db_path)) as conn:
-            conn.execute("BEGIN")
-            running = repository.running_for_key(conn, key)
-            latest = repository.latest_for_key(conn, key)
-        if running is None:
-            return latest
-        time.sleep(pause)
-
-
 def interrupt_unfinished_after_restart(*, db_path: Path | str) -> list[str]:
     """Settle every still-running session as ``interrupted``; return their ids.
 
@@ -742,7 +706,7 @@ def _conflict() -> Exception:
 def _busy() -> Exception:
     from app.services.artifact_service import ArtifactError
 
-    return ArtifactError(BUSY_CODE, BUSY_MESSAGE, 409)
+    return ArtifactError(BUSY_CODE, BUSY_MESSAGE, BUSY_STATUS)
 
 
 def _not_found(message: str) -> Exception:
@@ -769,8 +733,6 @@ __all__ = [
     "request_key",
     "run_synchronously",
     "settle_cancelled",
-    "settle_completed",
     "settle_failed",
     "start",
-    "wait_until_settled",
 ]

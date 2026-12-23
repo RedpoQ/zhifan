@@ -101,7 +101,11 @@ function parse<T>(response: TransportResponse, label: string): T {
  * 那一次的会话，不会产生第二次模型调用。前端的重试因此可以直接重发而不必先去查。
  */
 export async function startExplainerSession(
-  target: ExplainerSessionTarget & { forceInteractive?: boolean; regenerate?: boolean },
+  target: ExplainerSessionTarget & {
+    forceInteractive?: boolean
+    regenerate?: boolean
+    idempotencyKey?: string
+  },
   signal?: AbortSignal,
 ): Promise<ExplainerSession> {
   const response = await getTransport().send({
@@ -112,6 +116,7 @@ export async function startExplainerSession(
       ...(target.studyThreadId ? { studyThreadId: target.studyThreadId } : {}),
       forceInteractive: Boolean(target.forceInteractive),
       regenerate: Boolean(target.regenerate),
+      ...(target.idempotencyKey ? { idempotencyKey: target.idempotencyKey } : {}),
     },
     ...(signal ? { signal } : {}),
   })

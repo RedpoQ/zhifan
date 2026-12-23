@@ -151,6 +151,36 @@ def latest_for_binding(
     return None if row is None else dict(row)
 
 
+def running_for_binding(
+    conn: sqlite3.Connection,
+    *,
+    learning_unit_id: str | None,
+    study_thread_id: str | None,
+) -> dict[str, Any] | None:
+    """The one attempt currently generating for this binding, or ``None``.
+
+    Read-only and bounded: the partial unique index over running ``request_key``
+    values means there is at most one such row per request, and a bundle read only
+    needs to say "something is running for this thread" without listing history.
+    """
+    if (learning_unit_id is None) == (study_thread_id is None):
+        return None
+    column, other, value = (
+        ("learning_unit_id", "study_thread_id", learning_unit_id)
+        if learning_unit_id is not None
+        else ("study_thread_id", "learning_unit_id", study_thread_id)
+    )
+    row = conn.execute(
+        f"""
+        SELECT {_COLUMN_LIST} FROM explainer_generation_sessions
+         WHERE {column} = ? AND {other} IS NULL AND state = 'running'
+         ORDER BY created_at DESC, id DESC LIMIT 1;
+        """,
+        (value,),
+    ).fetchone()
+    return None if row is None else dict(row)
+
+
 def finish(
     conn: sqlite3.Connection,
     *,

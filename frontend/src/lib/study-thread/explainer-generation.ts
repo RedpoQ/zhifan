@@ -19,13 +19,12 @@
  */
 import {
   cancelExplainerSession,
+  getExplainerSession,
   isSettledSession,
   isUnproductiveSession,
   pollExplainerSession,
-  readExplainerSession,
   startExplainerSession,
   type ExplainerSession,
-  type ExplainerSessionTarget,
 } from '@/lib/clients/explainer-sessions'
 import { getUnitExplanation, type UnitExplainerResponse } from '@/lib/clients/artifacts'
 
@@ -34,6 +33,21 @@ export interface RunExplainerGenerationInput {
   studyThreadId?: string
   forceInteractive?: boolean
   regenerate?: boolean
+  /**
+   * 这一次点击的名字。同一个键重发只会得到同一个结果，换一组参数是冲突。
+   *
+   * 由调用方为**每一次用户点击**生成一个新的键（见 `newExplainerRequestKey`），
+   * 并在重试那一次点击时复用同一个键。这样「点了两次」是两次请求，「一次请求的
+   * 答复丢了再问一次」仍然是一次——区分这两件事只能靠调用方给的名字，因为两个
+   * 请求在线上长得一模一样。
+   */
+  idempotencyKey?: string
+}
+
+/** 一次用户点击的请求键：调用方每次点击生成一个，重试同一次点击时复用。 */
+export function newExplainerRequestKey(): string {
+  const random = globalThis.crypto?.randomUUID?.()
+  return random ?? `ask-${Date.now()}-${Math.floor(Math.random() * 1e9)}`
 }
 
 export interface RunExplainerGenerationOptions {
@@ -87,6 +101,7 @@ export async function runExplainerGeneration(
       studyThreadId: input.studyThreadId,
       forceInteractive: input.forceInteractive,
       regenerate: input.regenerate,
+      ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     },
     signal,
   )
@@ -96,35 +111,27 @@ export async function runExplainerGeneration(
 }
 
 /**
- * 接上一个已经开始的生成：刷新、重连、或者第二个窗口。
+ * 继续观察一次**已经存在**的生成：刷新、重连、或者第二个窗口。
  *
- * 这条路径是本单的一半价值。发起请求在一次刷新里就丢了，但后端那次生成还在
- * 跑——面板重新挂载时唯一的恢复依据是「这个绑定最近一次尝试」，也就是
- * `readExplainerSession`。它不触发模型调用、不写库：
+ * 这条路径不接受「自己发起」：它只接收会话 id，从不创建会话。恢复只该发生在
+ * 一处有在途尝试的时候（bundle 的 `explainerGeneration`），否则一次普通挂载
+ * 就会替用户开一次生成——读页面不该产生模型调用（DEF-07）。
  *
- * - 没有尝试过（`null`）：没有可接的东西，返回 `null`，面板照旧显示「未生成」；
- * - 已经收敛：直接把终态交给同一条收尾逻辑（完成 → 读正文；失败/中断 → 抛）；
- * - 还在跑：接着轮询那一行，`onSession` 照常上报每一次。
- *
- * 调用方拿到 `null` 时不该自己猜，也不该自动开一次新生成：用户没有点，模型就
- * 不该被调用（DEF-07）。
+ * 「已结束的生成」也不走这里：它的产物由正常的讲解读接口给出，重复读一份没人
+ * 改动过的正文只会让每次挂载都多花一次请求。
  */
 export async function resumeExplainerGeneration(
+  sessionId: string,
   input: RunExplainerGenerationInput,
   options: RunExplainerGenerationOptions = {},
-): Promise<UnitExplainerResponse | null> {
+): Promise<UnitExplainerResponse> {
   const signal = options.signal
   if (signal?.aborted) throw abortError()
-  const target: ExplainerSessionTarget = {
-    ...(input.learningUnitId ? { learningUnitId: input.learningUnitId } : {}),
-    ...(input.studyThreadId ? { studyThreadId: input.studyThreadId } : {}),
-  }
 
-  const latest = await readExplainerSession(target, signal)
-  if (latest === null) return null
-  options.onSession?.(latest)
+  const first = await getExplainerSession(sessionId, signal)
+  options.onSession?.(first)
 
-  return finishGeneration(latest, input, options)
+  return finishGeneration(first, input, options)
 }
 
 /** 从任意一个会话状态收尾：轮询到收敛，然后读正文、抛出取消或失败。 */
@@ -164,34 +171,16 @@ async function readPublishedExplainer(
 }
 
 /**
- * 取消绑定上下正在进行的生成。
+ * 取消**这一次**生成。永远按会话 id，不按「这个绑定最近一次尝试」。
  *
- * 返回取消后的会话；后端说这个会话已经收敛时原样返回它的终态（一个已经发布
- * 的 revision 不会被取消撤销，这是 §9.3 的「已提交的事务成立」）。
+ * 按绑定取消看起来更省事，但它会取消掉别人的请求：同一个线程在另一个窗口里刚
+ * 发起的一次更新，会因为这里的点击而被取消，而用户点的是自己屏幕上那一次。
+ * 精确到 id 才不会取消错东西。返回取消后的会话；后端说这个会话已经收敛时原样
+ * 返回它的终态（一个已经发布的 revision 不会被取消撤销，§9.3）。
  */
 export async function cancelExplainerGeneration(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<ExplainerSession> {
   return cancelExplainerSession(sessionId, signal)
-}
-
-/**
- * 取消这个绑定上的生成，即使面板还不知道会话 id。
- *
- * 「用户按取消」和「面板拿到会话 id」是两件可以错开的事：刷新后重新挂载的面板
- * 在第一次读回来之前没有 id，点击却已经发生了。只按 id 取消会让这次点击落空，
- * 后台生成继续跑、下次刷新又冒出结果——正是用户说「停了」却没停的那种。
- *
- * 所以先按绑定读最近一次尝试，再取消它。读不到（从未生成、或读取失败）就没有
- * 可取消的东西：这是正常结果，不是错误。
- */
-export async function cancelLatestExplainerGeneration(
-  target: ExplainerSessionTarget,
-  signal?: AbortSignal,
-): Promise<ExplainerSession | null> {
-  const latest = await readExplainerSession(target, signal)
-  if (latest === null || latest.sessionId === null) return null
-  if (isSettledSession(latest)) return latest
-  return cancelExplainerSession(latest.sessionId, signal)
 }

@@ -828,6 +828,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
         studyThreadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
         forceInteractive: undefined,
         regenerate: undefined,
+        idempotencyKey: expect.any(String),
       },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
