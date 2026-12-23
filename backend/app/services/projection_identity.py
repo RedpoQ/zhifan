@@ -88,8 +88,11 @@ def descriptor(
     """The stamp plus the declared read scope, ready to sit in a response.
 
     ``asOf`` is the instant the classification used, and ``scope`` names what the
-    identity actually covers (the applied limit, the states read). Both are
-    outside the hash on purpose: they explain a difference, they never hide one.
+    identity actually covers (the applied limit, the read window, the rows read).
+    Both are outside the hash on purpose: they explain a difference, they never
+    hide one — so two reads are the same read only when the stamp **and** the
+    scope agree. A caller that compares stamps alone is asking a smaller question
+    than it thinks.
     """
     return {
         "projectionVersion": version,

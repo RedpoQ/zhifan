@@ -283,11 +283,41 @@ def read_recoverable_review_card(
         )
 
 
+def cut_recoverable_tokens(
+    conn: sqlite3.Connection, slots: Sequence[tuple]
+) -> list[dict[str, Any]]:
+    """Identity of the retained-material rows the page cut removed.
+
+    Readability is deliberately not resolved here: ``canRead`` and ``reason``
+    follow from the revision the token already names, and resolving them for
+    every retained card costs one evidence read per block per card on the text
+    formats. The row is not published, so only its identity can move a stamp.
+    """
+    tokens: list[dict[str, Any]] = []
+    for due_at, card_id, unit_id, _unit_title in slots:
+        unit = get_learning_unit(conn, unit_id)
+        tokens.append(
+            {
+                "kind": "recoverable",
+                "cut": True,
+                "cardId": card_id,
+                "learningUnitId": unit_id,
+                "documentId": None if unit is None else str(unit["document_id"]),
+                "contentRevisionId": (
+                    None if unit is None else str(unit["content_revision_id"])
+                ),
+                "dueAt": due_at,
+            }
+        )
+    return tokens
+
+
 def queue_tokens(
     *,
     ranked: Sequence[tuple],
     recoverable: Sequence[RecoverableReview],
     needs_review: Sequence[Any],
+    cut_recoverable: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """The identity of every row the queue read consumed, reported or not.
 
@@ -341,6 +371,7 @@ def queue_tokens(
         }
         for entry in recoverable
     )
+    tokens.extend(dict(token) for token in cut_recoverable)
     tokens.extend(
         {
             "kind": "needs_review",
@@ -376,7 +407,7 @@ def assemble_today_queue(
     items = [row[3] for row in ranked[:capacity]]
     ordered_slots = sorted(recoverable_slots, key=lambda item: (item[0], item[1]))
     readability_cache: document_reading.SidecarCache = {}
-    consumed_recoverable = [
+    recoverable = [
         recoverable_review(
             conn, card_id=card_id, unit_id=unit_id, unit_title=unit_title,
             due_at=due_at,
@@ -387,16 +418,17 @@ def assemble_today_queue(
                 readability_cache=readability_cache,
             ),
         )
-        for due_at, card_id, unit_id, unit_title in ordered_slots
+        for due_at, card_id, unit_id, unit_title in ordered_slots[:window]
     ]
-    recoverable = consumed_recoverable[:window]
+    cut_recoverable = cut_recoverable_tokens(conn, ordered_slots[window:])
     needs_review = today_needs_review.read_today_needs_review(conn, limit=limit)
     identity = projection_identity.descriptor(
         kind="release_today_queue",
         version=service.TodayReviews.QUEUE_PROJECTION_VERSION,
         identity=queue_tokens(
             ranked=ranked,
-            recoverable=consumed_recoverable,
+            recoverable=recoverable,
+            cut_recoverable=cut_recoverable,
             needs_review=needs_review,
         ),
         as_of=now.astimezone(UTC).isoformat(),

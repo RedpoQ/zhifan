@@ -433,11 +433,14 @@ def test_one_retained_revision_is_parsed_once_per_read(tmp_path, monkeypatch):
     )
     cache: dict = {}
 
-    for chunk_id in ("c1", "c2"):
-        refs = json.dumps([{"chunkId": chunk_id}])
-        assert reading.revision_blocks_are_readable(
-            "doc-1", "rev-1", refs, "/a.md", tmp_path, cache
-        )
+    refs = json.dumps([{"chunkId": "c1"}])
+    assert reading.revision_blocks_are_readable(
+        "doc-1", "rev-1", refs, "/a.md", tmp_path, cache
+    )
+    (directory / "chunks.jsonl").unlink()
+    assert reading.revision_blocks_are_readable(
+        "doc-1", "rev-1", json.dumps([{"chunkId": "c2"}]), "/a.md", tmp_path, cache
+    )
 
     assert parsed_revisions == ["rev-1"]
     missing = json.dumps([{"chunkId": "missing"}])
@@ -489,10 +492,12 @@ def test_one_retained_page_revision_is_parsed_once_per_read(tmp_path, monkeypatc
     monkeypatch.setattr(reading, "_revision_sidecar_directory", directory_for)
     cache: dict = {}
 
-    for chunk_id in ("c1", "c2"):
-        refs = json.dumps([{"chunkId": chunk_id}])
-        assert reading.revision_blocks_are_readable(
-            "doc-2", "rev-2", refs, "/a.pdf", tmp_path, cache
-        )
+    assert reading.revision_blocks_are_readable(
+        "doc-2", "rev-2", json.dumps([{"chunkId": "c1"}]), "/a.pdf", tmp_path, cache
+    )
+    (directory / "pages.jsonl").unlink()
+    assert reading.revision_blocks_are_readable(
+        "doc-2", "rev-2", json.dumps([{"chunkId": "c2"}]), "/a.pdf", tmp_path, cache
+    )
 
     assert parsed_revisions == ["rev-2"]

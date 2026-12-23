@@ -345,9 +345,10 @@ def revision_blocks_are_readable(
 ) -> bool:
     """Whether read_learning_unit resolves readable blocks for this revision.
 
-    ``cache`` is the caller's per-read sidecar cache; pass one when several
-    retained units of the same revision are about to be checked, so the revision
-    directory is parsed once instead of once per unit.
+    ``cache`` is the caller's per-read sidecar cache. It covers the sidecar files
+    this function reads (``metadata.json``, ``chunks.jsonl``, ``pages.jsonl``), so
+    several retained units of one revision parse them once; the per-chunk source
+    lookup goes through ``get_chunk_sources`` and is not part of that cache.
     """
     try:
         refs = json.loads(source_refs_json or "[]")
