@@ -24,7 +24,7 @@ import {
   runExplainerGeneration,
 } from '@/lib/study-thread/explainer-generation'
 import { listConversationArtifacts } from '@/lib/clients/agent'
-import type { StudyThread } from '@/lib/clients/study-threads'
+import type { StudyThread, StudyThreadBundle } from '@/lib/clients/study-threads'
 import {
   MODEL_GUIDANCE_SETTINGS_TAB,
   type ModelUnavailableReason,
@@ -139,7 +139,7 @@ function PaneHarness({
   modelBlockedReason?: ModelUnavailableReason | null
   showModelBlocker?: boolean
   onOpenNote?: () => void
-  inFlightGeneration?: { sessionId: string; startedAt: string } | null
+  inFlightGeneration?: StudyThreadBundle['explainerGeneration']
 }) {
   // 原文对照的开合由宿主持有（线程页 / 工作区标签各一份），这里模拟宿主。
   const [sourceOpen, setSourceOpen] = useState(false)
@@ -176,7 +176,7 @@ function renderPane(
     | boolean
     | {
         hasMaterial?: boolean
-        inFlightGeneration?: { sessionId: string; startedAt: string } | null
+        inFlightGeneration?: StudyThreadBundle['explainerGeneration']
       } = false,
   onAppendToNote?: (text: string) => boolean | void,
   recreateAppendCallback = false,
@@ -351,7 +351,15 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
       },
     )
 
-    renderPane({ inFlightGeneration: { sessionId: 'exs_backend_running', startedAt: 't' } })
+    renderPane({
+      inFlightGeneration: {
+        sessionId: 'exs_backend_running',
+        state: 'running',
+        forceInteractive: false,
+        regenerate: false,
+        startedAt: 't',
+      },
+    })
 
     // 没有点击生成，面板自己进入生成中并显示取消入口：后端那次真的还在跑。
     expect(await screen.findByTestId('explainer-cancel-generate')).toBeInTheDocument()
