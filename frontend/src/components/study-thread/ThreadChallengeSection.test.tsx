@@ -703,6 +703,7 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
     fireEvent.click(within(screen.getByRole('group', { name: '冻结选项' })).getByRole('checkbox', { name: /A\./ }))
     fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
     expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    await waitFor(() => expect(probe.current).not.toBeNull())
     const saved = probe.current
     expect(saved).not.toBeNull()
     expect(saved?.feedback).toBeNull()
@@ -739,6 +740,7 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
     fireEvent.click(within(screen.getByRole('group', { name: '冻结选项' })).getByRole('checkbox', { name: /A\./ }))
     fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
     expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    await waitFor(() => expect(probe.current).not.toBeNull())
     const saved = probe.current
 
     fireEvent.click(screen.getByRole('button', { name: '生成错因与纠正' }))
@@ -762,6 +764,7 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
     fireEvent.click(within(screen.getByRole('group', { name: '冻结选项' })).getByRole('checkbox', { name: /A\./ }))
     fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
     expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    await waitFor(() => expect(probe.current).not.toBeNull())
     const saved = probe.current
     expect(saved?.feedback).toBeNull()
 
@@ -795,7 +798,7 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
     expect(screen.queryByTestId('challenge-correction')).not.toBeInTheDocument()
     expect(screen.queryByTestId('challenge-facts-judgement')).not.toBeInTheDocument()
     expect(screen.queryByText(/192\.168\.2\.0/)).not.toBeInTheDocument()
-    expect(probe.current).toBe(existing)
+    await waitFor(() => expect(probe.current).toBe(existing))
 
     const options = screen.getByRole('group', { name: '冻结选项' })
     fireEvent.click(within(options).getByRole('radio', { name: /A\./ }))
