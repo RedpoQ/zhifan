@@ -44,6 +44,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.services.note_relations import attach_note_relations as _with_relations
 from app.services.note_service_errors import (
     NoteError,
     readable_connection,
@@ -90,7 +91,6 @@ from app.storage.note_repository import (
     link_note_tag,
     list_backlink_rows,
     list_child_folder_ids,
-    list_goal_ids_for_notes,
     list_note_external_sources,
     list_note_folders as _list_note_folders,
     list_note_goal_ids,
@@ -98,7 +98,6 @@ from app.storage.note_repository import (
     list_note_tags as _list_note_tags,
     list_note_tags_of,
     list_note_views,
-    list_tags_for_notes,
     rename_note_folder as _rename_note_folder_row,
     search_notes_fts,
     search_notes_like,
@@ -109,7 +108,6 @@ from app.storage.note_repository import (
     unlink_note_goal,
     unlink_note_tag,
 )
-from app.storage.study_thread_repository import list_threads_for_notes
 
 APPLIED = "applied"
 ALREADY_APPLIED = "already_applied"
@@ -218,23 +216,6 @@ def _note_dict(row: sqlite3.Row) -> dict[str, Any]:
         # NULL means "未整理"; there is no unfiled folder row to drift from.
         "folderId": row["folder_id"],
     }
-
-
-def _with_relations(
-    conn: sqlite3.Connection, notes: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    """Attach tags and goal ids in two batched queries (never one per note)."""
-    if not notes:
-        return notes
-    note_ids = [note["id"] for note in notes]
-    tags = list_tags_for_notes(conn, note_ids)
-    goals = list_goal_ids_for_notes(conn, note_ids)
-    threads = list_threads_for_notes(conn, note_ids)
-    for note in notes:
-        note["tags"] = tags.get(note["id"], [])
-        note["goalIds"] = goals.get(note["id"], [])
-        note["studyThread"] = threads.get(note["id"])
-    return notes
 
 
 def _one_with_relations(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:

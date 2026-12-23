@@ -456,6 +456,7 @@ def test_upgrade_preserves_old_notes_and_does_not_infer_activity_links(db_path, 
             "goalIds": [],
             "externalSources": [],
             "sourceAnchor": None,
+            "studyThread": None,
         }
         assert client.get(f"{_detail_url(note)}/links").json() == old_links
         assert client.get(f"{RECORDS}/{record['id']}").json() == record
