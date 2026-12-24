@@ -32,6 +32,7 @@ class RuntimeSource(StrEnum):
     """
 
     EXPLICIT = "explicit"
+    ACTIVATED = "activated"
     PACKAGED = "packaged"
     BUNDLED = "bundled"
     IN_PROCESS = "in_process"

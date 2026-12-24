@@ -2104,3 +2104,512 @@ def test_assembly_summary_never_carries_raw_probe_output_or_paths(
     assert info.version is None
     for forbidden in ("sk-live-0001", "SECRET", "/home/private", str(tmp_path)):
         assert forbidden not in wire
+
+
+# ---------------------------------------------------------------------------
+# Independent DSH runtime selection, rollback and recovery (#1271)
+# ---------------------------------------------------------------------------
+
+
+def _selection_candidate(
+    root: Path,
+    version: str,
+    *,
+    platform: str = "linux-x64",
+    stub_env: dict[str, str] | None = None,
+) -> Path:
+    from app.services.agent import dsh_runtime_selection as selection_module
+
+    candidate = root / platform / version
+    node_dir = candidate / "node" / "bin"
+    node_dir.mkdir(parents=True)
+    entry = candidate / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("// stub entry\n", encoding="utf-8")
+    fixture = Path(__file__).parent / "fixtures" / "stub_dsh.py"
+    env = {"STUB_DSH_VERSION": version, **(stub_env or {})}
+    exports = "".join(
+        f"export {name}={shlex.quote(value)}\n" for name, value in env.items()
+    )
+    node = node_dir / "node"
+    node.write_text(
+        "#!/bin/sh\n"
+        "shift\n"
+        f"{exports}"
+        f"exec {shlex.quote(sys.executable)} {shlex.quote(str(fixture))} \"$@\"\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    node.chmod(0o755)
+    launcher_name = "dsh.cmd" if platform.startswith("win32") else "dsh"
+    (candidate / launcher_name).write_text(
+        "#!/bin/sh\n", encoding="utf-8", newline="\n"
+    )
+    (candidate / launcher_name).chmod(0o755)
+    receipt = {
+        "schemaVersion": 1,
+        "package": "@deepseek-ai/dsh",
+        "version": version,
+        "profile": "sdk",
+        "platform": platform,
+        "entry": "node_modules/@deepseek-ai/dsh/lib/bin.js",
+        "launcher": launcher_name,
+        "integrity": "sha512-" + "A" * 86 + "==",
+        "tarball": f"https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-{version}.tgz",
+        "lock": f"locks/{version}",
+        "node": {
+            "package": "node-linux-x64",
+            "version": "24.22.3",
+            "integrity": "sha512-" + "B" * 86 + "==",
+            "binary": "bin/node",
+        },
+    }
+    (candidate / selection_module.RECEIPT_NAME).write_text(
+        json.dumps(receipt), encoding="utf-8"
+    )
+    return candidate
+
+
+def _selection_packaged_root(tmp_path: Path) -> tuple[Path, Path, Path]:
+    root = tmp_path / "runtime" / "dsh"
+    entry = root / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("", encoding="utf-8")
+    node = root / "node.exe"
+    node.touch()
+    node.chmod(0o755)
+    return root, node, entry
+
+
+def test_runtime_selection_priority_is_explicit_then_activated_then_packaged_then_bundled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent import dsh_runtime_selection as selection_module
+
+    root = tmp_path / "dsh-runtime"
+    _selection_candidate(root, "0.2.1-rc.5")
+    _selection_candidate(root, "0.3.0-rc.4")
+    monkeypatch.setattr(
+        selection_module, "runtime_root", lambda root_override=None: root
+    )
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+    packaged_root, packaged_node, packaged_entry = _selection_packaged_root(tmp_path)
+    monkeypatch.setattr(
+        runtime_assembly_module, "PACKAGED_DSH_ROOT", packaged_root
+    )
+    bundled = tmp_path / "bundled-dsh"
+    bundled.write_text("#!/bin/sh\n", encoding="utf-8", newline="\n")
+    bundled.chmod(0o755)
+    module = types.ModuleType("deepseek_harness_runtime")
+    module.resolve_bundled_launch_args = lambda: (str(bundled),)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "deepseek_harness_runtime", module)
+
+    packaged_launch = resolve_dsh_launch()
+    assert tuple(packaged_launch) == (str(packaged_node), str(packaged_entry))
+    assert packaged_launch.source is RuntimeSource.PACKAGED
+
+    selection_module.activate("0.3.0-rc.4", root=root)
+    active = root / "linux-x64" / "0.3.0-rc.4"
+    active_launch = resolve_dsh_launch()
+    assert tuple(active_launch) == (
+        str(active / "node" / "bin" / "node"),
+        str(active / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"),
+    )
+    assert active_launch.source is RuntimeSource.ACTIVATED
+
+    explicit = _executable(tmp_path)
+    monkeypatch.setenv("ZHIFAN_DSH_BIN", str(explicit))
+    explicit_launch = resolve_dsh_launch()
+    assert tuple(explicit_launch) == (str(explicit.resolve()),)
+    assert explicit_launch.source is RuntimeSource.EXPLICIT
+
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+    selection_module.rollback(root=root)
+    monkeypatch.setattr(
+        runtime_assembly_module, "PACKAGED_DSH_ROOT", tmp_path / "absent"
+    )
+    bundled_launch = resolve_dsh_launch()
+    assert tuple(bundled_launch) == (str(bundled),)
+    assert bundled_launch.source is RuntimeSource.BUNDLED
+
+
+def test_explicit_invalid_is_reported_and_not_replaced_by_activated_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from app.services.agent import dsh_runtime_selection as selection_module
+
+    root = tmp_path / "dsh-runtime"
+    _selection_candidate(root, "0.3.0-rc.4")
+    selection_module.activate("0.3.0-rc.4", root=root)
+    monkeypatch.setattr(
+        selection_module, "runtime_root", lambda root_override=None: root
+    )
+    missing = tmp_path / "missing-dsh"
+    caplog.set_level(logging.WARNING)
+
+    assert resolve_dsh_launch(missing) == ()
+    assert str(missing) in caplog.text
+    assert "explicit" in caplog.text.lower()
+
+    monkeypatch.setenv("ZHIFAN_DSH_BIN", str(missing))
+    assert resolve_dsh_launch() == ()
+
+    services = _services(tmp_path / "unused.sqlite3")
+    assert register_persisted_runtime(
+        services, data_dir=tmp_path / "data", dsh_bin=missing
+    ) is False
+    assert "显式" in (services.runtimes.assembly_detail or "")
+
+
+def test_only_a_verified_candidate_can_be_activated_and_failure_keeps_selection(
+    tmp_path: Path,
+) -> None:
+    from app.services.agent import dsh_runtime_selection as selection_module
+
+    root = tmp_path / "dsh-runtime"
+    _selection_candidate(root, "0.3.0-rc.4")
+    _selection_candidate(
+        root, "0.3.0-rc.9", stub_env={"STUB_DSH_MISSING_ID": "agent"}
+    )
+    _selection_candidate(
+        root,
+        "0.3.0-rc.8",
+        stub_env={
+            "STUB_DSH_EXTRA_TOOL": "tool-new-danger",
+            "STUB_DSH_EXTRA_TOOL_NAME": "@deepseek-ai/dsh-plugin-manager/tools",
+            "STUB_DSH_FORCE_ENABLED_ID": "tool-new-danger",
+        },
+    )
+    selection_module.activate("0.3.0-rc.4", root=root)
+    state_file = root / selection_module.SELECTION_FILENAME
+    before = state_file.read_bytes()
+
+    with pytest.raises(selection_module.SelectionError):
+        selection_module.activate("0.3.0-rc.9", root=root)
+    assert state_file.read_bytes() == before
+
+    with pytest.raises(selection_module.SelectionError):
+        selection_module.activate("0.3.0-rc.8", root=root)
+    assert state_file.read_bytes() == before
+
+    with pytest.raises(selection_module.SelectionError):
+        selection_module.activate("9.9.9", root=root)
+    assert state_file.read_bytes() == before
+
+    state = selection_module.read_selection(root=root)
+    assert state.current is not None
+    assert state.current.version == "0.3.0-rc.4"
+
+
+def test_selection_state_is_written_atomically_and_recovers_from_interruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent import dsh_runtime_selection as selection_module
+
+    root = tmp_path / "dsh-runtime"
+    _selection_candidate(root, "0.2.1-rc.5")
+    _selection_candidate(root, "0.3.0-rc.4")
+    selection_module.activate("0.2.1-rc.5", root=root)
+    state_file = root / selection_module.SELECTION_FILENAME
+    document = json.loads(state_file.read_text(encoding="utf-8"))
+    assert document["schemaVersion"] == 1
+    assert document["current"]["version"] == "0.2.1-rc.5"
+    assert document["previous"] is None
+    assert list(root.glob(".*.tmp")) == []
+
+    stale = root / f".{selection_module.SELECTION_FILENAME}.999-1-dead.tmp"
+    stale.write_text("{half", encoding="utf-8")
+    selection_module.activate("0.3.0-rc.4", root=root)
+    assert not stale.exists()
+    assert list(root.glob(".*.tmp")) == []
+    state = selection_module.read_selection(root=root)
+    assert state.current.version == "0.3.0-rc.4"
+    assert state.previous is not None and state.previous.version == "0.2.1-rc.5"
+
+    before = state_file.read_bytes()
+    real_replace = os.replace
+
+    def failing_replace(source: object, destination: object) -> None:
+        if Path(destination) == state_file:
+            raise OSError("disk full")
+        real_replace(source, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", failing_replace)
+        with pytest.raises(OSError):
+            selection_module.activate("0.2.1-rc.5", root=root)
+    assert state_file.read_bytes() == before
+    assert list(root.glob(".*.tmp")) == []
+
+    state_file.write_text("{truncated", encoding="utf-8")
+    assert selection_module.read_selection(root=root).current is None
+    selection_module.activate("0.2.1-rc.5", root=root)
+    recovered = json.loads(state_file.read_text(encoding="utf-8"))
+    assert recovered["current"]["version"] == "0.2.1-rc.5"
+
+
+def test_concurrent_selection_operations_serialize_and_recover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent import dsh_runtime_selection as selection_module
+    from app.services.os_file_lock import ExclusiveFileLock
+
+    root = tmp_path / "dsh-runtime"
+    _selection_candidate(root, "0.2.1-rc.5")
+    _selection_candidate(root, "0.3.0-rc.4")
+    barrier = threading.Barrier(2)
+    errors: list[BaseException] = []
+
+    def activate(version: str) -> None:
+        barrier.wait(10)
+        try:
+            selection_module.activate(version, root=root)
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the assertion
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=activate, args=(version,))
+        for version in ("0.2.1-rc.5", "0.3.0-rc.4")
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert errors == []
+    state = selection_module.read_selection(root=root)
+    versions = {
+        entry.version
+        for entry in (state.current, state.previous)
+        if entry is not None
+    }
+    assert versions == {"0.2.1-rc.5", "0.3.0-rc.4"}
+    document = json.loads(
+        (root / selection_module.SELECTION_FILENAME).read_text(encoding="utf-8")
+    )
+    assert document["schemaVersion"] == 1
+
+    lock = ExclusiveFileLock.acquire(root / selection_module.LOCK_FILENAME)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(selection_module, "LOCK_TIMEOUT_SECONDS", 0.05)
+            with pytest.raises(selection_module.SelectionError):
+                selection_module.activate("0.3.0-rc.4", root=root)
+    finally:
+        lock.release()
+
+    recovered = selection_module.activate("0.3.0-rc.4", root=root)
+    assert recovered.current.version == "0.3.0-rc.4"
+
+
+def test_rollback_restores_previous_and_without_previous_falls_back_to_builtin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent import dsh_runtime_selection as selection_module
+
+    root = tmp_path / "dsh-runtime"
+    old = _selection_candidate(root, "0.2.1-rc.5")
+    _selection_candidate(root, "0.3.0-rc.4")
+    packaged_root, packaged_node, packaged_entry = _selection_packaged_root(tmp_path)
+    monkeypatch.setattr(
+        runtime_assembly_module, "PACKAGED_DSH_ROOT", packaged_root
+    )
+    monkeypatch.setattr(
+        selection_module, "runtime_root", lambda root_override=None: root
+    )
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+
+    initial = resolve_dsh_launch()
+    assert initial.source is RuntimeSource.PACKAGED
+    assert tuple(initial) == (str(packaged_node), str(packaged_entry))
+
+    selection_module.activate("0.2.1-rc.5", root=root)
+    selection_module.activate("0.3.0-rc.4", root=root)
+    restored = selection_module.rollback(root=root)
+    assert restored.current is not None
+    assert restored.current.version == "0.2.1-rc.5"
+    assert restored.previous is None
+    launch = resolve_dsh_launch()
+    assert launch.source is RuntimeSource.ACTIVATED
+    assert tuple(launch)[0] == str(old / "node" / "bin" / "node")
+
+    cleared = selection_module.rollback(root=root)
+    assert cleared.current is None
+    assert cleared.previous is None
+    fallback = resolve_dsh_launch()
+    assert fallback.source is RuntimeSource.PACKAGED
+    assert tuple(fallback) == (str(packaged_node), str(packaged_entry))
+
+    selection_module.activate("0.2.1-rc.5", root=root)
+    selection_module.activate("0.3.0-rc.4", root=root)
+    (old / "runtime.json").unlink()
+    broken_previous = selection_module.rollback(root=root)
+    assert broken_previous.current is None
+    assert resolve_dsh_launch().source is RuntimeSource.PACKAGED
+
+
+def test_list_selection_marks_current_and_previous_without_writing(
+    tmp_path: Path,
+) -> None:
+    from app.services.agent import dsh_runtime_selection as selection_module
+
+    root = tmp_path / "dsh-runtime"
+    _selection_candidate(root, "0.2.1-rc.5")
+    _selection_candidate(root, "0.3.0-rc.4")
+    first = selection_module.list_candidates(root=root)
+    assert first["current"] is None
+    assert first["previous"] is None
+    assert {item["version"] for item in first["candidates"]} == {
+        "0.2.1-rc.5",
+        "0.3.0-rc.4",
+    }
+    assert not (root / selection_module.SELECTION_FILENAME).exists()
+    assert not (root / selection_module.LOCK_FILENAME).exists()
+
+    selection_module.activate("0.2.1-rc.5", root=root)
+    selection_module.activate("0.3.0-rc.4", root=root)
+    listing = selection_module.list_candidates(root=root)
+    assert listing["current"]["version"] == "0.3.0-rc.4"
+    assert listing["previous"]["version"] == "0.2.1-rc.5"
+    by_version = {item["version"]: item for item in listing["candidates"]}
+    assert by_version["0.3.0-rc.4"]["current"] is True
+    assert by_version["0.2.1-rc.5"]["previous"] is True
+
+
+def test_selection_survives_a_restart_and_a_new_process_resolves_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent import dsh_runtime_selection as selection_module
+
+    data_root = tmp_path / "user-data"
+    root = data_root / "dsh-runtime"
+    candidate = _selection_candidate(root, "0.3.0-rc.4")
+    selection_module.activate("0.3.0-rc.4", root=root)
+
+    backend = Path(__file__).resolve().parents[1]
+    environment = os.environ.copy()
+    environment["ZHIFAN_IPC_DATA_DIR"] = str(data_root)
+    environment.pop("ZHIFAN_DSH_BIN", None)
+    script = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(backend)!r})\n"
+        "from app.services.agent.runtime_assembly import resolve_dsh_launch\n"
+        "launch = resolve_dsh_launch()\n"
+        "print('\\n'.join((*launch, launch.source.value)))\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=str(backend),
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    lines = completed.stdout.strip().splitlines()
+    assert lines == [
+        str(candidate / "node" / "bin" / "node"),
+        str(candidate / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"),
+        "activated",
+    ]
+
+
+def test_activating_a_new_version_does_not_change_existing_launch_vector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent import dsh_runtime_selection as selection_module
+
+    root = tmp_path / "dsh-runtime"
+    old = _selection_candidate(root, "0.2.1-rc.5")
+    selection_module.activate("0.2.1-rc.5", root=root)
+    monkeypatch.setattr(
+        selection_module, "runtime_root", lambda root_override=None: root
+    )
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+    existing = resolve_dsh_launch()
+    assert existing.source is RuntimeSource.ACTIVATED
+    assert tuple(existing)[0] == str(old / "node" / "bin" / "node")
+
+    _selection_candidate(root, "0.3.0-rc.4")
+    selection_module.activate("0.3.0-rc.4", root=root)
+
+    assert tuple(existing)[0] == str(old / "node" / "bin" / "node")
+    assert resolve_dsh_launch().source is RuntimeSource.ACTIVATED
+    assert tuple(resolve_dsh_launch())[0] == str(
+        root / "linux-x64" / "0.3.0-rc.4" / "node" / "bin" / "node"
+    )
+
+
+def test_assembly_summary_names_the_activated_source_category(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent import dsh_runtime_selection as selection_module
+
+    root = tmp_path / "dsh-runtime"
+    _selection_candidate(root, "0.3.0-rc.4")
+    selection_module.activate("0.3.0-rc.4", root=root)
+    monkeypatch.setattr(
+        selection_module, "runtime_root", lambda root_override=None: root
+    )
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+
+    services = _services(tmp_path / "unused.sqlite3")
+    assert register_persisted_runtime(services, data_dir=tmp_path / "data") is True
+    info = services.runtimes.runtime_info
+    assert info is not None
+    assert info.source is RuntimeSource.ACTIVATED
+    assert info.version == "0.3.0-rc.4"
+    assert info.compatibility is RuntimeCompatibility.COMPATIBLE
+
+
+def test_selection_cli_lists_activates_and_rolls_back(tmp_path: Path) -> None:
+    root = tmp_path / "dsh-runtime"
+    _selection_candidate(root, "0.2.1-rc.5")
+    _selection_candidate(root, "0.3.0-rc.4")
+    backend = Path(__file__).resolve().parents[1]
+    repo_root = backend.parent
+    script = backend / "scripts" / "dsh-runtime-select.py"
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(script), *args, "--root", str(root)],
+            cwd=str(backend),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    listed = run("list")
+    assert listed.returncode == 0, listed.stderr
+    assert "0.3.0-rc.4" in listed.stdout
+
+    activated = run("activate", "0.2.1-rc.5")
+    assert activated.returncode == 0, activated.stderr
+    activated = run("activate", "0.3.0-rc.4")
+    assert activated.returncode == 0, activated.stderr
+    assert "0.3.0-rc.4" in run("list").stdout
+
+    rolled = run("rollback")
+    assert rolled.returncode == 0, rolled.stderr
+    assert "0.2.1-rc.5" in rolled.stdout
+
+    refused = run("activate", "9.9.9")
+    assert refused.returncode != 0
+
+    delegated = subprocess.run(
+        [
+            sys.executable,
+            str(repo_root / "scripts" / "dsh-runtime.py"),
+            "list",
+            "--root",
+            str(root),
+        ],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert delegated.returncode == 0, delegated.stderr
+    assert "0.2.1-rc.5" in delegated.stdout

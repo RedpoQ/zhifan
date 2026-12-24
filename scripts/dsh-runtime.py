@@ -18,6 +18,9 @@ Commands::
     python3 scripts/dsh-runtime.py check
     python3 scripts/dsh-runtime.py prepare --version 0.3.0-rc.4
     python3 scripts/dsh-runtime.py verify --version 0.3.0-rc.4
+    python3 scripts/dsh-runtime.py list
+    python3 scripts/dsh-runtime.py activate 0.3.0-rc.4
+    python3 scripts/dsh-runtime.py rollback
 
 ``check`` only reads the registry: it prints the current dist-tags, their
 ``engines.node`` ranges, and whether each manifest release still matches upstream.
@@ -34,8 +37,13 @@ published candidate that still matches the manifest.
 probes: the launcher finds its own Node, so no ambient ``node`` is needed. It
 installs and writes nothing.
 
-Switching, rollback and the aggregate upgrade command are #1271 and #1273; the
-Windows packaging entry points move onto this manifest in #1274.
+``list`` shows the prepared candidates and the active selection; ``activate``
+verifies one prepared version through the assembly's capability and permission
+probes and then atomically records it as current (keeping the previous usable
+selection); ``rollback`` restores that previous selection, or clears the
+selection to fall back to the built-in runtime when there is none. The aggregate
+upgrade command stays #1273; the Windows packaging entry points move onto this
+manifest in #1274.
 
 Exit codes: 0 success, 1 refused or failed, 2 usage or manifest error, 3 blocked
 by a toolchain the command needs.
@@ -67,6 +75,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = ROOT / "runtime" / "dsh" / "manifest.json"
 CANDIDATE_ROOT = ROOT / "data" / "dsh-runtime"
 PROBE_SCRIPT = ROOT / "backend" / "scripts" / "dsh-probe-check.py"
+SELECT_SCRIPT = ROOT / "backend" / "scripts" / "dsh-runtime-select.py"
 BACKEND_PYTHON = ROOT / "backend" / ".venv" / "bin" / "python"
 RECEIPT_NAME = "runtime.json"
 LAUNCHER_POSIX = "dsh"
@@ -821,6 +830,27 @@ def check(
     return EXIT_FAIL if drift else EXIT_OK
 
 
+def _delegate_selection(args: argparse.Namespace) -> int:
+    interpreter = default_probe_python()
+    if not interpreter.is_file():
+        raise Blocked(
+            f"{interpreter} is missing; the selection commands run under "
+            "backend/.venv (see backend/README.md)"
+        )
+    if not SELECT_SCRIPT.is_file():
+        raise Blocked(f"{SELECT_SCRIPT} is missing")
+    command = [str(interpreter), str(SELECT_SCRIPT), args.command]
+    if args.command == "activate":
+        version = args.version or args.version_option
+        if not version:
+            raise UsageError("activate requires a version")
+        command.append(version)
+    if getattr(args, "root", None) is not None:
+        command.extend(["--root", args.root])
+    completed = subprocess.run(command, cwd=str(ROOT), check=False)
+    return completed.returncode
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -844,12 +874,26 @@ def build_parser() -> argparse.ArgumentParser:
     verify_parser.add_argument("--platform", help="platform key, default the host platform")
     verify_parser.add_argument("--root", default=str(CANDIDATE_ROOT), help="candidate root")
     verify_parser.add_argument("--python", help="interpreter that runs the probe replay")
+    list_parser = commands.add_parser("list", help="show prepared candidates and selection")
+    list_parser.add_argument("--root", default=None, help="runtime candidate root")
+    activate_parser = commands.add_parser(
+        "activate", help="verify and activate one prepared version"
+    )
+    activate_parser.add_argument("version", nargs="?")
+    activate_parser.add_argument("--version", dest="version_option", default=None)
+    activate_parser.add_argument("--root", default=None, help="runtime candidate root")
+    rollback_parser = commands.add_parser(
+        "rollback", help="restore the previous usable selection"
+    )
+    rollback_parser.add_argument("--root", default=None, help="runtime candidate root")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command in {"list", "activate", "rollback"}:
+            return _delegate_selection(args)
         manifest = load_manifest(Path(args.manifest))
         if args.command == "check":
             return check(manifest, registry=args.registry)

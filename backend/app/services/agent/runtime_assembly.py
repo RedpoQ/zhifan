@@ -71,6 +71,7 @@ from app.services.agent.dsh_runtime import (
     DshRuntime,
     DshRuntimeConfig,
 )
+from app.services.agent.dsh_runtime_selection import ResolvedLaunch, active_launch
 from app.services.agent.learning_profile import (
     PLUGIN_ID,
     PROFILE_DIRNAME,
@@ -444,7 +445,7 @@ def _is_model_tool_module(module: dict[str, str]) -> bool:
     )
 
 
-def _validate_dsh_configuration(
+def validate_dsh_configuration(
     launch: tuple[str, ...],
     temporary_parent: Path,
     probe: dict[str, str | None],
@@ -558,17 +559,6 @@ def _validate_dsh_configuration(
 PACKAGED_DSH_ROOT = Path(__file__).resolve().parents[4] / "runtime" / "dsh"
 
 
-class ResolvedLaunch(tuple):
-    """A launch vector that remembers which source category produced it."""
-
-    def __new__(
-        cls, args: tuple[str, ...], source: RuntimeSource | None
-    ) -> ResolvedLaunch:
-        launch = super().__new__(cls, args)
-        launch.source = source
-        return launch
-
-
 def resolve_dsh_launch(explicit: Path | None = None) -> tuple[str, ...]:
     """Resolve one launch vector for both assembly probes and runtime runs."""
 
@@ -576,6 +566,8 @@ def resolve_dsh_launch(explicit: Path | None = None) -> tuple[str, ...]:
     if configured:
         launch = (str(Path(configured).expanduser().resolve()),)
         source = RuntimeSource.EXPLICIT
+    elif (activated := active_launch()) is not None:
+        launch, source = activated
     elif PACKAGED_DSH_ROOT.is_dir():
         entry = PACKAGED_DSH_ROOT / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
         if not entry.is_file():
@@ -595,6 +587,9 @@ def resolve_dsh_launch(explicit: Path | None = None) -> tuple[str, ...]:
 
     if launch and Path(launch[0]).is_file() and os.access(launch[0], os.X_OK):
         return ResolvedLaunch(launch, source)
+    if configured:
+        logger.error("explicit DSH binary unusable: %s; no substitution", configured)
+        return ResolvedLaunch((), source)
     logger.warning("DSH runtime candidate is not a usable executable")
     return ()
 
@@ -645,14 +640,18 @@ def register_persisted_runtime(
     launch = resolve_dsh_launch(dsh_bin)
     source = launch.source if isinstance(launch, ResolvedLaunch) else None
     if not launch:
-        reason = "找不到可执行的 DSH 运行时（既没有显式 dsh_bin，也没有安装 runtime 包）"
+        reason = (
+            "显式指定的 DSH 运行时不可用或不可执行（不会替换为其他版本）"
+            if source is RuntimeSource.EXPLICIT
+            else "找不到可执行的 DSH 运行时（既没有显式 dsh_bin，也没有安装 runtime 包）"
+        )
         logger.warning("agent runtime assembly rejected: no usable DSH executable (no_runtime)")
         _publish_outcome(services, reason, dsh_runtime_info(failed_step="launch"))
         return False
 
     probe: dict[str, str | None] = {"step": "prepare", "version": None}
     try:
-        convergence_text, probe_seconds = _validate_dsh_configuration(
+        convergence_text, probe_seconds = validate_dsh_configuration(
             launch, Path(data_dir).parent, probe
         )
     except (OSError, ValueError) as exc:
