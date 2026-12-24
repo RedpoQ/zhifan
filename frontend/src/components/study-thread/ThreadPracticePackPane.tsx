@@ -49,9 +49,7 @@ import {
   usePaneContent,
   type PracticePaneState,
 } from '@/lib/study-thread/pane-content-state'
-<<<<<<< HEAD
 import { useStudyThreadEntryExtras } from '@/lib/study-thread/entry-extras-context'
-=======
 import {
   cancelPracticePackGeneration,
   isPackRetryableWithSameKey,
@@ -59,7 +57,6 @@ import {
   runPracticePackGeneration,
   type PracticePackSessionResolution,
 } from '@/lib/study-thread/practice-pack-generation'
->>>>>>> origin/main
 import { packResponseMatchesThread } from '@/lib/study-thread/practice-pack-progress'
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
