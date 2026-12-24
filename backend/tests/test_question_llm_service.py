@@ -10,9 +10,11 @@ from __future__ import annotations
 import json
 import logging
 
+import httpx
 import pytest
 
 from app.services.llm_client import (
+    DeepSeekClient,
     LLMClientError,
     LLMRequestError,
     LLMResponseError,
@@ -561,6 +563,43 @@ def test_budget_covers_measured_six_question_reply() -> None:
     budget = model_budget.QUESTION_GENERATION
     assert budget.max_tokens >= 6000
     assert budget.timeout_seconds >= 60
+
+
+@pytest.mark.parametrize("second_reason", ["stop", "length"])
+def test_generation_retries_truncated_reply_once(second_reason: str) -> None:
+    prompts = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        prompts.append(json.loads(request.content)["messages"][-1]["content"])
+        reason = "length" if len(prompts) == 1 else second_reason
+        content = '{"questions":[{"question":"什么是' if reason == "length" else json.dumps({
+            "questions": [{
+                "question": "什么是监督学习？",
+                "answer": "监督学习依赖带标签数据。",
+                "question_type": "understanding",
+                "source_refs": [],
+            }],
+        })
+        return httpx.Response(200, json={"choices": [{
+            "message": {"content": content}, "finish_reason": reason,
+        }]})
+
+    client = DeepSeekClient(
+        api_key="test",
+        http_client_factory=lambda **kw: httpx.Client(transport=httpx.MockTransport(respond), **kw),
+    )
+    result = _run_service(client)
+    assert len(prompts) == 2
+    assert prompts[1] != prompts[0]
+    if second_reason == "stop":
+        assert result.status == "generated"
+        assert result.candidates[0].payload["question"] == "什么是监督学习？"
+    else:
+        assert result.status == "truncated"
+        assert not result.candidates
+        assert "finish_reason=length" in result.error_message
+        assert "回复 30 字符" in result.error_message
+        assert "解析停在 char 26" in result.error_message
 
 
 def test_truncated_reply_is_reported_as_truncation_with_its_position() -> None:

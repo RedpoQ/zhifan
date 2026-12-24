@@ -25,6 +25,7 @@ import json
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -37,6 +38,7 @@ from app.services import (
     study_thread_coaching,
     study_thread_service,
 )
+from app.services.llm_client import DeepSeekClient
 from app.services.practice_pack_preview import (
     MAX_PREVIEW_CHARS,
     PracticePackPreview,
@@ -520,6 +522,33 @@ class TestThePreviewRoute:
         assert _counts(db_path)["answer_attempts"] == before["answer_attempts"]
         assert _counts(db_path)["weakness_items"] == before["weakness_items"]
         _wait_settled(thread["id"], db_path)
+
+    def test_truncated_pack_retries_before_publishing(
+        self, api: TestClient, db_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        thread = _thread(db_path)
+        prompts = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            prompts.append(json.loads(request.content)["messages"][-1]["content"])
+            content = json.dumps(RAW_PACK, ensure_ascii=False)
+            first = len(prompts) == 1
+            return httpx.Response(200, json={"choices": [{
+                "message": {"content": content[:-25] if first else content},
+                "finish_reason": "length" if first else "stop",
+            }]})
+
+        client = DeepSeekClient(
+            api_key="test",
+            http_client_factory=lambda **kw: httpx.Client(transport=httpx.MockTransport(respond), **kw),
+        )
+        monkeypatch.setattr(study_thread_coaching, "client_for_attempt", lambda **kw: (client, "test"))
+        _start(api, thread["id"])
+        settled = _wait_settled(thread["id"], db_path)
+        assert settled["state"] == "completed"
+        assert settled["packId"]
+        assert len(prompts) == 2
+        assert prompts[1] != prompts[0]
 
     def test_a_failed_pack_validation_withdraws_the_preview(
         self,
