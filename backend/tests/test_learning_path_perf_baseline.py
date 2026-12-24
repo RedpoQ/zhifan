@@ -316,6 +316,7 @@ def test_consolidation_baseline_records_retries_and_persistence(tmp_path: Path) 
         "cache_hit",
         "isolated_fake_model_generate_and_submit",
         "isolated_fake_model_retry",
+        "isolated_fake_model_first_question",
         "real_provider",
     } <= set(scenarios)
 
@@ -354,6 +355,30 @@ def test_consolidation_baseline_records_retries_and_persistence(tmp_path: Path) 
     assert all(sample["retries"] == 1 for sample in retried["samples"])
     assert all(sample["writeStatements"] > 0 for sample in retried["samples"])
     assert retried["stageMetrics"]["retry"]["retries"] == 2
+
+    first_question = scenarios["isolated_fake_model_first_question"]
+    assert first_question["status"] == "ISOLATED_MEASURED"
+    assert first_question["measurementKind"] == "isolated_fake_model"
+    assert first_question["modelMode"] == "isolated_fake"
+    assert first_question["performanceClaim"] is False
+    assert first_question["modelCalls"] == 2
+    assert first_question["retries"] == 0
+    landmarks = first_question["milestones"]
+    assert set(landmarks) == {"firstItemMs", "finishMs"}
+    for block in landmarks.values():
+        assert block["runs"] == 2
+        assert block["p50Ms"] > 0 and block["p95Ms"] >= block["p50Ms"]
+        assert block["minMs"] <= block["p50Ms"] <= block["maxMs"]
+    assert landmarks["firstItemMs"]["p50Ms"] < landmarks["finishMs"]["p50Ms"], (
+        "the first admitted question must be readable before the pack publishes"
+    )
+    assert all(
+        sample["milestones"]["firstItemMs"] < sample["milestones"]["finishMs"]
+        for sample in first_question["samples"]
+    )
+    assert all(
+        sample["writeStatements"] > 0 for sample in first_question["samples"]
+    ), "the finished reply still publishes the pack"
 
     real = scenarios["real_provider"]
     assert real["status"] == "NOT RUN"

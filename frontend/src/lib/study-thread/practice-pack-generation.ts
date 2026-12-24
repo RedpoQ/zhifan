@@ -25,6 +25,7 @@ import {
   readPracticePackSession,
   resolvePracticePackSession,
   startPracticePackSession,
+  type PracticePackPreview,
   type PracticePackSession,
   type PracticePackSessionResolution,
 } from '@/lib/clients/practice-pack-sessions'
@@ -54,6 +55,13 @@ export interface RunPracticePackGenerationOptions {
   signal?: AbortSignal
   /** 每一次轮询（含第一次）都会回调，面板据此画状态。 */
   onSession?: (session: PracticePackSession) => void
+  /**
+   * 生成中先读到的第一道题（#1231）；`null` 表示「这次还没有可读的题」。
+   *
+   * 和 `onSession` 分开，因为它们是两件事：会话说这次尝试跑到哪了，预览说现在能先
+   * 读到哪道题。合在一起会让每个 `state` 变化都带一道题，而那道题只有一次。
+   */
+  onPreview?: (preview: PracticePackPreview | null) => void
   intervalMs?: number
   /** 题包读取的注入点，默认是既有 client 的读函数。 */
   read?: typeof getPracticePack
@@ -150,7 +158,13 @@ export async function resumePracticePackGeneration(
   const first = await getPracticePackSession(threadId, sessionId, signal)
   options.onSession?.(first)
 
-  return finishPracticePackGeneration(threadId, first, options)
+  // 恢复只恢复这次尝试的状态，不恢复半截模型输出：一次已经写到一半的回复不是可以
+  // 恢复的事实，刷新即清空（#1231）。所以 `onPreview` 不往轮询里传——重新挂载的面板
+  // 看到的是「正在出题」，而不是一段没人验证过的题面。
+  return finishPracticePackGeneration(threadId, first, {
+    ...options,
+    onPreview: undefined,
+  })
 }
 
 /**
@@ -177,10 +191,15 @@ async function finishPracticePackGeneration(
   if (!isSettledPackSession(settled) && settled.sessionId) {
     settled = await pollPracticePackSession(threadId, settled.sessionId, {
       onTick: tick => options.onSession?.(tick),
+      ...(options.onPreview ? { onPreview: options.onPreview } : {}),
       ...(signal ? { signal } : {}),
       ...(options.intervalMs === undefined ? {} : { intervalMs: options.intervalMs }),
     })
   }
+  // 收敛之后不再有预览：这一屏该换成正题包（或失败文案），留着一道半截题会让
+  // 「这次没成」和「这次成了」看起来一样。收敛那一拍本来就会给 `null`，这一句让
+  // 「一次都没读到预览」的路径也落到同一个终点。
+  options.onPreview?.(null)
 
   if (settled.state === 'cancelled') throw abortError()
   if (isUnproductivePackSession(settled)) {

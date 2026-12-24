@@ -46,7 +46,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.services import explainer_slots, model_budget
+from app.services import explainer_slots, live_reply, model_budget
+from app.services.practice_pack_preview import PracticePackPreview
 from app.services.study_thread_common import StudyThreadError
 from app.storage import database, practice_pack_session_repository as repository
 from app.storage.database import connection
@@ -328,20 +329,29 @@ def _run_background(
     panel reads, so a failure is settled (which the ``try`` below already does) and
     only logged. The slot is released in ``finally``, because a cancelled attempt
     still holds a live provider call and its write still has to be refused.
+
+    The attempt's fragment sink is bound *here*, in the owner of the attempt
+    (#1231): the model seam asks "is the attempt running on this thread watched?"
+    and only this block can answer yes. The block ends with the worker, so a
+    settled, cancelled or failed attempt leaves no preview behind - and the legacy
+    synchronous route, which never enters this block, keeps the plain JSON
+    protocol unchanged.
     """
-    try:
-        _run_owned(
-            session,
-            focus_hint=focus_hint,
-            idempotency_key=idempotency_key,
-            db_path=db_path,
-            generate=generate,
-            read_inputs=read_inputs,
-        )
-    except Exception as exc:
-        logger.info("practice pack session %s ended as %s", session["id"], exc)
-    finally:
-        explainer_slots.release()
+    session_id = str(session["id"])
+    with live_reply.attempt(session_id, PracticePackPreview()):
+        try:
+            _run_owned(
+                session,
+                focus_hint=focus_hint,
+                idempotency_key=idempotency_key,
+                db_path=db_path,
+                generate=generate,
+                read_inputs=read_inputs,
+            )
+        except Exception as exc:
+            logger.info("practice pack session %s ended as %s", session_id, exc)
+        finally:
+            explainer_slots.release()
 
 
 def _pipeline(
@@ -624,7 +634,28 @@ def cancel(
         state="cancelled",
         db_path=db_path,
     )
+    live_reply.registry.close(session_id)
     return read_session(session_id, thread_id=thread_id, db_path=db_path)
+
+
+def read_preview(
+    session_id: str, *, thread_id: str | None = None, db_path: Path | str
+) -> dict[str, Any]:
+    """The first question a pane may show while this attempt is still generating.
+
+    The answer is bound to the session row, not to the buffer: an attempt that has
+    already settled answers with no preview, because the published pack (or the
+    failure) is the fact now. A block left over from a refused reply would keep an
+    unreviewed question on screen after the learner was told the attempt ended.
+
+    Nothing here is durable: a reloaded pane reads the session, not a half-written
+    reply, so a refresh has no preview to restore (#1231).
+    """
+    session = read_session(session_id, thread_id=thread_id, db_path=db_path)
+    block = live_reply.registry.read(session_id)
+    if session["state"] != "running":
+        return {**session, "preview": None}
+    return {**session, "preview": block}
 
 
 def read_session(
@@ -674,6 +705,8 @@ def interrupt_unfinished_after_restart(*, db_path: Path | str) -> list[str]:
         return []
     if ids:
         logger.info("marked %s practice pack session(s) interrupted", len(ids))
+        for session_id in ids:
+            live_reply.registry.close(session_id)
     return ids
 
 
@@ -715,6 +748,7 @@ __all__ = [
     "fingerprint",
     "interrupt_unfinished_after_restart",
     "read_latest",
+    "read_preview",
     "read_session",
     "request_key",
     "settle_completed",

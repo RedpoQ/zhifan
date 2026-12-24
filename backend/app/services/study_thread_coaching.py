@@ -35,7 +35,7 @@ from app.services import model_budget, model_call_record, study_thread_correctio
 from app.services.agent.direct_prefix import direct_system_prefix
 from app.services.agent.teaching import correction_approach_for
 from app.services.llm_client import LLMResponseError
-from app.services.model_access import require_client
+from app.services.model_access import client_for_attempt, require_client
 from app.services.study_thread_pack_items import (
     JUDGED_PACK_KINDS,
     MAX_PACK_ITEMS,
@@ -307,6 +307,11 @@ def generate_structured_pack(
     value reaches the wire, and whether this endpoint carries one at all, stays
     ``provider_headers.session_id_for``; ``None`` -- a caller with no thread
     context -- keeps the process-wide id, as every caller had before #520.
+
+    Whether this reply may arrive as fragments is not decided here either: the
+    pack generation session binds an attempt sink (``live_reply``) around the whole
+    call, and a synchronous route that binds nothing keeps the plain JSON protocol
+    (#1230/#1231).
     """
     retry_note = "" if not retry_feedback else f"{str(retry_feedback)[:600]}\n"
 
@@ -317,10 +322,7 @@ def generate_structured_pack(
         "requestedFocus": (focus_hint or "")[:400],
         "explainer": snapshot.get("explainer"),
     }
-    # A pack belongs to the practice thread it was asked for, so the call follows
-    # that thread's conversation -- the same id the DSH run path pins for it -- and
-    # a thread without one keeps the process-wide id (#520).
-    client, _ = require_client(conversation_id=conversation_id)
+    client, _ = client_for_attempt(conversation_id=conversation_id)
     # A pack is one structured answer for 3 questions with an explanation on
     # every option, so it needs room of its own (#449 CLI run: 503
     # MODEL_GENERATION_FAILED, details.reason=LLMRequestError, because the old

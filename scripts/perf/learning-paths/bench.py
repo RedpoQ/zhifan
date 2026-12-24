@@ -65,6 +65,7 @@ PATH_SCENARIOS = {
         "cache_hit",
         "isolated_fake_model_generate_and_submit",
         "isolated_fake_model_retry",
+        "isolated_fake_model_first_question",
     ),
 }
 KNOWN_SCENARIOS = {
@@ -506,6 +507,13 @@ class FakeModel:
                 if self.retry and call_number == 1:
                     return json.dumps({"title": ""}, ensure_ascii=False)
                 return json.dumps(EXPLAINER_RESPONSE, ensure_ascii=False)
+            if action == "practice_pack" and self.fragment_delay:
+                payload = (
+                    INVALID_PACK if self.retry and call_number == 1 else VALID_PACK
+                )
+                return self._fragmented_text(
+                    json.dumps(payload, ensure_ascii=False)
+                )
             if action == "practice_pack":
                 if self.retry and call_number == 1:
                     return json.dumps(INVALID_PACK, ensure_ascii=False)
@@ -518,16 +526,18 @@ class FakeModel:
 
 
     def _fragmented_explainer(self, payload: Any) -> str:
-        """The reply as the fragments a streaming provider emits, one per tick.
-
-        The point of this mode is the *timing* of the first presentable block, so
-        the reply is handed over the same way a stream would: the preview buffer
-        sees prefixes of it, exactly as the real adapter feeds them.
-        """
+        """The reply as the fragments a streaming provider emits, one per tick."""
         if payload is None:
-            text = json.dumps({"title": ""}, ensure_ascii=False)
-        else:
-            text = json.dumps(payload, ensure_ascii=False)
+            return self._fragmented_text(json.dumps({"title": ""}, ensure_ascii=False))
+        return self._fragmented_text(json.dumps(payload, ensure_ascii=False))
+
+    def _fragmented_text(self, text: str) -> str:
+        """Hand the reply over the way a stream would, one fragment per tick.
+
+        The point of this mode is the *timing* of the first presentable block (or
+        question), so the action's own reader sees prefixes of the reply exactly as
+        the real adapter feeds them.
+        """
         step = max(1, math.ceil(len(text) / EXPLAINER_FRAGMENTS))
         for index in range(0, len(text), step):
             fragment = text[index : index + step]
@@ -552,6 +562,7 @@ class FakeModelPatch:
         targets = (
             (model_access, "client_for_attempt", client_for_attempt),
             (model_access, "require_client", client_for_attempt),
+            (study_thread_coaching, "client_for_attempt", client_for_attempt),
             (study_thread_coaching, "require_client", client_for_attempt),
         )
         for target, name, replacement in targets:
@@ -1408,6 +1419,64 @@ def _first_preview_step(fragment_count: int) -> Step:
     )
 
 
+def _first_question_step() -> Step:
+    """One pack generation measured at two milestones: first question and pack.
+
+    The pane's own two facts, read from the routes it polls: the preview route
+    answering with a question the learner may read, and the session row reaching
+    ``completed``. The difference between the two milestones is the whole point -
+    it is how much earlier the first question is readable (#1231). Milestones are
+    recorded in ms after this step started, like every other milestone.
+    """
+    def measure(client: Any, context: dict[str, Any]) -> dict[str, float]:
+        started = time.perf_counter()
+        base = f"/api/study-threads/{context['threadId']}/practice-pack/sessions"
+        opened = client.post(
+            base,
+            content=json.dumps({}, ensure_ascii=False).encode("utf-8"),
+            headers={"content-type": "application/json"},
+        )
+        if opened.status_code != 200:
+            raise AssertionError(
+                f"pack session start returned {opened.status_code}: {opened.text[:200]}"
+            )
+        session_id = opened.json().get("sessionId")
+        if not isinstance(session_id, str) or not session_id:
+            raise AssertionError("pack session start returned no sessionId")
+        first_item_ms: float | None = None
+        deadline = started + 120.0
+        while time.perf_counter() < deadline:
+            read = client.get(f"{base}/{session_id}/preview")
+            if read.status_code != 200:
+                raise AssertionError(
+                    f"preview read returned {read.status_code}: {read.text[:200]}"
+                )
+            body = read.json()
+            if first_item_ms is None and body.get("preview"):
+                first_item_ms = (time.perf_counter() - started) * 1000.0
+            if body.get("state") != "running":
+                if body["state"] != "completed":
+                    raise AssertionError(
+                        f"generation settled {body['state']}: {body.get('errorCode')}"
+                    )
+                break
+            time.sleep(0.005)
+        else:
+            raise AssertionError("pack generation did not settle before the deadline")
+        if first_item_ms is None:
+            raise AssertionError("no first question was offered")
+        return {
+            "firstItemMs": round(first_item_ms, 4),
+            "finishMs": round((time.perf_counter() - started) * 1000.0, 4),
+        }
+
+    return Step(
+        "GET",
+        "/api/study-threads/{threadId}/practice-pack/sessions",
+        measure=measure,
+    )
+
+
 def build_generate_explainer_path(
     client: Any,
     fixture: Fixture,
@@ -1828,6 +1897,35 @@ def build_consolidation_path(
         steps_for_run=pack_steps,
     )
 
+    preview_spec = ScenarioSpec(
+        name="isolated_fake_model_first_question",
+        description=(
+            "隔离假模型分片答复一次巩固题包生成：量 firstItemMs（发起到首题可读）与"
+            " finishMs（发起到整套题包落盘），同一请求同一预算。"
+        ),
+        cache_state="miss_generated_isolated_first_question",
+        status="ISOLATED_MEASURED",
+        measurement_kind="isolated_fake_model",
+        model_mode="isolated_fake",
+        performance_claim=False,
+        limitations=[
+            COMMON_LIMITATION,
+            "Isolated fake model streams the same reply shape with a fixed per-fragment "
+            "delay; fragment cadence and first-question latency are synthetic, not a real "
+            "provider's time-to-first-token.",
+            "Measures 'first admitted question vs. published pack' for one generation; it "
+            "is not a provider benchmark and not a token-throughput measurement.",
+        ],
+        expected_model_calls=1,
+        expected_retries=0,
+        expect_writes="nonzero",
+        fake_fragment_delay=0.01,
+        setup=lambda ctx: ctx.update(
+            threadId=fixture.open_thread(fixture.next_unit())
+        ),
+        steps_for_run=lambda run, ctx: [_first_question_step()],
+    )
+
     real_reason = (
         "Real provider calls are disallowed by the task, no provider is configured, "
         "and outbound HTTP is blocked by the benchmark network guard."
@@ -1839,6 +1937,8 @@ def build_consolidation_path(
             "GET /api/study-threads/{thread_id}/practice-pack",
             "POST /api/study-threads/{thread_id}/practice-pack",
             "POST /api/study-threads/{thread_id}/practice-pack/items/{item_id}/submit",
+            "POST /api/study-threads/{thread_id}/practice-pack/sessions",
+            "GET /api/study-threads/{thread_id}/practice-pack/sessions/{session_id}/preview",
         ],
         "scenarios": {
             no_model_spec.name: run_scenario(
@@ -1864,6 +1964,12 @@ def build_consolidation_path(
                 retry_spec,
                 runs,
                 simulate_failures=(faults or {}).get(retry_spec.name),
+            ),
+            preview_spec.name: run_scenario(
+                client,
+                preview_spec,
+                runs,
+                simulate_failures=(faults or {}).get(preview_spec.name),
             ),
             "real_provider": _not_run_scenario(
                 "real_provider", "真实 Provider 生成巩固题包", real_reason

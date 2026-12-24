@@ -277,7 +277,7 @@ def test_a_thread_pack_generation_follows_the_thread_conversation(
     # The real pipeline is under test here (no injected generator): only the model
     # client is replaced, so the identity has to travel the whole way itself.
     monkeypatch.setattr(
-        "app.services.study_thread_coaching.require_client", _require_client
+        "app.services.study_thread_coaching.client_for_attempt", _require_client
     )
 
     generated = study_thread_service.generate_structured_practice_pack(

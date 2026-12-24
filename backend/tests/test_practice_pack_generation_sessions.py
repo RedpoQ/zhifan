@@ -174,7 +174,7 @@ def _stub_model(monkeypatch: pytest.MonkeyPatch, responses: list[object],
                 *, latency: float = 0.0) -> FakeModel:
     model = FakeModel(responses, latency=latency)
     monkeypatch.setattr(
-        "app.services.study_thread_coaching.require_client",
+        "app.services.study_thread_coaching.client_for_attempt",
         lambda **_kwargs: (model, "fake"),
     )
     return model
@@ -552,7 +552,7 @@ def test_a_no_model_backend_answers_the_owner_reason(
         )
 
     monkeypatch.setattr(
-        "app.services.study_thread_coaching.require_client", unavailable
+        "app.services.study_thread_coaching.client_for_attempt", unavailable
     )
 
     from app.services.study_thread_common import StudyThreadError
