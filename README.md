@@ -8,13 +8,22 @@
 
 # 知返 / Zhifan Learning
 
+[![License: AGPL v3+](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
+[![Issues](https://img.shields.io/github/issues/RedpoQ/zhifan-learning)](https://github.com/RedpoQ/zhifan-learning/issues)
+
 知返是 AI 原生、本地优先、以统一学习 Agent 为核心的个人学习工作台。目标是让用户在软件内理解、练习、修正和复习，并把产品外的必要学习记录接回来，帮助下一次继续。
 
 目标产品支持从问题、目标、资料或笔记开始，先学习，再逐步规划。Agent 与直接操作界面共享目标、内容和活动。完整范围见 [PRD](docs/PRD.md)，其中的目标能力不表示当前代码已交付。
 
 产品边界：不做通用 RAG 聊天、云协作/账号同步、通用 Agent 平台或需云后端的题库产品；扩大范围需要明确的产品决定（[PRODUCT_CHARTER](docs/PRODUCT_CHARTER.md) §8）。
 
-## 产品与技术边界
+## 开源与协作
+
+知返按 [GNU Affero General Public License version 3 or later](LICENSE) 发布。欢迎提交 Issue、Discussion 和 Pull Request，参与代码、文档、测试和产品反馈。提交较大的功能或架构调整前，请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 并在 Issue 中讨论方案。
+
+知返当前处于持续开发阶段。已实现范围、已知缺口和未验收平台见 [CURRENT_PRODUCT_SCOPE](docs/CURRENT_PRODUCT_SCOPE.md)。安全问题请阅读 [SECURITY.md](SECURITY.md)，不要在公开内容中提交凭据或私人学习资料。
+
+
 
 | 项目 | 事实 |
 | --- | --- |
