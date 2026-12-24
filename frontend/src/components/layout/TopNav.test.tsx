@@ -115,4 +115,11 @@ describe('TopNav', () => {
     expect(screen.getByRole('banner').className).toContain('shell-titlebar-inset-compact')
     expect(container.querySelector('[data-tauri-drag-region]')).toBeNull()
   })
+
+  it('keeps the mobile navigation dialog out of the top bar drag region', () => {
+    const { container } = renderTopNav('/notes')
+    const dialog = container.querySelector('#navigation-dialog')
+    expect(dialog?.parentElement?.className).toContain('shell-no-drag')
+    expect(dialog?.parentElement?.className).toContain('md:hidden')
+  })
 })
