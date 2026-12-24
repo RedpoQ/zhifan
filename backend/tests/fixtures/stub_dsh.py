@@ -38,16 +38,29 @@ MODULE_IDS = (
 )
 
 
+def _env_ids(name: str) -> list[str]:
+    return [item for item in os.environ.get(name, "").split(",") if item]
+
+
 def dump_config(default: bool, patch_paths: list[str]) -> int:
     missing = os.environ.get("STUB_DSH_MISSING_ID")
-    module_ids = [module_id for module_id in MODULE_IDS if module_id != missing]
+    removed = set(_env_ids("STUB_DSH_MISSING_IDS"))
+    if missing:
+        removed.add(missing)
+    module_ids = [module_id for module_id in MODULE_IDS if module_id not in removed]
     extra_tool = os.environ.get("STUB_DSH_EXTRA_TOOL")
     if extra_tool:
         module_ids.append(extra_tool)
+    module_ids.extend(item for item in _env_ids("STUB_DSH_EXTRA_IDS") if item not in module_ids)
+    disabled_by_default = set(_env_ids("STUB_DSH_DISABLED_IDS"))
 
     rows: dict[str, dict[str, object]] = {}
     for module_id in module_ids:
-        rows[module_id] = {"name": f"@deepseek-ai/dsh-{module_id}", "disabled": False, "config": {}}
+        rows[module_id] = {
+            "name": f"@deepseek-ai/dsh-{module_id}",
+            "disabled": module_id in disabled_by_default,
+            "config": {},
+        }
     rows["tool-plugin-manager"]["name"] = "@deepseek-ai/dsh-plugin-manager/tools"
     rows["timeout-policy"]["name"] = "@deepseek-ai/dsh-tool-call-timeout-policy"
     rows["tool-result-pruner"]["name"] = "@deepseek-ai/dsh-compaction-tool-result-pruner"
@@ -65,7 +78,8 @@ def dump_config(default: bool, patch_paths: list[str]) -> int:
                 lines = text.splitlines()
                 for index, line in enumerate(lines[:-1]):
                     if line.startswith("- id: ") and lines[index + 1] == "  disabled: true":
-                        rows[line[6:]]["disabled"] = True
+                        if line[6:] in rows:
+                            rows[line[6:]]["disabled"] = True
                 continue
             for operation in overlay:
                 for inserted in operation.get("insert", []):

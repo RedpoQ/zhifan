@@ -24,16 +24,34 @@ The composition is deliberately conservative:
 * the runtime's ``home_root`` and the per-run credential artifacts live under the
   application data directory (``<data>/agent-runtime/...``), never ``~/.dsh``;
   both are ``0700`` and per-run homes are removed when a run settles;
-* assembly pins and probes the DSH release before registering it; unknown versions
-  or tool configurations leave the registry empty instead of trying a fallback. A
-  failed probe names its step (``version`` / ``default-config`` /
+* assembly pins and probes the DSH release before registering it; a binary whose
+  tool configuration cannot be judged safe leaves the registry empty instead of
+  trying a fallback. A failed probe names its step (``version`` / ``default-config`` /
   ``effective-config``), the exact argv and how long it ran, because
   ``no_runtime`` alone cannot tell a slow machine from a wrong binary; the same
   argv is reproducible with ``backend/scripts/dsh-probe-check.py``;
 
-Version compatibility is pinned to DSH 0.2.1-rc.5, the release used for the
-2026-11-15 product security acceptance recorded in the active task. The version,
-module roster and composed tool configuration are checked at assembly.
+Version compatibility is capability-based: the reported version is logged and must
+parse, but a binary that reports something else assembles when the capabilities
+below hold. The two probe stages judge different things on purpose.
+
+* The **default** roster is upstream's list and has not been through product
+authorization yet, so only :data:`REQUIRED_SDK_MODULE_IDS` is enforced there;
+  anything else may be present or absent. A module upstream removed (a newer
+  release stops shipping ``tool-working-directory``) is therefore not a reason to
+  refuse assembly; it cannot be enabled either, because nothing re-adds it.
+* The **effective** roster has the product patches applied, so it is fail-closed.
+  Every module that is still enabled must be one this product has reviewed, every
+  convergence-disabled module that is still shipped must be disabled, the only
+  model-facing tool may be ``tool-skill``, and the Learning Profile plugin must be
+  present and enabled. An enabled module outside that reviewed set rejects
+  assembly and is named by id, including an unknown id with no ``tool-`` prefix,
+  because a new upstream module can register tools or inject context under any
+  name.
+
+Neither stage is a security proof on its own: the runtime receipt and the actual
+tool events guard the per-run surface, and OS-level sandboxing is DSH's own
+``sandbox/mode`` and ``approval`` behaviour, not something these probes verify.
 """
 
 from __future__ import annotations
@@ -74,9 +92,6 @@ logger = logging.getLogger(__name__)
 DSH_BIN_ENV = "ZHIFAN_DSH_BIN"
 AGENT_RUNTIME_ENV = "ZHIFAN_AGENT_RUNTIME"
 EXPECTED_DSH_VERSION = "0.2.1-rc.5"
-#: Pinned from the DSH 0.2.1-rc.5 runtime used for the product security
-#: acceptance (2026-11-15); any binary change requires re-running that review.
-#:
 #: Raised from 3.0 s on 2026-12-05: the packaged Windows build reported
 #: ``no_runtime`` on every start with ``DSH probe failed (TimeoutExpired)``, so the
 #: sidebar could never hold a conversation. A cold ``--dump-config`` on that machine
@@ -84,8 +99,19 @@ EXPECTED_DSH_VERSION = "0.2.1-rc.5"
 #: takes 0.21 s - the bound was measuring disk temperature, not the harness. 20 s
 #: still bounds a wedged probe; it does not weaken the version/module checks.
 DSH_PROBE_TIMEOUT_SECONDS = 20.0
-# IDs captured from the pinned rc.5 sdk profile. Reject additions, removals and
-# unexpected composition changes until the new profile has been reviewed.
+REQUIRED_SDK_MODULE_IDS = frozenset((
+    "sdk-app-startup",
+    "sdk-jsonrpc-server",
+    "agent",
+    "agent-loop",
+    "llm",
+    "llm-pi-ai",
+    "system-prompt",
+    "tools",
+    "skill",
+    "skill-filesystem",
+    "tool-skill",
+))
 EXPECTED_SDK_MODULE_IDS = frozenset((
     "tool-plugin-manager", "plugin-manager", "timer", "hmr", "llm",
     "deepseek-llm-api-extensions", "session", "session-log-deepseek", "typert",
@@ -112,15 +138,12 @@ EXPECTED_SDK_MODULE_IDS = frozenset((
     "llm-deepseek-account", "sdk-app-startup", "sdk-jsonrpc-server",
     "workspace-dependencies", "skill-office",
 ))
+REVIEWED_ENABLED_MODULE_IDS = EXPECTED_SDK_MODULE_IDS | frozenset((PLUGIN_ID,))
 RUNTIME_DIRNAME = "agent-runtime"
 DSH_HOMES_DIRNAME = "dsh-homes"
 CONVERGENCE_PATCH_FILENAME = "convergence.patch.yml"
 PERSONA_PATCH_FILENAME = "persona.patch.yml"
 
-#: Every model-facing tool module of DSH's ``sdk`` profile, disabled by the
-#: static convergence patch. The Learning Profile later re-enables only
-#: ``tool-skill``; MCP domain tools are added per run. Keep this list explicit: a
-#: new DSH release that adds a tool must add it here, not rely on a negation.
 CONVERGENCE_DISABLED_MODULES: tuple[str, ...] = (
     # shell / filesystem / network
     "tool-bash",
@@ -173,6 +196,29 @@ def persona_patch_text() -> str:
     """
 
     return render_dsh_persona_patch(PRODUCT_PERSONA)
+
+
+DSH_VERSION_PATTERN = re.compile(
+    r"(?P<major>[0-9]{1,4})\.(?P<minor>[0-9]{1,4})\.(?P<patch>[0-9]{1,4})"
+    r"(?P<suffix>[-+][0-9A-Za-z][0-9A-Za-z.+-]{0,31})?"
+)
+
+
+def _parse_dsh_version(output: str) -> str:
+    """The reported release, kept for diagnostics, or a refusal to name the binary.
+
+    The version is not an allowlist: any release whose capabilities pass assembles.
+    It still has to be readable, because the failure detail quotes it back and
+    ``<unparseable>`` tells the user nothing about which binary was probed.
+    """
+
+    version = output.strip()
+    if DSH_VERSION_PATTERN.fullmatch(version) is None:
+        raise ValueError(
+            "DSH version is unparseable: "
+            f"{version[:64]!r} is not a version string"
+        )
+    return version
 
 
 def _parse_module_blocks(config_text: str) -> list[dict[str, str]]:
@@ -380,14 +426,8 @@ def _validate_dsh_configuration(
         persona.write_text(persona_patch_text(), encoding="utf-8", newline="\n")
         profile = materialize_learning_profile(probe_root / PROFILE_DIRNAME)
 
-        version = _run_dsh_probe(launch, ("--version",), home, step="version").strip()
-        actual_version = (
-            version if re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", version) else "<unparseable>"
-        )
-        if version != EXPECTED_DSH_VERSION:
-            raise ValueError(
-                f"DSH version mismatch (expected={EXPECTED_DSH_VERSION}, actual={actual_version})"
-            )
+        version = _parse_dsh_version(_run_dsh_probe(launch, ("--version",), home, step="version"))
+        logger.info("DSH probe version=%s reference=%s", version, EXPECTED_DSH_VERSION)
 
         default_config = _run_dsh_probe(
             launch,
@@ -397,11 +437,9 @@ def _validate_dsh_configuration(
         )
         default_modules = _parse_module_blocks(default_config)
         default_ids = {module["id"] for module in default_modules}
-        missing = [item for item in CONVERGENCE_DISABLED_MODULES if item not in default_ids]
+        missing = sorted(REQUIRED_SDK_MODULE_IDS - default_ids)
         if missing:
-            raise ValueError(f"DSH default config is missing disabled module id: {missing[0]}")
-        if default_ids != EXPECTED_SDK_MODULE_IDS:
-            raise ValueError("DSH default config module roster does not match pinned profile")
+            raise ValueError(f"DSH default config is missing required module id: {missing[0]}")
 
         effective_config = _run_dsh_probe(
             launch,
@@ -417,16 +455,24 @@ def _validate_dsh_configuration(
         )
         effective_modules = _parse_module_blocks(effective_config)
         by_id = {module["id"]: module for module in effective_modules}
-        if set(by_id) != EXPECTED_SDK_MODULE_IDS | {PLUGIN_ID}:
-            raise ValueError("effective DSH Learning Profile roster does not match pinned composition")
-        for module_id in set(CONVERGENCE_DISABLED_MODULES) - {"tool-skill"}:
-            module = by_id.get(module_id)
-            if module is None or module.get("disabled") != "true":
-                raise ValueError(f"Learning Profile did not disable module id: {module_id}")
+        if PLUGIN_ID not in by_id:
+            raise ValueError(f"effective DSH config is missing the Learning Profile plugin: {PLUGIN_ID}")
         if by_id[PLUGIN_ID].get("disabled") == "true":
             raise ValueError("Learning Profile Cordis plugin is disabled")
+        for module_id in set(CONVERGENCE_DISABLED_MODULES) - {"tool-skill"}:
+            module = by_id.get(module_id)
+            if module is not None and module.get("disabled") != "true":
+                raise ValueError(f"Learning Profile did not disable module id: {module_id}")
+        if by_id.get("tool-skill") is None:
+            raise ValueError("Learning Profile is missing the controlled skill tool module: tool-skill")
         if by_id["tool-skill"].get("disabled") == "true":
             raise ValueError("Learning Profile did not enable the controlled skill tool")
+        unreviewed = sorted(
+            module.get("id", "")
+            for module in effective_modules
+            if module.get("disabled") != "true"
+            and module.get("id") not in REVIEWED_ENABLED_MODULE_IDS
+        )
         enabled_tools = [
             module.get("id", "")
             for module in effective_modules
@@ -435,15 +481,28 @@ def _validate_dsh_configuration(
         unexpected_tools = [module_id for module_id in enabled_tools if module_id != "tool-skill"]
         if unexpected_tools:
             safe_tool_ids = [
-                item for item in unexpected_tools[:5]
+                item for item in unexpected_tools
                 if re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", item)
-            ]
+            ][:5]
+            extra_tools = len(unexpected_tools) - len(safe_tool_ids)
             raise ValueError(
                 "effective config exposes enabled tool module(s): "
                 + (", ".join(safe_tool_ids) if safe_tool_ids else "<unrecognized id>")
+                + (f" (+{extra_tools} more)" if extra_tools > 0 else "")
             )
         if enabled_tools != ["tool-skill"]:
             raise ValueError("Learning Profile did not expose exactly the controlled skill tool")
+        if unreviewed:
+            safe_ids = [
+                item for item in unreviewed
+                if re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", item)
+            ][:5]
+            extra = len(unreviewed) - len(safe_ids)
+            raise ValueError(
+                "effective config enables module id(s) outside the reviewed set: "
+                + (", ".join(safe_ids) if safe_ids else "<unrecognized id>")
+                + (f" (+{extra} more)" if extra > 0 else "")
+            )
     return time.monotonic() - started
 
 
@@ -652,6 +711,7 @@ __all__ = [
     "PROBE_STEPS",
     "PROFILE_DIRNAME",
     "PROFILE_ID",
+    "REQUIRED_SDK_MODULE_IDS",
     "RUNTIME_DIRNAME",
     "convergence_patch_text",
     "persona_patch_text",

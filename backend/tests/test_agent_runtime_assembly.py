@@ -88,6 +88,7 @@ from app.services.agent.runtime_adapter import (
 from app.services.agent.runtime_assembly import (
     CONVERGENCE_DISABLED_MODULES,
     CONVERGENCE_PATCH_FILENAME,
+    REQUIRED_SDK_MODULE_IDS,
     _is_model_tool_module,
     convergence_patch_text,
     register_persisted_runtime,
@@ -950,7 +951,22 @@ def test_assembly_rejects_patch_with_wrong_module_count(
     assert not (tmp_path / "data" / "agent-runtime").exists()
 
 
-def test_assembly_rejects_version_mismatch_before_writing_runtime(
+def test_assembly_accepts_a_version_string_other_than_the_reference(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    caplog.set_level(logging.INFO)
+
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(tmp_path, stub_env={"STUB_DSH_VERSION": "0.3.0-rc.4"}),
+    ) is True
+    assert services.runtimes.kinds() == ("dsh",)
+    assert "0.3.0-rc.4" in caplog.text
+
+
+def test_assembly_rejects_an_unparseable_version_and_names_it(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     services = _services(tmp_path / "unused.sqlite3")
@@ -958,19 +974,21 @@ def test_assembly_rejects_version_mismatch_before_writing_runtime(
     assert register_persisted_runtime(
         services,
         data_dir=tmp_path / "data",
-        dsh_bin=_executable(tmp_path, stub_env={"STUB_DSH_VERSION": "0.2.1-rc.4"}),
+        dsh_bin=_executable(tmp_path, stub_env={"STUB_DSH_VERSION": "not a version"}),
     ) is False
     assert services.runtimes.kinds() == ()
-    assert "version mismatch" in caplog.text
+    assert "DSH version is unparseable" in caplog.text
+    assert "not a version" in caplog.text
     assert not (tmp_path / "data" / "agent-runtime").exists()
 
 
-def test_assembly_rejects_missing_default_module_id_and_names_it(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("missing_id", sorted(REQUIRED_SDK_MODULE_IDS))
+def test_assembly_rejects_missing_required_module_id_and_names_it(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    missing_id: str,
 ) -> None:
     services = _services(tmp_path / "unused.sqlite3")
-    missing_id = CONVERGENCE_DISABLED_MODULES[4]
-
 
     assert register_persisted_runtime(
         services,
@@ -978,8 +996,69 @@ def test_assembly_rejects_missing_default_module_id_and_names_it(
         dsh_bin=_executable(tmp_path, stub_env={"STUB_DSH_MISSING_ID": missing_id}),
     ) is False
     assert services.runtimes.kinds() == ()
-    assert "default config is missing disabled module id" in caplog.text
+    assert "DSH default config is missing required module id" in caplog.text
     assert missing_id in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_assembly_accepts_a_default_roster_that_removed_non_required_modules(
+    tmp_path: Path,
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    removed = "tool-working-directory,tool-subagent-list-agents"
+
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(
+            tmp_path, stub_env={"STUB_DSH_MISSING_IDS": removed, "STUB_DSH_VERSION": "0.3.0-rc.4"}
+        ),
+    ) is True
+    assert services.runtimes.kinds() == ("dsh",)
+
+
+def test_assembly_names_a_new_enabled_tool_module_that_it_does_not_handle(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(
+            tmp_path,
+            stub_env={
+                "STUB_DSH_MISSING_IDS": "tool-working-directory,tool-subagent-list-agents",
+                "STUB_DSH_EXTRA_IDS": "tool-schedule",
+                "STUB_DSH_VERSION": "0.3.0-rc.4",
+            },
+        ),
+    ) is False
+    assert services.runtimes.kinds() == ()
+    assert "effective config exposes enabled tool module(s): tool-schedule" in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_assembly_names_a_new_enabled_module_without_a_tool_prefix(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(
+            tmp_path,
+            stub_env={
+                "STUB_DSH_MISSING_IDS": "tool-working-directory,tool-subagent-list-agents",
+                "STUB_DSH_EXTRA_IDS": "workspace,time-context",
+                "STUB_DSH_VERSION": "0.3.0-rc.4",
+            },
+        ),
+    ) is False
+    assert services.runtimes.kinds() == ()
+    assert "outside the reviewed set" in caplog.text
+    assert "time-context" in caplog.text
     assert not (tmp_path / "data" / "agent-runtime").exists()
 
 
@@ -1186,7 +1265,7 @@ def test_assembly_rejects_effective_config_with_enabled_tool_id_prefix(
         ),
     ) is False
     assert services.runtimes.kinds() == ()
-    assert "DSH default config module roster does not match pinned profile" in caplog.text
+    assert "effective config exposes enabled tool module(s): tool-new-danger" in caplog.text
     assert not (tmp_path / "data" / "agent-runtime").exists()
 
 
@@ -1201,7 +1280,8 @@ def test_assembly_rejects_unknown_enabled_module_without_tool_prefix(
 
     assert register_persisted_runtime(services, data_dir=tmp_path / "data", dsh_bin=binary) is False
     assert services.runtimes.kinds() == ()
-    assert "module roster does not match pinned profile" in caplog.text
+    assert "effective config enables module id(s) outside the reviewed set" in caplog.text
+    assert "unexpected-provider" in caplog.text
     assert not (tmp_path / "data" / "agent-runtime").exists()
 
 
