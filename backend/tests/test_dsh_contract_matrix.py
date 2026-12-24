@@ -49,9 +49,9 @@ from app.services.agent.runtime_adapter import (
 )
 from app.services.agent.runtime_assembly import (
     _parse_dsh_version,
-    _validate_dsh_configuration,
     persona_patch_text,
     register_persisted_runtime,
+    validate_dsh_configuration,
 )
 from app.services.agent.skills.loader import skill_body
 from app.services.agent.skills.routing import IN_RUN_SELECTION
@@ -886,7 +886,7 @@ def run_single_runtime(spec: dict[str, Any], output: Path, index: int) -> Matrix
         def assembly() -> None:
             probe: dict[str, str | None] = {"step": "prepare", "version": None}
             try:
-                convergence, _seconds = _validate_dsh_configuration(
+                convergence, _seconds = validate_dsh_configuration(
                     tuple(spec["launch"]), root, probe,
                 )
             except Exception:
