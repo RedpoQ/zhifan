@@ -180,10 +180,10 @@ def list_threads(
 
 
 def get_thread_bundle(
-    thread_id: str,
-    *,
-    db_path: Path | str,
-    checkpoint_limit: int = DEFAULT_CHECKPOINT_LIMIT, now: str | None = None,
+    thread_id: str, *, db_path: Path | str,
+    checkpoint_limit: int = DEFAULT_CHECKPOINT_LIMIT,
+    now: str | None = None,
+    check_explainer_model: bool = False,
 ) -> dict[str, Any]:
     identifier = require_id(thread_id, what="学习线程标识")
     if (
@@ -194,10 +194,10 @@ def get_thread_bundle(
         raise StudyThreadError("INVALID_STUDY_THREAD_INPUT", "经过条数必须是正整数。")
     bounded = min(checkpoint_limit, MAX_CHECKPOINT_LIMIT)
     with readable_thread_connection(db_path) as conn:
-        row = _get_thread_row(conn, identifier)
-        if row is None:
-            raise StudyThreadError("RESOURCE_NOT_FOUND", "学习线程不存在。", 404)
-        return build_thread_bundle(conn, row, checkpoint_limit=bounded, now=now)
+        return build_thread_bundle(
+            conn, require_thread(conn, identifier), checkpoint_limit=bounded,
+            now=now, check_explainer_model=check_explainer_model,
+        )
 
 
 def _note_title(title: str | None, problem_statement: str) -> str:

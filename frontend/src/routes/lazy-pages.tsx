@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -23,9 +23,20 @@ export const StudyWorkbenchPage = lazy(() =>
 export const StudyThreadsEntryPage = lazy(() =>
   import('@/pages/StudyThreadsEntryPage').then((m) => ({ default: m.StudyThreadsEntryPage })),
 )
-export const StudyThreadPage = lazy(() =>
-  import('@/pages/StudyThreadPage').then((m) => ({ default: m.StudyThreadPage })),
-)
+type ThreadModule = typeof import('@/pages/StudyThreadPage')
+
+export function StudyThreadPage() {
+  const [page, setPage] = useState<ThreadModule | null>(null)
+  useEffect(() => {
+    let active = true
+    void import('@/pages/StudyThreadPage').then(
+      (module) => { if (active) setPage(module) },
+      (error: unknown) => { if (active) setPage(() => { throw error }) },
+    )
+    return () => { active = false }
+  }, [])
+  return page ? <page.StudyThreadPage /> : <RouteFallback />
+}
 export const ConceptMapPage = lazy(() =>
   import('@/pages/ConceptMapPage').then((m) => ({ default: m.ConceptMapPage })),
 )

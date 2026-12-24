@@ -42,6 +42,7 @@ import {
   type StudyThreadBundle,
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
+import { releaseEntryReads } from '@/lib/clients/thread-read-seed'
 import { StudyThreadBootstrapContext } from '@/lib/study-thread/bootstrap-context'
 import {
   StudyThreadEntryExtrasContext,
@@ -313,6 +314,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     needsExplainerRead ? bundle?.thread.id : undefined,
     true,
     bundle?.sourceState,
+    modelCapabilityLoading,
   )
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
   /** 划词「记进坑点」之后的确认提示（aria-live），不是持久状态。 */
@@ -464,26 +466,37 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
    * it go on the way out.
    */
   useEffect(() => {
-    // Started once the first screen exists, not beside it. This projection is a
-    // 27 KB read; firing it alongside the bootstrap made the bootstrap take 67 ms
-    // where the same work takes 14 ms alone, because both contend for the same
-    // read-only database - and the bootstrap is what the first paint waits for.
-    if (!threadId || !bundle) return
-    let cancelled = false
-    void getStudyThreadEntryExtras(threadId, { threadLimit: DEFAULT_SHELL_THREAD_LIMIT })
-      .then((extras) => {
-        if (cancelled || !mountedRef.current) return
-        setEntryExtras({ extras, pending: false })
-      })
-      .catch(() => {
-        if (cancelled || !mountedRef.current) return
-        setEntryExtras({ extras: null, pending: false })
-      })
+    if (!threadId) return
+    if (loadError || notFound) {
+      releaseEntryReads(threadId)
+      return
+    }
+    if (bundle?.thread.id !== threadId) return
+    const controller = new AbortController()
+    const start = () => {
+      window.cancelAnimationFrame(frame)
+      releaseEntryReads(threadId)
+      const { signal } = controller
+      void getStudyThreadEntryExtras(threadId, { threadLimit: DEFAULT_SHELL_THREAD_LIMIT, signal })
+        .then((extras) => {
+          if (!signal.aborted) setEntryExtras({ extras, pending: false })
+        })
+        .catch(() => {
+          if (!signal.aborted) setEntryExtras({ extras: null, pending: false })
+        })
+    }
+    let timer = window.setTimeout(start, 250)
+    const frame = window.requestAnimationFrame(() => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(start, 0)
+    })
     return () => {
-      cancelled = true
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+      controller.abort()
       setEntryExtras({ extras: null, pending: true })
     }
-  }, [threadId, bundle])
+  }, [threadId, bundle, loadError, notFound])
 
   useEffect(() => {
     mountedRef.current = true

@@ -110,6 +110,7 @@ const launch = async () => {
 const browser = await launch()
 const result = {
   label,
+  head_tree: process.env.HEAD_TREE,
   entryUrl,
   chromium: browser.version(),
   executablePath: executablePath ?? 'playwright-default',
@@ -147,8 +148,11 @@ try {
 
   const cdp = await context.newCDPSession(page)
   const pending = new Map()
+  const errorResponses = new Map()
   let lastApiActivity = 0
   let apiStarted = 0
+  let navigationStart
+  result.networkErrors = []
   await cdp.send('Network.enable')
   cdp.on('Network.requestWillBeSent', (event) => {
     let url
@@ -157,6 +161,7 @@ try {
     } catch {
       return
     }
+    if (event.type === 'Document') navigationStart = event.timestamp
     if (!isApiPath(url.pathname)) return
     const requestBytes = event.request.postData ? Buffer.byteLength(event.request.postData, 'utf8') : 0
     const stack = Array.isArray(event.initiator?.stack?.callFrames)
@@ -167,11 +172,25 @@ try {
       path: url.pathname + (url.search || ''),
       requestBytes,
       startedAt: event.timestamp,
+      priority: event.request.initialPriority,
       initiator: stack
         ? `${stack.functionName || '(anonymous)'}@${stack.url}:${stack.lineNumber + 1}`
         : (event.initiator?.type ?? ''),
     })
     apiStarted += 1
+    lastApiActivity = Date.now()
+  })
+  cdp.on('Network.responseReceived', ({ requestId, response }) => {
+    const record = pending.get(requestId)
+    if (!record) return
+    record.status = response.status
+    if (response.status >= 400) errorResponses.set(requestId, record.path)
+  })
+  cdp.on('Network.loadingFailed', ({ requestId, errorText }) => {
+    const record = pending.get(requestId)
+    if (!record) return
+    pending.delete(requestId)
+    result.networkErrors.push({ path: record.path, errorText })
     lastApiActivity = Date.now()
   })
   cdp.on('Network.loadingFinished', (event) => {
@@ -181,6 +200,10 @@ try {
     result.requests.push({
       method: record.method,
       path: record.path,
+      status: record.status,
+      priority: record.priority,
+      startMs: Math.round((record.startedAt - navigationStart) * 1000),
+      endMs: Math.round((event.timestamp - navigationStart) * 1000),
       requestBytes: record.requestBytes,
       durationMs:
         typeof event.timestamp === 'number' && typeof record.startedAt === 'number'
@@ -217,6 +240,19 @@ try {
   }
 
   const marks = await page.evaluate(() => window.__zhifanBench)
+  result.apiStarted = apiStarted
+  result.pending = [...pending.values()].map(({ path }) => path)
+  result.httpErrors = result.requests.filter(({ status }) => !(status >= 200 && status < 400))
+  result.errorResponses = []
+  for (const [requestId, path] of errorResponses) {
+    const { body } = await cdp.send('Network.getResponseBody', { requestId })
+    const response = JSON.parse(body)
+    const detail = response.detail ?? response
+    result.errorResponses.push({ path, code: detail.code, reason: detail.reason })
+  }
+  result.modelReasons = await page.locator('[data-model-reason]').evaluateAll(
+    (nodes) => nodes.map((node) => node.getAttribute('data-model-reason')),
+  )
   result.marks = marks
   result.visibleMs = marks.header
   // From the press to a usable workbench. Null for the direct flow, which has no
@@ -225,9 +261,10 @@ try {
     flow === 'click' && typeof result.clickedAtMs === 'number' && typeof marks.header === 'number'
       ? Math.round(marks.header - result.clickedAtMs)
       : null
+  result.clickToViewBodyMs = flow === 'click' ? Math.round(marks.viewBody - result.clickedAtMs) : null
   result.shellMs = marks.shell
   result.viewBodyMs = marks.viewBody
-  result.quietAtMs = quietAt === null ? null : quietAt - Date.now() + (Date.now() - quietAt)
+  result.quietAtMs = quietAt === null ? null : await page.evaluate(() => performance.now())
   result.quieted = quietAt !== null
   result.dataThreadRevision = await page.getAttribute('h1[data-thread-revision]', 'data-thread-revision')
   result.title = (await page.textContent('h1[data-thread-revision]'))?.trim() ?? null
@@ -266,7 +303,7 @@ console.log(
     paths: result.requestsByPath.length,
   }),
 )
-if (!result.quieted || result.pageErrors.length > 0) {
+if (!result.quieted || result.pageErrors.length || result.networkErrors.length || result.pending.length || result.apiStarted !== result.requests.length) {
   console.error(`BLOCKED: ${label} did not settle cleanly (quieted=${result.quieted} pageErrors=${result.pageErrors.length})`)
   process.exit(1)
 }

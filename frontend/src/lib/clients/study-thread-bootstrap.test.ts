@@ -20,6 +20,7 @@ import {
   getStudyThreadBundle,
   getStudyThreadEntryExtras,
   invalidateStudyThreadBootstrap,
+  openUnitThread,
   peekStudyThreadBootstrap,
   reuseStudyThreadBootstrap,
   resetStudyThreadBootstrapForTests,
@@ -138,6 +139,40 @@ describe('study-thread bootstrap session', () => {
     vi.useRealTimers()
   })
 
+  const openInput = {
+    idempotencyKey: 'open-1',
+    problemStatement: '理解网络分层',
+    sourceRef: { documentId: 'd', learningUnitId: 'u' },
+  }
+
+  it.each(['applied', 'reused'])('opens from the current %s response without another GET', async (status) => {
+    sendMock.mockResolvedValueOnce(jsonResponse({ status, bundle: BUNDLE }))
+    const opened = await openUnitThread(openInput)
+    expect(await getStudyThreadBundle(THREAD_ID)).toBe(opened.bundle)
+    expect(sendMock).toHaveBeenCalledTimes(1)
+    sendMock.mockResolvedValueOnce(jsonResponse(BOOTSTRAP))
+    await getStudyThreadBundle(THREAD_ID, { fresh: true })
+    expect(sendMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not seed an open response that arrived after a write', async () => {
+    let finish!: (response: ReturnType<typeof jsonResponse>) => void
+    sendMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const opening = openUnitThread(openInput)
+    invalidateStudyThreadBootstrap(THREAD_ID)
+    finish(jsonResponse({ status: 'reused', bundle: BUNDLE }))
+    await opening
+    expect(peekStudyThreadBootstrap(THREAD_ID)).toBeNull()
+  })
+
+  it('never reuses a replayed receipt as current thread state', async () => {
+    sendMock.mockResolvedValueOnce(jsonResponse({ status: 'already_applied', bundle: BUNDLE }))
+    await openUnitThread(openInput)
+    sendMock.mockResolvedValueOnce(jsonResponse(BOOTSTRAP))
+    await getStudyThreadBundle(THREAD_ID)
+    expect(sendMock).toHaveBeenCalledTimes(2)
+  })
+
   it('coalesces concurrent bundle reads into one bootstrap request', async () => {
     let resolveSend!: (value: ReturnType<typeof jsonResponse>) => void
     sendMock.mockReturnValue(new Promise((resolve) => { resolveSend = resolve }))
@@ -200,6 +235,7 @@ describe('study-thread bootstrap session', () => {
       expect.objectContaining({
         path: `/api/study-threads/${THREAD_ID}/entry-extras`,
         query: { thread_limit: '20' },
+        priority: 'low',
       }),
     )
     expect(a.objective?.version.actionText).toBe('说明分层')

@@ -28,7 +28,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app.services import artifact_service, interactive_explainer_service, note_service
+from app.services import (
+    artifact_service,
+    interactive_explainer_service,
+    model_access,
+    note_service,
+)
 from app.services.study_thread_common import (
     StudyThreadError,
     load_json,
@@ -137,18 +142,22 @@ def _explainer_context_from_artifact(
 
 
 def _explainer_artifact_from_read(
-    *, thread_id: str, db_path: Path | str | None
-) -> Mapping[str, Any] | None:
-    """The envelope's artifact view from the explainer owner's public read."""
-
+    *, thread_id: str, db_path: Path | str | None, check_model: bool = False
+) -> tuple[Mapping[str, Any] | None, dict[str, Any] | None]:
     try:
         envelope = interactive_explainer_service.get_unit_explanation(
-            study_thread_id=thread_id, db_path=db_path
+            study_thread_id=thread_id, db_path=db_path, check_model=check_model
         )
-    except (interactive_explainer_service.ExplainerError, sqlite3.Error, ValueError):
-        return None
+    except model_access.ModelUnavailable as exc:
+        return None, {"status": "model_unavailable", "error": exc.body()}
+    except interactive_explainer_service.ExplainerError as exc:
+        if check_model and exc.code == "RESOURCE_NOT_FOUND":
+            return None, {"status": "missing"}
+        return None, None
+    except (sqlite3.Error, ValueError):
+        return None, None
     artifact = envelope.get("artifact") if isinstance(envelope, Mapping) else None
-    return artifact if isinstance(artifact, Mapping) else None
+    return (artifact if isinstance(artifact, Mapping) else None), None
 
 
 def read_explainer_context(
@@ -163,7 +172,7 @@ def read_explainer_context(
     no context: practice falls back to whatever target it does have.
     """
 
-    artifact = _explainer_artifact_from_read(thread_id=thread_id, db_path=db_path)
+    artifact, _ = _explainer_artifact_from_read(thread_id=thread_id, db_path=db_path)
     return _explainer_context_from_artifact(artifact)
 
 
@@ -361,7 +370,8 @@ def explainer_context_for_connection(
     thread_id: str,
     *,
     thread: sqlite3.Row | None = None,
-) -> ExplainerContext | None:
+    check_model: bool = False,
+) -> tuple[ExplainerContext | None, dict[str, Any] | None]:
     """The explainer context for a read that only holds a connection.
 
     A note edit shifts the no-material draft fingerprint so the explainer owner's
@@ -372,7 +382,9 @@ def explainer_context_for_connection(
 
     db_path = _connection_db_path(conn)
     row = thread if thread is not None else get_thread(conn, thread_id)
-    artifact = _explainer_artifact_from_read(thread_id=thread_id, db_path=db_path)
+    artifact, miss = _explainer_artifact_from_read(
+        thread_id=thread_id, db_path=db_path, check_model=check_model
+    )
     if artifact is not None:
         context = _explainer_context_from_artifact(artifact)
         if context is not None:
@@ -380,14 +392,14 @@ def explainer_context_for_connection(
                 context.material_scope
                 != interactive_explainer_service.MATERIAL_SCOPE_NONE
             ):
-                return context
+                return context, None
             if row is not None and _artifact_matches_current_thread(
                 artifact, row, conn
             ):
-                return context
+                return context, None
     if row is None:
-        return None
-    return _recovered_explainer_context_for_connection(conn, row)
+        return None, miss
+    return _recovered_explainer_context_for_connection(conn, row), miss
 
 
 @dataclass(frozen=True)
@@ -544,7 +556,7 @@ def resolve_pack_target(
     target = pack_target(thread)
     if target is not None:
         return target
-    explainer = explainer_context_for_connection(
+    explainer, _ = explainer_context_for_connection(
         conn, str(thread["id"]), thread=thread
     )
     if explainer is not None:

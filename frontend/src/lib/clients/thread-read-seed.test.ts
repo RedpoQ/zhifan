@@ -12,6 +12,7 @@ import { listConversationArtifacts, getLearningContext, listMessages } from '@/l
 import {
   bindEntryReadScope,
   dropThreadReadSeeds,
+  releaseEntryReads,
   peekThreadReadSeedForTests,
   resetThreadReadSeedsForTests,
   unbindEntryReadScope,
@@ -77,6 +78,30 @@ describe('thread read seeds', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('holds sidebar reads for the matching thread until its first paint', async () => {
+    const ensureExtras = vi.fn(async () => extras())
+    bindEntryReadScope({ threadId: THREAD_ID, threadLimit: 20, ensureExtras, deferUntilPaint: true })
+    const waiting = listStudyThreads({ limit: 20 })
+    releaseEntryReads('other-thread')
+    await Promise.resolve()
+    expect(ensureExtras).not.toHaveBeenCalled()
+    releaseEntryReads(THREAD_ID)
+    expect((await waiting).threads).toEqual([{ id: THREAD_ID }])
+    expect(ensureExtras).toHaveBeenCalledTimes(1)
+    expect(sendMock).not.toHaveBeenCalled()
+  })
+
+  it('releases a waiting sidebar on navigation without reading the abandoned thread', async () => {
+    const ensureExtras = vi.fn(async () => extras())
+    bindEntryReadScope({ threadId: THREAD_ID, threadLimit: 20, ensureExtras, deferUntilPaint: true })
+    const waiting = listStudyThreads({ limit: 20 })
+    sendMock.mockResolvedValue(jsonResponse({ threads: [], nextCursor: null }))
+    unbindEntryReadScope()
+    expect((await waiting).threads).toEqual([])
+    expect(ensureExtras).not.toHaveBeenCalled()
+    expect(sendMock).toHaveBeenCalledTimes(1)
   })
 
   it('answers the sidebar list from the entry read instead of asking again', async () => {

@@ -29,7 +29,9 @@ import type {
   LearningContextPreview,
   MessageView,
 } from '@/lib/clients/agent'
-import type { StudyThreadEntryExtras } from '@/lib/clients/study-threads'
+import type { ExplainerMiss, StudyThreadBootstrap, StudyThreadEntryExtras } from '@/lib/clients/study-threads'
+import { MODEL_NOT_CONFIGURED_CODE } from '@/lib/api-errors'
+import { threadSourceBindingKey } from '@/lib/study-thread/thread-source-state'
 import type { WorkspaceSnapshotResponse } from '@/lib/clients/workspaces'
 
 export type ThreadListSeed = {
@@ -51,6 +53,8 @@ type EntryScope = {
   threadId: string
   threadLimit: number
   ensureExtras: () => Promise<StudyThreadEntryExtras>
+  waiting: Set<() => void> | null
+  explainerMiss: { sourceKey: string; value: ExplainerMiss } | null
   threads: ThreadListSeed | null
   workspaceSnapshot: WorkspaceSnapshotResponse | null
   conversation: ConversationSeed | null
@@ -63,6 +67,7 @@ type EntryScope = {
 let scope: EntryScope | null = null
 
 export type EntryReadBinding = {
+  deferUntilPaint?: boolean
   threadId: string
   /** The page size the projection was asked for; a different window reads on its own. */
   threadLimit: number
@@ -87,9 +92,16 @@ export function bindEntryReadScope(binding: EntryReadBinding): void {
     seedThreadReads(extras)
   }
   const ensure = async () => {
-    const generation = scope?.generation ?? 0
+    const bound = scope
+    if (!bound) throw new Error('学习线程已切换')
+    const waiting = bound.waiting
+    if (waiting) {
+      await new Promise<void>((resolve) => waiting.add(resolve))
+      if (bound !== scope) throw new Error('学习线程已切换')
+    }
+    const generation = bound.generation
     const extras = await binding.ensureExtras()
-    park(extras, generation)
+    if (scope === bound) park(extras, generation)
     return extras
   }
   if (scope && scope.threadId === binding.threadId) {
@@ -97,7 +109,10 @@ export function bindEntryReadScope(binding: EntryReadBinding): void {
     scope.ensureExtras = ensure
     return
   }
+  if (scope) releaseEntryReads(scope.threadId)
   scope = {
+    waiting: binding.deferUntilPaint ? new Set() : null,
+    explainerMiss: null,
     threadId: binding.threadId,
     threadLimit: binding.threadLimit,
     ensureExtras: ensure,
@@ -120,11 +135,45 @@ export function bindEntryReadScope(binding: EntryReadBinding): void {
  */
 export function unbindEntryReadScope(threadId?: string): void {
   if (threadId !== undefined && scope?.threadId !== threadId) return
+  if (scope) releaseEntryReads(scope.threadId)
   scope = null
 }
 
+export function releaseEntryReads(threadId: string): void {
+  if (scope?.threadId !== threadId || !scope.waiting) return
+  for (const resume of scope.waiting) resume()
+  scope.waiting = null
+  scope.explainerMiss = null
+}
+
+function decodeMiss(raw: unknown): ExplainerMiss | null {
+  if (!raw || typeof raw !== 'object' || !('status' in raw)) return null
+  if (raw.status === 'missing') return { status: 'missing' }
+  if (raw.status !== 'model_unavailable' || !('error' in raw)) return null
+  const error = raw.error
+  if (!error || typeof error !== 'object' || !('code' in error) || error.code !== MODEL_NOT_CONFIGURED_CODE) return null
+  if (!('reason' in error) || typeof error.reason !== 'string') return null
+  if (!('message' in error) || typeof error.message !== 'string') return null
+  return { status: 'model_unavailable', reason: error.reason, message: error.message }
+}
+
+export function seedExplainerMiss(bootstrap: StudyThreadBootstrap, raw: unknown): void {
+  const { threadId, threadRevision, bundle } = bootstrap
+  if (!scope?.waiting || scope.threadId !== threadId) return
+  if (bundle.thread.id !== threadId || bundle.thread.revision !== threadRevision || bundle.explainerGeneration) return
+  const value = decodeMiss(raw)
+  if (value) scope.explainerMiss = { sourceKey: threadSourceBindingKey(threadId, bundle.sourceState), value }
+}
+
+export function takeExplainerMiss(threadId: string, sourceKey: string): ExplainerMiss | null {
+  if (scope?.threadId !== threadId || scope.explainerMiss?.sourceKey !== sourceKey) return null
+  const { value } = scope.explainerMiss
+  scope.explainerMiss = null
+  return value
+}
+
 export function resetThreadReadSeedsForTests(): void {
-  scope = null
+  unbindEntryReadScope()
 }
 
 /** Park the projection's slices for the readers that want them. */
@@ -151,6 +200,7 @@ export function seedThreadReads(extras: StudyThreadEntryExtras): void {
  */
 export function dropThreadReadSeeds(threadId: string): void {
   if (!scope || scope.threadId !== threadId) return
+  scope.explainerMiss = null
   scope.threads = null
   scope.workspaceSnapshot = null
   scope.conversation = null
@@ -179,7 +229,7 @@ async function settleScope(): Promise<EntryScope | null> {
   } catch {
     // A failed projection is not a reader's problem: it falls back to the server.
   }
-  return scope
+  return scope === bound ? bound : null
 }
 
 export async function takeThreadListSeed(

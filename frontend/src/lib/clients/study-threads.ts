@@ -12,7 +12,6 @@ import type {
   LearningContextPreview,
   MessageView,
 } from '@/lib/clients/agent'
-import type { UnitExplainerResponse } from '@/lib/clients/artifacts'
 import type { WorkspaceSnapshotResponse } from '@/lib/clients/workspaces'
 import type { NoteRecord } from '@/lib/clients/notes'
 import { decodeObjectiveVersion, type ObjectiveClaimProfile, type ObjectiveEvidenceLedger, type ObjectiveVersion } from '@/lib/clients/objectives'
@@ -20,7 +19,7 @@ import { decodeUnitRelease, type UnitRelease } from '@/lib/clients/release'
 import type { ReviewFeedback, ReviewResponse, ReviewSelfAssessment } from '@/lib/clients/review'
 import type { HintStateView } from '@/lib/hint-state'
 import { requestCancelledError } from '@/lib/cancellation'
-import { dropThreadReadSeeds, takeThreadListSeed } from '@/lib/clients/thread-read-seed'
+import { dropThreadReadSeeds, seedExplainerMiss, takeThreadListSeed } from '@/lib/clients/thread-read-seed'
 import type { CentralWorkbenchState } from '@/lib/study-thread/thread-workbench-bridge'
 import { PRACTICE_PACK_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
@@ -322,19 +321,9 @@ export type StudyThreadBundle = {
   schedule: StudyThreadScheduleProjection | null
 }
 
-export type StudyThreadBootstrapExplainer =
-  | { status: 'ready'; response: UnitExplainerResponse }
-  | { status: 'missing'; modelAvailable: boolean }
-  | {
-      status: 'model_unavailable'
-      modelAvailable: false
-      error: { code: string; reason: string; message: string; settingsPath: string }
-    }
-  | {
-      status: 'error'
-      modelAvailable: boolean
-      error: { code: string | null; message: string }
-    }
+export type ExplainerMiss =
+  | { status: 'missing' }
+  | { status: 'model_unavailable'; reason: string; message: string }
 
 export type StudyThreadBootstrapObjective = {
   versionId: string
@@ -993,16 +982,34 @@ export type OpenUnitThreadResult = {
  * not atomic: two clients opening one unit at once both saw an empty list and
  * both created, leaving two threads, two artifact notes and two conversations.
  */
-export function openUnitThread(
+export async function openUnitThread(
   input: OpenUnitThreadInput,
   signal?: AbortSignal,
 ): Promise<OpenUnitThreadResult> {
-  return request<OpenUnitThreadResult>({
+  const epoch = threadWriteEpoch
+  const result = await request<OpenUnitThreadResult>({
     method: 'POST',
     path: '/api/study-threads/open-unit',
     json: input,
     signal,
   })
+  if (signal?.aborted || epoch !== threadWriteEpoch) return result
+  const { bundle } = result
+  const { id: threadId, revision: threadRevision } = bundle.thread
+  if (result.status === 'already_applied') {
+    invalidateStudyThreadBootstrap(threadId)
+    return result
+  }
+  const key = bootstrapKey(threadId)
+  const current = bootstrapEntries.get(key)
+  if (current?.inFlight || (current?.data && current.data.threadRevision > threadRevision)) return result
+  invalidateStudyThreadBootstrap(threadId)
+  const now = Date.now()
+  const data = { threadId, threadRevision, bundle }
+  bootstrapEntries.set(key, { data, fetchedAt: now, lastUsedAt: now, inFlight: null, generation: 0 })
+  pruneEntries(bootstrapEntries, now, key)
+  notifyBootstrap(threadId, data)
+  return result
 }
 
 type BootstrapEntry = {
@@ -1024,6 +1031,7 @@ type ExtrasEntry = {
 export const STUDY_THREAD_BOOTSTRAP_CACHE_MAX_AGE_MS = 10 * 60_000
 export const STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES = 32
 
+let threadWriteEpoch = 0
 const bootstrapEntries = new Map<string, BootstrapEntry>()
 const extrasEntries = new Map<string, ExtrasEntry>()
 const bootstrapListeners = new Map<string, Set<(bootstrap: StudyThreadBootstrap) => void>>()
@@ -1189,6 +1197,7 @@ export function subscribeStudyThreadBootstrap(
 }
 
 export function invalidateStudyThreadBootstrap(threadId: string): void {
+  threadWriteEpoch += 1
   dropThreadReadSeeds(threadId)
   for (const [key, entry] of [...bootstrapEntries]) {
     if (!key.startsWith(`${threadId}|`)) continue
@@ -1269,6 +1278,7 @@ export function getStudyThreadBootstrap(
         entry.fetchedAt = completedAt
         entry.lastUsedAt = completedAt
         pruneEntries(bootstrapEntries, completedAt, key)
+        seedExplainerMiss(bootstrap, raw.explainerMiss)
         notifyBootstrap(threadId, bootstrap)
       }
       return bootstrap
@@ -1327,6 +1337,7 @@ export function getStudyThreadEntryExtras(
     method: 'GET',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/entry-extras`,
     query: { thread_limit: String(threadLimit) },
+    priority: 'low',
   })
     .then((raw) => {
       const extras = normalizeExtras(raw)

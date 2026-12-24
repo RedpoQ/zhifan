@@ -70,6 +70,9 @@ EVIDENCE="$RUN_ROOT/evidence"
 SCRATCH="$RUN_ROOT/fixture"
 BASE_TREE="$RUN_ROOT/base-tree"
 mkdir -p "$EVIDENCE" "$SCRATCH/data" "$SCRATCH/home"
+HEAD_TREE="$(git -C "$ROOT" rev-parse 'HEAD^{tree}')"
+export HEAD_TREE
+echo "head_tree=$HEAD_TREE"
 
 BASE_URL="http://127.0.0.1:$BACKEND_PORT"
 UI_URL="http://127.0.0.1:$UI_PORT"
@@ -107,8 +110,9 @@ wait_for_url() {
 build_side() {
   local frontend_dir="$1" dist_out="$2" log="$3"
   rm -rf "$dist_out"
+  echo "head_tree=$HEAD_TREE" >"$log"
   ( cd "$frontend_dir" && env VITE_API_BASE_URL="$UI_URL" VITE_DEV_BACKEND_URL= \
-      node node_modules/vite/bin/vite.js build >"$log" 2>&1 ) \
+      node node_modules/vite/bin/vite.js build >>"$log" 2>&1 ) \
     || blocked "frontend build failed, see $log"
   [ -f "$frontend_dir/dist/index.html" ] || blocked "frontend build produced no index.html in $frontend_dir/dist"
 }
@@ -131,13 +135,14 @@ fi
 [ -f "$BASE_DIST/index.html" ] || blocked "baseline dist has no index.html: $BASE_DIST"
 
 # --- Backend ---------------------------------------------------------------
+echo "head_tree=$HEAD_TREE" >"$EVIDENCE/backend.log"
 setsid env -u ZHIFAN_DESKTOP_MODE -u ZHIFAN_DSH_BIN -u ZHIFAN_MCP_CONFIG \
   -u DEEPSEEK_API_KEY -u DEEPSEEK_BASE_URL -u DEEPSEEK_MODEL \
   -u ZHIFAN_LLM_API_KEY -u ZHIFAN_LLM_BASE_URL -u ZHIFAN_LLM_MODEL -u OPENAI_API_KEY \
   HOME="$SCRATCH/home" ZHIFAN_IPC_DATA_DIR="$SCRATCH/data" \
   bash "$ROOT/scripts/backend-python.sh" -m uvicorn app.main:app \
     --host 127.0.0.1 --port "$BACKEND_PORT" --log-level warning \
-  >"$EVIDENCE/backend.log" 2>&1 &
+  >>"$EVIDENCE/backend.log" 2>&1 &
 PIDS+=("$!")
 wait_for_url "$BASE_URL/health" "${PIDS[0]}" "backend"
 
@@ -183,6 +188,7 @@ jq '{
 }' "$EVIDENCE/bootstrap.json" >"$EVIDENCE/bootstrap-bytes.json"
 
 {
+  echo "head_tree=$HEAD_TREE"
   echo "baseRef=$BASE_REF"
   echo "candidateDist=$CANDIDATE_DIST"
   echo "baseDist=$BASE_DIST"
@@ -200,9 +206,10 @@ jq '{
 # --- Measured runs ---------------------------------------------------------
 serve() {
   local dist="$1" log="$2"
+  echo "head_tree=$HEAD_TREE" >"$log"
   setsid "$ROOT/scripts/frontend-node.sh" node \
     "$ROOT/scripts/perf/study-thread-bootstrap/serve.mjs" \
-    --dist "$dist" --port "$UI_PORT" --api-port "$BACKEND_PORT" >"$log" 2>&1 &
+    --dist "$dist" --port "$UI_PORT" --api-port "$BACKEND_PORT" >>"$log" 2>&1 &
   PIDS+=("$!")
   wait_for_url "$UI_URL/" "$!" "static server for $dist"
 }
@@ -260,6 +267,8 @@ done
 # --- Summary ---------------------------------------------------------------
 python3 - "$EVIDENCE" "$BASE_REF" "$thread_id" "$PAIRS" "$CANDIDATE_DIST" "$BASE_DIST" <<'PY'
 import json
+import math
+import os
 import statistics
 import sys
 from pathlib import Path
@@ -276,7 +285,12 @@ def load(side, flow="direct"):
     runs = []
     for index in range(1, pairs + 1):
         path = evidence / f"{side}-{flow}-{index}.json"
-        runs.append(json.loads(path.read_text()))
+        run = json.loads(path.read_text())
+        if run["threadId"] != thread_id or not run["title"] or not run["dataThreadRevision"]:
+            raise ValueError(f"wrong thread or missing header: {path}")
+        if run["head_tree"] != os.environ["HEAD_TREE"]:
+            raise ValueError(f"mixed candidate trees: {path}")
+        runs.append(run)
     return runs
 
 # The reads the entry bootstrap now answers, named one endpoint at a time so a
@@ -329,10 +343,22 @@ def slowest(run, limit=3):
     rows.sort(key=lambda r: r["durationMs"], reverse=True)
     return [{"path": r["path"], "durationMs": r["durationMs"]} for r in rows[:limit]]
 
+def diagnostics(runs, timing):
+    values = sorted(run[timing] for run in runs)
+    return {
+        timing + "P95": values[math.ceil(0.95 * len(values)) - 1],
+        "httpErrors": sum(len(run["httpErrors"]) for run in runs),
+        "networkErrors": sum(len(run["networkErrors"]) for run in runs),
+        "pageErrorCount": sum(len(run["pageErrors"]) for run in runs),
+    }
+
+
 summary = {}
 for side in ("candidate", "baseline"):
     runs = load(side, "direct")
     summary[side] = {
+        **diagnostics(runs, "visibleMs"),
+        "viewBodyMs": median([run["viewBodyMs"] for run in runs]),
         "runs": len(runs),
         "requests": median([run["totals"]["requests"] for run in runs]),
         "reads": median([run["totals"]["reads"] for run in runs]),
@@ -371,6 +397,8 @@ click = {}
 for side in ("candidate", "baseline"):
     runs = load(side, "click")
     click[side] = {
+        **diagnostics(runs, "clickToUsableMs"),
+        "clickToViewBodyMs": median([run["clickToViewBodyMs"] for run in runs]),
         "runs": len(runs),
         "requests": median([run["totals"]["requests"] for run in runs]),
         "bytes": median([run["totals"]["bytes"] for run in runs]),
@@ -398,6 +426,7 @@ def drop(baseline, candidate):
 
 result = {
     "schemaVersion": 1,
+    "head_tree": os.environ["HEAD_TREE"],
     "issue": 1226,
     "baseRef": base_ref,
     "threadId": thread_id,

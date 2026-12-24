@@ -1,25 +1,11 @@
 """One read-only bootstrap for opening a study thread (#1226).
 
-This is the read the first screen waits for, and it is deliberately the smallest
-one that can paint: the thread bundle, and nothing else. The bundle is what the
-header, the problem statement and the workbench's default view are built from.
+The bundle already consults the explainer cache to identify the practice
+target. A checked miss can also answer the opening pane. On a hit only the
+pane requests the full explanation.
 
-Everything else the workbench wants is answered elsewhere, by the module that
-owns it. The explainer is read by the pane that renders it, on mount, exactly as
-before: putting it in this payload made the first paint wait for a read that used
-to run beside it. The released chapter, the transcript, the practice pack, the
-source reading, the sealed Objective, the thread list and the coach preview are
-answered by ``study_thread_entry_reads.read_study_thread_entry_extras``, after
-the first screen is readable.
-
-This module composes the reads that already have owners. It writes nothing,
-calls no model, and decides no learning rule of its own. Read order never
-matters: the payload is a snapshot, and the thread's revision is checked again
-before returning.
-
-Two reads are deliberately not here because they belong to other slices: the
-Agent capability / desktop config status pair (#1227) and explainer generation
-(#1228).
+The workbench requests auxiliary facts after paint. Model readiness stays
+with the application shell. This read never generates an explanation.
 """
 from __future__ import annotations
 
@@ -73,11 +59,16 @@ def read_study_thread_bootstrap(
         db_path=db_path,
         checkpoint_limit=checkpoint_limit,
         now=now,
+        check_explainer_model=True,
     )
+    miss = bundle.pop("explainerMiss", None)
     revision = int(bundle["thread"]["revision"])
     _assert_revision(identifier, revision, db_path=db_path)
-    return {
+    result = {
         "threadId": identifier,
         "threadRevision": revision,
         "bundle": bundle,
     }
+    if miss is not None:
+        result["explainerMiss"] = miss
+    return result

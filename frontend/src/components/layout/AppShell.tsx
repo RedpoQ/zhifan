@@ -16,7 +16,7 @@ import { WorkspaceArea } from '@/components/layout/WorkspaceArea'
 import { SettingsLayout } from '@/components/settings/layout/SettingsLayout'
 import { TabStrip } from '@/components/workspace-host/TabStrip'
 import { bindEntryReadScope, unbindEntryReadScope } from '@/lib/clients/thread-read-seed'
-import { DEFAULT_SHELL_THREAD_LIMIT, getStudyThreadEntryExtras } from '@/lib/clients/study-threads'
+import { DEFAULT_SHELL_THREAD_LIMIT, getStudyThreadBootstrap, getStudyThreadEntryExtras } from '@/lib/clients/study-threads'
 import { hoistsTabStrip } from '@/lib/chrome/topbar-tabs'
 import { noteShellRouteFamily } from '@/lib/chrome/shell-route'
 import { studyThreadIdFromPath } from '@/lib/routes'
@@ -124,6 +124,7 @@ export function AppShell() {
   if (routeThreadId) {
     bindEntryReadScope({
       threadId: routeThreadId,
+      deferUntilPaint: true,
       threadLimit: DEFAULT_SHELL_THREAD_LIMIT,
       ensureExtras: () =>
         getStudyThreadEntryExtras(routeThreadId, { threadLimit: DEFAULT_SHELL_THREAD_LIMIT }),
@@ -133,8 +134,12 @@ export function AppShell() {
   // Releasing belongs to an effect: it only has to run before the next page's
   // readers ask, and the binding itself already replaced one thread with another.
   useEffect(() => {
-    if (routeThreadId) return
-    unbindEntryReadScope()
+    if (!routeThreadId) {
+      unbindEntryReadScope()
+      return
+    }
+    // Start the page's single-flight read while its route chunk loads.
+    void getStudyThreadBootstrap(routeThreadId).catch(() => {})
   }, [routeThreadId])
 
   useRouteScrollReset(mainRef, pathname)

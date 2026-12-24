@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentSession } from '@/lib/agent/session-store'
-import { resetStudyThreadBootstrapForTests } from '@/lib/clients/study-threads'
+import { getStudyThreadEntryExtras, resetStudyThreadBootstrapForTests } from '@/lib/clients/study-threads'
+import { bindEntryReadScope, unbindEntryReadScope } from '@/lib/clients/thread-read-seed'
 import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
@@ -69,36 +70,6 @@ const BOOTSTRAP = {
   threadId: THREAD_ID,
   threadRevision: 3,
   bundle: BUNDLE,
-  explainer: {
-    status: 'ready',
-    response: {
-      status: 'cached',
-      complexity: 'static_card',
-      provenance: 'model',
-      materialScope: 'material',
-      artifact: {
-        artifactId: 'artifact-explainer',
-        kind: 'lesson',
-        title: '网络分层',
-        rendererKind: 'static_card',
-        schemaVersion: 1,
-        catalogVersion: 1,
-        raw: '',
-        document: {
-          kind: 'static_card',
-          complexity: 'static_card',
-          materialScope: 'material',
-          title: '网络分层',
-          summaryMarkdown: '每一层只依赖下一层提供的服务。',
-          steps: [{ label: '分层', text: '网络分层把通信问题拆成若干层。', page: null }],
-          fallbackBlocks: [],
-          provenance: 'model',
-        },
-        sources: [{ kind: 'study_thread', id: THREAD_ID }],
-        ephemeral: false,
-      },
-    },
-  },
 }
 
 const EXPLAINER_RESPONSE = {
@@ -308,11 +279,13 @@ function renderPage() {
 
 describe('StudyThreadPage bootstrap read path', () => {
   const requests: string[] = []
+  let capability: Promise<Response> | undefined
   let bootstrapBody: unknown = BOOTSTRAP
   let extrasBody: unknown = EXTRAS
 
   beforeEach(() => {
     requests.length = 0
+    capability = undefined
     bootstrapBody = BOOTSTRAP
     extrasBody = EXTRAS
     localStorage.clear()
@@ -338,6 +311,7 @@ describe('StudyThreadPage bootstrap read path', () => {
           return jsonResponse(extrasBody)
         }
         if (url.pathname === '/api/agent/capability') {
+          if (capability) return capability
           return jsonResponse({
             runtime_ready: true,
             profile_ready: true,
@@ -405,7 +379,41 @@ describe('StudyThreadPage bootstrap read path', () => {
   })
 
   afterEach(() => {
+    unbindEntryReadScope()
     vi.unstubAllGlobals()
+  })
+
+  it('keeps the checked miss when capability arrives after the thread', async () => {
+    let resolve!: (response: Response) => void
+    capability = new Promise((done) => { resolve = done })
+    bindEntryReadScope({
+      threadId: THREAD_ID,
+      threadLimit: 20,
+      deferUntilPaint: true,
+      ensureExtras: () => getStudyThreadEntryExtras(THREAD_ID),
+    })
+    bootstrapBody = {
+      ...BOOTSTRAP,
+      bundle: { ...BUNDLE, explainerState: null },
+      explainerMiss: {
+        status: 'model_unavailable',
+        error: { code: 'MODEL_NOT_CONFIGURED', reason: 'no_profile', message: '还没有可用的模型' },
+      },
+    }
+    renderPage()
+    await screen.findByTestId('release-badge')
+    await act(async () => {
+      resolve(jsonResponse({
+        runtime_ready: false, profile_ready: false, credential_configured: false,
+        authentication_ready: false, reason: 'no_runtime',
+      }))
+      await capability
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('model-guidance')).toHaveAttribute('data-model-reason', 'no_profile')
+    })
+    expect(requests.some((path) => path.startsWith('/api/artifacts/explainers'))).toBe(false)
+    expect(requests.filter((path) => path.includes('/entry-extras'))).toHaveLength(1)
   })
 
   it('opens every workbench view from the lightweight entry reads without legacy reads', async () => {
@@ -470,9 +478,9 @@ describe('StudyThreadPage bootstrap read path', () => {
     renderPage()
     await screen.findByTestId('workbench-view-quiz')
     fireEvent.click(await screen.findByRole('tab', { name: /巩固测验/ }))
-    expect(await screen.findByTestId('thread-objective-section')).toHaveTextContent(
-      '能说出每一层的职责',
-    )
+    await waitFor(() => {
+      expect(screen.getByTestId('thread-objective-section')).toHaveTextContent('能说出每一层的职责')
+    })
     await waitFor(() => {
       expect(requests.filter((path) => path.includes('/bootstrap'))).toHaveLength(1)
       expect(requests.filter((path) => path.includes('/entry-extras'))).toHaveLength(1)

@@ -1,11 +1,8 @@
 """#1226: two reads split by when the workbench needs them.
 
-The first-screen read answers the thread bundle; everything else the workbench
-wants - the explainer, the released chapter, the practice pack, the source
-reading, the sealed Objective, the thread list, the layout snapshot, the
-transcript and the coach preview - is answered by the auxiliary projection after
-the first screen is readable. The explainer is in neither: it is read by the pane
-that renders it, on mount, which is where it was before this issue.
+The first read returns a thread bundle and, on a checked cache miss, the
+explainer owner's verdict. Only the pane downloads a saved explanation.
+Auxiliary facts arrive after the first screen.
 
 Neither read writes rows or needs a model. Existing endpoints remain the source
 of each fact, and these tests compare each payload field by field against them.
@@ -13,6 +10,7 @@ of each fact, and these tests compare each payload field by field against them.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -24,7 +22,7 @@ from app.services import (
     model_access,
     study_thread_service,
 )
-from app.services.study_thread_common import StudyThreadError
+from app.services.agent import learning_context as agent_learning_context
 from app.storage import database
 from tests.support.database_bytes import checkpointed_bytes
 
@@ -200,12 +198,7 @@ def _get(client: TestClient, path: str) -> dict:
 def test_bootstrap_answers_the_first_screen_without_model_and_without_writes(
     client: TestClient, isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The first-screen read carries the bundle and nothing else.
-
-    It must not read the facts that are answered after first paint: doing so is
-    what made the entry slower than the reads it replaced. The explainer is
-    deliberately in neither payload - its pane reads it on mount (#1226).
-    """
+    """A failed model check cannot block the thread or change its bundle."""
     _refuse_model(monkeypatch)
     thread_id = _create_thread(client)
 
@@ -219,12 +212,9 @@ def test_bootstrap_answers_the_first_screen_without_model_and_without_writes(
     assert data["threadId"] == thread_id
     assert data["threadRevision"] == 1
     assert data["bundle"] == _get(client, f"/api/study-threads/{thread_id}")
-    assert data.keys() == {"threadId", "threadRevision", "bundle"}
+    assert data.keys() == {"threadId", "threadRevision", "bundle", "explainerMiss"}
+    assert data["explainerMiss"]["error"]["reason"] == "no_profile"
 
-    # Neither the explainer nor any other auxiliary fact is here. The explainer is
-    # read by the pane that renders it, on mount, which is where it was before this
-    # issue: carrying it here made the first paint wait for a read that used to run
-    # beside it (#1226).
     for absent in (
         "explainer",
         "release",
@@ -245,13 +235,55 @@ def test_bootstrap_answers_the_first_screen_without_model_and_without_writes(
         assert absent not in data, absent
 
 
+def test_bootstrap_reuses_the_explainer_miss_without_a_second_lookup(
+    client: TestClient, isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread_id, _, _ = _open_source_thread(client)
+    _refuse_model(monkeypatch)
+    original = explainer.get_unit_explanation
+    calls = []
+
+    def counted(**kwargs):
+        calls.append(kwargs)
+        return original(**kwargs)
+
+    monkeypatch.setattr(explainer, "get_unit_explanation", counted)
+    before = checkpointed_bytes(isolated)
+    data = _get(client, f"/api/study-threads/{thread_id}/bootstrap")
+    assert before == checkpointed_bytes(isolated)
+    assert len(calls) == 1
+    assert data["explainerMiss"] == {
+        "status": "model_unavailable",
+        "error": model_access.ModelUnavailable("no_profile").body(),
+    }
+    assert "explainer" not in data
+    assert data["bundle"] == _get(client, f"/api/study-threads/{thread_id}")
+
+
+def test_bootstrap_distinguishes_a_checked_miss_from_a_binding_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread_id, _, _ = _open_source_thread(client)
+    path = f"/api/study-threads/{thread_id}/bootstrap"
+    monkeypatch.setattr(model_access, "require_client", lambda: (object(), "unused"))
+    assert _get(client, path)["explainerMiss"] == {"status": "missing"}
+
+    def stale(**_kwargs):
+        raise explainer.ExplainerError("SCOPE_SUPERSEDED", "来源已失效", 409)
+
+    monkeypatch.setattr(explainer, "get_unit_explanation", stale)
+    assert "explainerMiss" not in _get(client, path)
+
+
 def test_entry_extras_carry_each_owner_read_on_a_source_thread(
     client: TestClient, isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     thread_id, document_id, unit_id = _open_source_thread(client)
 
     model = _ScriptedModel(EXPLANATION)
-    monkeypatch.setattr(model_access, "require_client", lambda **_kwargs: (model, "fake"))
+    monkeypatch.setattr(
+        model_access, "require_client", lambda **_kwargs: (model, "fake")
+    )
     generated = explainer.get_or_generate_unit_explanation(
         study_thread_id=thread_id, db_path=isolated
     )
@@ -259,7 +291,7 @@ def test_entry_extras_carry_each_owner_read_on_a_source_thread(
     monkeypatch.setattr(
         study_thread_service,
         "_pack_model_generation",
-        lambda snapshot, **kwargs: json.loads(json.dumps(PACK)),
+        lambda _snapshot, **_kwargs: json.loads(json.dumps(PACK)),
     )
     packed = study_thread_service.generate_structured_practice_pack(
         thread_id, db_path=isolated
@@ -280,6 +312,8 @@ def test_entry_extras_carry_each_owner_read_on_a_source_thread(
     after = checkpointed_bytes(isolated)
     assert extras.status_code == 200, extras.text
     assert bootstrap.status_code == 200, bootstrap.text
+    assert "explainerMiss" not in bootstrap.json()
+    assert "explainer" not in bootstrap.json()
     assert before == after
     data = extras.json()
 
@@ -337,6 +371,14 @@ def test_entry_extras_carry_the_shell_reads_they_replace(
     of the workbench stays readable either way.
     """
 
+    del wired_agent
+    class FrozenDateTime:
+        @classmethod
+        def now(cls, tz=None):
+            del tz
+            return datetime.fromisoformat(FIXED_NOW)
+
+    monkeypatch.setattr(agent_learning_context, "datetime", FrozenDateTime)
     thread_id = _create_thread(client)
     data = _get(client, f"/api/study-threads/{thread_id}/entry-extras")
     bundle = _get(client, f"/api/study-threads/{thread_id}")
