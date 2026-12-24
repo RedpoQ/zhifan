@@ -83,6 +83,11 @@ def generate(
 
     ``parse`` is passed in so this module needs no knowledge of the response
     schema, and so a failed parse surfaces exactly as the service defines it.
+
+    The client decides the transport shape, not this function: a caller that has
+    a watching attempt gets one that reads a streamed reply
+    (:func:`app.services.model_access.client_for_attempt`), and every other caller
+    gets the plain JSON client (#1230).
     """
     try:
         raw = client.answer_with_context(

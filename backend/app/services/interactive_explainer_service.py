@@ -871,7 +871,7 @@ def _call_model(
     no_material = binding.get("materialScope") == MATERIAL_SCOPE_NONE
     thread = binding.get("thread")
     conversation = thread.get("conversation_id") if isinstance(thread, Mapping) else None
-    client, _provider = model_access.require_client(conversation_id=conversation)
+    client, _provider = model_access.client_for_attempt(conversation_id=conversation)
     context = _no_material_context(binding) if no_material else _model_context(
         binding["unit"], db_path=db_path
     )

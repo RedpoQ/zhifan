@@ -44,6 +44,19 @@ export interface ExplainerSession {
   finishedAt: string | null
 }
 
+/**
+ * 生成中可以先读到的第一段正文（#1230）。
+ *
+ * 只有两个字段，而且永远是正文的前缀：`title` 是模型已经写完的标题，`text` 是
+ * 已经成型、可以展示的正文段落。它不是讲解的投影——没有 artifact、没有来源、
+ * 没有 `complete` 标记；「这次生成结束了没有」只由会话的 `state` 回答，两处判断
+ * 会漂。取消、失败、发布之后它一律变成 `null`，已发布的正文仍从讲解读接口拿。
+ */
+export interface ExplainerPreview {
+  title: string
+  text: string
+}
+
 export interface ExplainerSessionTarget {
   learningUnitId?: string
   studyThreadId?: string
@@ -170,6 +183,57 @@ export async function cancelExplainerSession(
   return parse<ExplainerSession>(response, '取消讲解生成')
 }
 
+/**
+ * 读一次生成中的预览。
+ *
+ * 一条只读请求：不发起生成、不写库、不调用模型。会话已经收敛时后端回答
+ * `preview: null`——那时该读的是已发布的讲解，而不是一段还在长出来的文字。
+ */
+export async function readExplainerPreview(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<ExplainerPreview | null> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `${BASE}/${encodeURIComponent(sessionId)}/preview`,
+    ...(signal ? { signal } : {}),
+  })
+  const body = parse<{ preview?: ExplainerPreview | null }>(response, '读取讲解预览')
+  const preview = body.preview
+  if (!preview || typeof preview.text !== 'string' || !preview.text) return null
+  return { title: typeof preview.title === 'string' ? preview.title : '', text: preview.text }
+}
+
+/**
+ * 一拍：会话与它的预览来自同一个响应。
+ *
+ * 预览路由回答的是 `{...session, preview}`，所以把 `state` 与正文拆开读没有意义：
+ * 拆开之后两次请求之间会话可能已经收敛，正文就落在了一个已经结束的会话上。
+ */
+async function readSessionWithPreview(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<{ session: ExplainerSession; preview: ExplainerPreview | null }> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `${BASE}/${encodeURIComponent(sessionId)}/preview`,
+    ...(signal ? { signal } : {}),
+  })
+  if (response.status !== 200) {
+    return { session: await getExplainerSession(sessionId, signal), preview: null }
+  }
+  const body = parse<ExplainerSession & { preview?: ExplainerPreview | null }>(
+    response,
+    '读取讲解预览',
+  )
+  const { preview, ...session } = body
+  const usable =
+    preview && typeof preview.text === 'string' && preview.text
+      ? { title: typeof preview.title === 'string' ? preview.title : '', text: preview.text }
+      : null
+  return { session: session as ExplainerSession, preview: usable }
+}
+
 /** 会话已收敛（不会再变）的判定：只有 `running` 还会前进。 */
 export function isSettledSession(session: ExplainerSession): boolean {
   return session.state !== 'running'
@@ -194,20 +258,34 @@ export function isUnproductiveSession(session: ExplainerSession): boolean {
  *
  * 用递归 `setTimeout` 而不是 `setInterval`：一个慢响应的轮询不该在返回时立刻
  * 再叠一个在飞的请求。`signal` 中止后不再发起新请求，也不回调。
+ *
+ * 给了 `onPreview` 时**只读预览路由**：它已经带着完整会话（`state` 是其中的
+ * 字段），所以一次请求既回答「结束了没有」又给出这一拍该显示的正文。以前是
+ * 每拍读两次（会话 + 预览）并把预览读挂起成 promise 收尾时再 `await`，那样
+ * 一个慢预览能把正式完成拖上几十秒，而且两次读之间会话可能已经收敛。
+ *
+ * 预览路由读失败时退回读会话：预览是锦上添花，不该成为「读不到状态」的理由。
+ * 这条回退只影响这一拍，会话与预览都由同一个响应决定，所以不存在两拍交错把
+ * 旧正文写回去的窗口。
  */
 export async function pollExplainerSession(
   sessionId: string,
   handlers: {
     onTick: (session: ExplainerSession) => void
+    onPreview?: (preview: ExplainerPreview | null) => void
     signal?: AbortSignal
     intervalMs?: number
   },
 ): Promise<ExplainerSession> {
   const interval = handlers.intervalMs ?? EXPLAINER_SESSION_POLL_MS
+  const withPreview = handlers.onPreview !== undefined
   for (;;) {
     if (handlers.signal?.aborted) throw new DOMException('轮询已取消。', 'AbortError')
-    const session = await getExplainerSession(sessionId, handlers.signal)
+    const { session, preview } = withPreview
+      ? await readSessionWithPreview(sessionId, handlers.signal)
+      : { session: await getExplainerSession(sessionId, handlers.signal), preview: null }
     handlers.onTick(session)
+    handlers.onPreview?.(preview)
     if (isSettledSession(session)) return session
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {

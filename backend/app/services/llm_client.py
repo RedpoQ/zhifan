@@ -2,6 +2,18 @@
 
 保留 LLMClient Protocol / LLMClientError / NotConfiguredLLMClient。
 新增 DeepSeekClient 及细分错误类型。
+
+A client built with ``stream=True`` asks for an event stream and follows it
+fragment by fragment (``on_fragment``), which is what lets a long generation show
+its first sentences before it ends. A client built without it sends the plain
+JSON request it always sent, and that is the default: the shape is the caller's
+declaration, not a global switch.
+
+Which shape a reply arrives in is still the endpoint's decision. An endpoint that
+ignores ``stream: true`` answers with one JSON body, and the client reads *that*
+from the same single request - it never sends a second request to find out, and a
+refused or failed call is an error, not a retry. That keeps "one action, one
+completion" true no matter which shape came back.
 """
 
 from __future__ import annotations
@@ -12,7 +24,7 @@ import os
 import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 import httpx
 
@@ -233,7 +245,28 @@ def _token_usage(raw: object) -> dict[str, int] | None:
 
 
 class DeepSeekClient:
-    """DeepSeek API 客户端，实现 LLMClient Protocol。"""
+    """DeepSeek API 客户端，实现 LLMClient Protocol。
+
+    The three optional seams are each one caller's declaration, never a global
+    switch:
+
+    * ``stream`` asks for an event stream. ``None`` means "the plain JSON shape",
+      so a client built without it behaves exactly as it did before #1230;
+    * ``on_fragment`` receives the reply's text as it arrives, fragment by
+      fragment, and carries *text and nothing else*. What a caller accumulates
+      from those fragments is the caller's business, which is what lets the next
+      streamed action (#1231) reuse this seam instead of adding a second one;
+    * ``http_client_factory`` builds one attempt's transport. Production leaves it
+      unset and this client owns the timeout; a caller that must supply its own
+      transport (an isolated baseline, a probe with a stub) hands the factory over
+      instead of patching ``httpx``, so the streaming rules stay exercised.
+
+    ``on_reply_start`` is called before each attempt sends anything. One client can
+    serve several calls - the explainer retries inside one session - and each call
+    receives a *different* reply, so the place that accumulates fragments must be
+    emptied here rather than by every caller remembering to. A sink left holding
+    the refused reply's sentences would show them beside the retry's.
+    """
 
     def __init__(
         self,
@@ -249,6 +282,9 @@ class DeepSeekClient:
         response_format: str | None = None,
         conversation_id: str | None = None,
         on_settled: Callable[..., None] | None = None,
+        on_fragment: Callable[[str], None] | None = None,
+        on_reply_start: Callable[[], None] | None = None,
+        http_client_factory: Callable[..., Any] | None = None,
     ) -> None:
         if not api_key or not api_key.strip():
             raise LLMConfigurationError("DeepSeek API Key 不能为空。")
@@ -275,6 +311,9 @@ class DeepSeekClient:
         #: usage); ``None`` before an attempt runs or after one fails to reply.
         self.last_response_metadata: dict | None = None
         self._on_settled: Callable[..., None] | None = on_settled
+        self._on_fragment: Callable[[str], None] | None = on_fragment
+        self._on_reply_start = on_reply_start
+        self._http_client_factory = http_client_factory
 
     # ------------------------------------------------------------------
     # answer_with_context
@@ -304,6 +343,7 @@ class DeepSeekClient:
         """
         started_at = datetime.now(UTC)
         started = time.monotonic()
+        _emit_reply_start(self._on_reply_start)
         try:
             result = self._attempt(
                 question=question, context=context, budget=budget, system=system
@@ -382,22 +422,38 @@ class DeepSeekClient:
     ) -> str:
         """One prepared request, sent and parsed; raises the client's own errors."""
         url = f"{self._base_url}/chat/completions"
-
-        # ``last_response_metadata`` describes the attempt that is running now; a
-        # caller must not read the previous attempt's facts after a failure.
-        self.last_response_metadata = None
-
-        # 哪些端点需要哪个固定请求头、以及头上取哪个值，都归 provider_headers（#512：
-        # opencode.ai 缺 ``x-opencode-session`` 会被上游 400 拒绝）。这里只把调用方
-        # 所在的对话交过去（#520）：有对话就按对话计费，没有就用进程内稳定的默认 id，
-        # 与 DSH run 路径同一条规则。
+        payload = self._payload(
+            question=question, context=context, budget=budget, system=system
+        )
+        if _is_debug_payload_enabled():
+            print("llm_payload_debug:")
+            print(_sanitize_payload_for_debug(payload))
         headers = request_headers(
             self._base_url,
             api_key=self._api_key,
             session_id=self._conversation_id,
             headers={"Content-Type": "application/json"},
         )
+        if payload["stream"]:
+            return self._attempt_streaming(url, headers, payload, budget)
+        return self._attempt_blocking(url, headers, payload, budget)
 
+    def _http_client(self, timeout_seconds: float) -> Any:
+        """The transport one attempt uses; the timeout is the action's budget."""
+        timeout = httpx.Timeout(timeout_seconds)
+        if self._http_client_factory is not None:
+            return self._http_client_factory(timeout=timeout)
+        return httpx.Client(timeout=timeout)
+
+    def _payload(
+        self,
+        *,
+        question: str,
+        context: str,
+        budget: Budget,
+        system: str | None,
+    ) -> dict:
+        """The request body for one attempt, including the action's budget."""
         payload: dict = {
             "model": self._model,
             "messages": [
@@ -411,63 +467,157 @@ class DeepSeekClient:
             ],
             "temperature": self._temperature,
         }
-
-        # stream: 显式配置时覆盖默认（MiMo 需要 false）
-        if self._stream is not None:
-            payload["stream"] = self._stream
-        else:
-            payload["stream"] = False
-
-        # The action's declared completion budget, under the key this provider
-        # accepts. ``max_completion_tokens`` wins because MiMo rejects
-        # ``max_tokens``; the number is the same either way (#527).
+        payload["stream"] = bool(self._stream)
+        if self._stream:
+            payload["stream_options"] = {"include_usage": True}
         if self._max_completion_tokens_key:
             payload["max_completion_tokens"] = budget.max_tokens
         else:
             payload["max_tokens"] = budget.max_tokens
-
-        # thinking: 仅在显式配置时发送（MiMo / OpenAI-compatible）
         if self._thinking is not None:
             payload["thinking"] = {"type": self._thinking}
-
-        # top_p: 仅在显式配置时发送（MiMo / OpenAI-compatible）
         if self._top_p is not None:
             payload["top_p"] = self._top_p
-
-        # response_format: 仅在显式配置时发送（MiMo / OpenAI-compatible）
         if self._response_format is not None:
             payload["response_format"] = {"type": self._response_format}
+        return payload
 
-        # debug payload 摘要（不泄露 key / messages）
-        if _is_debug_payload_enabled():
-            print("llm_payload_debug:")
-            print(_sanitize_payload_for_debug(payload))
-
+    def _attempt_blocking(
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        payload: Mapping[str, Any],
+        budget: Budget,
+    ) -> str:
+        """One request read as a single JSON reply (the declared ``stream: false``)."""
+        self.last_response_metadata = None
         try:
-            response = httpx.Client(
-                timeout=httpx.Timeout(budget.timeout_seconds)
-            ).post(url, headers=headers, json=payload)
+            response = self._http_client(budget.timeout_seconds).post(
+                url, headers=dict(headers), json=dict(payload)
+            )
         except httpx.TimeoutException as exc:
             raise LLMTimeoutError("请求超时。") from exc
         except httpx.RequestError as exc:
             raise LLMRequestError("Provider 请求异常。") from exc
+        _raise_for_status(response.status_code)
+        body = response.text or response.content.decode("utf-8", "replace")
+        return self._read_reply(_decode_json(body))
 
-        if response.status_code >= 400:
-            raise LLMRequestError(
-                f"HTTP {response.status_code}：Provider 请求失败。",
-                position=model_call_record.POSITION_HTTP,
-                http_status=response.status_code,
-            )
+    def _attempt_streaming(
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        payload: Mapping[str, Any],
+        budget: Budget,
+    ) -> str:
+        """One request, read either as an event stream or as one JSON body.
 
-        # 解析响应
+        Which one arrives is the endpoint's decision; a provider that ignores
+        ``stream: true`` answers with the ordinary body, and reading it here is
+        what keeps that provider working without a second request.
+        """
+        self.last_response_metadata = None
+        status = 0
         try:
-            data = response.json()
-        except (json.JSONDecodeError, ValueError) as exc:
-            raise LLMResponseError(
-                f"响应不是合法 JSON：{exc}",
-                position=model_call_record.POSITION_RESPONSE,
-            ) from exc
+            with self._http_client(budget.timeout_seconds) as client, client.stream(
+                "POST", url, headers=dict(headers), json=dict(payload)
+            ) as response:
+                status = response.status_code
+                if status >= 400:
+                    response.read()
+                else:
+                    content_type = response.headers.get("content-type", "")
+                    if "text/event-stream" not in content_type:
+                        body = response.read().decode("utf-8", "replace")
+                        return self._read_reply(_decode_json(body))
+                    return self._read_event_stream(response)
+        except httpx.TimeoutException as exc:
+            raise LLMTimeoutError("请求超时。") from exc
+        except httpx.RequestError as exc:
+            raise LLMRequestError("Provider 请求异常。") from exc
+        _raise_for_status(status)
+        raise LLMRequestError(
+            "Provider 没有返回可读响应。",
+            position=model_call_record.POSITION_RESPONSE,
+        )
 
+    def _read_event_stream(self, response: httpx.Response) -> str:
+        """Accumulate the deltas of one event stream into the reply text.
+
+        Fragments are concatenated in the order they arrive, without assuming a
+        fragment is a whole word, a whole line or valid JSON on its own: a
+        provider may split a multi-byte character across two reads, and
+        ``iter_lines`` is where that is already resolved.
+
+        A stream that ends without saying it finished is an error, not a short
+        reply. Partial text handed back as if it were the answer would be read
+        downstream as broken JSON at best, and as a plausible-looking but
+        half-said explanation at worst. Both ``[DONE]`` and a ``finish_reason``
+        count as "finished": a provider may close after the last choice without
+        the sentinel.
+        """
+        parts: list[str] = []
+        finish_reason: str | None = None
+        usage: dict[str, int] | None = None
+        model_id: str | None = None
+        finished = False
+        for line in response.iter_lines():
+            if not line or not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data:
+                continue
+            if data == "[DONE]":
+                finished = True
+                break
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                continue
+            if not isinstance(chunk, Mapping):
+                continue
+            if isinstance(chunk.get("model"), str):
+                model_id = chunk["model"]
+            usage = _token_usage(chunk.get("usage")) or usage
+            choices = chunk.get("choices")
+            if not isinstance(choices, list) or not choices:
+                continue
+            first = choices[0]
+            if not isinstance(first, Mapping):
+                continue
+            if isinstance(first.get("finish_reason"), str):
+                finish_reason = first["finish_reason"]
+                finished = True
+            fragment = _delta_text(first)
+            if fragment:
+                parts.append(fragment)
+                _emit_fragment(self._on_fragment, fragment)
+        self.last_response_metadata = {
+            "modelVersion": None,
+            "responseModelId": model_id,
+            "finishReason": finish_reason,
+            "tokenUsage": usage,
+        }
+        content = "".join(parts)
+        if not finished:
+            raise LLMResponseError(
+                "响应在完成前中断。",
+                position=model_call_record.POSITION_RESPONSE,
+                rule="stream_interrupted",
+            )
+        if not content.strip():
+            raise LLMResponseError(
+                (
+                    f"响应中 content 无效（finish_reason={finish_reason}）。"
+                    if finish_reason is not None
+                    else "响应中 content 无效。"
+                ),
+                position=model_call_record.POSITION_CONTENT,
+            )
+        return content.strip()
+
+    def _read_reply(self, data: Any) -> str:
+        """The reply text of one complete JSON body."""
         if not isinstance(data, dict):
             raise LLMResponseError(
                 "响应顶层必须为 object。", position=model_call_record.POSITION_RESPONSE
@@ -507,5 +657,66 @@ class DeepSeekClient:
                 ),
                 position=model_call_record.POSITION_CONTENT,
             )
-
         return str(content).strip()
+
+
+def _emit_reply_start(sink: Callable[[], None] | None) -> None:
+    """Tell the accumulator a new reply begins; a failure here cannot stop it.
+
+    The reset is bookkeeping about what a *poller* sees, so a caller's broken sink
+    must not turn into a failed model call - and must not leave the previous
+    reply's text standing, which is why the attempt still runs.
+    """
+    if sink is None:
+        return
+    with contextlib.suppress(Exception):
+        sink()
+
+
+def _emit_fragment(sink: Callable[[str], None] | None, fragment: str) -> None:
+    """Hand one fragment over; a broken consumer must not break the reply.
+
+    The sink belongs to the caller, and the reply is the contract: a consumer that
+    raises would otherwise turn a good generation into a failed one, so its
+    failure is swallowed here. Nothing is buffered in its place - the caller that
+    wants the text gets it from the return value as well.
+    """
+    if sink is None:
+        return
+    with contextlib.suppress(Exception):
+        sink(fragment)
+
+
+def _decode_json(body: str) -> Any:
+    try:
+        return json.loads(body)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise LLMResponseError(
+            f"响应不是合法 JSON：{exc}",
+            position=model_call_record.POSITION_RESPONSE,
+        ) from exc
+
+
+def _raise_for_status(status_code: int) -> None:
+    if status_code >= 400:
+        raise LLMRequestError(
+            f"HTTP {status_code}：Provider 请求失败。",
+            position=model_call_record.POSITION_HTTP,
+            http_status=status_code,
+        )
+
+
+def _delta_text(first: Mapping[str, Any]) -> str:
+    """The text one streamed choice carries, in either delta or message shape."""
+    delta = first.get("delta")
+    if isinstance(delta, Mapping):
+        content = delta.get("content")
+        if isinstance(content, str) and content:
+            return content
+        return ""
+    message = first.get("message")
+    if isinstance(message, Mapping):
+        content = message.get("content")
+        if isinstance(content, str) and content:
+            return content
+    return ""

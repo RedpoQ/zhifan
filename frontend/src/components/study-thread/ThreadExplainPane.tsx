@@ -32,7 +32,7 @@ import {
   resumeExplainerGeneration,
   runExplainerGeneration,
 } from '@/lib/study-thread/explainer-generation'
-import type { ExplainerSession } from '@/lib/clients/explainer-sessions'
+import type { ExplainerPreview, ExplainerSession } from '@/lib/clients/explainer-sessions'
 import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import {
@@ -127,6 +127,55 @@ function optionsOfRetry(retry: PaneRetryAction | null): GenerateOptions {
   if (retry === 'force-interactive') return { forceInteractive: true }
   if (retry === 'regenerate') return { regenerate: true }
   return {}
+}
+
+/**
+ * 生成中先读到的第一段正文（#1230）。
+ *
+ * 为什么是纯文本：它来自模型还没写完的 JSON，来源、步骤与图解都还没有经过
+ * 正式校验，所以这里不画任何受信外壳、不挂 iframe、不写进笔记——只有一段
+ * 已经成句的正文，外加「正在写后面的部分」与取消。后端已经把 HTML 标签、
+ * 未闭合结构与未经核对的 `[原文 p.X]` 去掉了，这里不再自己解析一遍。
+ */
+function ExplainerPreviewBlock({
+  preview,
+  onCancelGenerate,
+}: {
+  preview: ExplainerPreview | null
+  onCancelGenerate?: () => void
+}) {
+  if (!preview) return null
+  return (
+    <section
+      aria-label="正在生成的讲解"
+      data-testid="explainer-live-preview"
+      className="mx-auto w-full max-w-[68ch] space-y-2 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] px-4 py-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p role="status" aria-live="polite" className="text-xs text-[var(--secondary)]">
+          正在写后面的部分，下面已经可以读
+        </p>
+        {onCancelGenerate && (
+          <button
+            type="button"
+            data-testid="explainer-live-preview-cancel"
+            onClick={onCancelGenerate}
+            className="rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          >
+            取消
+          </button>
+        )}
+      </div>
+      {preview.title && (
+        <h3 className="text-sm font-semibold text-[var(--ink)]" data-testid="explainer-live-preview-title">
+          {preview.title}
+        </h3>
+      )}
+      <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
+        {preview.text}
+      </p>
+    </section>
+  )
 }
 
 /**
@@ -364,6 +413,10 @@ export function ThreadExplainPane({
   const generating = pane.phase === 'generating'
   const loading = pane.phase === 'loading'
   const paneFailure = pane.failure
+  // 生成中已经可读的第一段正文（#1230）。它只在没有已发布讲解可显示时才画：
+  // 换新版本时旧的正文仍然是这一屏的主内容，预览是「第一次生成」时的填空，
+  // 不是叠加在旧正文上的一段。
+  const preview = pane.preview
   const modelFailure = paneFailure?.kind === 'model' ? paneFailure : null
   const messageFailure = paneFailure?.kind === 'message' ? paneFailure : null
   const modelBlockReason: ModelUnavailableReason | null =
@@ -763,6 +816,10 @@ export function ThreadExplainPane({
         },
         {
           signal: controller.signal,
+          onPreview: (next) => {
+            if (!attemptIsCurrent(attempt.token, thread.id)) return
+            paneContentStore.setExplainerPreview(thread.id, next)
+          },
           onSession: (session) => {
             if (session.sessionId && cancelPendingRef.current === idempotencyKey) {
               // 取消比会话 id 先到：现在 id 有了，按它精确取消那一次。猜「最近
@@ -877,6 +934,10 @@ export function ThreadExplainPane({
       { studyThreadId: thread.id },
       {
         signal: controller.signal,
+        onPreview: (next) => {
+          if (!attemptIsCurrent(attempt.token, thread.id)) return
+          paneContentStore.setExplainerPreview(thread.id, next)
+        },
         onSession: (session) => {
           if (session.state === 'running') {
             setGenerateStartedAt(startedAt)
@@ -1234,6 +1295,11 @@ export function ThreadExplainPane({
           })}
         </div>
       )}
+
+      <ExplainerPreviewBlock
+        preview={generating && !showingSelected ? preview : null}
+        onCancelGenerate={handleCancelGenerate}
+      />
 
       <div
         data-testid={showingSelected ? 'explainer-split-layout' : undefined}

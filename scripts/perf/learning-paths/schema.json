@@ -170,6 +170,18 @@
         "machineLoad": { "$ref": "#/$defs/machineLoad" }
       }
     },
+    "milestoneBlock": {
+      "type": "object",
+      "required": ["runs", "p50Ms", "p95Ms", "minMs", "maxMs", "cacheState"],
+      "properties": {
+        "runs": { "type": "integer", "minimum": 0 },
+        "p50Ms": { "type": "number", "minimum": 0 },
+        "p95Ms": { "type": "number", "minimum": 0 },
+        "minMs": { "type": "number", "minimum": 0 },
+        "maxMs": { "type": "number", "minimum": 0 },
+        "cacheState": { "type": "string" }
+      }
+    },
     "sample": {
       "type": "object",
       "required": [
@@ -211,6 +223,11 @@
         "requestBytes": { "type": "integer", "minimum": 0 },
         "responseBytes": { "type": "integer", "minimum": 0 },
         "error": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "milestones": {
+          "type": "object",
+          "description": "Named moments inside one measured step, in ms after that step started.",
+          "additionalProperties": { "type": "number", "minimum": 0 }
+        },
         "machineLoad": { "$ref": "#/$defs/loadSnapshot" }
       }
     },
@@ -272,6 +289,11 @@
         "samples": {
           "type": "array",
           "items": { "$ref": "#/$defs/sample" }
+        },
+        "milestones": {
+          "type": "object",
+          "description": "Summaries of the named moments recorded inside measured steps.",
+          "additionalProperties": { "$ref": "#/$defs/milestoneBlock" }
         },
         "limitations": {
           "type": "array",
