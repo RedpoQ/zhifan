@@ -26,11 +26,9 @@ from app.services import (
     learning_workspace_projection as workspace_projection,
     learning_workspace_service as workspace,
     practice_pack_session_service as pack_sessions,
-    study_thread_bootstrap,
     study_thread_challenge as challenge,
     study_thread_challenge_projection as challenge_projection,
     study_thread_continuity as continuity,
-    study_thread_entry_reads,
     study_thread_objective,
     study_thread_pack_coach_reveal as coach_reveal,
     study_thread_pack_hint_exposure as hint_exposure,
@@ -375,36 +373,6 @@ def get_study_thread(
         service.get_thread_bundle,
         thread_id,
         checkpoint_limit=checkpoint_limit,
-    )
-
-
-@router.get("/study-threads/{thread_id}/bootstrap")
-def get_study_thread_bootstrap(
-    thread_id: str,
-    checkpoint_limit: int = Query(
-        default=service.DEFAULT_CHECKPOINT_LIMIT, ge=1, le=service.MAX_CHECKPOINT_LIMIT
-    ),
-):
-    return _call(
-        study_thread_bootstrap.read_study_thread_bootstrap,
-        thread_id,
-        checkpoint_limit=checkpoint_limit,
-    )
-
-
-@router.get("/study-threads/{thread_id}/entry-extras")
-def get_study_thread_entry_extras(
-    thread_id: str,
-    thread_limit: int = Query(
-        default=study_thread_entry_reads.DEFAULT_SHELL_THREAD_LIMIT,
-        ge=1,
-        le=service.MAX_LIST_LIMIT,
-    ),
-):
-    return _call(
-        study_thread_entry_reads.read_study_thread_entry_extras,
-        thread_id,
-        thread_limit=thread_limit,
     )
 
 

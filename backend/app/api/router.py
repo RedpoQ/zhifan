@@ -55,6 +55,7 @@ from app.api.release import router as release_router
 from app.api.review_sessions import router as review_sessions_router
 from app.api.review_tasks import router as review_tasks_router
 from app.api.self_tests import router as self_tests_router
+from app.api.study_thread_entry import router as study_thread_entry_router
 from app.api.study_threads import router as study_threads_router
 from app.api.weakness import router as weakness_router
 from app.api.workspaces import router as workspaces_router
@@ -109,6 +110,7 @@ for core_router in (
     artifacts_router,
     coach_reviews_router,
     study_threads_router,
+    study_thread_entry_router,
     objectives_router,
     release_router,
 ):
