@@ -422,20 +422,6 @@ def unlink_note_tag(conn: sqlite3.Connection, *, note_id: str, tag_id: str) -> i
     ).rowcount
 
 
-def clear_note_tag_relations(conn: sqlite3.Connection, note_id: str) -> int:
-    return conn.execute(
-        "DELETE FROM note_tag_relations WHERE note_id = ?;", (note_id,)
-    ).rowcount
-
-
-def count_tag_relations(conn: sqlite3.Connection, tag_id: str) -> int:
-    return int(
-        conn.execute(
-            "SELECT COUNT(*) FROM note_tag_relations WHERE tag_id = ?;", (tag_id,)
-        ).fetchone()[0]
-    )
-
-
 def count_tag_relations_per_tag(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return list(
         conn.execute(
@@ -512,12 +498,6 @@ def unlink_note_goal(conn: sqlite3.Connection, *, note_id: str, goal_id: str) ->
     ).rowcount
 
 
-def clear_note_goal_relations(conn: sqlite3.Connection, note_id: str) -> int:
-    return conn.execute(
-        "DELETE FROM note_goal_relations WHERE note_id = ?;", (note_id,)
-    ).rowcount
-
-
 def list_note_goal_ids(conn: sqlite3.Connection, note_id: str) -> list[str]:
     return [
         row["goal_id"]
@@ -547,19 +527,6 @@ def list_goal_ids_for_notes(
     for row in rows:
         grouped[row["note_id"]].append(row["goal_id"])
     return grouped
-
-
-def count_notes_linked_to_goal(conn: sqlite3.Connection, goal_id: str) -> int:
-    return int(
-        conn.execute(
-            """
-            SELECT COUNT(*) FROM note_goal_relations AS r
-            JOIN notes AS n ON n.id = r.note_id AND n.deleted_at IS NULL
-            WHERE r.goal_id = ?;
-            """,
-            (goal_id,),
-        ).fetchone()[0]
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -823,20 +790,4 @@ def list_backlink_rows(conn: sqlite3.Connection, note_id: str) -> list[sqlite3.R
             """,
             (note_id, note_id),
         ).fetchall()
-    )
-
-
-def count_backlinks(conn: sqlite3.Connection, note_id: str) -> int:
-    return int(
-        conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM note_links AS l
-            JOIN notes AS n ON n.id = l.source_note_id AND n.deleted_at IS NULL
-            WHERE l.target_note_id = ?
-              AND l.source_revision = n.current_revision
-              AND l.source_note_id <> ?;
-            """,
-            (note_id, note_id),
-        ).fetchone()[0]
     )

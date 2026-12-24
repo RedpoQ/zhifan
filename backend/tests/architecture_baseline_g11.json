@@ -17,6 +17,6 @@
   "app/services/review_session_service.py": 1616,
   "app/services/study_thread_service.py": 882,
   "app/storage/database.py": 854,
-  "app/storage/note_repository.py": 842,
+  "app/storage/note_repository.py": 793,
   "app/storage/repositories.py": 884
 }

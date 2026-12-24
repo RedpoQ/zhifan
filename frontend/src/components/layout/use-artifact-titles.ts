@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/clients/agent'
 
@@ -26,16 +26,4 @@ export function useConversationArtifactRefs(conversationId: string | null): read
   }, [conversationId])
 
   return read && read.conversationId === conversationId ? read.refs : NO_REFS
-}
-
-export function useArtifactTitles(conversationId: string | null): Record<string, string> {
-  const refs = useConversationArtifactRefs(conversationId)
-  return useMemo(() => {
-    const titles: Record<string, string> = {}
-    for (const ref of refs) {
-      const title = typeof ref.title === 'string' ? ref.title.trim() : ''
-      if (ref.artifactId && title) titles[ref.artifactId] = title
-    }
-    return titles
-  }, [refs])
 }

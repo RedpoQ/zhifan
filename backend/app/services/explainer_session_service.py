@@ -335,18 +335,8 @@ def run_synchronously(
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """How one attempt ended, in the terms the row and the caller both need.
-
-    Both call paths - the legacy synchronous answer and the background thread -
-    produce this and then consume it, so there is exactly one place that decides
-    "an abandon is a cancel, a model failure is its own code, anything else is
-    ``PROVIDER_UNAVAILABLE``". Two mappings would be two answers to the same
-    question the moment one of them is edited.
-    """
-
     state: str
     result: dict[str, Any] | None
-    error: BaseException | None
     error_code: str | None
     error_message: str | None
 
@@ -358,51 +348,42 @@ def _generate(
     study_thread_id: str | None,
     force_interactive: bool,
     regenerate: bool,
-    scope: write_scope.WriteScope | None,
+    scope: write_scope.WriteScope,
     db_path: Path | str,
 ) -> Outcome:
-    """Run the generation and describe how it ended; never raises.
-
-    ``scope`` is bound for a background attempt, whose abandon flag belongs to this
-    module. The synchronous path passes ``None`` and inherits the transport's scope,
-    so a 499 from the caller still refuses the write (§9.3).
-    """
     from app.services import interactive_explainer_service as explainer, model_access
 
-    def _attempt() -> dict[str, Any]:
-        return explainer.get_or_generate_unit_explanation(
-            learning_unit_id=learning_unit_id,
-            study_thread_id=study_thread_id,
-            force_interactive=force_interactive,
-            regenerate=regenerate,
-            db_path=db_path,
-            settle=lambda conn, view: _settle_completed_in_transaction(
-                conn, session_id=session_id, view=view
-            ),
-        )
-
     try:
-        result = _attempt() if scope is None else _scoped(scope, _attempt)
+        with write_scope.bound_scope(scope):
+            result = explainer.get_or_generate_unit_explanation(
+                learning_unit_id=learning_unit_id,
+                study_thread_id=study_thread_id,
+                force_interactive=force_interactive,
+                regenerate=regenerate,
+                db_path=db_path,
+                settle=lambda conn, view: _settle_completed_in_transaction(
+                    conn, session_id=session_id, view=view
+                ),
+            )
     except write_scope.WriteAbandoned:
         logger.info("explainer session %s was cancelled", session_id)
-        return Outcome("cancelled", None, None, CANCELLED_CODE, CANCELLED_MESSAGE)
+        return Outcome("cancelled", None, CANCELLED_CODE, CANCELLED_MESSAGE)
     except model_access.ModelUnavailable as exc:
         return Outcome(
             "failed",
             None,
-            exc,
             getattr(exc, "code", None),
             getattr(exc, "message", None) or str(exc),
         )
     except explainer.ExplainerError as exc:
         if exc.code == CANCELLED_CODE:
             logger.info("session %s publish was refused by a cancel", session_id)
-            return Outcome("cancelled", None, None, CANCELLED_CODE, CANCELLED_MESSAGE)
-        return Outcome("failed", None, exc, exc.code, str(exc))
+            return Outcome("cancelled", None, CANCELLED_CODE, CANCELLED_MESSAGE)
+        return Outcome("failed", None, exc.code, str(exc))
     except Exception as exc:
         logger.warning("explainer session %s failed: %r", session_id, exc)
-        return Outcome("failed", None, exc, "PROVIDER_UNAVAILABLE", FAILED_MESSAGE)
-    return Outcome("completed", result, None, None, None)
+        return Outcome("failed", None, "PROVIDER_UNAVAILABLE", FAILED_MESSAGE)
+    return Outcome("completed", result, None, None)
 
 
 def _settle_completed_in_transaction(
@@ -426,71 +407,24 @@ def _settle_completed_in_transaction(
     )
 
 
-def _scoped(scope: write_scope.WriteScope, run: Any) -> dict[str, Any]:
-    with write_scope.bound_scope(scope):
-        return run()
-
-
-def _record(
-    *, session_id: str, outcome: Outcome, db_path: Path | str, quiet: bool
-) -> None:
-    """Store this outcome on the session row.
-
-    The synchronous path may raise at the caller, so it uses the strict form; the
-    background thread has nobody to raise at and settles quietly, which is what
-    keeps a row from being left ``running`` with no thread behind it.
-    """
-    def settle(**kwargs: Any) -> None:
-        kwargs.pop("detached", None)
-        if quiet:
-            _settle_quietly(**kwargs)
-        else:
-            _settle(**kwargs)
-        live_reply.registry.close(session_id)
+def _record(*, session_id: str, outcome: Outcome, db_path: Path | str) -> None:
     if outcome.state == "completed" and outcome.result is not None:
-        settle(
+        _settle_quietly(
             session_id=session_id,
             state="completed",
             artifact_id=str(outcome.result["artifact"]["artifactId"]),
             artifact_revision=int(outcome.result["artifact"]["revision"]),
             db_path=db_path,
         )
-        return
-    settle(
-        session_id=session_id,
-        state=outcome.state,
-        error_code=outcome.error_code,
-        error_message=outcome.error_message,
-        db_path=db_path,
-        **({"detached": True} if outcome.state == "cancelled" else {}),
-    )
-
-
-def _run_synchronously(
-    session: dict[str, Any],
-    *,
-    learning_unit_id: str | None,
-    study_thread_id: str | None,
-    force_interactive: bool,
-    regenerate: bool,
-    db_path: Path | str,
-) -> dict[str, Any]:
-    """Generate inline under this session; settle, then answer or re-raise."""
-    session_id = str(session["id"])
-    outcome = _generate(
-        session_id=session_id,
-        learning_unit_id=learning_unit_id,
-        study_thread_id=study_thread_id,
-        force_interactive=force_interactive,
-        regenerate=regenerate,
-        scope=None,
-        db_path=db_path,
-    )
-    _record(session_id=session_id, outcome=outcome, db_path=db_path, quiet=False)
-    if outcome.error is not None:
-        raise outcome.error
-    assert outcome.result is not None
-    return outcome.result
+    else:
+        _settle_quietly(
+            session_id=session_id,
+            state=outcome.state,
+            error_code=outcome.error_code,
+            error_message=outcome.error_message,
+            db_path=db_path,
+        )
+    live_reply.registry.close(session_id)
 
 
 def _running_attempt(session_id: str) -> AbstractContextManager[Any]:
@@ -530,7 +464,7 @@ def _run(
                 scope=scope,
                 db_path=db_path,
             )
-            _record(session_id=session_id, outcome=outcome, db_path=db_path, quiet=True)
+            _record(session_id=session_id, outcome=outcome, db_path=db_path)
         finally:
             with _LIFECYCLE_LOCK:
                 _SCOPES.pop(session_id, None)

@@ -76,15 +76,6 @@ export function formValuesFromProvider(provider: AgentProvider): ProviderFormVal
   }
 }
 
-/** 列表项用「名称 + 域名」区分同名的不同网关/账号；地址不合法时退回原文。 */
-export function providerDomain(baseUrl: string): string {
-  try {
-    return new URL(baseUrl).host || baseUrl
-  } catch {
-    return baseUrl
-  }
-}
-
 /** 行分隔（逗号也认，粘贴常见），去空白、去空行、去重并保留顺序。 */
 export function parseModelIds(text: string): string[] {
   const seen = new Set<string>()
