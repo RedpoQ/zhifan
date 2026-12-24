@@ -251,6 +251,63 @@ def normalize_transfer_item(
     }
 
 
+def normalize_pack_item(raw_item: Mapping[str, Any]) -> dict[str, Any]:
+    """Freeze one admitted pack item, or raise the rule it broke.
+
+    The per-item admission rules - a supported kind, a self-contained stem, and
+    either a judgeable option set (through :func:`_closed_options`) or a short
+    answer's reference - live here and are applied by the pack itself and by its
+    first-question preview (#1231). One rule set means a preview can never show
+    an item the pack would refuse, and a new rule cannot land in only one path.
+
+    Identity is added by :func:`normalize_pack`: the preview reads this shape
+    without ids, because an item that was never published has nothing to submit
+    against.
+    """
+    kind = raw_item.get("kind")
+    if kind not in PACK_KINDS:
+        raise _composition_error("题包包含不受支持的题型，请重新生成。")
+    prompt = str(raw_item.get("prompt") or "").strip()[:MAX_PACK_PROMPT_CHARS]
+    if not prompt or not is_independent_text_stem(
+        question_type="single_choice", stem=prompt
+    ):
+        raise _composition_error(INDEPENDENT_STEM_MESSAGE)
+    item: dict[str, Any] = {
+        "kind": str(kind),
+        "prompt": prompt,
+        "noteTakeaway": _takeaway(raw_item),
+    }
+    if kind == PACK_KIND_SHORT_ANSWER:
+        item["answer"] = _short_answer_reference(raw_item)
+    else:
+        options, _ = _closed_options(kind=str(kind), raw_item=raw_item)
+        item["options"] = options
+    return item
+
+
+def preview_pack_item(raw_item: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The pre-publish preview of one raw pack item, or ``None`` when refused.
+
+    This is the delivered shape minus identity: ``kind``, the stem and each
+    option's ``key``/``label``. Nothing that answers the item leaves the server -
+    not ``isCorrect``, not an option's ``explanation``, not ``noteTakeaway`` (it
+    states the verdict in words) and not a short answer's ``answer`` - so the
+    preview cannot be used as an answer key while the pack is still unpublished.
+    """
+    try:
+        item = normalize_pack_item(raw_item)
+    except StudyThreadError:
+        return None
+    return {
+        "kind": str(item["kind"]),
+        "prompt": str(item["prompt"]),
+        "options": [
+            {"key": str(option["key"]), "label": str(option["label"])}
+            for option in item.get("options") or []
+        ],
+    }
+
+
 def normalize_pack(
     *,
     pack_id: str,
@@ -298,23 +355,14 @@ def normalize_pack(
 
     items: list[dict[str, Any]] = []
     for index, raw_item in enumerate(raw_items, start=1):
-        kind = str(raw_item["kind"])
-        prompt = str(raw_item["prompt"] or "").strip()[:MAX_PACK_PROMPT_CHARS]
-        if not is_independent_text_stem(question_type="single_choice", stem=prompt):
-            raise _composition_error(INDEPENDENT_STEM_MESSAGE)
-        item: dict[str, Any] = {
-            "itemId": f"{pack_id}-item-{index}",
-            "questionId": f"{pack_id}-q-{index}",
-            "kind": kind,
-            "prompt": prompt,
-            "noteTakeaway": _takeaway(raw_item),
-        }
-        if kind == PACK_KIND_SHORT_ANSWER:
-            item["answer"] = _short_answer_reference(raw_item)
-        else:
-            options, _ = _closed_options(kind=kind, raw_item=raw_item)
-            item["options"] = options
-        items.append(item)
+        item = normalize_pack_item(raw_item)
+        items.append(
+            {
+                "itemId": f"{pack_id}-item-{index}",
+                "questionId": f"{pack_id}-q-{index}",
+                **item,
+            }
+        )
     return {
         "packId": pack_id,
         "threadId": thread_id,

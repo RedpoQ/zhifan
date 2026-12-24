@@ -184,6 +184,98 @@ describe('出题会话 client', () => {
     expect(resolution.session.packId).toBe('pack-1')
   })
 
+  it('生成中按预览路由读，一拍同时回答状态与首题', async () => {
+    transport.send
+      .mockResolvedValueOnce(
+        respond(200, {
+          ...session(),
+          preview: {
+            kind: 'true_false',
+            prompt: '两个变量同时变化。',
+            options: [
+              { key: 'true', label: '正确' },
+              { key: 'false', label: '错误' },
+            ],
+          },
+        }),
+      )
+      .mockResolvedValueOnce(respond(200, { ...session({ state: 'completed' }), preview: null }))
+    const previews: unknown[] = []
+
+    const settled = await pollPracticePackSession(THREAD_ID, 'pps_1', {
+      intervalMs: 1,
+      onTick: () => {},
+      onPreview: (preview) => previews.push(preview),
+    })
+
+    expect(transport.send.mock.calls[0][0].path).toBe(
+      '/api/study-threads/thread-1/practice-pack/sessions/pps_1/preview',
+    )
+    expect(previews).toEqual([
+      {
+        kind: 'true_false',
+        prompt: '两个变量同时变化。',
+        options: [
+          { key: 'true', label: '正确' },
+          { key: 'false', label: '错误' },
+        ],
+      },
+      null,
+    ])
+    expect(settled.state).toBe('completed')
+  })
+
+  it('预览只取题干、题型与选项标签，多给的字段不进面板', async () => {
+    transport.send
+      .mockResolvedValueOnce(
+        respond(200, {
+          ...session(),
+          preview: {
+            kind: 'single_choice',
+            prompt: '因果方向是？',
+            options: [
+              { key: 'A', label: '甲导致乙', isCorrect: true, explanation: '箭头同向。' },
+            ],
+            itemId: 'should-not-be-used',
+            noteTakeaway: '甲到乙。',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(respond(200, { ...session({ state: 'completed' }), preview: null }))
+    const previews: unknown[] = []
+
+    await pollPracticePackSession(THREAD_ID, 'pps_1', {
+      intervalMs: 1,
+      onTick: () => {},
+      onPreview: (preview) => previews.push(preview),
+    })
+
+    expect(previews[0]).toEqual({
+      kind: 'single_choice',
+      prompt: '因果方向是？',
+      options: [{ key: 'A', label: '甲导致乙' }],
+    })
+  })
+
+  it('预览读失败时这一拍退回读会话，状态不因此读不到', async () => {
+    transport.send
+      .mockResolvedValueOnce(respond(500, { detail: 'boom' }))
+      .mockResolvedValueOnce(respond(200, session({ state: 'completed', packId: 'pack-1' })))
+    const previews: unknown[] = []
+
+    const settled = await pollPracticePackSession(THREAD_ID, 'pps_1', {
+      intervalMs: 1,
+      onTick: () => {},
+      onPreview: (preview) => previews.push(preview),
+    })
+
+    expect(transport.send.mock.calls[1][0].path).toBe(
+      '/api/study-threads/thread-1/practice-pack/sessions/pps_1',
+    )
+    expect(previews).toEqual([null])
+    expect(settled.state).toBe('completed')
+  })
+
   it('读一个具体会话时按 id 读，便于多窗口各自跟随', async () => {
     transport.send.mockResolvedValue(respond(200, session()))
 

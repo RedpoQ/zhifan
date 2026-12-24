@@ -51,11 +51,54 @@ export interface PracticePackSession {
   finishedAt: string | null
 }
 
+/**
+ * 生成中可以先读到的一道题（#1231）。
+ *
+ * 只有题干、题型与选项标签：没有答案键、没有解析、没有小结，也没有题目身份
+ * （`itemId`/`questionId`），所以它既不能当答案键用，也不能被提交成一次正式
+ * 作答。它是不是「这次出题已经结束」只由会话的 `state` 回答，两处判断会漂。
+ */
+export interface PracticePackPreview {
+  kind: string
+  prompt: string
+  options: { key: string; label: string }[]
+}
+
 /** 轮询节奏，不是上限：一次出题要跑多久由后端预算表说了算。 */
 export const PRACTICE_PACK_SESSION_POLL_MS = 1_000
 
 function base(threadId: string): string {
   return `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/sessions`
+}
+
+/**
+ * 把后端的一道预览题读成面板能画的东西，或 `null`。
+ *
+ * 逐字段取：后端多给一个字段也不会被这里悄悄带进面板。题干为空、形状不对时一律
+ * 当作「还没有可读的题」——一块读不懂的预览不该被画成半道题。
+ */
+function readPreview(block: unknown): PracticePackPreview | null {
+  if (!block || typeof block !== 'object') return null
+  const candidate = block as {
+    kind?: unknown
+    prompt?: unknown
+    options?: unknown
+  }
+  if (typeof candidate.prompt !== 'string' || !candidate.prompt) return null
+  const options: { key: string; label: string }[] = []
+  if (Array.isArray(candidate.options)) {
+    for (const option of candidate.options) {
+      if (!option || typeof option !== 'object') continue
+      const entry = option as { key?: unknown; label?: unknown }
+      if (typeof entry.key !== 'string' || typeof entry.label !== 'string') continue
+      options.push({ key: entry.key, label: entry.label })
+    }
+  }
+  return {
+    kind: typeof candidate.kind === 'string' ? candidate.kind : '',
+    prompt: candidate.prompt,
+    options,
+  }
 }
 
 function readError(response: TransportResponse): Error {
@@ -188,27 +231,61 @@ export function isUnproductivePackSession(session: PracticePackSession): boolean
 }
 
 /**
+ * 一拍：会话与它的预览来自同一个响应。
+ *
+ * 预览路由回答的是 `{...session, preview}`，所以把 `state` 与题干拆开读没有意义：
+ * 拆开之后两次请求之间会话可能已经收敛，一道半截题就落在了一个已经结束的会话上。
+ * 预览读失败时退回读会话：预览是锦上添花，不该成为「读不到状态」的理由。
+ */
+async function readSessionWithPreview(
+  threadId: string,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<{ session: PracticePackSession; preview: PracticePackPreview | null }> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `${base(threadId)}/${encodeURIComponent(sessionId)}/preview`,
+    ...(signal ? { signal } : {}),
+  })
+  if (response.status !== 200) {
+    return { session: await getPracticePackSession(threadId, sessionId, signal), preview: null }
+  }
+  const body = parse<PracticePackSession & { preview?: unknown }>(response, '读取出题预览')
+  const { preview, ...session } = body
+  return { session: session as PracticePackSession, preview: readPreview(preview) }
+}
+
+/**
  * 轮询到会话收敛为止。`onTick` 每一拍都会拿到最新会话（含第一次）。
  *
  * 用递归 `setTimeout` 而不是 `setInterval`：一个慢响应的轮询不该在返回时立刻叠
  * 一个在飞的请求。`signal` 中止后不再发起新请求，也不回调。
+ *
+ * 给了 `onPreview` 时**只读预览路由**：它已经带着完整会话（`state` 是其中的字段），
+ * 所以一次请求既回答「结束了没有」又给出这一拍能先读到的题；不给就只读会话，恢复
+ * 一条刷新后的观察不需要半截模型输出（#1231）。
  */
 export async function pollPracticePackSession(
   threadId: string,
   sessionId: string,
   handlers: {
     onTick: (session: PracticePackSession) => void
+    onPreview?: (preview: PracticePackPreview | null) => void
     signal?: AbortSignal
     intervalMs?: number
   },
 ): Promise<PracticePackSession> {
   const interval = handlers.intervalMs ?? PRACTICE_PACK_SESSION_POLL_MS
+  const withPreview = handlers.onPreview !== undefined
   for (;;) {
     if (handlers.signal?.aborted) {
       throw new DOMException('轮询已取消。', 'AbortError')
     }
-    const session = await getPracticePackSession(threadId, sessionId, handlers.signal)
+    const { session, preview } = withPreview
+      ? await readSessionWithPreview(threadId, sessionId, handlers.signal)
+      : { session: await getPracticePackSession(threadId, sessionId, handlers.signal), preview: null }
     handlers.onTick(session)
+    handlers.onPreview?.(preview)
     if (isSettledPackSession(session)) return session
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
