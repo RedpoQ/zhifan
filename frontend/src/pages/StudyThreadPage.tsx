@@ -30,14 +30,25 @@ import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import { getAgentCapability } from '@/lib/clients/agent'
 import { createNote } from '@/lib/clients/notes'
 import {
+  DEFAULT_SHELL_THREAD_LIMIT,
   getStudyThreadBundle,
+  invalidateStudyThreadBootstrap,
+  getStudyThreadEntryExtras,
   isStudyThreadCode,
   nextIdempotencyKey,
   notifyStudyThreadsChanged,
+  reuseStudyThreadBootstrap,
   updateStudyThread,
+  type StudyThreadBootstrap,
   type StudyThreadBundle,
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
+import { releaseEntryReads } from '@/lib/clients/thread-read-seed'
+import { StudyThreadBootstrapContext } from '@/lib/study-thread/bootstrap-context'
+import {
+  StudyThreadEntryExtrasContext,
+  type StudyThreadEntryExtrasState,
+} from '@/lib/study-thread/entry-extras-context'
 import { THREADS_PATH, studyThreadMapPath, studyThreadPath } from '@/lib/routes'
 import { useModelReadiness } from '@/lib/use-model-readiness'
 import {
@@ -231,6 +242,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   )
 
   const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
+  const [bootstrap, setBootstrap] = useState<StudyThreadBootstrap | null>(null)
+  const [entryExtras, setEntryExtras] = useState<StudyThreadEntryExtrasState>({
+    extras: null,
+    pending: true,
+  })
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -295,7 +311,12 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   // 从设置返回时，即使当前在测验或笔记，也要刷新右栏依赖的上一次模型失败。
   const explainerBlocked = explainerReadFailureReason(paneContent.explain) !== null
   const needsExplainerRead = view === 'model' || explainerBlocked
-  useExplainerCache(needsExplainerRead ? bundle?.thread.id : undefined, true, bundle?.sourceState)
+  useExplainerCache(
+    needsExplainerRead ? bundle?.thread.id : undefined,
+    true,
+    bundle?.sourceState,
+    modelCapabilityLoading,
+  )
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
   /** 划词「记进坑点」之后的确认提示（aria-live），不是持久状态。 */
   const [pitfallNotice, setPitfallNotice] = useState<string | null>(null)
@@ -403,14 +424,17 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   )
 
   const loadBundle = useCallback(
-    async () => {
+    async (options?: { fresh?: boolean }) => {
       if (!threadId) return
       const seq = ++loadSeqRef.current
       setNotFound(false)
       setLoadError(null)
       try {
-        const nextBundle = await getStudyThreadBundle(threadId)
+        const nextBundle = options?.fresh
+          ? await getStudyThreadBundle(threadId, { fresh: true })
+          : await getStudyThreadBundle(threadId)
         if (!mountedRef.current || seq !== loadSeqRef.current) return
+        setBootstrap(reuseStudyThreadBootstrap(threadId, nextBundle.thread.revision))
         applyLoadedBundle(nextBundle)
         await agentSession.bindStudyThread({
           studyThreadId: nextBundle.thread.id,
@@ -432,6 +456,48 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     },
     [threadId, applyLoadedBundle],
   )
+
+  /**
+   * Read this navigation's auxiliary projection (#1226).
+   *
+   * The scope itself is bound by the shell, which renders on every navigation:
+   * the sidebar's thread list and the workspace snapshot are read there, before
+   * a lazily loaded page exists, so binding here would arrive after the race had
+   * already been lost. The page only consumes what the scope resolves and lets
+   * it go on the way out.
+   */
+  useEffect(() => {
+    if (!threadId) return
+    if (loadError || notFound) {
+      releaseEntryReads(threadId)
+      return
+    }
+    if (bundle?.thread.id !== threadId) return
+    const controller = new AbortController()
+    const start = () => {
+      window.cancelAnimationFrame(frame)
+      releaseEntryReads(threadId)
+      const { signal } = controller
+      void getStudyThreadEntryExtras(threadId, { threadLimit: DEFAULT_SHELL_THREAD_LIMIT, signal })
+        .then((extras) => {
+          if (!signal.aborted) setEntryExtras({ extras, pending: false })
+        })
+        .catch(() => {
+          if (!signal.aborted) setEntryExtras({ extras: null, pending: false })
+        })
+    }
+    let timer = window.setTimeout(start, 250)
+    const frame = window.requestAnimationFrame(() => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(start, 0)
+    })
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+      controller.abort()
+      setEntryExtras({ extras: null, pending: true })
+    }
+  }, [threadId, bundle, loadError, notFound])
 
   useEffect(() => {
     mountedRef.current = true
@@ -460,11 +526,14 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   useEffect(() => {
     let active = true
+    let opened = false
     if (threadId) {
       const seq = ++loadSeqRef.current
       getStudyThreadBundle(threadId)
         .then(async (nextBundle) => {
           if (!active || !mountedRef.current || seq !== loadSeqRef.current) return
+          opened = true
+          setBootstrap(reuseStudyThreadBootstrap(threadId, nextBundle.thread.revision))
           applyLoadedBundle(nextBundle)
           setLoading(false)
           await agentSession.bindStudyThread({
@@ -485,6 +554,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     }
     return () => {
       active = false
+      if (opened && threadId) invalidateStudyThreadBootstrap(threadId)
     }
     // 只依赖线程身份：`?tab=` 是纯视图状态，换 tab 不得重读整份 bundle（R-11）。
   }, [threadId, applyLoadedBundle])
@@ -635,7 +705,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       challengeSnapshot: shownChallengeSnapshot,
       onCaptureCheckpoint: openCheckpointComposer,
       onJumpToSourceChunk: jumpToSourceChunk,
-      onRefreshBundle: loadBundle,
+      onRefreshBundle: () => loadBundle({ fresh: true }),
     })
   }, [bundle, shownChallengeSnapshot, loadBundle, openCheckpointComposer, jumpToSourceChunk])
 
@@ -666,7 +736,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       })
       notifyStudyThreadsChanged()
       setEditingMeta(false)
-      await loadBundle()
+      await loadBundle({ fresh: true })
     } catch (reason: unknown) {
       setMetaError(reason instanceof Error ? reason.message : '更新学习信息失败')
     } finally {
@@ -685,7 +755,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       })
       paneContentStore.resetExplainerForSourceChange(bundle.thread.id)
       notifyStudyThreadsChanged()
-      await loadBundle()
+      await loadBundle({ fresh: true })
     } finally {
       setSavingSource(false)
     }
@@ -712,7 +782,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         expectedThreadRevision: bundle.thread.revision,
         noteId: created.note.id,
       })
-      await loadBundle()
+      await loadBundle({ fresh: true })
     } catch (reason: unknown) {
       setRecoverNoteError(reason instanceof Error ? reason.message : '重建并绑定作品笔记失败')
     } finally {
@@ -852,7 +922,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         <section className={`${SURFACE_SECTION} space-y-3 p-6`} role="alert">
           <h1 className="text-lg font-semibold text-[var(--error-text)]">读取学习记录失败</h1>
           <p className="text-sm text-[var(--secondary)]">{loadError ?? '未知错误'}</p>
-          <Button type="button" variant="primary" onClick={() => void loadBundle()}>
+          <Button type="button" variant="primary" onClick={() => void loadBundle({ fresh: true })}>
             重新读取
           </Button>
         </section>
@@ -972,6 +1042,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   )
 
   return (
+    <StudyThreadBootstrapContext.Provider value={bootstrap}>
+    <StudyThreadEntryExtrasContext.Provider value={entryExtras}>
     <div className="flex h-full min-h-0 w-full flex-col bg-[var(--paper)]">
       {topNavSlot ? createPortal(topbarToolbar, topNavSlot) : null}
       {mapOpen && (
@@ -1107,7 +1179,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                       setSourceEditingOpen(false)
                     }
                   }}
-                  onRefreshThread={loadBundle}
+                  onRefreshThread={() => loadBundle({ fresh: true })}
                   inFlightGeneration={bundle.explainerGeneration}
                 />
               </SelectionToolbar>
@@ -1160,7 +1232,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               <ThreadContinuitySection
                 thread={thread}
                 continuity={bundle.continuityState}
-                onRefreshBundle={loadBundle}
+                onRefreshBundle={() => loadBundle({ fresh: true })}
               />
 
               {/* 读完这一节之后自然衔接：直接去视图 2 巩固测验。 */}
@@ -1219,7 +1291,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   })}
                   onSubmitted={({ item, result }) => {
                     if (learningUnitId) notifyUnitReleaseChanged(learningUnitId)
-                    void loadBundle()
+                    void loadBundle({ fresh: true })
                     if (!result.wrongOrHint) return
                     const quote = `${item.prompt}\n${result.noteTakeaway || result.correctExplanation}`.trim()
                     pitfallCandidateStore.propose(thread.id, { origin: 'wrong_answer', quote })
@@ -1230,7 +1302,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   onOpenExplainer={() => selectView('model')}
                   onOpenNote={() => selectView('pitfall')}
                   onContinueLearning={() => selectView('model')}
-                  onRefreshThread={loadBundle}
+                  onRefreshThread={() => loadBundle({ fresh: true })}
                   inFlightGeneration={bundle.practicePackGeneration ?? null}
                   focusRequest={practiceFocusRequest}
                   onFocusRequestHandled={(requestId) => {
@@ -1288,7 +1360,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   modelBlockedReason={modelBlockedReason}
                   modelCapabilityLoading={modelCapabilityLoading}
                   onFlushDraftSave={flushDraftSave}
-                  onRefreshBundle={() => loadBundle()}
+                  onRefreshBundle={() => loadBundle({ fresh: true })}
                   snapshot={shownChallengeSnapshot}
                   setSnapshot={setChallengeSnapshot}
                   onOpenExplainer={() => selectView('model')}
@@ -1332,7 +1404,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               }}
               onReloadNote={() => {
                 if (activeNoteId) studyThreadDraftStore.discardLocal(activeNoteId)
-                void loadBundle()
+                void loadBundle({ fresh: true })
               }}
               onAcceptCandidate={handleAcceptCandidate}
               onDismissCandidate={(candidateId) => {
@@ -1357,5 +1429,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         </section>
       </div>
     </div>
+    </StudyThreadEntryExtrasContext.Provider>
+    </StudyThreadBootstrapContext.Provider>
   )
 }

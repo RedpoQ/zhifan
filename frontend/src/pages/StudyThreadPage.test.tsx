@@ -3661,7 +3661,7 @@ describe('无模型降级：阅读优先、说明限制、恢复不自动生成�
     expect(within(quizPane).getByRole('button', { name: '用本单元标准题检验' })).toBeEnabled()
     expect(generatePracticePackMock).not.toHaveBeenCalled()
 
-    const quizReadSource = within(quizPane).getByRole('button', { name: '查看原文对照' })
+    const quizReadSource = await within(quizPane).findByRole('button', { name: '查看原文对照' })
     expect(quizReadSource.className).toContain('bg-[var(--primary)]')
     quizReadSource.focus()
     expect(document.activeElement).toBe(quizReadSource)

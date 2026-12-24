@@ -6,9 +6,20 @@
  * `backend/app/services/study_thread_service.py`, and the IPC fixture
  * `docs/architecture/study-thread-bundle.example.json`.
  */
+import type { ReadingResponse } from '@/lib/api-types'
+import type {
+  ConversationArtifactRef,
+  LearningContextPreview,
+  MessageView,
+} from '@/lib/clients/agent'
+import type { WorkspaceSnapshotResponse } from '@/lib/clients/workspaces'
 import type { NoteRecord } from '@/lib/clients/notes'
+import { decodeObjectiveVersion, type ObjectiveClaimProfile, type ObjectiveEvidenceLedger, type ObjectiveVersion } from '@/lib/clients/objectives'
+import { decodeUnitRelease, type UnitRelease } from '@/lib/clients/release'
 import type { ReviewFeedback, ReviewResponse, ReviewSelfAssessment } from '@/lib/clients/review'
 import type { HintStateView } from '@/lib/hint-state'
+import { requestCancelledError } from '@/lib/cancellation'
+import { dropThreadReadSeeds, seedExplainerMiss, takeThreadListSeed } from '@/lib/clients/thread-read-seed'
 import type { CentralWorkbenchState } from '@/lib/study-thread/thread-workbench-bridge'
 import { PRACTICE_PACK_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
@@ -309,6 +320,65 @@ export type StudyThreadBundle = {
   continuityState?: StudyThreadContinuityState
   schedule: StudyThreadScheduleProjection | null
 }
+
+export type ExplainerMiss =
+  | { status: 'missing' }
+  | { status: 'model_unavailable'; reason: string; message: string }
+
+export type StudyThreadBootstrapObjective = {
+  versionId: string
+  version: ObjectiveVersion
+  evidence: ObjectiveEvidenceLedger
+  claimProfile: ObjectiveClaimProfile
+}
+
+export type StudyThreadBootstrapConversation = {
+  conversationId: string
+  messages: MessageView[]
+  nextCursor: number
+  hasMore: boolean
+  artifacts: ConversationArtifactRef[]
+}
+
+export type StudyThreadBootstrapLearningContext =
+  | { status: 'ready'; context: LearningContextPreview }
+  | { status: 'unavailable'; error: { code: string | null; message: string } }
+
+export type StudyThreadBootstrap = {
+  threadId: string
+  threadRevision: number
+  bundle: StudyThreadBundle
+}
+
+/**
+ * The facts the workbench fills in after its first screen is readable (#1226).
+ *
+ * Opening a thread first paints from the lightweight bootstrap; everything here
+ * is wanted but none of it is on the first screen, so it arrives in a second
+ * read instead of making the first one wait.
+ */
+export type StudyThreadEntryExtras = {
+  threadId: string
+  sourceRecovery: StudyThreadSourceRecovery
+  practicePack: PracticePackReadResponse
+  practiceQuestions: ThreadPracticeQuestionsResponse
+  sourceReading: ReadingResponse | null
+  release: UnitRelease | null
+  objective: StudyThreadBootstrapObjective | null
+  threads: StudyThreadListResponse
+  workspaceSnapshot: WorkspaceSnapshotResponse | null
+  conversation: StudyThreadBootstrapConversation | null
+  learningContext: StudyThreadBootstrapLearningContext
+}
+
+export type StudyThreadBootstrapOptions = {
+  checkpointLimit?: number
+  /** Sidebar window the entry read also answers; defaults to the shell's 20. */
+  threadLimit?: number
+  signal?: AbortSignal
+  fresh?: boolean
+}
+export const DEFAULT_SHELL_THREAD_LIMIT = 20
 
 /**
  * 在途出题的投影（#1229）。字段由后端会话投影给出，前端不重算。
@@ -841,9 +911,18 @@ async function request<T>(req: TransportRequest): Promise<T> {
   return JSON.parse(response.text) as T
 }
 
-export function listStudyThreads(
+export async function listStudyThreads(
   options: { limit?: number; cursor?: string | null; signal?: AbortSignal } = {},
 ): Promise<StudyThreadListResponse> {
+  if (!options.cursor && options.limit !== undefined) {
+    const seeded = await takeThreadListSeed(options.limit)
+    if (seeded) {
+      return {
+        threads: seeded.threads as StudyThreadListResponse['threads'],
+        nextCursor: seeded.nextCursor,
+      }
+    }
+  }
   const query: Record<string, string> = {}
   if (options.limit !== undefined) query.limit = String(options.limit)
   if (options.cursor) query.cursor = options.cursor
@@ -903,32 +982,396 @@ export type OpenUnitThreadResult = {
  * not atomic: two clients opening one unit at once both saw an empty list and
  * both created, leaving two threads, two artifact notes and two conversations.
  */
-export function openUnitThread(
+export async function openUnitThread(
   input: OpenUnitThreadInput,
   signal?: AbortSignal,
 ): Promise<OpenUnitThreadResult> {
-  return request<OpenUnitThreadResult>({
+  const epoch = threadWriteEpoch
+  const result = await request<OpenUnitThreadResult>({
     method: 'POST',
     path: '/api/study-threads/open-unit',
     json: input,
     signal,
   })
+  if (signal?.aborted || epoch !== threadWriteEpoch) return result
+  const { bundle } = result
+  const { id: threadId, revision: threadRevision } = bundle.thread
+  if (result.status === 'already_applied') {
+    invalidateStudyThreadBootstrap(threadId)
+    return result
+  }
+  const key = bootstrapKey(threadId)
+  const current = bootstrapEntries.get(key)
+  if (current?.inFlight || (current?.data && current.data.threadRevision > threadRevision)) return result
+  invalidateStudyThreadBootstrap(threadId)
+  const now = Date.now()
+  const data = { threadId, threadRevision, bundle }
+  bootstrapEntries.set(key, { data, fetchedAt: now, lastUsedAt: now, inFlight: null, generation: 0 })
+  pruneEntries(bootstrapEntries, now, key)
+  notifyBootstrap(threadId, data)
+  return result
 }
 
-export function getStudyThreadBundle(
+type BootstrapEntry = {
+  data: StudyThreadBootstrap | null
+  fetchedAt: number
+  lastUsedAt: number
+  inFlight: Promise<StudyThreadBootstrap> | null
+  generation: number
+}
+
+type ExtrasEntry = {
+  data: StudyThreadEntryExtras | null
+  fetchedAt: number
+  lastUsedAt: number
+  inFlight: Promise<StudyThreadEntryExtras> | null
+  generation: number
+}
+
+export const STUDY_THREAD_BOOTSTRAP_CACHE_MAX_AGE_MS = 10 * 60_000
+export const STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES = 32
+
+let threadWriteEpoch = 0
+const bootstrapEntries = new Map<string, BootstrapEntry>()
+const extrasEntries = new Map<string, ExtrasEntry>()
+const bootstrapListeners = new Map<string, Set<(bootstrap: StudyThreadBootstrap) => void>>()
+
+function bootstrapKey(threadId: string, checkpointLimit?: number): string {
+  const checkpoint = checkpointLimit === undefined ? '' : String(checkpointLimit)
+  return `${threadId}|${checkpoint}`
+}
+
+function extrasKey(threadId: string, threadLimit: number): string {
+  return `${threadId}|${threadLimit}`
+}
+
+function expireEntry<E extends { data: unknown; fetchedAt: number }>(entry: E, now: number): void {
+  if (entry.data && now - entry.fetchedAt > STUDY_THREAD_BOOTSTRAP_CACHE_MAX_AGE_MS) {
+    entry.data = null
+    entry.fetchedAt = 0
+  }
+}
+
+function pruneEntries<E extends { data: unknown; fetchedAt: number; lastUsedAt: number; inFlight: unknown; generation: number }>(
+  entries: Map<string, E>,
+  now: number,
+  keepKey?: string,
+): void {
+  for (const [key, entry] of [...entries]) {
+    expireEntry(entry, now)
+    if (key !== keepKey && !entry.data && !entry.inFlight) {
+      entries.delete(key)
+    }
+  }
+  while (entries.size > STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES) {
+    let oldestKey: string | null = null
+    let oldestUsedAt = Number.POSITIVE_INFINITY
+    for (const [key, entry] of entries) {
+      if (key === keepKey) continue
+      if (entry.lastUsedAt < oldestUsedAt) {
+        oldestKey = key
+        oldestUsedAt = entry.lastUsedAt
+      }
+    }
+    if (oldestKey === null) break
+    const oldest = entries.get(oldestKey)
+    if (oldest) oldest.generation += 1
+    entries.delete(oldestKey)
+  }
+}
+
+function observeCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(requestCancelledError())
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(requestCancelledError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (reason: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(reason)
+      },
+    )
+  })
+}
+
+function normalizeObjective(raw: unknown): StudyThreadBootstrapObjective | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  return {
+    versionId: String(record.versionId ?? ''),
+    version: decodeObjectiveVersion(record.version),
+    evidence: record.evidence as ObjectiveEvidenceLedger,
+    claimProfile: record.claimProfile as ObjectiveClaimProfile,
+  }
+}
+
+function normalizeBootstrap(raw: Record<string, unknown>): StudyThreadBootstrap {
+  return {
+    threadId: String(raw.threadId ?? ''),
+    threadRevision: typeof raw.threadRevision === 'number' ? raw.threadRevision : 0,
+    bundle: raw.bundle as StudyThreadBundle,
+  }
+}
+
+function normalizeExtras(raw: Record<string, unknown>): StudyThreadEntryExtras {
+  const releaseRaw = raw.release
+  return {
+    threadId: String(raw.threadId ?? ''),
+    sourceRecovery: raw.sourceRecovery as StudyThreadSourceRecovery,
+    practicePack: raw.practicePack as PracticePackReadResponse,
+    practiceQuestions: raw.practiceQuestions as ThreadPracticeQuestionsResponse,
+    sourceReading: (raw.sourceReading ?? null) as ReadingResponse | null,
+    release: releaseRaw == null ? null : decodeUnitRelease(releaseRaw),
+    objective: normalizeObjective(raw.objective),
+    threads: (raw.threads ?? { threads: [], nextCursor: null }) as StudyThreadListResponse,
+    workspaceSnapshot: (raw.workspaceSnapshot ?? null) as WorkspaceSnapshotResponse | null,
+    conversation: (raw.conversation ?? null) as StudyThreadBootstrapConversation | null,
+    learningContext: (raw.learningContext ?? {
+      status: 'unavailable',
+      error: { code: null, message: '' },
+    }) as StudyThreadBootstrapLearningContext,
+  }
+}
+
+function notifyBootstrap(threadId: string, bootstrap: StudyThreadBootstrap): void {
+  const listeners = bootstrapListeners.get(threadId)
+  if (!listeners) return
+  for (const listener of listeners) listener(bootstrap)
+}
+
+export function peekStudyThreadBootstrap(
   threadId: string,
-  options: { checkpointLimit?: number; signal?: AbortSignal } = {},
-): Promise<StudyThreadBundle> {
+  checkpointLimit?: number,
+): StudyThreadBootstrap | null {
+  const key = bootstrapKey(threadId, checkpointLimit)
+  const entry = bootstrapEntries.get(key)
+  if (!entry) return null
+  const now = Date.now()
+  expireEntry(entry, now)
+  if (!entry.data) return null
+  entry.lastUsedAt = now
+  return entry.data
+}
+
+/**
+ * Reuse a cached bootstrap only while it still describes the thread.
+ *
+ * Another window can write the same thread, in which case this cache has no way
+ * to hear about it: it only ages entries out by wall clock. The revision is the
+ * owner's own fact, so a cached answer whose revision disagrees with the one the
+ * caller just read is not this thread's first screen any more and is dropped
+ * instead of shown.
+ */
+export function reuseStudyThreadBootstrap(
+  threadId: string,
+  threadRevision: number,
+  checkpointLimit?: number,
+): StudyThreadBootstrap | null {
+  const cached = peekStudyThreadBootstrap(threadId, checkpointLimit)
+  if (!cached) return null
+  if (cached.threadRevision === threadRevision && cached.bundle.thread.revision === threadRevision) {
+    return cached
+  }
+  invalidateStudyThreadBootstrap(threadId)
+  return null
+}
+
+export function subscribeStudyThreadBootstrap(
+  threadId: string,
+  listener: (bootstrap: StudyThreadBootstrap) => void,
+): () => void {
+  const listeners = bootstrapListeners.get(threadId) ?? new Set<(bootstrap: StudyThreadBootstrap) => void>()
+  listeners.add(listener)
+  bootstrapListeners.set(threadId, listeners)
+  return () => {
+    const current = bootstrapListeners.get(threadId)
+    if (!current) return
+    current.delete(listener)
+    if (current.size === 0) bootstrapListeners.delete(threadId)
+  }
+}
+
+export function invalidateStudyThreadBootstrap(threadId: string): void {
+  threadWriteEpoch += 1
+  invalidateEntryExtras(threadId)
+  for (const [key, entry] of [...bootstrapEntries]) {
+    if (!key.startsWith(`${threadId}|`)) continue
+    entry.generation += 1
+    entry.data = null
+    entry.fetchedAt = 0
+    entry.inFlight = null
+    bootstrapEntries.delete(key)
+  }
+}
+
+function invalidateEntryExtras(threadId: string): void {
+  dropThreadReadSeeds(threadId)
+  for (const [key, entry] of [...extrasEntries]) {
+    if (!key.startsWith(`${threadId}|`)) continue
+    entry.generation += 1
+    entry.data = null
+    entry.fetchedAt = 0
+    entry.inFlight = null
+    extrasEntries.delete(key)
+  }
+}
+
+export function resetStudyThreadBootstrapForTests(): void {
+  bootstrapEntries.clear()
+  extrasEntries.clear()
+  bootstrapListeners.clear()
+}
+
+function afterThreadWrite<T>(threadId: string, promise: Promise<T>): Promise<T> {
+  return promise.then((result) => {
+    invalidateStudyThreadBootstrap(threadId)
+    return result
+  })
+}
+
+export function getStudyThreadBootstrap(
+  threadId: string,
+  options: StudyThreadBootstrapOptions = {},
+): Promise<StudyThreadBootstrap> {
+  if (options.signal?.aborted) return Promise.reject(requestCancelledError())
+  const key = bootstrapKey(threadId, options.checkpointLimit)
+  const now = Date.now()
+  let entry = bootstrapEntries.get(key)
+  if (!entry) {
+    entry = {
+      data: null,
+      fetchedAt: 0,
+      lastUsedAt: now,
+      inFlight: null,
+      generation: 0,
+    }
+    bootstrapEntries.set(key, entry)
+  }
+  expireEntry(entry, now)
+  pruneEntries(bootstrapEntries, now, key)
+  if (entry.inFlight) return observeCallerSignal(entry.inFlight, options.signal)
+  if (!options.fresh && entry.data) {
+    entry.lastUsedAt = now
+    return Promise.resolve(entry.data)
+  }
+  if (options.fresh) {
+    invalidateEntryExtras(threadId)
+    entry.data = null
+    entry.fetchedAt = 0
+  }
   const query: Record<string, string> = {}
   if (options.checkpointLimit !== undefined) {
     query.checkpoint_limit = String(options.checkpointLimit)
   }
-  return request<StudyThreadBundle>({
+  const generation = entry.generation
+  const inFlight = request<Record<string, unknown>>({
     method: 'GET',
-    path: `/api/study-threads/${encodeURIComponent(threadId)}`,
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/bootstrap`,
     ...(Object.keys(query).length ? { query } : {}),
-    signal: options.signal,
   })
+    .then((raw) => {
+      const bootstrap = normalizeBootstrap(raw)
+      if (bootstrapEntries.get(key) === entry && entry.generation === generation) {
+        const completedAt = Date.now()
+        entry.inFlight = null
+        entry.data = bootstrap
+        entry.fetchedAt = completedAt
+        entry.lastUsedAt = completedAt
+        pruneEntries(bootstrapEntries, completedAt, key)
+        seedExplainerMiss(bootstrap, raw.explainerMiss)
+        notifyBootstrap(threadId, bootstrap)
+      }
+      return bootstrap
+    })
+    .catch((reason: unknown) => {
+      if (bootstrapEntries.get(key) === entry && entry.generation === generation) {
+        entry.inFlight = null
+      }
+      throw reason
+    })
+  entry.inFlight = inFlight
+  entry.lastUsedAt = now
+  return observeCallerSignal(inFlight, options.signal)
+}
+
+/**
+ * The facts that are wanted but not needed for the first screen (#1226).
+ *
+ * Single-flight per `(thread, threadLimit)`: the thread page and every shell
+ * reader that wants a slice share one request, and the request is not tied to any
+ * caller's signal so one reader leaving cannot cancel another's answer. A thread
+ * write invalidates it together with the bootstrap.
+ */
+export function getStudyThreadEntryExtras(
+  threadId: string,
+  options: StudyThreadBootstrapOptions = {},
+): Promise<StudyThreadEntryExtras> {
+  if (options.signal?.aborted) return Promise.reject(requestCancelledError())
+  const threadLimit = options.threadLimit ?? DEFAULT_SHELL_THREAD_LIMIT
+  const key = extrasKey(threadId, threadLimit)
+  const now = Date.now()
+  let entry = extrasEntries.get(key)
+  if (!entry) {
+    entry = {
+      data: null,
+      fetchedAt: 0,
+      lastUsedAt: now,
+      inFlight: null,
+      generation: 0,
+    }
+    extrasEntries.set(key, entry)
+  }
+  expireEntry(entry, now)
+  pruneEntries(extrasEntries, now, key)
+  if (entry.inFlight) return observeCallerSignal(entry.inFlight, options.signal)
+  if (!options.fresh && entry.data) {
+    entry.lastUsedAt = now
+    return Promise.resolve(entry.data)
+  }
+  if (options.fresh) {
+    entry.data = null
+    entry.fetchedAt = 0
+  }
+  const generation = entry.generation
+  const inFlight = request<Record<string, unknown>>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/entry-extras`,
+    query: { thread_limit: String(threadLimit) },
+    priority: 'low',
+  })
+    .then((raw) => {
+      const extras = normalizeExtras(raw)
+      if (extrasEntries.get(key) === entry && entry.generation === generation) {
+        const completedAt = Date.now()
+        entry.inFlight = null
+        entry.data = extras
+        entry.fetchedAt = completedAt
+        entry.lastUsedAt = completedAt
+        pruneEntries(extrasEntries, completedAt, key)
+      }
+      return extras
+    })
+    .catch((reason: unknown) => {
+      if (extrasEntries.get(key) === entry && entry.generation === generation) {
+        entry.inFlight = null
+      }
+      throw reason
+    })
+  entry.inFlight = inFlight
+  entry.lastUsedAt = now
+  return observeCallerSignal(inFlight, options.signal)
+}
+
+export function getStudyThreadBundle(
+  threadId: string,
+  options: StudyThreadBootstrapOptions = {},
+): Promise<StudyThreadBundle> {
+  return getStudyThreadBootstrap(threadId, options).then((bootstrap) => bootstrap.bundle)
 }
 
 export function getStudyThreadSourceRecovery(
@@ -993,12 +1436,12 @@ export function updateStudyThread(
   input: UpdateStudyThreadInput,
   signal?: AbortSignal,
 ): Promise<UpdateStudyThreadResult> {
-  return request<UpdateStudyThreadResult>({
+  return afterThreadWrite(threadId, request<UpdateStudyThreadResult>({
     method: 'PATCH',
     path: `/api/study-threads/${encodeURIComponent(threadId)}`,
     json: input,
     signal,
-  })
+  }))
 }
 
 export function appendThreadCheckpoint(
@@ -1006,12 +1449,12 @@ export function appendThreadCheckpoint(
   input: AppendCheckpointInput,
   signal?: AbortSignal,
 ): Promise<AppendCheckpointResult> {
-  return request<AppendCheckpointResult>({
+  return afterThreadWrite(threadId, request<AppendCheckpointResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/checkpoints`,
     json: input,
     signal,
-  })
+  }))
 }
 
 export function shelveThreadQuestion(
@@ -1019,12 +1462,12 @@ export function shelveThreadQuestion(
   input: ShelveQuestionInput,
   signal?: AbortSignal,
 ): Promise<ShelveQuestionResult> {
-  return request<ShelveQuestionResult>({
+  return afterThreadWrite(threadId, request<ShelveQuestionResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/questions`,
     json: input,
     signal,
-  })
+  }))
 }
 
 export function returnThreadToMainline(
@@ -1032,12 +1475,12 @@ export function returnThreadToMainline(
   input: ReturnToMainlineInput,
   signal?: AbortSignal,
 ): Promise<ReturnToMainlineResult> {
-  return request<ReturnToMainlineResult>({
+  return afterThreadWrite(threadId, request<ReturnToMainlineResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/return`,
     json: input,
     signal,
-  })
+  }))
 }
 
 export function wrapUpThread(
@@ -1045,12 +1488,12 @@ export function wrapUpThread(
   input: WrapUpThreadInput,
   signal?: AbortSignal,
 ): Promise<WrapUpThreadResult> {
-  return request<WrapUpThreadResult>({
+  return afterThreadWrite(threadId, request<WrapUpThreadResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/wrap-up`,
     json: input,
     signal,
-  })
+  }))
 }
 
 export function startThreadChallenge(
@@ -1058,12 +1501,12 @@ export function startThreadChallenge(
   input: StartChallengeInput,
   signal?: AbortSignal,
 ): Promise<StartChallengeResult> {
-  return request<StartChallengeResult>({
+  return afterThreadWrite(threadId, request<StartChallengeResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/challenges`,
     json: input,
     signal,
-  })
+  }))
 }
 
 export function listThreadPracticeQuestions(
@@ -1083,12 +1526,12 @@ export function submitThreadChallenge(
   input: SubmitChallengeInput,
   signal?: AbortSignal,
 ): Promise<SubmitChallengeResult> {
-  return request<SubmitChallengeResult>({
+  return afterThreadWrite(threadId, request<SubmitChallengeResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/challenges/${encodeURIComponent(promptId)}/submit`,
     json: input,
     signal,
-  })
+  }))
 }
 
 export function getThreadChallengeSubmission(
@@ -1255,7 +1698,7 @@ export function generatePracticePack(
   input: { focusHint?: string; regenerate?: boolean; idempotencyKey?: string } = {},
   signal?: AbortSignal,
 ): Promise<PracticePackResponse> {
-  return request<PracticePackResponse>({
+  return afterThreadWrite(threadId, request<PracticePackResponse>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack`,
     json: input,
@@ -1263,7 +1706,7 @@ export function generatePracticePack(
     // 否则前端先报超时、后端还在出题（#149 R-02）。
     timeoutMs: PRACTICE_PACK_TIMEOUT_MS,
     signal,
-  })
+  }))
 }
 
 /**
@@ -1295,12 +1738,12 @@ export function submitPracticePackItem(
   input: SubmitPracticePackItemInput,
   signal?: AbortSignal,
 ): Promise<SubmitPracticePackItemResult> {
-  return request<SubmitPracticePackItemResult>({
+  return afterThreadWrite(threadId, request<SubmitPracticePackItemResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/submit`,
     json: { ...input, hintUsed: input.hintUsed ?? false },
     signal,
-  })
+  }))
 }
 
 export type SubmitPracticePackRetestVariantInput = SubmitPracticePackItemInput
@@ -1327,12 +1770,12 @@ export function submitPracticePackRetestVariant(
   input: SubmitPracticePackRetestVariantInput,
   signal?: AbortSignal,
 ): Promise<SubmitPracticePackRetestVariantResult> {
-  return request<SubmitPracticePackRetestVariantResult>({
+  return afterThreadWrite(threadId, request<SubmitPracticePackRetestVariantResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/retest-variant/${encodeURIComponent(variantId)}/submit`,
     json: { ...input, hintUsed: input.hintUsed ?? false },
     signal,
-  })
+  }))
 }
 
 export type PracticePackCoachRevealResult = {
@@ -1374,13 +1817,13 @@ export function requestPracticePackRetestVariant(
   idempotencyKey: string,
   signal?: AbortSignal,
 ): Promise<PracticePackRetestVariantResult> {
-  return request<PracticePackRetestVariantResult>({
+  return afterThreadWrite(threadId, request<PracticePackRetestVariantResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/retest-variant`,
     json: { idempotencyKey },
     timeoutMs: PRACTICE_PACK_TIMEOUT_MS,
     signal,
-  })
+  }))
 }
 
 export type PracticePackHintExposureResult = {
@@ -1398,12 +1841,12 @@ export function recordPracticePackHintExposure(
   idempotencyKey: string,
   signal?: AbortSignal,
 ): Promise<PracticePackHintExposureResult> {
-  return request<PracticePackHintExposureResult>({
+  return afterThreadWrite(threadId, request<PracticePackHintExposureResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/hint-exposure`,
     json: { idempotencyKey },
     signal,
-  })
+  }))
 }
 
 export function recordPracticePackCoachReveal(
@@ -1412,12 +1855,12 @@ export function recordPracticePackCoachReveal(
   idempotencyKey: string,
   signal?: AbortSignal,
 ): Promise<PracticePackCoachRevealResult> {
-  return request<PracticePackCoachRevealResult>({
+  return afterThreadWrite(threadId, request<PracticePackCoachRevealResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/coach-reveal`,
     json: { idempotencyKey },
     signal,
-  })
+  }))
 }
 
 export type AcceptCoachRecommendationInput = {
@@ -1441,12 +1884,12 @@ export function acceptCoachRecommendation(
   input: AcceptCoachRecommendationInput,
   signal?: AbortSignal,
 ): Promise<AcceptCoachRecommendationResult> {
-  return request<AcceptCoachRecommendationResult>({
+  return afterThreadWrite(threadId, request<AcceptCoachRecommendationResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/coach-recommendations/${encodeURIComponent(recommendationId)}/accept`,
     json: input,
     signal,
-  })
+  }))
 }
 
 export type StartCoachExplainResult = {
@@ -1488,11 +1931,11 @@ export function requestThreadChallengeFeedback(
   promptId: string,
   signal?: AbortSignal,
 ): Promise<RequestFeedbackResult> {
-  return request<RequestFeedbackResult>({
+  return afterThreadWrite(threadId, request<RequestFeedbackResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/challenges/${encodeURIComponent(promptId)}/feedback`,
     signal,
-  })
+  }))
 }
 
 const threadChangeListeners = new Set<() => void>()

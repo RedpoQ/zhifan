@@ -4,6 +4,11 @@ import type { CentralWorkbenchState } from '@/lib/study-thread/thread-workbench-
 import type { AgentCapability } from '@/lib/api-types'
 import { AGENT_RUN_START_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
+import {
+  takeConversationArtifactSeed,
+  takeConversationTranscriptSeed,
+  takeLearningContextSeed,
+} from '@/lib/clients/thread-read-seed'
 
 /**
  * Agent domain client.
@@ -803,10 +808,19 @@ export function listProfiles(signal?: AbortSignal): Promise<ProviderProfileView[
   }).then((body) => body.profiles)
 }
 
-export function listMessages(
+export async function listMessages(
   conversationId: string,
   options: { cursor?: number; limit?: number; signal?: AbortSignal } = {},
 ): Promise<MessagePage> {
+  const seeded = await takeConversationTranscriptSeed(conversationId, options.cursor ?? 0)
+  if (seeded) {
+    return {
+      conversationId,
+      messages: seeded.messages,
+      nextCursor: seeded.nextCursor,
+      hasMore: seeded.hasMore,
+    }
+  }
   const query: Record<string, string> = {}
   if (options.cursor !== undefined) {
     query.cursor = String(options.cursor)
@@ -828,10 +842,12 @@ export function listMessages(
  * from an older run (including a database written before messages carried
  * artifact refs), and it can never return another conversation's card.
  */
-export function listConversationArtifacts(
+export async function listConversationArtifacts(
   conversationId: string,
   signal?: AbortSignal,
 ): Promise<ConversationArtifactRef[]> {
+  const seeded = await takeConversationArtifactSeed(conversationId)
+  if (seeded) return seeded
   return request<ConversationArtifacts>(
     'GET',
     `/api/conversations/${encodeURIComponent(conversationId)}/artifacts`,
@@ -846,10 +862,23 @@ export function listConversationArtifacts(
  * the excerpt the model receives. Pairing it with `stamp` is what lets the panel
  * refuse to send newer content the user never looked at.
  */
-export function getLearningContext(
+export async function getLearningContext(
   selection: LearningContextSelection,
   signal?: AbortSignal,
 ): Promise<LearningContextPreview> {
+  const seedable =
+    selection.studyThreadId !== null &&
+    selection.studyThreadId !== undefined &&
+    !selection.goalId &&
+    !selection.documentId &&
+    !selection.learningUnitId &&
+    !selection.selection &&
+    !selection.scope &&
+    !selection.submissionObservationId
+  if (seedable) {
+    const seeded = await takeLearningContextSeed(selection.studyThreadId as string)
+    if (seeded) return seeded
+  }
   const query: Record<string, string> = {}
   if (selection.goalId) query.goalId = selection.goalId
   if (selection.documentId && selection.learningUnitId) {

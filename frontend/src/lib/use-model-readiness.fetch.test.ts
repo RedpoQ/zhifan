@@ -80,6 +80,23 @@ afterEach(async () => {
 })
 
 describe('useModelReadiness 真实请求次数 (#1227)', () => {
+  it.each([true, false])('线程复用明确的认证结论 %s，面板仍独立报告配置读取失败', async (ready) => {
+    const origin = await startServer()
+    respond = (path) => path === CAPABILITY_PATH
+      ? { status: 200, body: { ...readyCapability, authentication_ready: ready, credential_configured: ready } }
+      : { status: 500, body: { detail: 'config unreadable' } }
+    const { useModelReadiness, useModelCapabilityFacts } = await loadReadiness(origin)
+    const page = renderHook(() => useModelReadiness())
+    await waitFor(() => expect(page.result.current.loading).toBe(false))
+    expect(page.result.current.blockedReason).toBe(ready ? null : 'no_credential')
+    expect(counts).toEqual({ capability: 1, configStatus: 0 })
+
+    const panel = renderHook(() => useModelCapabilityFacts())
+    await waitFor(() => expect(panel.result.current.configError).toBeTruthy())
+    expect(panel.result.current.capabilityError).toBeNull()
+    expect(counts).toEqual({ capability: 1, configStatus: 1 })
+  })
+
   it('同一份可用事实：两个消费者只发一轮请求，重挂载复用不复发', async () => {
     const origin = await startServer()
     const { useModelReadiness } = await loadReadiness(origin)

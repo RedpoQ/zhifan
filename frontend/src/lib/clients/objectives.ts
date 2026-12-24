@@ -331,6 +331,12 @@ function toVersion(body: Record<string, unknown>): ObjectiveVersion {
   }
 }
 
+export function decodeObjectiveVersion(input: unknown): ObjectiveVersion {
+  const record = asRecord(input)
+  if (!record) throw new Error('目标版本数据格式不符合契约')
+  return toVersion(record)
+}
+
 function objectivePath(objectiveVersionId: string): string {
   return `/api/objectives/${encodeURIComponent(objectiveVersionId)}`
 }
@@ -411,7 +417,7 @@ export async function getObjectiveVersion(
     path: objectivePath(objectiveVersionId),
     signal,
   })
-  return toVersion(body)
+  return decodeObjectiveVersion(body)
 }
 
 /**

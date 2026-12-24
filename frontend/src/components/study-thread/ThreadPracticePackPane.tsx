@@ -49,6 +49,7 @@ import {
   usePaneContent,
   type PracticePaneState,
 } from '@/lib/study-thread/pane-content-state'
+import { useStudyThreadEntryExtras } from '@/lib/study-thread/entry-extras-context'
 import type { PracticePackPreview } from '@/lib/clients/practice-pack-sessions'
 import {
   cancelPracticePackGeneration,
@@ -400,6 +401,9 @@ export function ThreadPracticePackPane({
     onRefreshThread ?? (bridge.threadId === threadId ? bridge.onRefreshBundle ?? undefined : undefined)
   // 题包内容、作答判定与内容相位只有一份，归 `paneContentStore`（#189）。
   // 本组件只剩纯 UI 状态（提示是否展开、哪道题在看）。
+  const { extras, pending: extrasPending } = useStudyThreadEntryExtras()
+  const seededPack =
+    extras && extras.practicePack.threadId === threadId ? extras.practicePack : null
   const pane = usePaneContent(threadId).practice
   const pack = pane.pack
   const results = pane.submissions
@@ -825,6 +829,9 @@ export function ThreadPracticePackPane({
   )
 
   useEffect(() => {
+    // The entry read already answers this pack: wait for it rather than asking
+    // the server for the same content a second time.
+    if (extrasPending) return
     const controller = new AbortController()
     const readToken = paneContentStore.beginPracticeRead(threadId)
     ownPracticeReadTokenRef.current = readToken
@@ -844,13 +851,25 @@ export function ThreadPracticePackPane({
       }
     }
     const timer = window.setTimeout(() => {
+      if (seededPack) {
+        if (!packResponseMatchesThread({ id: threadId }, seededPack)) {
+          resolveCached(null, {}, readToken)
+          return
+        }
+        resolveCached(
+          seededPack.status === 'ready' ? seededPack.pack : null,
+          seededPack.submissions ?? {},
+          readToken,
+        )
+        return
+      }
       void readCached()
     }, 0)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [threadId, resolveCached])
+  }, [threadId, resolveCached, seededPack, extrasPending])
 
   /** 每一次出题尝试的序号：用来判断一个异步回调是否还属于当前这一次。 */
   const beginAttempt = useCallback(

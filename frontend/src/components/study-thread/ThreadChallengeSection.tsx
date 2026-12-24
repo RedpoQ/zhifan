@@ -26,6 +26,7 @@ import {
   type StudyThreadScheduleProjection,
   type ThreadPracticeQuestion,
 } from '@/lib/clients/study-threads'
+import { useStudyThreadEntryExtras } from '@/lib/study-thread/entry-extras-context'
 import { captureChallengeSnapshot, isModelFeedback, matchesChallenge, visibleChallengeSnapshot, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
 import type { ModelUnavailableReason } from '@/lib/model-guidance'
 import { REVIEW_SELF_ASSESSMENT_TEXT } from '@/lib/review/review-labels'
@@ -107,6 +108,11 @@ export function ThreadChallengeSection({
     },
   )
   const operations = useOperationGate()
+  const { extras } = useStudyThreadEntryExtras()
+  const seededQuestions =
+    extras?.practiceQuestions?.threadId === thread.id
+      ? extras.practiceQuestions
+      : null
   const [start, setStart] = useState<ActionPhase>({ status: 'idle' })
   const starting = start.status === 'pending'
   const handledPracticeRequests = useRef(new Set<number>())
@@ -253,7 +259,7 @@ export function ThreadChallengeSection({
     const requestKey = sourceKey
     setPracticeLoadState({ key: requestKey, phase: { status: 'pending' } })
     try {
-      const response = await listThreadPracticeQuestions(thread.id)
+      const response = seededQuestions ?? (await listThreadPracticeQuestions(thread.id))
       setPracticeCandidatesState({ key: requestKey, items: response.questions })
       if (response.questions.length === 0) {
         setPracticeLoadState({
@@ -290,7 +296,7 @@ export function ThreadChallengeSection({
       try {
         let questionId = requestedQuestionId
         if (questionId === null) {
-          const response = await listThreadPracticeQuestions(thread.id)
+          const response = seededQuestions ?? (await listThreadPracticeQuestions(thread.id))
           const candidate = response.questions.find((question) => question.judgeable)
           if (!candidate) {
             throw new Error(
@@ -326,7 +332,7 @@ export function ThreadChallengeSection({
         setStart((current) => current.status === 'pending' ? { status: 'idle' } : current)
       }
     })
-  }, [onFlushDraftSave, onRefreshBundle, operations, setFeedbackRequest, setSnapshot, starting, thread.id, thread.revision])
+  }, [onFlushDraftSave, onRefreshBundle, operations, seededQuestions, setFeedbackRequest, setSnapshot, starting, thread.id, thread.revision])
 
   useEffect(() => {
     if (!practiceRequest || handledPracticeRequests.current.has(practiceRequest.id)) return

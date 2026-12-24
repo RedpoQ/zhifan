@@ -22,6 +22,7 @@ import {
   type StudyThreadSourceRecovery,
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
+import { useStudyThreadEntryExtras } from '@/lib/study-thread/entry-extras-context'
 import {
   THREAD_SOURCE_COPY,
   threadSourceBindingKey,
@@ -125,6 +126,17 @@ export function ThreadSourcePane({
   )
   const needsRecovery = sourceState.status === 'missing' || sourceState.status === 'unlocatable'
   const recoveryKey = threadSourceBindingKey(threadId, sourceState)
+  const { extras, pending: extrasPending } = useStudyThreadEntryExtras()
+  const seededReading =
+    extras?.sourceReading &&
+    extras.sourceReading.documentId === documentId &&
+    extras.sourceReading.learningUnitId === learningUnitId
+      ? extras.sourceReading
+      : null
+  const seededRecovery =
+    extras?.sourceRecovery && extras.sourceRecovery.threadId === threadId
+      ? extras.sourceRecovery
+      : null
   const [recoveryState, setRecoveryState] = useState<{
     key: string
     data: StudyThreadSourceRecovery | null
@@ -143,7 +155,18 @@ export function ThreadSourcePane({
 
   useEffect(() => {
     if (!needsRecovery) return
+    if (extrasPending) return
     let cancelled = false
+    if (seededRecovery) {
+      const timer = window.setTimeout(() => {
+        if (cancelled) return
+        setRecoveryState({ key: recoveryKey, data: seededRecovery, error: null })
+      }, 0)
+      return () => {
+        cancelled = true
+        window.clearTimeout(timer)
+      }
+    }
     getStudyThreadSourceRecovery(threadId)
       .then((data) => {
         if (cancelled) return
@@ -160,7 +183,7 @@ export function ThreadSourcePane({
     return () => {
       cancelled = true
     }
-  }, [needsRecovery, threadId, recoveryKey])
+  }, [needsRecovery, threadId, recoveryKey, seededRecovery, extrasPending])
 
   const handleRetryReading = useCallback(() => {
     setReadingError(null)
@@ -172,7 +195,22 @@ export function ThreadSourcePane({
     if (sourceState.status !== 'ready' || !documentId || !learningUnitId) {
       return
     }
+    // The entry read already answers this section: wait for it instead of asking
+    // the server for the same text twice.
+    if (extrasPending) return
     let cancelled = false
+    if (reloadTick === 0 && seededReading) {
+      const timer = window.setTimeout(() => {
+        if (cancelled) return
+        setReading(seededReading)
+        setReadingError(null)
+        setLoadingReading(false)
+      }, 0)
+      return () => {
+        cancelled = true
+        window.clearTimeout(timer)
+      }
+    }
     getLearningUnitReading(documentId, learningUnitId)
       .then((data) => {
         if (cancelled) return
@@ -189,7 +227,7 @@ export function ThreadSourcePane({
     return () => {
       cancelled = true
     }
-  }, [sourceState.status, documentId, learningUnitId, reloadTick])
+  }, [sourceState.status, documentId, learningUnitId, reloadTick, seededReading, extrasPending])
 
   useEffect(() => {
     if (reading && chunkId) {

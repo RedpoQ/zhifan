@@ -21,7 +21,7 @@ import {
 } from '@/lib/agent-status'
 import type { AgentCapability } from '@/lib/api-types'
 import { getAgentCapability } from '@/lib/clients/agent'
-import { getConfigStatus, type ConfigStatus } from '@/lib/desktop-config-api'
+import { getConfigStatus } from '@/lib/desktop-config-api'
 import {
   notifyModelConfigChanged,
   subscribeModelConfigChanged,
@@ -59,6 +59,7 @@ export type ModelCapabilityFacts = {
   capabilityError: string | null
   /** 本机配置读取失败的原因；`null` = 读到了或不需要。 */
   configError: string | null
+  configDeferred?: boolean
   /** 每次成功/失败的读取都自增：`onLoaded` 靠它区分「同一份结果」与「又读了一次」。 */
   revision: number
 }
@@ -142,57 +143,45 @@ function scheduleAssemblingRetry(): void {
   }, delay)
 }
 
-function load(force: boolean): Promise<void> {
+function load(force: boolean, cached?: AgentCapability): Promise<void> {
   if (!force && inFlight) return inFlight
   const seq = ++requestSeq
-  const promise = Promise.all([
-    getAgentCapability().then(
-      (value) => ({ ok: true as const, value, error: null }),
-      (reason: unknown) => ({
-        ok: false as const,
-        value: null,
-        error: describeError(reason, '读取模型能力失败'),
-      }),
-    ),
-    getConfigStatus().then(
-      // 该端点没有内容时宿主可以给出 `null`（旧后端/无配置）：不是失败，只是没有回落读法。
-      (value: ConfigStatus | null) => ({ ok: true as const, value, error: null }),
-      (reason: unknown) => ({
-        ok: false as const,
-        value: null,
-        error: describeError(reason, '读取本机模型配置失败'),
-      }),
-    ),
-  ]).then(([capabilityResult, configResult]) => {
+  const promise = (async () => {
+    let capability: AgentCapability | null = null
+    let capabilityError: string | null = null
+    try {
+      capability = cached ?? await getAgentCapability()
+    } catch (reason) {
+      capabilityError = describeError(reason, '读取模型能力失败')
+    }
+    if (seq !== requestSeq) return
+
+    const configDeferred = !cached && typeof capability?.authentication_ready === 'boolean'
+    let credentialFallback: boolean | undefined
+    let configError: string | null = null
+    if (!configDeferred) {
+      try {
+        credentialFallback = (await getConfigStatus())?.configured
+      } catch (reason) {
+        configError = describeError(reason, '读取本机模型配置失败')
+      }
+    }
     if (seq !== requestSeq) return
     inFlight = null
-    revision += 1
-    // 结论落地后重新计时：此后若出现空档，才说明用户离开过这处界面。
     hadSubscriberGap = false
-    if (!capabilityResult.ok) {
-      resetRetry()
-      facts = {
-        status: 'error',
-        capability: null,
-        credentialFallback: undefined,
-        capabilityError: capabilityResult.error,
-        configError: configResult.ok ? null : configResult.error,
-        revision,
-      }
-      emit()
-      return
-    }
+    if (!cached) revision += 1
     facts = {
-      status: 'ready',
-      capability: capabilityResult.value,
-      credentialFallback: configResult.value?.configured,
-      capabilityError: null,
-      configError: configResult.ok ? null : configResult.error,
+      status: capability ? 'ready' : 'error',
+      capability,
+      capabilityError,
+      credentialFallback: capability ? credentialFallback : undefined,
+      configDeferred,
+      configError,
       revision,
     }
     emit()
     scheduleAssemblingRetry()
-  })
+  })()
   inFlight = promise
   return promise
 }
@@ -337,7 +326,7 @@ export function modelBlockedReasonOf(
     : reason
 }
 
-export function useModelCapabilityFacts(): ModelCapabilityFacts & { refresh: () => void } {
+function useSharedFacts() {
   const current = useSyncExternalStore(
     subscribeModelReadiness,
     getModelCapabilityFacts,
@@ -347,6 +336,14 @@ export function useModelCapabilityFacts(): ModelCapabilityFacts & { refresh: () 
     void refreshModelReadiness()
   }, [])
   return { ...current, refresh }
+}
+
+export function useModelCapabilityFacts(): ModelCapabilityFacts & { refresh: () => void } {
+  const current = useSharedFacts()
+  useEffect(() => {
+    if (facts.configDeferred && facts.capability) void load(false, facts.capability)
+  }, [current.configDeferred, current.revision])
+  return current.configDeferred ? { ...current, status: 'loading' } : current
 }
 
 export function useModelReadiness(options: { onLoaded?: () => void } = {}): {
@@ -359,7 +356,7 @@ export function useModelReadiness(options: { onLoaded?: () => void } = {}): {
     onLoadedRef.current = options.onLoaded
   })
 
-  const current = useModelCapabilityFacts()
+  const current = useSharedFacts()
 
   // 每读到一份新结果通报一次：调用方据此清掉上一轮「模型不可用」的失败记录。
   const lastNotifiedRevision = useRef(0)

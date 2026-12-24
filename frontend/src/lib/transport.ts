@@ -19,6 +19,7 @@ export type TransportRequest = {
   form?: { fields?: Record<string, string>; file?: File }
   signal?: AbortSignal
   timeoutMs?: number
+  priority?: RequestPriority
 }
 
 export type TransportResponse = {
@@ -88,6 +89,7 @@ function buildUrl(path: string, query?: Record<string, string>) {
 
 function buildInit(req: TransportRequest): RequestInit {
   const init: RequestInit = { method: req.method }
+  if (req.priority) init.priority = req.priority
   if (req.json !== undefined) {
     init.headers = { 'Content-Type': 'application/json' }
     init.body = JSON.stringify(req.json)

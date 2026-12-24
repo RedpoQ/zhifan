@@ -196,6 +196,7 @@ def build_thread_bundle(
     *,
     checkpoint_limit: int,
     now: str | None = None,
+    check_explainer_model: bool = False,
 ) -> dict[str, Any]:
     """Build one thread bundle; ``now`` freezes the due projection when supplied."""
     # Imported here because recommendation acceptance itself uses the challenge owner.
@@ -220,8 +221,8 @@ def build_thread_bundle(
         "source": source,
         "detail": source_detail,
     }
-    explainer = explainer_context_for_connection(
-        conn, str(thread["id"]), thread=thread
+    explainer, miss = explainer_context_for_connection(
+        conn, str(thread["id"]), thread=thread, check_model=check_explainer_model
     )
     has_practice_pack = (
         explainer is not None
@@ -236,7 +237,7 @@ def build_thread_bundle(
         for row in list_checkpoints(conn, str(thread["id"]), limit=checkpoint_limit)
     ]
 
-    return {
+    result = {
         "thread": thread_dict(thread),
         "workspace": _workspace_projection(conn, thread, source, active),
         "artifactNoteState": artifact_state,
@@ -258,3 +259,6 @@ def build_thread_bundle(
         "schedule": schedule_projection(conn, thread),
         **(due_review_for_thread(conn, thread, now=now or now_iso())),
     }
+    if miss is not None:
+        result["explainerMiss"] = miss
+    return result

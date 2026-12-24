@@ -11,6 +11,7 @@ import {
   appendThreadCheckpoint,
   correctKeysOf,
   returnThreadToMainline,
+  resetStudyThreadBootstrapForTests,
   shelveThreadQuestion,
   wrapUpThread,
   createStudyThread,
@@ -100,16 +101,58 @@ const BUNDLE_FIXTURE: StudyThreadBundle = {
   schedule: null,
 }
 
+const BOOTSTRAP_FIXTURE = {
+  threadId: BUNDLE_FIXTURE.thread.id,
+  threadRevision: BUNDLE_FIXTURE.thread.revision,
+  projectionVersion: 'learning_workspace_projection_v1',
+  workspaceRevision: BUNDLE_FIXTURE.thread.revision,
+  workspaceStamp: 'sha256:fixture',
+  bundle: BUNDLE_FIXTURE,
+  workspaceProjection: {
+    projectionVersion: 'learning_workspace_projection_v1',
+    revision: BUNDLE_FIXTURE.thread.revision,
+    stamp: 'sha256:fixture',
+  },
+  sourceRecovery: {
+    threadId: BUNDLE_FIXTURE.thread.id,
+    source: null,
+    oldReference: {},
+    currentVersion: null,
+    candidates: [],
+  },
+  practicePack: {
+    threadId: BUNDLE_FIXTURE.thread.id,
+    unitId: null,
+    objectiveVersionId: null,
+    status: 'missing',
+    pack: null,
+    reason: 'thread_has_no_source_unit',
+    submissions: {},
+  },
+  practiceQuestions: {
+    threadId: BUNDLE_FIXTURE.thread.id,
+    learningUnitId: null,
+    sourceStatus: 'none',
+    reason: 'thread_has_no_source_unit',
+    questions: [],
+  },
+  explainer: { status: 'missing', modelAvailable: true },
+  sourceReading: null,
+  release: null,
+  objective: null,
+}
+
 describe('study-threads client', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetStudyThreadBootstrapForTests()
   })
 
   it('decodes the IPC StudyThreadBundle fixture shape verbatim', async () => {
     sendMock.mockResolvedValue({
       status: 200,
       contentType: 'application/json',
-      text: JSON.stringify(BUNDLE_FIXTURE),
+      text: JSON.stringify(BOOTSTRAP_FIXTURE),
     })
 
     const bundle = await getStudyThreadBundle(BUNDLE_FIXTURE.thread.id, { checkpointLimit: 20 })
@@ -117,7 +160,7 @@ describe('study-threads client', () => {
     expect(sendMock).toHaveBeenCalledWith(
       expect.objectContaining({
         method: 'GET',
-        path: `/api/study-threads/${BUNDLE_FIXTURE.thread.id}`,
+        path: `/api/study-threads/${BUNDLE_FIXTURE.thread.id}/bootstrap`,
         query: { checkpoint_limit: '20' },
       }),
     )

@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ShieldCheck } from 'lucide-react'
 
 import { Icon } from '@/components/ui/icon'
+import { useStudyThreadEntryExtras } from '@/lib/study-thread/entry-extras-context'
 import {
   releaseConditionRows,
   releaseBadgeText,
@@ -26,7 +27,15 @@ const TONE: Record<UnitReleaseRead['status'], string> = {
 }
 
 export function ReleaseBadge({ learningUnitId }: { learningUnitId: string | null }) {
-  const read = useUnitRelease(learningUnitId)
+  const { extras, pending } = useStudyThreadEntryExtras()
+  const seededRelease =
+    extras?.release && extras.release.learningUnitId === learningUnitId
+      ? extras.release
+      : null
+  // The release is carried by the auxiliary read, which starts once the first
+  // screen exists (#1226). Waiting for it is what keeps the badge from reading
+  // the same chapter a second time.
+  const read = useUnitRelease(pending && !extras ? null : learningUnitId, seededRelease)
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const text = releaseBadgeText(read)

@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getUnitExplanation } from '@/lib/clients/artifacts'
 import type { SourceState } from '@/lib/clients/study-threads'
+import {
+  bindEntryReadScope,
+  resetThreadReadSeedsForTests,
+  seedExplainerMiss,
+} from '@/lib/clients/thread-read-seed'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { useExplainerCache } from './use-explainer-cache'
 
@@ -21,10 +26,50 @@ function Probe({ threadId, sourceState }: { threadId: string; sourceState: Sourc
 beforeEach(() => {
   vi.resetAllMocks()
   paneContentStore.resetForTests()
+  resetThreadReadSeedsForTests()
   getExplanationMock.mockRejectedValue(new Error('not found'))
 })
 
 describe('useExplainerCache binding identity dependency', () => {
+  it('applies a bootstrap miss immediately when readiness is already settled', async () => {
+    const sourceState: SourceState = {
+      status: 'ready',
+      source: { documentId: 'doc-1', learningUnitId: 'unit-1', contentRevisionId: 'rev-1' },
+      detail: null,
+    }
+    bindEntryReadScope({
+      threadId: 'thread-1',
+      threadLimit: 20,
+      deferUntilPaint: true,
+      ensureExtras: async () => ({}) as never,
+    })
+    seedExplainerMiss(
+      {
+        threadId: 'thread-1',
+        threadRevision: 1,
+        bundle: {
+          thread: { id: 'thread-1', revision: 1 },
+          sourceState,
+          explainerGeneration: null,
+        },
+      } as never,
+      {
+        status: 'model_unavailable',
+        error: { code: 'MODEL_NOT_CONFIGURED', reason: 'no_profile', message: '还没有可用的模型' },
+      },
+    )
+
+    render(<Probe threadId="thread-1" sourceState={sourceState} />)
+
+    await waitFor(() => {
+      expect(paneContentStore.read('thread-1').explain.failure).toMatchObject({
+        kind: 'model',
+        reason: 'no_profile',
+      })
+    })
+    expect(getExplanationMock).not.toHaveBeenCalled()
+  })
+
   it('re-reads explainer cache when source binding identity changes for the same threadId', async () => {
     const unbound: SourceState = { status: 'none', source: null, detail: null }
     const boundRev1: SourceState = {

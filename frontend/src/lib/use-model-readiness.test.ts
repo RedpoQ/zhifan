@@ -9,6 +9,7 @@ import {
   modelBlockedReasonOf,
   notifyModelConfigChanged,
   resetModelReadinessForTests,
+  useModelCapabilityFacts,
   useModelReadiness,
 } from './use-model-readiness'
 
@@ -166,7 +167,7 @@ describe('useModelReadiness 共享状态与配置变化', () => {
     const second = renderHook(() => useModelReadiness())
 
     expect(getCapabilityMock).toHaveBeenCalledTimes(1)
-    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
+    expect(getConfigStatusMock).not.toHaveBeenCalled()
     expect(first.result.current.loading).toBe(true)
     expect(second.result.current.loading).toBe(true)
 
@@ -178,6 +179,7 @@ describe('useModelReadiness 共享状态与配置变化', () => {
     await waitFor(() => expect(first.result.current.loading).toBe(false))
     expect(first.result.current.blockedReason).toBe('no_credential')
     expect(second.result.current.blockedReason).toBe('no_credential')
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
   })
 
   it('同一应用生命周期内卸载再挂载复用缓存，不重复请求', async () => {
@@ -269,6 +271,15 @@ describe('useModelReadiness 共享状态与配置变化', () => {
     await waitFor(() => expect(second.result.current.loading).toBe(false))
     expect(getCapabilityMock).toHaveBeenCalledTimes(2)
     expect(getConfigStatusMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('能力和配置各自失败时保留两个错误', async () => {
+    getCapabilityMock.mockRejectedValueOnce(new Error('能力读取失败'))
+    getConfigStatusMock.mockRejectedValueOnce(new Error('配置读取失败'))
+    const { result } = renderHook(() => useModelCapabilityFacts())
+    await waitFor(() => expect(result.current.status).toBe('error'))
+    expect(result.current.capabilityError).toBe('能力读取失败')
+    expect(result.current.configError).toBe('配置读取失败')
   })
 
   it('刷新后旧响应晚到不会覆盖新结果', async () => {
