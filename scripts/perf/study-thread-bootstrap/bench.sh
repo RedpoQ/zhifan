@@ -440,6 +440,7 @@ result = {
         "requests": "every /api/ request the page sent, counted by CDP Network.requestWillBeSent",
         "bytes": "CDP Network.loadingFinished encodedDataLength plus request postData length",
         "visibleMs": "performance.now() at the first frame where h1[data-thread-revision] exists",
+        "clickToUsableMs": "press on 开始学习 to h1[data-thread-revision] existing in the DOM; a title-DOM proxy, not time-to-readable-body (#1241 measures that separately)",
         "excluded": "static assets, fonts, images and the dev server HMR channel are not counted as /api/",
     },
     "summary": summary,
