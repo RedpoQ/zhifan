@@ -50,6 +50,7 @@ import {
   type PracticePaneState,
 } from '@/lib/study-thread/pane-content-state'
 import { useStudyThreadEntryExtras } from '@/lib/study-thread/entry-extras-context'
+import type { PracticePackPreview } from '@/lib/clients/practice-pack-sessions'
 import {
   cancelPracticePackGeneration,
   isPackRetryableWithSameKey,
@@ -463,6 +464,9 @@ export function ThreadPracticePackPane({
   const attemptSeqRef = useRef(0)
   const [cancelRequested, setCancelRequested] = useState(false)
   const [cancelFailure, setCancelFailure] = useState<string | null>(null)
+  // 这次出题已经完整的第一道题（#1231）。只活在这一次挂载里：会话收敛、失败、
+  // 取消和刷新都会清掉它——它从来不是一个可以恢复的事实，也不是正式题组。
+  const [firstQuestion, setFirstQuestion] = useState<PracticePackPreview | null>(null)
 
   // 用户在本轮读取完成前已手动跳题/聚焦别的题时，新数据到达不得抢回焦点。
   const noticedFocusRequestRef = useRef<{ id: number; manualSeq: number } | null>(null)
@@ -881,6 +885,7 @@ export function ThreadPracticePackPane({
       attemptRef.current = attempt
       setCancelRequested(false)
       setCancelFailure(null)
+      setFirstQuestion(null)
       return attempt
     },
     [],
@@ -946,6 +951,7 @@ export function ThreadPracticePackPane({
       .then((resolution) => {
         if (controller.signal.aborted) return
         if (!attemptIsCurrent(attempt.token, threadId)) return
+        setFirstQuestion(null)
         settleGeneration(generationToken, resolution)
       })
       .catch((reason: unknown) => {
@@ -1012,6 +1018,11 @@ export function ThreadPracticePackPane({
             // 一次」会取消掉另一个窗口刚发起的那次出题。
             if (attempt.cancelRequested && !attempt.cancelSent) void sendCancel(attempt)
           },
+          // 这次尝试自己发起的才读预览：它是一道还没发布的题，只在这一屏先给人看。
+          onPreview: (preview) => {
+            if (!attemptIsCurrent(attempt.token, threadId)) return
+            setFirstQuestion(preview)
+          },
         },
       )
       if (controller.signal.aborted) return
@@ -1020,6 +1031,7 @@ export function ThreadPracticePackPane({
     } catch (reason: unknown) {
       if (controller.signal.aborted) return
       if (!attemptIsCurrent(attempt.token, threadId)) return
+      setFirstQuestion(null)
       if (attempt.cancelRequested && isAbortLike(reason)) {
         // 取消生效：不是失败，也不是完成。旧题包留在原位可继续作答。
         operations.retire('practice-pack', intent)
@@ -1357,6 +1369,26 @@ export function ThreadPracticePackPane({
       {hintShown && pack?.hint && (
         <div className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]">
           提示：{pack.hint}
+        </div>
+      )}
+
+      {generating && firstQuestion && (
+        <div
+          data-testid="practice-first-question"
+          className="space-y-1 rounded-control border border-dashed border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+        >
+          <p className="font-medium text-[var(--ink)]">
+            第一道题已经出来，整套题还在生成
+          </p>
+          <p className="text-[var(--ink)]">{firstQuestion.prompt}</p>
+          {firstQuestion.options.length > 0 && (
+            <ul className="space-y-1">
+              {firstQuestion.options.map((option) => (
+                <li key={option.key}>· {option.label}</li>
+              ))}
+            </ul>
+          )}
+          <p>这只是预览，不能作答；整套题生成后才可以提交。</p>
         </div>
       )}
 

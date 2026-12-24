@@ -39,7 +39,7 @@ import contextlib
 import contextvars
 import threading
 from collections.abc import Iterator
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.services.explainer_preview import PreviewBuffer
 
@@ -65,7 +65,7 @@ class FragmentConsumer(Protocol):
 
     def feed(self, fragment: str) -> None: ...
 
-    def wire(self) -> dict[str, str] | None: ...
+    def wire(self) -> dict[str, Any] | None: ...
 
 
 class LiveReply:
@@ -94,7 +94,7 @@ class LiveReply:
         """
         self._consumer.reset()
 
-    def read(self) -> dict[str, str] | None:
+    def read(self) -> dict[str, Any] | None:
         return self._consumer.wire()
 
 
@@ -127,7 +127,7 @@ class LiveReplyRegistry:
             self._live[attempt_id] = live
         return live
 
-    def read(self, attempt_id: str) -> dict[str, str] | None:
+    def read(self, attempt_id: str) -> dict[str, Any] | None:
         with self._lock:
             live = self._live.get(attempt_id)
         return None if live is None else live.read()

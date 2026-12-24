@@ -125,6 +125,65 @@ describe('题包生成的会话编排', () => {
     expect(sessions.getPracticePackSession).toHaveBeenCalledTimes(1)
   })
 
+  it('生成中把首题交给调用方，收敛后再清空', async () => {
+    sessions.startPracticePackSession.mockResolvedValue(session())
+    sessions.pollPracticePackSession.mockImplementation(async (_t, _id, handlers) => {
+      handlers.onPreview?.({
+        kind: 'true_false',
+        prompt: '两个变量同时变化。',
+        options: [
+          { key: 'true', label: '正确' },
+          { key: 'false', label: '错误' },
+        ],
+      })
+      handlers.onTick(session({ state: 'completed', packId: 'pack-1' }))
+      return session({ state: 'completed', packId: 'pack-1' })
+    })
+    sessions.resolvePracticePackSession.mockResolvedValue({
+      session: session({ state: 'completed' }),
+      pack: { packId: 'pack-1', items: [] },
+      submissions: {},
+    })
+    const previews: unknown[] = []
+
+    await runPracticePackGeneration(THREAD_ID, {}, {
+      onPreview: (preview) => previews.push(preview),
+    })
+
+    expect(previews[0]).toEqual({
+      kind: 'true_false',
+      prompt: '两个变量同时变化。',
+      options: [
+        { key: 'true', label: '正确' },
+        { key: 'false', label: '错误' },
+      ],
+    })
+    expect(previews.at(-1)).toBeNull()
+    const handlers = sessions.pollPracticePackSession.mock.calls[0][2] as { onPreview?: unknown }
+    expect(handlers.onPreview).toBeTypeOf('function')
+  })
+
+  it('刷新后的恢复不请求预览：半截题不是可恢复的事实', async () => {
+    sessions.getPracticePackSession.mockResolvedValue(session())
+    sessions.pollPracticePackSession.mockResolvedValue(
+      session({ state: 'completed', packId: 'pack-1' }),
+    )
+    sessions.resolvePracticePackSession.mockResolvedValue({
+      session: session({ state: 'completed' }),
+      pack: { packId: 'pack-1', items: [] },
+      submissions: {},
+    })
+    const previews: unknown[] = []
+
+    await resumePracticePackGeneration(THREAD_ID, 'pps_1', {
+      onPreview: (preview) => previews.push(preview),
+    })
+
+    const handlers = sessions.pollPracticePackSession.mock.calls[0][2] as { onPreview?: unknown }
+    expect(handlers.onPreview).toBeUndefined()
+    expect(previews).toEqual([])
+  })
+
   it('请求键每次点击一个新值，同一键可复用于重试', () => {
     expect(newPracticePackRequestKey()).not.toBe(newPracticePackRequestKey())
   })

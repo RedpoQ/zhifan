@@ -5,7 +5,7 @@
  * `lib/study-thread/practice-pack-generation.test.ts`）：面板收到 bundle 的在途
  * 投影时必须**继续观察**，收到空白时必须一个请求都不发。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -393,5 +393,56 @@ describe('面板的请求键与取消（#1229 独审）', () => {
     })
     expect(screen.queryByTestId('practice-failure')).not.toBeInTheDocument()
     expect(await screen.findByText('已有题目')).toBeInTheDocument()
+  })
+})
+
+describe('面板显示这次出题已经完整的第一题（#1231）', () => {
+  it('生成中先显示首题题干与选项，且不带任何作答控件', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack('已有题目')))
+    sessions.runPracticePackGeneration.mockImplementation(async (_threadId, _input, options) => {
+      options.onPreview?.({
+        kind: 'true_false',
+        prompt: '两个变量同时变化。',
+        options: [
+          { key: 'true', label: '正确' },
+          { key: 'false', label: '错误' },
+        ],
+      })
+      await new Promise(() => {})
+    })
+
+    renderPane(null)
+    fireEvent.click(await screen.findByRole('button', { name: '换一组练习' }))
+
+    const card = await screen.findByTestId('practice-first-question')
+    expect(card).toHaveTextContent('两个变量同时变化。')
+    expect(card).toHaveTextContent('正确')
+    expect(within(card).queryAllByRole('button')).toHaveLength(0)
+    expect(within(card).queryAllByRole('radio')).toHaveLength(0)
+    expect(within(card).queryAllByRole('textbox')).toHaveLength(0)
+  })
+
+  it('刷新续接时不请求也不显示预览：它不是一个可以恢复的事实', async () => {
+    getPackMock.mockResolvedValue(readResponse(null))
+    sessions.resumePracticePackGeneration.mockImplementation(async () => {
+      await new Promise(() => {})
+    })
+
+    renderPane({
+      sessionId: 'pps_1',
+      state: 'running',
+      regenerate: false,
+      focusHint: null,
+      startedAt: 't',
+    })
+
+    await waitFor(() => {
+      expect(sessions.resumePracticePackGeneration).toHaveBeenCalledTimes(1)
+    })
+    const options = sessions.resumePracticePackGeneration.mock.calls[0][2] as {
+      onPreview?: unknown
+    }
+    expect(options.onPreview).toBeUndefined()
+    expect(screen.queryByTestId('practice-first-question')).toBeNull()
   })
 })

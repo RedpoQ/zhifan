@@ -23,6 +23,13 @@ def _question_reply(prompt: str) -> str:
     )
 
 
+def _stub_pack_client(monkeypatch, client) -> None:
+    """The pack asks ``client_for_attempt``: the seam that decides streaming (#1231)."""
+    monkeypatch.setattr(
+        study_thread_coaching, "client_for_attempt", lambda **_kwargs: (client, "fixture")
+    )
+
+
 class RecordingClient:
     def __init__(self, output: str) -> None:
         self.output = output
@@ -325,9 +332,7 @@ def test_the_pack_prompt_renders_the_composition_owners_bounds(monkeypatch) -> N
         return client.output
 
     client.answer_with_context = answer_with_context
-    monkeypatch.setattr(
-        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
-    )
+    _stub_pack_client(monkeypatch, client)
 
     study_thread_coaching.generate_structured_pack(
         {"task": "理解三次握手", "sourceText": "资料正文", "noteDraft": ""}
@@ -395,9 +400,7 @@ def test_generated_pack_asks_for_a_literal_shape_example(monkeypatch) -> None:
         return client.output
 
     client.answer_with_context = answer_with_context  # type: ignore[method-assign]
-    monkeypatch.setattr(
-        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
-    )
+    _stub_pack_client(monkeypatch, client)
 
     study_thread_coaching.generate_structured_pack(
         {"task": "理解三次握手", "sourceText": "资料正文", "noteDraft": ""}
@@ -439,9 +442,7 @@ def test_pack_retry_feedback_extends_the_requirements_not_the_context(monkeypatc
         return client.output
 
     client.answer_with_context = answer_with_context  # type: ignore[method-assign]
-    monkeypatch.setattr(
-        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
-    )
+    _stub_pack_client(monkeypatch, client)
     snapshot = {"task": "理解三次握手", "sourceText": "资料正文", "noteDraft": ""}
     feedback = "上一次返回的题包违反了这条规则：题面必须自包含。"
 
@@ -476,7 +477,7 @@ def test_pack_generation_asks_for_its_own_budget(monkeypatch) -> None:
             seen.update(kwargs)
             return '{"hint": "", "items": []}'
 
-    monkeypatch.setattr(coaching, "require_client", lambda **_kwargs: (_Client(), "test"))
+    monkeypatch.setattr(coaching, "client_for_attempt", lambda **_kwargs: (_Client(), "test"))
 
     try:
         coaching.generate_structured_pack(

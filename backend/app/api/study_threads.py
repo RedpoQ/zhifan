@@ -684,6 +684,16 @@ def get_study_thread_practice_pack_session(thread_id: str, session_id: str):
     return _call(pack_sessions.read_session, session_id, thread_id=thread_id)
 
 
+@router.get("/study-threads/{thread_id}/practice-pack/sessions/{session_id}/preview")
+def read_study_thread_practice_pack_session_preview(thread_id: str, session_id: str):
+    """The first question of a still-generating attempt; settled attempts read null.
+
+    Read-only: it starts nothing, writes nothing, calls no model, and carries no
+    item identity or answer, so it cannot be submitted against (#1231).
+    """
+    return _call(pack_sessions.read_preview, session_id, thread_id=thread_id)
+
+
 @router.post(
     "/study-threads/{thread_id}/practice-pack/sessions/{session_id}/cancel"
 )

@@ -1008,7 +1008,7 @@ def test_the_pack_prompt_carries_the_explanation_and_the_option_rules(
 
     model = _ScriptedModel([json.dumps(BALANCED_PACK, ensure_ascii=False)])
     monkeypatch.setattr(
-        study_thread_coaching, "require_client", lambda **_kwargs: (model, "fake")
+        study_thread_coaching, "client_for_attempt", lambda **_kwargs: (model, "fake")
     )
     explainer_payload = {
         "source": "explainer",
