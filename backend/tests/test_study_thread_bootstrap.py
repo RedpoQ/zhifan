@@ -1,10 +1,14 @@
-"""#1226: one read-only bootstrap for opening a study thread.
+"""#1226: two reads split by when the workbench needs them.
 
-The bootstrap must return exactly the facts the existing page read one by one
-(bundle, workspace projection, source recovery, practice pack, explainer, source
-reading, release, objective, practice questions), without writing rows or
-requiring a model. Existing endpoints remain the source of each fact; this test
-compares the bootstrap payload field by field against them.
+The first-screen read answers the thread bundle; everything else the workbench
+wants - the explainer, the released chapter, the practice pack, the source
+reading, the sealed Objective, the thread list, the layout snapshot, the
+transcript and the coach preview - is answered by the auxiliary projection after
+the first screen is readable. The explainer is in neither: it is read by the pane
+that renders it, on mount, which is where it was before this issue.
+
+Neither read writes rows or needs a model. Existing endpoints remain the source
+of each fact, and these tests compare each payload field by field against them.
 """
 from __future__ import annotations
 
@@ -196,10 +200,11 @@ def _get(client: TestClient, path: str) -> dict:
 def test_bootstrap_answers_the_first_screen_without_model_and_without_writes(
     client: TestClient, isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The first-screen read carries the bundle, the explainer and the release.
+    """The first-screen read carries the bundle and nothing else.
 
     It must not read the facts that are answered after first paint: doing so is
-    what made the entry slower than the reads it replaced.
+    what made the entry slower than the reads it replaced. The explainer is
+    deliberately in neither payload - its pane reads it on mount (#1226).
     """
     _refuse_model(monkeypatch)
     thread_id = _create_thread(client)
@@ -214,15 +219,14 @@ def test_bootstrap_answers_the_first_screen_without_model_and_without_writes(
     assert data["threadId"] == thread_id
     assert data["threadRevision"] == 1
     assert data["bundle"] == _get(client, f"/api/study-threads/{thread_id}")
-    assert data.keys() == {"threadId", "threadRevision", "bundle", "explainer"}
+    assert data.keys() == {"threadId", "threadRevision", "bundle"}
 
-    # Neither the released chapter nor the other auxiliary facts are here. The
-    # explainer *is*, because a pane that reads it separately would duplicate the
-    # work this read already did; the release is only needed once the badge renders
-    # and it is not on the critical path (#1226).
-    assert data["explainer"]["status"] == "model_unavailable"
-    assert data["explainer"]["error"]["code"] == "MODEL_NOT_CONFIGURED"
+    # Neither the explainer nor any other auxiliary fact is here. The explainer is
+    # read by the pane that renders it, on mount, which is where it was before this
+    # issue: carrying it here made the first paint wait for a read that used to run
+    # beside it (#1226).
     for absent in (
+        "explainer",
         "release",
         "sourceRecovery",
         "practicePack",
