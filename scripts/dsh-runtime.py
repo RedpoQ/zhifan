@@ -19,8 +19,11 @@ Commands::
     python3 scripts/dsh-runtime.py prepare --version 0.3.0-rc.4
     python3 scripts/dsh-runtime.py verify --version 0.3.0-rc.4
     python3 scripts/dsh-runtime.py list
+    python3 scripts/dsh-runtime.py status
     python3 scripts/dsh-runtime.py activate 0.3.0-rc.4
     python3 scripts/dsh-runtime.py rollback
+    python3 scripts/dsh-runtime.py upgrade --version 0.3.0-rc.4
+    python3 scripts/dsh-runtime.py upgrade
 
 ``check`` only reads the registry: it prints the current dist-tags, their
 ``engines.node`` ranges, and whether each manifest release still matches upstream.
@@ -37,13 +40,21 @@ published candidate that still matches the manifest.
 probes: the launcher finds its own Node, so no ambient ``node`` is needed. It
 installs and writes nothing.
 
-``list`` shows the prepared candidates and the active selection; ``activate``
-verifies one prepared version through the assembly's capability and permission
-probes and then atomically records it as current (keeping the previous usable
-selection); ``rollback`` restores that previous selection, or clears the
-selection to fall back to the built-in runtime when there is none. The aggregate
-upgrade command stays #1273; the Windows packaging entry points move onto this
-manifest in #1274.
+``list`` shows the prepared candidates and the active selection; ``status``
+reports the active runtime, its source category and the rollback target without
+writing state; ``activate`` verifies one prepared version through the assembly's
+capability and permission probes and then atomically records it as current
+(keeping the previous usable selection); ``rollback`` restores that previous
+selection, or clears the selection to fall back to the built-in runtime when
+there is none.
+
+``upgrade`` runs check, prepare, verify, the real contract matrix (#1272) and
+activate in order for the requested version or the registry ``latest`` release.
+It needs ``bwrap`` for the loopback-only matrix run; a missing ``bwrap`` exits
+``3`` (BLOCKED), and any failed stage exits non-zero while leaving the previous
+selection active. After success it prints the active version, its source and the
+rollback target; ``rollback`` restores the previous selection. The Windows
+packaging entry points move onto this manifest in #1274.
 
 Exit codes: 0 success, 1 refused or failed, 2 usage or manifest error, 3 blocked
 by a toolchain the command needs.
@@ -77,6 +88,8 @@ CANDIDATE_ROOT = ROOT / "data" / "dsh-runtime"
 PROBE_SCRIPT = ROOT / "backend" / "scripts" / "dsh-probe-check.py"
 SELECT_SCRIPT = ROOT / "backend" / "scripts" / "dsh-runtime-select.py"
 BACKEND_PYTHON = ROOT / "backend" / ".venv" / "bin" / "python"
+MATRIX_TEST = "tests/test_dsh_contract_matrix.py"
+MATRIX_TIMEOUT_SECONDS = 1800.0
 RECEIPT_NAME = "runtime.json"
 LAUNCHER_POSIX = "dsh"
 LAUNCHER_WINDOWS = "dsh.cmd"
@@ -764,6 +777,141 @@ def verify(
     return EXIT_FAIL if failures else EXIT_OK
 
 
+def resolve_latest_version(
+    manifest: Mapping[str, Any],
+    *,
+    registry: str | None = None,
+    fetch: Callable[[str, str], Mapping[str, Any]] | None = None,
+) -> str:
+    target = registry or manifest["registry"]
+    loader = fetch or fetch_packument
+    try:
+        document = loader(target, manifest["package"])
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as error:
+        raise Blocked(
+            f"cannot read the registry metadata for {manifest['package']} at {target}: {error}"
+        ) from error
+    if not isinstance(document, Mapping):
+        raise Blocked(f"the registry metadata for {manifest['package']} is not an object")
+    tags = document.get("dist-tags") or {}
+    latest = tags.get("latest")
+    if not isinstance(latest, str) or not latest.strip():
+        raise Refused("the registry metadata has no latest dist-tag")
+    version = latest.strip()
+    if version not in manifest["releases"]:
+        raise Refused(
+            f"upstream latest {version} is not a release in the manifest; "
+            "declare it before upgrading"
+        )
+    return version
+
+
+def run_contract_matrix(
+    manifest: Mapping[str, Any],
+    *,
+    version: str,
+    candidate: Path,
+    platform: str,
+    timeout: float = MATRIX_TIMEOUT_SECONDS,
+) -> None:
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        raise Blocked(
+            "bwrap is not on PATH; the contract matrix requires a loopback-only "
+            "network namespace and will not run outside one"
+        )
+    logs = ROOT / ".logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    raw_output = Path(tempfile.mkdtemp(prefix="dsh-upgrade-matrix-", dir=logs))
+    results_path = raw_output / "results.json"
+    try:
+        tmp_dir = raw_output / "tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        node = node_for(manifest, platform)
+        entry = {
+            "label": version,
+            "launch": [str(Path(candidate) / launcher_name(platform))],
+            "node": str(Path(candidate) / "node" / node["binary"]),
+            "expectedVersion": version,
+        }
+        environment = {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "HOME": str(raw_output),
+            "TMPDIR": str(tmp_dir),
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+            "LC_ALL": "C.UTF-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "ZHIFAN_CONTRACT_RUNTIMES": json.dumps([entry]),
+            "ZHIFAN_CONTRACT_VERSION": version,
+            "ZHIFAN_CONTRACT_OUTPUT": str(raw_output),
+        }
+        command = [
+            bwrap,
+            "--unshare-net",
+            "--ro-bind",
+            "/",
+            "/",
+            "--bind",
+            str(logs),
+            str(logs),
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--chdir",
+            str(ROOT),
+            "bash",
+            "scripts/backend-python.sh",
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            MATRIX_TEST,
+        ]
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=str(ROOT),
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise Refused(
+                f"the DSH contract matrix timed out after {timeout:.0f}s"
+            ) from error
+        if completed.stdout.strip():
+            print(completed.stdout.rstrip())
+        if completed.stderr.strip():
+            print(completed.stderr.rstrip(), file=sys.stderr)
+        if completed.returncode != 0:
+            raise Refused(
+                f"the DSH contract matrix exited {completed.returncode}: "
+                f"{_tail(completed.stderr or completed.stdout)}"
+            )
+        if not results_path.is_file():
+            raise Refused("the DSH contract matrix exited 0 without results.json")
+        try:
+            payload = json.loads(results_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise Refused(f"cannot read the contract matrix results: {error}") from error
+        results = {
+            item.get("label"): item
+            for item in payload.get("runtimes") or []
+            if isinstance(item, Mapping)
+        }
+        result = results.get(version)
+        if not isinstance(result, Mapping) or result.get("status") != "passed":
+            raise Refused(
+                f"the DSH contract matrix reported no passed result for {version}"
+            )
+    finally:
+        shutil.rmtree(raw_output, ignore_errors=True)
+
+
 def fetch_packument(
     registry: str, package: str, timeout: float = 30.0
 ) -> dict[str, Any]:
@@ -830,7 +978,9 @@ def check(
     return EXIT_FAIL if drift else EXIT_OK
 
 
-def _delegate_selection(args: argparse.Namespace) -> int:
+def _selection_command(
+    parts: list[str], *, capture: bool
+) -> subprocess.CompletedProcess[str]:
     interpreter = default_probe_python()
     if not interpreter.is_file():
         raise Blocked(
@@ -839,16 +989,130 @@ def _delegate_selection(args: argparse.Namespace) -> int:
         )
     if not SELECT_SCRIPT.is_file():
         raise Blocked(f"{SELECT_SCRIPT} is missing")
-    command = [str(interpreter), str(SELECT_SCRIPT), args.command]
+    command = [str(interpreter), str(SELECT_SCRIPT), *parts]
+    return subprocess.run(
+        command, cwd=str(ROOT), capture_output=capture, text=True, check=False
+    )
+
+
+def _delegate_selection(args: argparse.Namespace) -> int:
+    parts = [args.command]
     if args.command == "activate":
         version = args.version or args.version_option
         if not version:
             raise UsageError("activate requires a version")
-        command.append(version)
+        parts.append(version)
     if getattr(args, "root", None) is not None:
-        command.extend(["--root", args.root])
-    completed = subprocess.run(command, cwd=str(ROOT), check=False)
-    return completed.returncode
+        parts.extend(["--root", args.root])
+    return _selection_command(parts, capture=False).returncode
+
+
+def _parse_status_lines(text: str | None) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in (text or "").splitlines():
+        if " = " in line:
+            key, value = line.split(" = ", 1)
+            values[key.strip()] = value.strip()
+    return values
+
+
+def upgrade(
+    manifest: Mapping[str, Any],
+    *,
+    version: str | None = None,
+    platform: str | None = None,
+    root: Path | None = None,
+    manifest_path: Path = MANIFEST_PATH,
+    registry: str | None = None,
+    fetch: Callable[[str, str], Mapping[str, Any]] | None = None,
+    python: Path | None = None,
+) -> int:
+    candidate_root = Path(root) if root is not None else CANDIDATE_ROOT
+    host = host_platform()
+    target_platform = platform or host
+    requested = (version or "latest").strip() or "latest"
+    cache: dict[tuple[str, str], Mapping[str, Any]] = {}
+    loader = fetch or fetch_packument
+
+    def load(registry_name: str, package: str) -> Mapping[str, Any]:
+        key = (registry_name, package)
+        if key not in cache:
+            cache[key] = loader(registry_name, package)
+        return cache[key]
+
+    if check(manifest, registry=registry, fetch=load) != EXIT_OK:
+        raise Refused(
+            "the upstream check reported drift; the active runtime is unchanged"
+        )
+    if requested == "latest":
+        target = resolve_latest_version(manifest, registry=registry, fetch=load)
+        origin = "latest"
+    else:
+        release_for(manifest, requested)
+        target = requested
+        origin = "requested"
+    candidate, reused = prepare(
+        manifest,
+        version=target,
+        platform=target_platform,
+        root=candidate_root,
+        manifest_path=manifest_path,
+    )
+    print(f"{'reused' if reused else 'prepared'} {candidate}")
+    if (
+        verify(
+            manifest,
+            versions=[target],
+            platform=target_platform,
+            root=candidate_root,
+            python=python,
+        )
+        != EXIT_OK
+    ):
+        raise Refused(
+            f"the probes failed for {manifest['package']}@{target}; "
+            "the active runtime is unchanged"
+        )
+    run_contract_matrix(
+        manifest, version=target, candidate=candidate, platform=target_platform
+    )
+    print(f"contract matrix passed for {manifest['package']}@{target}")
+    selection_root = ["--root", str(candidate_root)]
+    before = _selection_command(["status", *selection_root], capture=True)
+    if before.returncode != 0:
+        raise Refused(
+            "cannot read the runtime selection before activation: "
+            f"{_tail(before.stderr or before.stdout)}"
+        )
+    activated = _selection_command(
+        ["activate", target, *selection_root], capture=True
+    )
+    if activated.returncode != 0:
+        raise Refused(
+            f"activation of {target} was refused: "
+            f"{_tail(activated.stderr or activated.stdout)}"
+        )
+    after = _selection_command(["status", *selection_root], capture=True)
+    if after.returncode != 0:
+        raise Refused(
+            "cannot read the runtime selection after activation: "
+            f"{_tail(after.stderr or after.stdout)}"
+        )
+    before_values = _parse_status_lines(before.stdout)
+    after_values = _parse_status_lines(after.stdout)
+    if activated.stdout.strip():
+        print(activated.stdout.rstrip())
+    if after.stdout.strip():
+        print(after.stdout.rstrip())
+    previous_version = before_values.get("active", "builtin")
+    active_version = after_values.get("active", target)
+    source = after_values.get("source", "activated")
+    rollback = after_values.get("rollback", "builtin")
+    print(
+        f"upgraded {manifest['package']}: {previous_version} -> {active_version} "
+        f"(origin {origin}, source {source}, rollback {rollback})"
+    )
+    return EXIT_OK
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -886,13 +1150,26 @@ def build_parser() -> argparse.ArgumentParser:
         "rollback", help="restore the previous usable selection"
     )
     rollback_parser.add_argument("--root", default=None, help="runtime candidate root")
+    status_parser = commands.add_parser(
+        "status", help="report the active runtime, source and rollback target"
+    )
+    status_parser.add_argument("--root", default=None, help="runtime candidate root")
+    upgrade_parser = commands.add_parser(
+        "upgrade", help="check, prepare, verify and activate a release"
+    )
+    upgrade_parser.add_argument("version", nargs="?")
+    upgrade_parser.add_argument("--version", dest="version_option", default=None)
+    upgrade_parser.add_argument("--platform", help="platform key, default the host platform")
+    upgrade_parser.add_argument("--root", default=None, help="runtime candidate root")
+    upgrade_parser.add_argument("--registry", help="registry to query instead of the manifest one")
+    upgrade_parser.add_argument("--python", help="interpreter that runs the probe replay")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        if args.command in {"list", "activate", "rollback"}:
+        if args.command in {"list", "activate", "rollback", "status"}:
             return _delegate_selection(args)
         manifest = load_manifest(Path(args.manifest))
         if args.command == "check":
@@ -907,6 +1184,16 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"{'reused' if reused else 'prepared'} {candidate}")
             return EXIT_OK
+        if args.command == "upgrade":
+            return upgrade(
+                manifest,
+                version=args.version_option or args.version or "latest",
+                platform=args.platform,
+                root=Path(args.root) if args.root else None,
+                manifest_path=Path(args.manifest),
+                registry=args.registry,
+                python=Path(args.python) if args.python else None,
+            )
         return verify(
             manifest,
             versions=args.versions,

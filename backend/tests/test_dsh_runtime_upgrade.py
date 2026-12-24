@@ -90,8 +90,8 @@ entry="$1"
 shift
 pkgdir=$(dirname "$(dirname "$entry")")
 version=$({python} -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$pkgdir/package.json")
-if [ -n "${{FAKE_DSH_REPORTED_VERSION:-}}" ]; then
-  version="$FAKE_DSH_REPORTED_VERSION"
+if [ -f {reported_version_file} ]; then
+  version=$(cat {reported_version_file})
 fi
 export STUB_DSH_VERSION="$version"
 exec {python} {stub} "$@"
@@ -139,6 +139,7 @@ class UpgradeLayout:
         self.candidates = candidates
         self.tarball = tarball
         self.calls = calls
+        self.reported_version_file = root / "reported-version.txt"
 
     @property
     def manifest(self) -> dict:
@@ -198,10 +199,12 @@ def _write_lock(root: Path, version: str, integrity: str) -> None:
 
 @pytest.fixture
 def layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> UpgradeLayout:
+    reported_version_file = tmp_path / "reported-version.txt"
     wrapper = NODE_WRAPPER.format(
         node_version=NODE_VERSION,
         python=shlex.quote(sys.executable),
         stub=shlex.quote(str(STUB_DSH)),
+        reported_version_file=shlex.quote(str(reported_version_file)),
     )
     tarball = tmp_path / f"node-linux-x64-{NODE_VERSION}.tgz"
     tarball.write_bytes(_node_tarball(wrapper, NODE_VERSION))
@@ -252,7 +255,6 @@ def layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> UpgradeLayout:
     monkeypatch.setenv(
         "FAKE_DSH_ENGINES_MAP", json.dumps({OLD: "", NEW: ENGINES})
     )
-    monkeypatch.delenv("FAKE_DSH_REPORTED_VERSION", raising=False)
     monkeypatch.setattr(dsh_runtime, "host_platform", lambda: PLATFORM)
     return layout
 
@@ -394,7 +396,7 @@ def test_probe_verification_failure_returns_nonzero_and_keeps_old_runtime(
 ) -> None:
     _seed_old(layout)
     _use_packument(layout, monkeypatch)
-    monkeypatch.setenv("FAKE_DSH_REPORTED_VERSION", "9.9.9")
+    layout.reported_version_file.write_text("9.9.9\n", encoding="utf-8")
     matrix_calls: list[str] = []
     monkeypatch.setattr(
         dsh_runtime, "run_contract_matrix", lambda *args, **kwargs: matrix_calls.append("called")

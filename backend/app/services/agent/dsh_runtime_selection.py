@@ -71,6 +71,7 @@ __all__ = [
     "rollback",
     "runtime_root",
     "state_path",
+    "status",
 ]
 
 
@@ -335,6 +336,38 @@ def list_candidates(root: Path | None = None) -> dict[str, Any]:
             state.previous.to_document() if state.previous is not None else None
         ),
         "candidates": candidates,
+    }
+
+
+def status(root: Path | None = None) -> dict[str, Any]:
+    resolved_root = runtime_root(root)
+    state = _load_state(resolved_root)
+    listing = list_candidates(resolved_root)
+    current = state.current
+    previous = state.previous
+    current_usable = (
+        current is not None and _entry_launch(resolved_root, current) is not None
+    )
+    previous_usable = (
+        previous is not None and _entry_launch(resolved_root, previous) is not None
+    )
+    if current_usable:
+        active = current
+    elif previous_usable:
+        active = previous
+    else:
+        active = None
+    return {
+        "root": str(resolved_root),
+        "current": current.to_document() if current is not None else None,
+        "previous": previous.to_document() if previous is not None else None,
+        "active": active.to_document() if active is not None else None,
+        "currentUsable": current_usable,
+        "previousUsable": previous_usable,
+        "rollbackTarget": (
+            previous.to_document() if previous_usable and previous is not None else None
+        ),
+        "candidates": listing["candidates"],
     }
 
 

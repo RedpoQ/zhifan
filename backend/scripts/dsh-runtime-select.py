@@ -51,6 +51,47 @@ def _print_listing(selection, payload: dict) -> None:
     del selection
 
 
+def _resolved_source() -> str:
+    try:
+        from app.services.agent.runtime_assembly import resolve_dsh_launch
+
+        launch = resolve_dsh_launch()
+    except Exception:
+        return "unknown"
+    source = getattr(launch, "source", None)
+    return str(source.value) if source is not None else "unknown"
+
+
+def _print_status(selection, payload: dict) -> None:
+    active = payload.get("active")
+    previous = payload.get("previous")
+    rollback = payload.get("rollbackTarget")
+    current = payload.get("current")
+    if active is not None:
+        source = "activated"
+    elif selection.runtime_root() == Path(payload["root"]):
+        source = _resolved_source()
+    else:
+        source = "unknown"
+    print(f"root = {payload['root']}")
+    print(f"active = {active['version'] if active else 'builtin'}")
+    print(f"source = {source}")
+    print(f"current = {current['version'] if current else 'none'}")
+    print(f"previous = {previous['version'] if previous else 'none'}")
+    print(f"rollback = {rollback['version'] if rollback else 'builtin'}")
+    for item in payload.get("candidates", []):
+        markers: list[str] = []
+        if item.get("current"):
+            markers.append("current")
+        if item.get("previous"):
+            markers.append("previous")
+        if not item.get("usable"):
+            markers.append("unusable")
+        suffix = f"  [{', '.join(markers)}]" if markers else ""
+        print(f"{item['version']}\t{item['platform']}{suffix}")
+    del selection
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -69,6 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
         "rollback", help="restore the previous usable selection"
     )
     rollback_parser.add_argument("--root", default=None, help="runtime candidate root")
+    status_parser = commands.add_parser(
+        "status", help="report the active runtime, source and rollback target"
+    )
+    status_parser.add_argument("--root", default=None, help="runtime candidate root")
     return parser
 
 
@@ -81,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "list":
             _print_listing(selection, selection.list_candidates(root=root))
+            return 0
+        if args.command == "status":
+            _print_status(selection, selection.status(root=root))
             return 0
         if args.command == "activate":
             version = args.version or args.version_option
