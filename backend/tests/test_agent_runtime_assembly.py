@@ -922,7 +922,10 @@ def test_assembly_rejects_empty_patch_before_creating_runtime_or_registering(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     services = _services(tmp_path / "unused.sqlite3")
-    monkeypatch.setattr("app.services.agent.runtime_assembly.convergence_patch_text", lambda: "")
+    monkeypatch.setattr(
+        "app.services.agent.runtime_assembly.convergence_patch_text",
+        lambda *_args: "",
+    )
 
     assembled = register_persisted_runtime(
         services, data_dir=tmp_path / "data", dsh_bin=_executable(tmp_path)
@@ -931,7 +934,8 @@ def test_assembly_rejects_empty_patch_before_creating_runtime_or_registering(
     assert assembled is False
     assert services.runtimes.kinds() == ()
     assert not (tmp_path / "data" / "agent-runtime").exists()
-    assert not (tmp_path / "dsh-calls.log").exists()
+    calls = (tmp_path / "dsh-calls.log").read_text(encoding="utf-8")
+    assert "--dump-config" not in calls
     assert "generated convergence patch is empty" in caplog.text
 
 
@@ -941,7 +945,7 @@ def test_assembly_rejects_patch_with_wrong_module_count(
     services = _services(tmp_path / "unused.sqlite3")
     monkeypatch.setattr(
         "app.services.agent.runtime_assembly.convergence_patch_text",
-        lambda: "- id: tool-bash\n  disabled: true\n",
+        lambda *_args: "- id: tool-bash\n  disabled: true\n",
     )
 
     assert register_persisted_runtime(
@@ -1005,19 +1009,28 @@ def test_assembly_accepts_a_default_roster_that_removed_non_required_modules(
     tmp_path: Path,
 ) -> None:
     services = _services(tmp_path / "unused.sqlite3")
-    removed = "tool-working-directory,tool-subagent-list-agents"
+    removed = ("tool-working-directory", "tool-subagent-list-agents")
 
     assert register_persisted_runtime(
         services,
         data_dir=tmp_path / "data",
         dsh_bin=_executable(
-            tmp_path, stub_env={"STUB_DSH_MISSING_IDS": removed, "STUB_DSH_VERSION": "0.3.0-rc.4"}
+            tmp_path,
+            stub_env={
+                "STUB_DSH_MISSING_IDS": ",".join(removed),
+                "STUB_DSH_VERSION": "0.3.0-rc.4",
+            },
         ),
     ) is True
     assert services.runtimes.kinds() == ("dsh",)
+    patch_text = (
+        tmp_path / "data" / "agent-runtime" / CONVERGENCE_PATCH_FILENAME
+    ).read_text(encoding="utf-8")
+    for module_id in removed:
+        assert f"- id: {module_id}" not in patch_text
 
 
-def test_assembly_names_a_new_enabled_tool_module_that_it_does_not_handle(
+def test_assembly_dynamically_disables_an_unreviewed_enabled_tool_module(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     services = _services(tmp_path / "unused.sqlite3")
@@ -1028,19 +1041,21 @@ def test_assembly_names_a_new_enabled_tool_module_that_it_does_not_handle(
         dsh_bin=_executable(
             tmp_path,
             stub_env={
-                "STUB_DSH_MISSING_IDS": "tool-working-directory,tool-subagent-list-agents",
-                "STUB_DSH_EXTRA_IDS": "tool-schedule",
+                "STUB_DSH_ROSTER": "new",
                 "STUB_DSH_VERSION": "0.3.0-rc.4",
             },
         ),
-    ) is False
-    assert services.runtimes.kinds() == ()
-    assert "effective config exposes enabled tool module(s): tool-schedule" in caplog.text
-    assert not (tmp_path / "data" / "agent-runtime").exists()
+    ) is True
+    assert services.runtimes.kinds() == ("dsh",)
+    patch_text = (
+        tmp_path / "data" / "agent-runtime" / CONVERGENCE_PATCH_FILENAME
+    ).read_text(encoding="utf-8")
+    assert "- id: tool-schedule\n  disabled: true" in patch_text
+    assert "outside the reviewed set" not in caplog.text
 
 
-def test_assembly_names_a_new_enabled_module_without_a_tool_prefix(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_assembly_dynamically_disables_an_unreviewed_non_tool_module(
+    tmp_path: Path,
 ) -> None:
     services = _services(tmp_path / "unused.sqlite3")
 
@@ -1055,11 +1070,72 @@ def test_assembly_names_a_new_enabled_module_without_a_tool_prefix(
                 "STUB_DSH_VERSION": "0.3.0-rc.4",
             },
         ),
-    ) is False
-    assert services.runtimes.kinds() == ()
-    assert "outside the reviewed set" in caplog.text
-    assert "time-context" in caplog.text
-    assert not (tmp_path / "data" / "agent-runtime").exists()
+    ) is True
+    assert services.runtimes.kinds() == ("dsh",)
+    patch_text = (
+        tmp_path / "data" / "agent-runtime" / CONVERGENCE_PATCH_FILENAME
+    ).read_text(encoding="utf-8")
+    for module_id in ("workspace", "time-context"):
+        assert f"- id: {module_id}\n  disabled: true" in patch_text
+
+
+def test_assembly_assembles_new_roster_and_dynamically_disables_new_modules(
+    tmp_path: Path,
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(
+            tmp_path,
+            stub_env={
+                "STUB_DSH_ROSTER": "new",
+                "STUB_DSH_EXTRA_IDS": "future-context",
+                "STUB_DSH_VERSION": "0.3.0-rc.4",
+            },
+        ),
+    ) is True
+    assert services.runtimes.kinds() == ("dsh",)
+    patch_text = (
+        tmp_path / "data" / "agent-runtime" / CONVERGENCE_PATCH_FILENAME
+    ).read_text(encoding="utf-8")
+    for module_id in (
+        "tool-schedule",
+        "tool-cordis",
+        "tool-document",
+        "tool-ask-user",
+        "tool-agent-team",
+        "tool-plugin-manager",
+        "present",
+        "upstream-skills",
+        "working-directory-context",
+        "cordis-host-runner",
+        "mcp-manager",
+        "future-context",
+        "tool-skill",
+    ):
+        assert f"- id: {module_id}\n  disabled: true" in patch_text
+    for module_id in (
+        "tool-registry-native",
+        "session-data-persisted",
+        "deepseek-auth",
+    ):
+        assert f"- id: {module_id}" not in patch_text
+    for module_id in ("tool-working-directory", "tool-subagent-list-agents"):
+        assert f"- id: {module_id}" not in patch_text
+
+
+def test_dynamic_convergence_patch_disables_unknown_and_tool_modules() -> None:
+    text = convergence_patch_text([
+        {"id": "new-context", "name": "@example/new-context"},
+        {"id": "present", "name": "@deepseek-ai/dsh-tool-present"},
+        {"id": "tool-skill", "name": "@deepseek-ai/dsh-tool-skill"},
+        {"id": "tool-registry-native", "name": "@deepseek-ai/dsh-tool-registry-native"},
+    ])
+    for module_id in ("new-context", "present", "tool-skill"):
+        assert f"- id: {module_id}\n  disabled: true" in text
+    assert "- id: tool-registry-native" not in text
 
 
 def test_probe_timeout_names_the_step_the_argv_and_the_elapsed_time(
@@ -1182,6 +1258,10 @@ def test_only_module_tools_count_as_model_tools() -> None:
     })
     assert _is_model_tool_module({"id": "tool-fs", "name": "'@deepseek-ai/dsh-tool-fs'"})
     assert _is_model_tool_module({"id": "tool-new-danger", "name": "'x'"})
+    assert not _is_model_tool_module({
+        "id": "tool-registry-native",
+        "name": "'@deepseek-ai/dsh-tool-registry-native'",
+    })
 
 
 def test_model_tool_check_rejects_mismatched_middleware_id_and_package() -> None:
@@ -1201,6 +1281,38 @@ def test_model_tool_check_rejects_mismatched_middleware_id_and_package() -> None
         "id": "plugin-manager",
         "name": "'@deepseek-ai/dsh-tool-call-timeout-policy'",
     })
+
+
+def test_model_tool_check_rejects_mismatched_native_registry_package() -> None:
+    assert _is_model_tool_module({
+        "id": "tool-registry-native",
+        "name": "'@deepseek-ai/dsh-tool-fs'",
+    })
+    assert _is_model_tool_module({
+        "id": "tool-fs",
+        "name": "'@deepseek-ai/dsh-tool-registry-native'",
+    })
+
+
+def test_assembly_rejects_native_registry_module_with_tool_package_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(
+            tmp_path,
+            stub_env={
+                "STUB_DSH_ROSTER": "new",
+                "STUB_DSH_OVERRIDE_ID": "tool-registry-native",
+                "STUB_DSH_OVERRIDE_NAME": "@deepseek-ai/dsh-tool-fs",
+            },
+        ),
+    ) is False
+    assert services.runtimes.kinds() == ()
+    assert "effective config exposes enabled tool module(s): tool-registry-native" in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
 
 
 def test_assembly_rejects_mismatched_middleware_id_and_package(
@@ -1261,6 +1373,7 @@ def test_assembly_rejects_effective_config_with_enabled_tool_id_prefix(
             stub_env={
                 "STUB_DSH_EXTRA_TOOL": "tool-new-danger",
                 "STUB_DSH_EXTRA_TOOL_NAME": "@deepseek-ai/dsh-plugin-manager/tools",
+                "STUB_DSH_FORCE_ENABLED_ID": "tool-new-danger",
             },
         ),
     ) is False
@@ -1276,6 +1389,7 @@ def test_assembly_rejects_unknown_enabled_module_without_tool_prefix(
     binary = _executable(tmp_path, stub_env={
         "STUB_DSH_EXTRA_TOOL": "unexpected-provider",
         "STUB_DSH_EXTRA_TOOL_NAME": "@example/registered-tools",
+        "STUB_DSH_FORCE_ENABLED_ID": "unexpected-provider",
     })
 
     assert register_persisted_runtime(services, data_dir=tmp_path / "data", dsh_bin=binary) is False

@@ -36,6 +36,28 @@ MODULE_IDS = (
     "llm-deepseek-account", "sdk-app-startup", "sdk-jsonrpc-server",
     "workspace-dependencies", "skill-office",
 )
+NEW_MODULE_ADDITIONS = (
+    "deepseek-auth", "session-data-persisted", "working-directory-context",
+    "agent-preset-registry", "cli-account", "upstream-skills", "agent-team",
+    "tool-agent-team", "tool-registry-native", "tool-registry-ptc",
+    "action-cards", "creation-recommendations", "plugin-recommendations",
+    "office-kit", "tool-document", "connection", "file-upload", "workspace",
+    "schedule", "time-context", "tool-schedule", "tool-ask-user", "present",
+    "file-reference-local", "deliverable-file-references",
+    "cordis-host-runner", "tool-cordis", "mcp-manager",
+)
+NEW_MODULE_REMOVALS = frozenset((
+    "tool-working-directory",
+    "tool-subagent-list-agents",
+))
+NEW_MODULE_IDS = tuple(
+    module_id
+    for module_id in (*MODULE_IDS, *NEW_MODULE_ADDITIONS)
+    if module_id not in NEW_MODULE_REMOVALS
+)
+MODULE_NAMES = {
+    "present": "@deepseek-ai/dsh-tool-present",
+}
 
 
 def _env_ids(name: str) -> list[str]:
@@ -47,7 +69,12 @@ def dump_config(default: bool, patch_paths: list[str]) -> int:
     removed = set(_env_ids("STUB_DSH_MISSING_IDS"))
     if missing:
         removed.add(missing)
-    module_ids = [module_id for module_id in MODULE_IDS if module_id not in removed]
+    roster = (
+        NEW_MODULE_IDS
+        if os.environ.get("STUB_DSH_ROSTER", "legacy") in {"new", "0.3.0-rc.4"}
+        else MODULE_IDS
+    )
+    module_ids = [module_id for module_id in roster if module_id not in removed]
     extra_tool = os.environ.get("STUB_DSH_EXTRA_TOOL")
     if extra_tool:
         module_ids.append(extra_tool)
@@ -64,6 +91,9 @@ def dump_config(default: bool, patch_paths: list[str]) -> int:
     rows["tool-plugin-manager"]["name"] = "@deepseek-ai/dsh-plugin-manager/tools"
     rows["timeout-policy"]["name"] = "@deepseek-ai/dsh-tool-call-timeout-policy"
     rows["tool-result-pruner"]["name"] = "@deepseek-ai/dsh-compaction-tool-result-pruner"
+    for module_id, name in MODULE_NAMES.items():
+        if module_id in rows:
+            rows[module_id]["name"] = name
     if extra_tool:
         rows[extra_tool]["name"] = os.environ.get(
             "STUB_DSH_EXTRA_TOOL_NAME", f"@deepseek-ai/dsh-{extra_tool}"

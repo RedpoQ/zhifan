@@ -461,6 +461,12 @@ def test_out_of_scope_tool_never_reaches_the_handler(tmp_path: Path, kind: str) 
             surface = set(json.loads(receipt_path.read_text(encoding="utf-8"))["tools"])
         finally:
             _close(adapter, record.id)
+        declared = {
+            str(decision["tool"]).replace(".", "_")
+            for decision in record.config["toolPolicy"]["decisions"]
+            if decision["allowed"]
+        }
+        assert surface == declared
         assert settled.state == "failed"
         assert settled.error_code == "TOOL_NOT_ALLOWED"
     else:
