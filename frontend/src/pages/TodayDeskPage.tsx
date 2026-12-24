@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRight, ChevronRight, Loader2, Plus, RotateCw, Upload } from 'lucide-react'
+import { ArrowRight, ChevronRight, FileText, Loader2, Plus, RotateCw, Upload } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
@@ -194,6 +194,8 @@ function dueReviewActionBasis(item: TodayReviews['items'][number] | undefined): 
   if (!item) return '今日复习队列里有到期卡。'
   return `今日复习队列里的到期卡（${localDateLabel(item.dueAt)} 到期）。`
 }
+
+const FIRST_USE_SUGGESTIONS = ['沉没成本为什么不算成本', '机会成本和沉没成本的区别', '为什么电影难看还不走']
 
 const GROUP_TITLE = 'pl-1 text-sm font-semibold text-[var(--secondary)]'
 const DOT = 'mx-1 size-1.5 shrink-0 rounded-full bg-[var(--review-dot,var(--warning-text))]'
@@ -814,12 +816,12 @@ export function TodayDeskPage() {
         />
         <form
           onSubmit={handleTopicSubmit}
-          className={`flex flex-wrap items-center gap-1 rounded-control border py-1 pr-3 pl-4 focus-within:border-[var(--ring)] ${
+          className={`flex flex-wrap items-center gap-1 rounded-panel border py-1.5 pr-2 pl-4 shadow-[0_1px_2px_rgba(20,24,31,0.03)] focus-within:border-[var(--ring)] ${
             isDragActive ? 'border-dashed border-[var(--primary)] bg-[var(--primary-fixed)]'
-              : 'border-transparent bg-[var(--surface-soft)]'
+              : 'border-[var(--border)] bg-[var(--panel-bg)]'
           }`}
         >
-          <Icon icon={Plus} className="size-4 text-[var(--secondary)]" iconClassName="size-4" />
+          <Icon icon={Plus} className="size-4 text-[var(--muted)]" iconClassName="size-4" />
           <input
             ref={topicInputRef}
             aria-label="想学的主题或问题"
@@ -834,15 +836,15 @@ export function TodayDeskPage() {
             onKeyDown={(event) => {
               if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault()
             }}
-            placeholder="输入问题，按回车开始新学习"
-            className="h-10 min-w-0 flex-[1_1_12rem] rounded-control bg-transparent px-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            placeholder="输入问题、课文主题，或拖入一份资料"
+            className="h-11 min-w-0 flex-[1_1_12rem] rounded-control bg-transparent px-2 text-[15px] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
           />
           {topicInput.trim() && (
-            <Button type="submit" variant={suggestion ? 'ghost' : 'primary'} disabled={isBusy} className="min-h-9 px-3 text-[length:var(--text-detail)] font-medium">
+            <Button type="submit" variant="primary" disabled={isBusy} className="min-h-9 px-4 text-[length:var(--text-detail)] font-semibold">
               {creatingThread ? '创建中…' : '开始学习'}
             </Button>
           )}
-          <Button type="button" variant="ghost" disabled={isBusy} className="min-h-9 gap-2 px-2 text-xs font-medium text-[var(--secondary)]"
+          <Button type="button" variant="ghost" disabled={isBusy} className="min-h-9 gap-2 px-3 text-[length:var(--text-detail)] font-medium text-[var(--secondary)]"
             onClick={() => fileInputRef.current?.click()}>
             <Icon icon={importState ? Loader2 : Upload} className="size-4" iconClassName={cn('size-3.5', importState && 'motion-safe:animate-spin')} />
             {importState ? '导入中…' : '导入资料'}
@@ -852,10 +854,22 @@ export function TodayDeskPage() {
           输入主题直接开始学习，拖入或选择文件会存入「资料库」。
         </p>
         {firstUse && !topicInput && (
-          <Button variant="ghost" className="px-0 text-[length:var(--text-detail)] font-normal" disabled={isBusy} onClick={() => {
-            setTopicInput('为什么注意力分数要除以 √dₖ？')
-            topicInputRef.current?.focus()
-          }}>试试「为什么注意力分数要除以 √dₖ？」</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {FIRST_USE_SUGGESTIONS.map((sample, index) => (
+              <Button
+                key={sample}
+                variant="ghost"
+                className="min-h-8 rounded-full border border-transparent bg-[var(--surface-container-low)] px-3 text-[length:var(--text-detail)] font-normal text-[var(--secondary)] hover:bg-[var(--surface-container)]"
+                disabled={isBusy}
+                onClick={() => {
+                  setTopicInput(sample)
+                  topicInputRef.current?.focus()
+                }}
+              >
+                {index === 0 ? `试试「${sample}」` : sample}
+              </Button>
+            ))}
+          </div>
         )}
         {importState && <p role="status" className={META}>{importPhaseLabel(importState.phase, importState.fileName)}</p>}
         {quickStartError && <p role="alert" className="text-sm text-[var(--error-text)]">{quickStartError}</p>}
@@ -877,9 +891,12 @@ export function TodayDeskPage() {
             <ul data-testid="today-continue-list" className={LIST}>
               {continueThreads.map((thread) => (
                 <li key={thread.id}>
-                  <Link to={studyThreadPath(thread.id)} className={ROW}>
+                  <Link to={studyThreadPath(thread.id)} className={`${ROW} items-center gap-3`}>
+                    <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-[8px] bg-[var(--primary-fixed)] text-[var(--on-primary-fixed-variant)]">
+                      <Icon icon={FileText} className="size-4" iconClassName="size-4" />
+                    </span>
                     <span className="min-w-0 flex-1 space-y-1">
-                      <span className="block font-medium">{thread.title || thread.problemStatement}</span>
+                      <span className="block text-[15px] font-semibold leading-6">{thread.title || thread.problemStatement}</span>
                       <span className={`block ${META}`}>{threadCheckpointLine(thread)}</span>
                     </span>
                     <span className="shrink-0 text-xs text-[var(--muted)]">{formatRelativeTime(thread.updatedAt || thread.createdAt)}</span>
