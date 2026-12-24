@@ -379,15 +379,15 @@ def verify_payload(
         raise Refused(
             f"{node_path} targets {label}, expected AMD64 (0x8664) for {platform}"
         )
-    observed = _node_version(node_path)
-    if observed != node["version"]:
-        raise Refused(
-            f"packaged Node reports {observed or '<empty>'}; the manifest pins {node['package']}@{node['version']}"
-        )
     actual_sha = hashlib.sha256(node_path.read_bytes()).hexdigest()
     if actual_sha != node["binarySha256"]:
         raise Refused(
             f"{node_path} sha256 {actual_sha} does not match manifest node.{platform}.binarySha256"
+        )
+    observed = _node_version(node_path)
+    if observed != node["version"]:
+        raise Refused(
+            f"packaged Node reports {observed or '<empty>'}; the manifest pins {node['package']}@{node['version']}"
         )
     return {
         "package": package,

@@ -162,11 +162,16 @@ def test_the_checker_refuses_a_node_binary_whose_hash_disagrees_with_the_manifes
     tmp_path: Path,
 ) -> None:
     payload = _payload(tmp_path)
+    marker = tmp_path / "node-was-executed"
+    node = payload / "node.exe"
+    _write(node, f"#!/bin/sh\ntouch {marker}\nprintf 'v{NODE_VERSION}\\n'\n")
+    node.chmod(0o755)
 
     result = _run("--manifest", str(MANIFEST), "--root", str(payload))
 
     assert result.returncode == 1
     assert "binarySha256" in result.stderr
+    assert not marker.exists(), "the unverified node binary must not be executed"
 
 
 
@@ -192,8 +197,16 @@ def test_the_checker_refuses_a_payload_that_disagrees_with_the_manifest(
     tmp_path: Path, mutation: dict, expected: str
 ) -> None:
     payload = _payload(tmp_path, **mutation)
+    manifest = _manifest_copy(tmp_path)
+    node = payload / "node.exe"
+    if node.is_file():
+        node_sha = hashlib.sha256(node.read_bytes()).hexdigest()
+        _mutate_manifest(
+            manifest,
+            lambda d: d["node"][PLATFORM].__setitem__("binarySha256", node_sha),
+        )
 
-    result = _run("--manifest", str(MANIFEST), "--root", str(payload))
+    result = _run("--manifest", str(manifest), "--root", str(payload))
 
     assert result.returncode == 1
     assert expected in result.stderr
