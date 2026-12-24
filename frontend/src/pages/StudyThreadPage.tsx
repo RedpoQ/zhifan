@@ -313,9 +313,6 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     needsExplainerRead ? bundle?.thread.id : undefined,
     true,
     bundle?.sourceState,
-    bootstrap,
-    modelCapabilityLoading,
-    modelBlockedReason,
   )
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
   /** 划词「记进坑点」之后的确认提示（aria-live），不是持久状态。 */

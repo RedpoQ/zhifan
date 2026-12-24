@@ -101,6 +101,34 @@ const BOOTSTRAP = {
   },
 }
 
+const EXPLAINER_RESPONSE = {
+  status: 'cached',
+  complexity: 'static_card',
+  provenance: 'model',
+  materialScope: 'material',
+  artifact: {
+    artifactId: 'artifact-explainer',
+    kind: 'lesson',
+    title: '网络分层',
+    rendererKind: 'static_card',
+    schemaVersion: 1,
+    catalogVersion: 1,
+    raw: '',
+    document: {
+      kind: 'static_card',
+      complexity: 'static_card',
+      materialScope: 'material',
+      title: '网络分层',
+      summaryMarkdown: '每一层只依赖下一层提供的服务。',
+      steps: [{ label: '分层', text: '网络分层把通信问题拆成若干层。', page: null }],
+      fallbackBlocks: [],
+      provenance: 'model',
+    },
+    sources: [{ kind: 'study_thread', id: THREAD_ID }],
+    ephemeral: false,
+  },
+}
+
 const EXTRAS = {
   threadId: THREAD_ID,
   sourceRecovery: {
@@ -257,7 +285,6 @@ const LEGACY_READ_SUFFIXES = [
   '/practice-questions',
   '/reading',
   '/release',
-  '/explainers',
   '/evidence',
   '/claim-profile',
 ]
@@ -367,6 +394,11 @@ describe('StudyThreadPage bootstrap read path', () => {
             stamp: { snapshotAt: '2026-01-01T00:00:00Z' },
           })
         }
+        if (url.pathname === '/api/artifacts/explainers') {
+          // The explainer is read by the pane that renders it (#1226), so this
+          // mock answers it the way the endpoint does for a cached explanation.
+          return jsonResponse(EXPLAINER_RESPONSE)
+        }
         return jsonResponse({})
       }),
     )
@@ -454,8 +486,7 @@ describe('StudyThreadPage bootstrap read path', () => {
           path.includes('/practice-pack') ||
           path.includes('/practice-questions') ||
           path.includes('/reading') ||
-          path.includes('/release') ||
-          path.includes('/explainers'),
+          path.includes('/release'),
       ),
     ).toEqual([])
   })

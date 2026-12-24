@@ -2,66 +2,23 @@ import { useEffect } from 'react'
 
 import { ModelNotConfiguredError } from '@/lib/api-errors'
 import { ArtifactApiError, getUnitExplanation } from '@/lib/clients/artifacts'
-import type { SourceState, StudyThreadBootstrap } from '@/lib/clients/study-threads'
-import type { ModelUnavailableReason } from '@/lib/model-guidance'
+import type { SourceState } from '@/lib/clients/study-threads'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadSourceBindingKey } from '@/lib/study-thread/thread-source-state'
-
-function resolveExplainerFromSeed(
-  threadId: string,
-  seed: StudyThreadBootstrap,
-  checkModel: boolean,
-  readToken: number,
-): void {
-  const explainer = seed.explainer
-  if (explainer.status === 'ready') {
-    paneContentStore.resolveExplainerRead(threadId, explainer.response ?? null, readToken)
-    return
-  }
-  if (explainer.status === 'missing') {
-    paneContentStore.resolveExplainerRead(
-      threadId,
-      checkModel ? 'model-available' : null,
-      readToken,
-    )
-    return
-  }
-  if (explainer.status === 'model_unavailable') {
-    const error = new ModelNotConfiguredError(explainer.error.reason, explainer.error.message)
-    paneContentStore.resolveExplainerRead(threadId, checkModel ? error : null, readToken)
-    return
-  }
-  paneContentStore.resolveExplainerRead(threadId, null, readToken)
-}
 
 export function useExplainerCache(
   threadId: string | undefined,
   checkModel = false,
   sourceState?: SourceState | null,
-  bootstrap?: StudyThreadBootstrap | null,
-  modelCapabilityLoading = false,
-  modelBlockedReason: ModelUnavailableReason | null = null,
 ): void {
   const sourceKey = sourceState
     ? threadSourceBindingKey(threadId, sourceState)
     : (threadId ?? '')
-  const seeded = bootstrap && bootstrap.threadId === threadId ? bootstrap : null
-  const modelReadyNow = !modelCapabilityLoading && modelBlockedReason === null
-  const staleModelSeed =
-    seeded?.explainer.status === 'model_unavailable' && modelReadyNow
-  const usableSeed = seeded && !staleModelSeed ? seeded : null
 
   useEffect(() => {
     if (!threadId) return
     const controller = new AbortController()
     const readToken = paneContentStore.beginExplainerRead(threadId)
-
-    if (usableSeed) {
-      resolveExplainerFromSeed(threadId, usableSeed, checkModel, readToken)
-      return () => {
-        controller.abort()
-      }
-    }
 
     async function readCached(id: string) {
       try {
@@ -86,5 +43,5 @@ export function useExplainerCache(
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [threadId, checkModel, sourceKey, usableSeed])
+  }, [threadId, checkModel, sourceKey])
 }

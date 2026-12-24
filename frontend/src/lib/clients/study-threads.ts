@@ -351,7 +351,6 @@ export type StudyThreadBootstrap = {
   threadId: string
   threadRevision: number
   bundle: StudyThreadBundle
-  explainer: StudyThreadBootstrapExplainer
 }
 
 /**
@@ -1089,7 +1088,6 @@ function normalizeBootstrap(raw: Record<string, unknown>): StudyThreadBootstrap 
     threadId: String(raw.threadId ?? ''),
     threadRevision: typeof raw.threadRevision === 'number' ? raw.threadRevision : 0,
     bundle: raw.bundle as StudyThreadBundle,
-    explainer: raw.explainer as StudyThreadBootstrapExplainer,
   }
 }
 

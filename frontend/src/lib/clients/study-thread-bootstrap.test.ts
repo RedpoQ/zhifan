@@ -61,7 +61,6 @@ const BOOTSTRAP = {
   threadId: THREAD_ID,
   threadRevision: 3,
   bundle: BUNDLE,
-  explainer: { status: 'missing', modelAvailable: true },
 }
 
 const EXTRAS = {
@@ -166,7 +165,6 @@ describe('study-thread bootstrap session', () => {
     sendMock.mockResolvedValue(jsonResponse(BOOTSTRAP))
 
     const bootstrap = await getStudyThreadBootstrap(THREAD_ID)
-    expect(bootstrap.explainer).toEqual({ status: 'missing', modelAvailable: true })
     expect(bootstrap.threadId).toBe(THREAD_ID)
     expect(bootstrap.threadRevision).toBe(3)
     expect(bootstrap.bundle).toEqual(BUNDLE)
