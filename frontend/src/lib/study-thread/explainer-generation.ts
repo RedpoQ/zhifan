@@ -24,6 +24,7 @@ import {
   isUnproductiveSession,
   pollExplainerSession,
   startExplainerSession,
+  type ExplainerPreview,
   type ExplainerSession,
 } from '@/lib/clients/explainer-sessions'
 import {
@@ -58,6 +59,14 @@ export interface RunExplainerGenerationOptions {
   signal?: AbortSignal
   /** 每一次轮询（含第一次）都会回调，面板据此画状态。 */
   onSession?: (session: ExplainerSession) => void
+  /**
+   * 生成中读到的第一段正文（#1230）；`null` 表示「这次生成没有可读的预览」。
+   *
+   * 和 `onSession` 分开，因为它们是两件事：会话说这次尝试跑到哪了，预览说现在
+   * 能先读到什么。合成一个回调会让每个 `state` 变化都要带一份正文，而正文在
+   * 这次生成结束前一直在变。
+   */
+  onPreview?: (preview: ExplainerPreview | null) => void
   intervalMs?: number
 }
 
@@ -171,10 +180,16 @@ async function finishGeneration(
   if (!isSettledSession(settled) && settled.sessionId) {
     settled = await pollExplainerSession(settled.sessionId, {
       onTick: tick => options.onSession?.(tick),
+      ...(options.onPreview ? { onPreview: options.onPreview } : {}),
       ...(signal ? { signal } : {}),
       ...(options.intervalMs === undefined ? {} : { intervalMs: options.intervalMs }),
     })
   }
+  // 收敛之后不再有预览：这一屏该换成正讲解（或失败文案），留着半句正文会让
+  // 「这次没成」和「这次成了」看起来一样。这一句放在轮询之后，不是与它并行的
+  // 一堆 promise 之后：预览跟随每一拍的会话返回，收敛那一拍已经给出 `null`，
+  // 这里只是让「一次都没读到预览」的路径也落到同一个终点。
+  options.onPreview?.(null)
 
   if (settled.state === 'cancelled') throw abortError()
   if (isUnproductiveSession(settled)) throw new ExplainerGenerationUnproductive(settled)

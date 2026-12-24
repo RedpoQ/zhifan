@@ -10,6 +10,7 @@ import {
   isSettledSession,
   isUnproductiveSession,
   pollExplainerSession,
+  readExplainerPreview,
   readExplainerSession,
   startExplainerSession,
   type ExplainerSession,
@@ -393,5 +394,228 @@ describe('一次生成的完整链路', () => {
       runExplainerGeneration({ learningUnitId: 'unit-1' }, { signal: controller.signal }),
     ).rejects.toThrow(/取消/u)
     expect(transport.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('生成中的首次内容预览（#1230）', () => {
+  /**
+   * 按路径分派而不是按调用顺序：一次生成里读会话与读预览可能是同一拍的两件事，
+   * 按顺序排队会让「第几个请求是什么」取决于轮询节拍，那样的断言锁的是实现
+   * 顺序，不是行为。
+   *
+   * 预览路由回答的是 `{...session, preview}`（`state` 就在里面），所以带预览的
+   * 轮询每拍只走这一条路径；只有预览读失败才回退到会话路由。
+   */
+  function route(handlers: {
+    session: unknown[]
+    preview?: () => unknown
+    explanation?: () => unknown
+  }) {
+    const remaining = [...handlers.session]
+    const nextSession = () =>
+      remaining.length > 1 ? remaining.shift() : remaining[0]
+    transport.send.mockImplementation(async (request: { path: string }) => {
+      if (request.path.endsWith('/preview')) {
+        if (!handlers.preview) return respond(200, { ...(session() as object), preview: null })
+        const previewResponse = handlers.preview() as { status: number; text?: string }
+        if (previewResponse.status !== 200) return previewResponse
+        const body = JSON.parse(previewResponse.text ?? '{}') as { preview?: unknown }
+        return respond(200, { ...(nextSession() as object), preview: body.preview ?? null })
+      }
+      if (request.path === '/api/artifacts/explainers/sessions') return respond(200, session())
+      if (request.path === '/api/artifacts/explainers/sessions/exs_1') {
+        return respond(200, nextSession())
+      }
+      return respond(200, {})
+    })
+  }
+
+  const completed = () =>
+    session({ state: 'completed', artifactId: 'art_1', artifactRevision: 1, finishedAt: 't' })
+
+  it('预览打的是会话自己的预览路由，读不到正文就是 null', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, { preview: null }))
+
+    const preview = await readExplainerPreview('exs_1')
+
+    expect(transport.send).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/api/artifacts/explainers/sessions/exs_1/preview',
+    })
+    expect(preview).toBeNull()
+  })
+
+  it('预览只有标题与正文，空正文不算预览', async () => {
+    transport.send.mockResolvedValueOnce(
+      respond(200, { preview: { title: '二分查找', text: '取中点比较。' } }),
+    )
+    expect(await readExplainerPreview('exs_1')).toEqual({
+      title: '二分查找',
+      text: '取中点比较。',
+    })
+
+    transport.send.mockResolvedValueOnce(respond(200, { preview: { title: 'T', text: '' } }))
+    expect(await readExplainerPreview('exs_1')).toBeNull()
+  })
+
+  it('读到空预览时把清空交给调用方，旧正文不会留在面板上', async () => {
+    // 同一次生成里，模型重试会让会话的预览先变成空、再出现新的一段。后端
+    // 换了 attempt，前端必须跟着清掉旧块，否则面板会把上一次被拒的句子
+    // 摆在新句子前面。
+    let previewCalls = 0
+    route({
+      session: [session(), session(), completed()],
+      preview: () => {
+        previewCalls += 1
+        return previewCalls === 1
+          ? respond(200, { preview: { title: '第一次', text: '被拒的句子。' } })
+          : respond(200, { preview: null })
+      },
+    })
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+    const previews: (string | null)[] = []
+
+    await runExplainerGeneration(
+      { studyThreadId: 'thread-1' },
+      { onPreview: p => previews.push(p?.text ?? null), intervalMs: 0 },
+    )
+
+    expect(previews).toContain('被拒的句子。')
+    expect(previews).toContain(null)
+    expect(previews[previews.length - 1]).toBeNull()
+  })
+
+  it('生成中把读到的预览交给调用方，收敛后再清空一次', async () => {
+    route({
+      session: [session(), completed()],
+      preview: () => respond(200, { preview: { title: '二分查找', text: '取中点比较。' } }),
+    })
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+    const previews: (string | null)[] = []
+
+    await runExplainerGeneration(
+      { studyThreadId: 'thread-1' },
+      { onPreview: p => previews.push(p?.text ?? null), intervalMs: 0 },
+    )
+
+    expect(previews[0]).toBe('取中点比较。')
+    expect(previews[previews.length - 1]).toBeNull()
+  })
+
+  it('预览读失败不影响这次生成，也不当成失败呈现', async () => {
+    route({
+      session: [session(), completed()],
+      preview: () => respond(500, { detail: { code: 'INTERNAL' } }),
+    })
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+    const previews: (string | null)[] = []
+
+    const result = await runExplainerGeneration(
+      { studyThreadId: 'thread-1' },
+      { onPreview: p => previews.push(p?.text ?? null), intervalMs: 0 },
+    )
+
+    expect(result.status).toBe('generated')
+    expect(previews.every(preview => preview === null)).toBe(true)
+    expect(previews[previews.length - 1]).toBeNull()
+  })
+
+  it('轮询每拍只发一次请求：会话状态与正文来自同一个响应', async () => {
+    route({
+      session: [session(), completed()],
+      preview: () => respond(200, { preview: { title: '二分查找', text: '取中点比较。' } }),
+    })
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+
+    await runExplainerGeneration(
+      { studyThreadId: 'thread-1' },
+      { onPreview: () => {}, intervalMs: 0 },
+    )
+
+    const polled = transport.send.mock.calls.filter(([request]) =>
+      String((request as { path: string }).path).includes('/sessions/exs_1'),
+    )
+    expect(polled.length).toBeGreaterThan(0)
+    // 预览路由已经带着 state，再单独读一次会话就是同一拍的两份事实。
+    const sessionOnly = polled.filter(
+      ([request]) => !String((request as { path: string }).path).endsWith('/preview'),
+    )
+    expect(sessionOnly).toEqual([])
+  })
+
+  it('完成不等预览：一个卡住的预览请求不会推迟正式讲解', async () => {
+    // 旧实现在每一拍都发起一次预览请求，收尾再 await 全部未落地的 promise。
+    // 于是一个慢预览能把「已经完成」的生成拖住几十秒——终态必须只由会话决定。
+    let releasePreview: (() => void) | undefined
+    const stuck = new Promise<void>(resolve => {
+      releasePreview = resolve
+    })
+    transport.send.mockImplementation(async (request: { path: string }) => {
+      if (request.path === '/api/artifacts/explainers/sessions') return respond(200, session())
+      if (request.path.endsWith('/preview')) {
+        await stuck
+        return respond(200, { ...(completed() as object), preview: null })
+      }
+      return respond(200, {})
+    })
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+
+    const generation = runExplainerGeneration(
+      { studyThreadId: 'thread-1' },
+      { onPreview: () => {}, intervalMs: 0 },
+    )
+    // 完成态由后端在预览响应里给出；这里让预览一直挂着，正式结果仍必须回来。
+    setTimeout(() => releasePreview?.(), 50)
+
+    await expect(generation).resolves.toBeTruthy()
+  })
+
+  it('乱序返回不会复活旧正文：清空一定在正文之后发生', async () => {
+    // 一拍读到正文、下一拍读到空，这是重试后的正常序列。回调必须按拍序落地，
+    // 否则一个迟到的旧块会盖掉刚清空的面板。
+    let previewCalls = 0
+    route({
+      session: [session(), session(), completed()],
+      preview: () => {
+        previewCalls += 1
+        return previewCalls === 1
+          ? respond(200, { preview: { title: '旧', text: '旧正文。' } })
+          : respond(200, { preview: null })
+      },
+    })
+    artifacts.getUnitExplanation.mockResolvedValueOnce(explainer())
+    const previews: (string | null)[] = []
+
+    await runExplainerGeneration(
+      { studyThreadId: 'thread-1' },
+      { onPreview: p => previews.push(p?.text ?? null), intervalMs: 0 },
+    )
+
+    expect(previews[previews.length - 1]).toBeNull()
+    const clearedAt = previews.indexOf(null)
+    if (clearedAt >= 0) {
+      expect(previews.slice(clearedAt)).toEqual(previews.slice(clearedAt).map(() => null))
+    }
+  })
+
+  it('失败不留预览：失败文案与半句正文不能同时出现', async () => {
+    route({
+      session: [
+        session(),
+        session({ state: 'failed', errorCode: 'PROVIDER_UNAVAILABLE', finishedAt: 't' }),
+      ],
+      preview: () => respond(200, { preview: { title: '二分查找', text: '取中点比较。' } }),
+    })
+    const previews: (string | null)[] = []
+
+    await expect(
+      runExplainerGeneration(
+        { learningUnitId: 'unit-1' },
+        { onPreview: p => previews.push(p?.text ?? null), intervalMs: 0 },
+      ),
+    ).rejects.toBeInstanceOf(ExplainerGenerationUnproductive)
+
+    expect(previews[0]).toBe('取中点比较。')
+    expect(previews[previews.length - 1]).toBeNull()
   })
 })

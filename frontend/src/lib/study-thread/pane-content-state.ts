@@ -27,6 +27,7 @@ import {
   ModelNotConfiguredError,
 } from '@/lib/api-errors'
 import { ArtifactApiError, type UnitExplainerResponse } from '@/lib/clients/artifacts'
+import type { ExplainerPreview } from '@/lib/clients/explainer-sessions'
 import {
   StudyThreadApiError,
   type ArtifactNoteState,
@@ -73,6 +74,15 @@ export type ExplainerPaneState = {
   phase: PaneContentPhase
   explainer: UnitExplainerResponse | null
   failure: PaneContentFailure | null
+  /**
+   * 生成中已经可读的第一段正文（#1230）。
+   *
+   * 它与 `explainer` 是两件事：`explainer` 是一次已经**发布**的讲解，`preview` 是
+   * 这次生成还在路上时能先读到的开头。所以它只在 `phase === 'generating'` 时有值，
+   * 生成一旦有结论（成功/失败/取消），这里清空——结论由相位表达，留着半句正文会
+   * 让「这次没成」和「这次成了」看起来一样。
+   */
+  preview: ExplainerPreview | null
 }
 
 export function explainerReadFailureReason(state: ExplainerPaneState): ModelUnavailableReason | null {
@@ -226,6 +236,7 @@ const EMPTY_EXPLAINER: ExplainerPaneState = Object.freeze({
   phase: 'loading',
   explainer: null,
   failure: null,
+  preview: null,
 })
 
 const EMPTY_PRACTICE: PracticePaneState = Object.freeze({
@@ -443,7 +454,19 @@ export const paneContentStore = {
 
   beginExplainerGeneration(threadId: string): void {
     nextPracticeSeq(explainReadSeq, threadId)
-    patchExplain(threadId, { phase: 'generating', failure: null })
+    patchExplain(threadId, { phase: 'generating', failure: null, preview: null })
+  },
+
+  /**
+   * 记下这次生成当前可读的开头；`null` 清空（还没有可读的段落，或者已经收敛）。
+   *
+   * 只在生成中接受：一次已经收敛的生成不该再被一条迟到的预览读取写回正文——
+   * 那正是「点了取消，半句正文又冒出来」的形态。
+   */
+  setExplainerPreview(threadId: string, preview: ExplainerPreview | null): void {
+    const current = read(threadId).explain
+    if (current.phase !== 'generating') return
+    patchExplain(threadId, { preview })
   },
 
   cancelExplainerGeneration(threadId: string): void {
@@ -452,17 +475,18 @@ export const paneContentStore = {
     patchExplain(threadId, {
       phase: current.explainer ? 'ready' : 'idle',
       failure: null,
+      preview: null,
     })
   },
 
   resolveExplainerGeneration(threadId: string, explainer: UnitExplainerResponse): void {
     nextPracticeSeq(explainReadSeq, threadId)
-    patchExplain(threadId, { phase: 'ready', explainer, failure: null })
+    patchExplain(threadId, { phase: 'ready', explainer, failure: null, preview: null })
   },
 
   resetExplainerForSourceChange(threadId: string): void {
     nextPracticeSeq(explainReadSeq, threadId)
-    patchExplain(threadId, { phase: 'idle', explainer: null, failure: null })
+    patchExplain(threadId, { phase: 'idle', explainer: null, failure: null, preview: null })
   },
 
   /** 生成失败：保留 `explainer`，只记失败与重试动作。 */
@@ -473,6 +497,7 @@ export const paneContentStore = {
   ): void {
     patchExplain(threadId, {
       phase: 'failed',
+      preview: null,
       failure: describePaneContentFailure(error, {
         fallback: '生成讲解失败，已有内容已保留，可重试。',
         retry,

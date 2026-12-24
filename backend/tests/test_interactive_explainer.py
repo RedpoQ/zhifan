@@ -1724,14 +1724,22 @@ def test_no_material_explanation_is_cached_per_thread_and_regenerable(
 def _recording_require_client(
     monkeypatch: pytest.MonkeyPatch, model: FakeModel
 ) -> list[str | None]:
-    """Capture the upstream session each generation asks the client for."""
+    """Capture the upstream session each generation asks the client for.
+
+    The explainer asks :func:`~app.services.model_access.client_for_attempt`, which
+    is also where the transport shape is decided, so #520's conversation plumbing is
+    recorded at that seam rather than a level below it.
+    """
     seen: list[str | None] = []
 
-    def _require_client(conversation_id: str | None = None):
+    def _client_for_attempt(
+        *, conversation_id: str | None = None, attempt_id: str | None = None
+    ):
+        del attempt_id
         seen.append(conversation_id)
         return model, "fake"
 
-    monkeypatch.setattr(model_access, "require_client", _require_client)
+    monkeypatch.setattr(model_access, "client_for_attempt", _client_for_attempt)
     return seen
 
 
