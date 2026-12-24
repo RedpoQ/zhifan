@@ -194,6 +194,7 @@ CLIENT_ERROR_NAMES = frozenset(
         "LLMRequestError",
         "LLMTimeoutError",
         "LLMResponseError",
+        "LLMTruncatedError",
     }
 )
 

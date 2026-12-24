@@ -77,6 +77,7 @@ class Budget:
 #: more dying at 30.1 s against a 31.4 s replay of the same prompt.
 EXPLAINER = Budget(
     action="explainer",
+    attempts=2,
     max_tokens=6000,
     timeout_seconds=120.0,
     evidence=(
@@ -90,6 +91,7 @@ EXPLAINER = Budget(
 #: The same call took 33.9 s and 42.6 s, so 30 s was short by 3.9 s.
 QUESTION_GENERATION = Budget(
     action="question_generation",
+    attempts=2,
     max_tokens=8000,
     timeout_seconds=120.0,
     evidence=(

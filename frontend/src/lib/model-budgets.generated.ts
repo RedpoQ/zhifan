@@ -9,8 +9,8 @@
  * （`@/lib/request-timeouts`），不再各写一份数字（#527）。
  */
 export const MODEL_ACTION_BUDGETS = {
-  explainer: { timeoutSeconds: 120, attempts: 1 },
-  question_generation: { timeoutSeconds: 120, attempts: 1 },
+  explainer: { timeoutSeconds: 120, attempts: 2 },
+  question_generation: { timeoutSeconds: 120, attempts: 2 },
   practice_pack: { timeoutSeconds: 120, attempts: 2 },
   challenge_prompt: { timeoutSeconds: 30, attempts: 1 },
   response_commentary: { timeoutSeconds: 30, attempts: 1 },

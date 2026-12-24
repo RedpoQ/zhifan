@@ -2731,6 +2731,23 @@ def test_a_failed_answer_logs_the_providers_own_verdict(monkeypatch, caplog) -> 
 
 
 
+def test_truncated_explanation_retries_with_a_short_interactive_answer(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.llm_client import LLMTruncatedError
+
+    model = _stub_model(monkeypatch, [LLMTruncatedError(), MECHANISM_RESPONSE])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+
+    assert len(model.calls) == 2
+    assert "mechanism" in model.calls[1][0]
+    assert "<=300 字" in model.calls[1][0]
+    assert result["artifact"]["document"]["demoShape"] == "mechanism"
+    assert result["demoFallbackReason"] is None
+
+
 def test_a_failed_mechanism_attempt_is_recorded_as_the_rows_degradation(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

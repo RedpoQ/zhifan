@@ -20,7 +20,12 @@ from time import monotonic
 from typing import Any
 
 from app.services import model_budget
-from app.services.llm_client import LLMClient, LLMClientError, NotConfiguredLLMClient
+from app.services.llm_client import (
+    LLMClient,
+    LLMClientError,
+    LLMTruncatedError,
+    NotConfiguredLLMClient,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -274,23 +279,33 @@ def generate_question_candidates_with_llm(
 
     started = monotonic()
     try:
-        raw_content = client.answer_with_context(
-            question=prompt,
-            context=context,
-            budget=model_budget.QUESTION_GENERATION,
-        )
+        budget = model_budget.QUESTION_GENERATION
+        for attempt in range(1, budget.attempts + 1):
+            try:
+                raw_content = client.answer_with_context(
+                    question=prompt,
+                    context=context,
+                    budget=model_budget.QUESTION_GENERATION,
+                )
+                break
+            except LLMTruncatedError:
+                if attempt == budget.attempts:
+                    raise
+                prompt += "\n上次输出被截断。重写完整 JSON，精简题干和答案，保留来源。"
     except LLMClientError as exc:
         # The adapter may still have a reply to describe: an empty reply that
         # spent its whole budget on reasoning arrives as an invalid response
         # with ``finish_reason=length``, not as a provider failure (#522).
         cause_finish_reason = _finish_reason(client)
         cut_off = cause_finish_reason == "length"
+        response_chars = exc.response_chars if isinstance(exc, LLMTruncatedError) else 0
+        position = exc.parse_position if isinstance(exc, LLMTruncatedError) else None
         status = "truncated" if cut_off else "llm_failed"
         _log_failure(
             status=status,
             finish_reason=cause_finish_reason,
-            response_chars=0,
-            position=None,
+            response_chars=response_chars,
+            position=position,
             learning_unit_id=learning_unit_id,
             elapsed_ms=_elapsed_ms(started),
         )
@@ -305,9 +320,9 @@ def generate_question_candidates_with_llm(
             status=status,
             error_message="回复在完成预算处被截断" + _observed_facts(
                 finish_reason=cause_finish_reason,
-                response_chars=0,
-                position=None,
-                error_text=str(exc),
+                response_chars=response_chars,
+                position=position,
+                error_text="" if isinstance(exc, LLMTruncatedError) else str(exc),
             ) + "。",
         )
 
