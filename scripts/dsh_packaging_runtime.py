@@ -203,6 +203,11 @@ def load_manifest(
     node_tarball = _http_url(_text(node, "tarball", node_context), f"{node_context}.tarball")
     _check_tarball(node_tarball, node_package, node_version, registry_host, node_context)
     _integrity(_text(node, "integrity", node_context), f"{node_context}.integrity")
+    node_binary_sha = _text(node, "binarySha256", node_context)
+    if not re.fullmatch(r"[0-9a-f]{64}", node_binary_sha):
+        raise ManifestError(
+            f"{node_context}.binarySha256 must be 64 lowercase hex characters"
+        )
     binary = _relative(_text(node, "binary", node_context), f"{node_context}.binary")
     releases = _mapping(document, "releases", "manifest")
     if default_release not in releases:
@@ -254,6 +259,7 @@ def load_manifest(
                 "version": node_version,
                 "tarball": node_tarball,
                 "integrity": node["integrity"],
+                "binarySha256": node_binary_sha,
                 "binary": binary,
             }
         },
@@ -378,6 +384,11 @@ def verify_payload(
         raise Refused(
             f"packaged Node reports {observed or '<empty>'}; the manifest pins {node['package']}@{node['version']}"
         )
+    actual_sha = hashlib.sha256(node_path.read_bytes()).hexdigest()
+    if actual_sha != node["binarySha256"]:
+        raise Refused(
+            f"{node_path} sha256 {actual_sha} does not match manifest node.{platform}.binarySha256"
+        )
     return {
         "package": package,
         "version": version,
@@ -388,6 +399,7 @@ def verify_payload(
         "node_package": node["package"],
         "node_version": node["version"],
         "node_integrity": node["integrity"],
+        "node_binary_sha256": node["binarySha256"],
         "root": str(payload),
     }
 

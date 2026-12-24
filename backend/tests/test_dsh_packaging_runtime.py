@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -141,14 +142,32 @@ def test_the_manifest_pins_the_default_release_and_windows_node() -> None:
 
 def test_the_checker_accepts_a_payload_matching_the_manifest(tmp_path: Path) -> None:
     payload = _payload(tmp_path)
+    manifest = _manifest_copy(tmp_path)
+    node_sha = hashlib.sha256((payload / "node.exe").read_bytes()).hexdigest()
+    _mutate_manifest(
+        manifest,
+        lambda d: d["node"][PLATFORM].__setitem__("binarySha256", node_sha),
+    )
 
-    result = _run("--manifest", str(MANIFEST), "--root", str(payload))
+    result = _run("--manifest", str(manifest), "--root", str(payload))
 
     assert result.returncode == 0, result.stderr
     assert (
         f"verified {PACKAGE}@{VERSION} on {PLATFORM} with node-win-x64@{NODE_VERSION}"
         in result.stdout
     )
+
+
+def test_the_checker_refuses_a_node_binary_whose_hash_disagrees_with_the_manifest(
+    tmp_path: Path,
+) -> None:
+    payload = _payload(tmp_path)
+
+    result = _run("--manifest", str(MANIFEST), "--root", str(payload))
+
+    assert result.returncode == 1
+    assert "binarySha256" in result.stderr
+
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="fake node uses a POSIX shebang")
@@ -195,6 +214,11 @@ def _mutate_manifest(path: Path, mutation) -> None:
         (lambda d: d["node"][PLATFORM].pop("version"), "version"),
         (lambda d: d["node"][PLATFORM].pop("tarball"), "tarball"),
         (lambda d: d["node"][PLATFORM].pop("integrity"), "integrity"),
+        (lambda d: d["node"][PLATFORM].pop("binarySha256"), "binarySha256"),
+        (
+            lambda d: d["node"][PLATFORM].__setitem__("binarySha256", "not-a-sha256"),
+            "binarySha256",
+        ),
         (
             lambda d: d["node"][PLATFORM].update(
                 {
