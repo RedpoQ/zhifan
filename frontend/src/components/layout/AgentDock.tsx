@@ -375,7 +375,8 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
           className="flex shrink-0 flex-col items-center gap-2 border-l border-[var(--border)] bg-[var(--panel-bg)] py-2"
           // 宽度来自壳层常量：`fitShellColumns` 要把它从三栏可用跨度里扣掉，
           // 两边用同一个数（这里写死 44 就会让夹取和实际渲染差 44px）。
-          style={{ width: SHELL_AGENT_RAIL_WIDTH }}
+          // 右侧是窗口控制按钮所在的角落；顶栏之下再放切换按钮，避免被盖住。
+          style={{ width: SHELL_AGENT_RAIL_WIDTH, paddingTop: 'calc(var(--mygo-titlebar-height, 0px) + 0.5rem)' }}
           data-testid="agent-rail"
         >
           <AgentToggle buttonRef={toggleRef} compact className="h-9 w-9 p-0" />

@@ -97,7 +97,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
       style={mobile ? undefined : { flex: '0 0 auto', width: 'var(--shell-sidebar-width)', contain: 'layout style' }}
       data-shell-leaf="sidebar" aria-label="应用导航"
     >
-      <div data-tauri-drag-region className={cn('flex h-[60px] shrink-0 items-center', rail ? 'justify-center' : 'justify-between pl-5 pr-4')}>
+      <div className={cn(!mobile && 'shell-drag', 'flex h-[60px] shrink-0 items-center', rail ? 'justify-center' : 'justify-between pl-5 pr-4')}>
         {!rail && <div className="flex items-center gap-2">
           <BrandLogo size="sm" /><p className="text-sm font-semibold">知返</p>
         </div>}

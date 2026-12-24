@@ -58,10 +58,9 @@ export function DesktopWorkspaceFrame({ children }: DesktopWorkspaceFrameProps) 
       >
         <div
           data-testid="workspace-frame-topbar"
-          data-tauri-drag-region
-          className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border-soft)] bg-[var(--app-bg)]/85 px-3 backdrop-blur-sm md:h-9 md:min-h-9 md:px-4"
+          className="shell-drag shell-titlebar shell-titlebar-inset flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border-soft)] bg-[var(--app-bg)]/85 pl-3 backdrop-blur-sm md:h-9 md:min-h-9 md:pl-4"
         >
-          <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center" />
+          <div className="flex min-w-0 flex-1 items-center" />
         </div>
         <main
           id="main-content"

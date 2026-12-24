@@ -98,12 +98,37 @@ function writeStoredTheme(preference: ThemePreference): void {
   }
 }
 
+/** 每个解析后主题的页面底色，与 globals.css / themes.css 的 --app-bg 一致。 */
+const THEME_BACKGROUND: Record<ResolvedTheme, string> = {
+  paper: '#F8F8F7',
+  clean: '#FAFAFA',
+  sage: '#F1F5F2',
+  ink: '#141414',
+}
+
+/**
+ * 把当前底色发布给 `<meta name="theme-color">`：MyGo 通过它告诉宿主页面的
+ * 底色，宿主据此决定隐藏标题栏的窗口控制按钮用浅色还是深色字形（#1276）。
+ */
+function syncThemeColorMeta(resolved: ResolvedTheme): void {
+  const head = document.head
+  if (!head) return
+  let meta = head.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (!meta) {
+    meta = document.createElement('meta')
+    meta.name = 'theme-color'
+    head.appendChild(meta)
+  }
+  meta.content = THEME_BACKGROUND[resolved]
+}
+
 function applyThemeToDocument(preference: ThemePreference): void {
   if (typeof document === 'undefined') return
   const resolved = resolveTheme(preference)
   const root = document.documentElement
   root.setAttribute('data-theme', resolved)
   root.style.colorScheme = resolved === 'ink' ? 'dark' : 'light'
+  syncThemeColorMeta(resolved)
 }
 
 let currentTheme: ThemePreference = readStoredTheme()

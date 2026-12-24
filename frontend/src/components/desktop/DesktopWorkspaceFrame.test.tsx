@@ -35,7 +35,16 @@ describe('DesktopWorkspaceFrame', () => {
     renderFrame()
 
     expect(screen.getByTestId('desktop-workspace-frame')).toBeInTheDocument()
-    expect(screen.getByTestId('workspace-frame-topbar')).toBeInTheDocument()
+    const topbar = screen.getByTestId('workspace-frame-topbar')
+    expect(topbar).toBeInTheDocument()
+    expect(topbar.className).toContain('shell-drag')
+    expect(topbar.className).toContain('shell-titlebar')
+    expect(topbar.className).toContain('shell-titlebar-inset')
+    expect(topbar.hasAttribute('data-tauri-drag-region')).toBe(false)
+    // 侧栏头部同样是窗口拖拽区（品牌行，不是导航项）。
+    const sidebarHeader = document.querySelector('[data-shell-leaf="sidebar"] > div')
+    expect(sidebarHeader?.className).toContain('shell-drag')
+    expect(sidebarHeader?.hasAttribute('data-tauri-drag-region')).toBe(false)
     expect(screen.getByTestId('frame-content')).toBeInTheDocument()
 
     // 导航项来自路由形状的所有者（lib/routes），不是这里另写一份。

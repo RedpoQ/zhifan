@@ -54,6 +54,20 @@ describe('theme preferences', () => {
     expect(document.documentElement).toHaveAttribute('data-theme', 'ink')
   })
 
+  it('publishes the resolved background to the desktop title bar theme color', () => {
+    const meta = () => document.head.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    expect(meta()?.content).toBe('#F8F8F7')
+
+    setThemePreference('ink')
+    expect(meta()?.content).toBe('#141414')
+
+    setThemePreference('clean')
+    expect(meta()?.content).toBe('#FAFAFA')
+
+    setThemePreference('paper')
+    expect(meta()?.content).toBe('#F8F8F7')
+  })
+
   it('renders theme preview swatches without an inner frame border', () => {
     render(
       <MemoryRouter initialEntries={['/settings']}>
