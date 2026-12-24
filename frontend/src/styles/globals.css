@@ -128,6 +128,11 @@
 
     /* Paper desktop palette */
     --app-bg: #F8F8F7;
+    /* 隐藏系统标题栏（#1276）：MyGo 桥接会把真实值写进 --mygo-titlebar-*；
+       浏览器里没有原生标题栏，默认 0 不占空间。 */
+    --mygo-titlebar-height: 0px;
+    --mygo-titlebar-inset-left: 0px;
+    --mygo-titlebar-inset-right: 0px;
     --panel-bg: #FFFFFF;
     --surface: #FAFAFA;
     --surface-container: #EEF2F7;
@@ -250,6 +255,42 @@
 [role="tablist"],
 [role="separator"] {
   user-select: none;
+}
+
+/* 隐藏系统标题栏（#1276）：MyGo 只读 --app-region 决定拖拽区；它会被子元素
+   继承，所以拖拽区内所有可交互控件统一改回 no-drag，点击/输入/切换标签不被吞。 */
+.shell-drag {
+  --app-region: drag;
+}
+
+.shell-no-drag,
+.shell-drag :is(button, a[href], input, textarea, select, summary, label, [contenteditable="true"]) {
+  --app-region: no-drag;
+}
+
+/* 自绘顶栏至少与窗口控制按钮同高（48 / 36 两种设计高度都对齐，不悬浮错位），
+   右侧操作区按 --mygo-titlebar-inset-right 为按钮让出空间。 */
+.shell-titlebar {
+  min-height: var(--mygo-titlebar-height, 0px);
+}
+
+.shell-titlebar-inset,
+.shell-titlebar-inset-compact {
+  padding-right: calc(var(--mygo-titlebar-inset-right, 0px) + 0.75rem);
+}
+
+.shell-titlebar-inset-compact {
+  padding-right: calc(var(--mygo-titlebar-inset-right, 0px) + 0.5rem);
+}
+
+@media (min-width: 768px) {
+  .shell-titlebar-inset {
+    padding-right: calc(var(--mygo-titlebar-inset-right, 0px) + 1rem);
+  }
+
+  .shell-titlebar-inset-compact {
+    padding-right: calc(var(--mygo-titlebar-inset-right, 0px) + 0.75rem);
+  }
 }
 
 /* 窗口失焦（blur）降噪：保持正文与公式高可读，仅弱化壳层边框与次要控件对比度 */

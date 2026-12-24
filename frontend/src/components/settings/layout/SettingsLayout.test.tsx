@@ -79,6 +79,12 @@ describe('设置页的独立布局（R1）', () => {
     expect(screen.getByTestId('settings-nav')).toBeInTheDocument()
     expect(screen.getByRole('navigation', { name: '设置分类' })).toBeInTheDocument()
     expect(screen.getByTestId('settings-page')).toBeInTheDocument()
+
+    // 设置页没有 TopNav，但隐藏系统标题栏后仍要有一块拖拽带，并且它的高度
+    // 让出窗口控制按钮的位置（浏览器里变量缺省为 0，不占高度）。
+    const titlebar = screen.getByTestId('settings-titlebar')
+    expect(titlebar.className).toContain('shell-drag')
+    expect(titlebar.style.height).toBe('var(--mygo-titlebar-height, 0px)')
   })
 
   it('保留唯一的 main#main-content：跳过链接的落点与滚动所有者都不变', () => {

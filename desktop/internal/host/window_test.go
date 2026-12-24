@@ -41,6 +41,18 @@ func TestMainWindowOptionsAreTheReleaseWindow(t *testing.T) {
 	if options.StateKey != "main" {
 		t.Errorf("state key = %q, want %q", options.StateKey, MainWindowStateKey)
 	}
+
+	// #1276: the page draws the top bar itself; the native caption is hidden,
+	// and the window controls line up with the 48px top bar.
+	if options.TitleBarStyle != mygo.TitleBarHidden {
+		t.Errorf("title bar style = %q, want %q", options.TitleBarStyle, mygo.TitleBarHidden)
+	}
+	if options.TitleBarHeight != WindowTitleBarHeight {
+		t.Errorf("title bar height = %d, want %d", options.TitleBarHeight, WindowTitleBarHeight)
+	}
+	if WindowTitleBarHeight != 48 {
+		t.Errorf("WindowTitleBarHeight = %d, want the 48px top bar", WindowTitleBarHeight)
+	}
 }
 
 // The main window's page is the app's own frontend, so it may call bound methods:

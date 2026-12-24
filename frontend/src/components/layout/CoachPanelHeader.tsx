@@ -76,7 +76,7 @@ export function CoachPanelHeader({
 
   return (
     <header data-testid="agent-panel-header" className="relative z-10 min-w-0 shrink-0">
-      <div className="flex h-11 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)] px-3">
+      <div className="shell-titlebar shell-titlebar-inset flex h-11 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)] pl-3">
         <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control bg-[var(--surface-soft)] text-[var(--ink)]">
           <Icon icon={Bot} className="size-4" iconClassName="size-4" />
         </span>
