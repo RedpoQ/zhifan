@@ -226,12 +226,11 @@ async function readSessionWithPreview(
     response,
     '读取讲解预览',
   )
-  const preview = body.preview
+  const { preview, ...session } = body
   const usable =
     preview && typeof preview.text === 'string' && preview.text
       ? { title: typeof preview.title === 'string' ? preview.title : '', text: preview.text }
       : null
-  const { preview: _ignored, ...session } = body
   return { session: session as ExplainerSession, preview: usable }
 }
 
