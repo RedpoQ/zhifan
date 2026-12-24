@@ -22,6 +22,7 @@
 
 | 文件 | 内容 | 基线 |
 | --- | --- | --- |
+| [ACCEPTANCE_1232_THREE_PATHS.md](ACCEPTANCE_1232_THREE_PATHS.md) | 三条学习路径最终验收（#1232）：#1225 基线复跑、首屏可见时间与请求数、取消/重试/旧版本/重启/并发、门禁；真实 Provider 与 Linux/Windows 桌面 `NOT RUN`，70% 请求目标未达标 | `d35f5853`（#1226 候选 `69db329e`） |
 | [ASSISTANCE_POLICY_PROTOTYPE_2026-12-20.md](ASSISTANCE_POLICY_PROTOTYPE_2026-12-20.md) | 辅助困境原型：确定性证据→媒介/支架策略、预测/自我解释工件契约、离线多臂实验（L1/L2；L3/L4 `NOT RUN`） | `main@6b1fbd5c` |
 | [VISUAL_CAPABILITY_ROUTING_PROTOTYPE_2026-12-20.md](VISUAL_CAPABILITY_ROUTING_PROTOTYPE_2026-12-20.md) | 可视化能力注册与内容协商路由原型：显式需求→既有渲染器/回退，OpenUI/HTML/CSS/JS 层级审计（L1/L2；L3/L4 `NOT RUN`） | `main@6b1fbd5c` |
 | [HARNESS_CONTRACTION_1033.md](HARNESS_CONTRACTION_1033.md) | 旧教学决策链分批收缩：重复规则单一所有者、无调用方旧编译切片删除、离线输入差异与保留边界（#1033） | `03fbeb49` |
