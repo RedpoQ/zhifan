@@ -8,6 +8,49 @@
 
 [官网](https://zhifan.redpoq.de5.net) · [下载 v0.1-alpha](https://github.com/RedpoQ/zhifan/releases/tag/v0.1-alpha) · [反馈问题](https://github.com/RedpoQ/zhifan/issues) · [已知限制](docs/KNOWN_LIMITATIONS.md) · [隐私说明](docs/PRIVACY.md)
 
+<img src="docs/assets/today-workspace.png" alt="知返桌面端「今天」工作台：左侧是今天、资料、练习、笔记导航，中间输入主题即可开始学习" width="680" />
+
+## 它长什么样
+
+下面都是实际运行界面的截图（不是设计稿）。官网展示的新版工作台、多轮陪学和按需互动图解仍在打磨，公开可下载的 v0.1-alpha 以实际版本为准。
+
+### 今天：输入主题直接开始
+
+拖进教材或直接写一个问题，知返按学习单元拆开，而不是甩给你一大段总结。
+
+<img src="docs/assets/practice.png" alt="知返「练习」页：今日到期复习、继续上次的巩固测验、以及按资料练习的入口" width="820" />
+
+### 练习：到期复习与巩固测验
+
+到期的先复习，不熟的少打扰；答完对照原文要点，错的那一步单独指出来。
+
+<img src="docs/assets/learning-record.png" alt="知返「学习记录」页：新建一轮学习，以及进行中的学习列表" width="820" />
+
+### 学习记录与笔记
+
+每一轮学习都能回到当时卡住的地方，学习记录和笔记留在本机。
+
+<img src="docs/assets/notes.png" alt="知返「笔记」页：全部笔记与最近编辑，可搜索标题或正文" width="820" />
+
+### 可视化：能动手拖的互动图
+
+官网上的互动演示把绕口的概念做成可调的图——调距离、看光斑、换个视角，再点破关键。桌面版按需生成图解，需要接模型。
+
+<img src="docs/assets/interactive-visuals.png" alt="知返官网「动手试一试」：手电筒照墙的互动图，可调离墙距离与光束宽窄，右侧显示光斑直径与照亮面积" width="820" />
+
+官网可以直接动手试这三张图：<https://zhifan.redpoq.de5.net/#visuals>
+
+## 怎么带你学
+
+```mermaid
+flowchart LR
+  A["导入资料<br/>PDF / Markdown / DOCX / PPTX"] --> B["拆成学习单元<br/>标出核心要点与易错点"]
+  B --> C["先让你试答"]
+  C --> D["回看原文与笔记"]
+  D --> E["隔天安排复习"]
+  E --> C
+```
+
 ## 现在能做什么
 
 - 导入 PDF / Markdown / PPTX / DOCX，理出学习地图
