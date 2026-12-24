@@ -30,6 +30,8 @@ data/wrong_questions/*
 data/diagnostics/
 # Agent runtime assembly artifacts (convergence patch, per-run homes) are written at runtime.
 data/agent-runtime/
+# Prepared DSH candidate runtimes (scripts/dsh-runtime.py); large, machine-local.
+data/dsh-runtime/
 !data/documents/.gitkeep
 !data/index/.gitkeep
 !data/wrong_questions/.gitkeep

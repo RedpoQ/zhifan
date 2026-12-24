@@ -162,6 +162,75 @@ def test_packaging_stages_vc_runtime_dlls_and_fails_closed() -> None:
     assert _vc_runtime_gate_problems(installer) == []
 
 
+def _dsh_checker_gate_problems(source: str) -> list[str]:
+    lines = source.splitlines()
+    problems: list[str] = []
+    for index, line in enumerate(lines):
+        if "$dshChecker" in line and "--manifest" in line:
+            problems.extend(_exit_code_gate_after_check(lines, index))
+    return problems
+
+
+def test_both_windows_packaging_entries_share_the_dsh_manifest_checker() -> None:
+    portable = _source()
+    installer = (
+        ROOT / "desktop" / "scripts" / "package-installer.ps1"
+    ).read_text(encoding="utf-8")
+    manifest = json.loads(
+        (ROOT / "runtime" / "dsh" / "manifest.json").read_text(encoding="utf-8")
+    )
+
+    assert manifest["defaultRelease"] == "0.3.0-rc.4"
+    assert manifest["node"]["win32-x64"]["version"] == "24.22.3"
+    for name, source in (("portable", portable), ("installer", installer)):
+        assert 'runtime\\dsh\\manifest.json' in source, name
+        assert "scripts\\dsh_packaging_runtime.py" in source, name
+        assert "--manifest $dshManifest" in source, name
+        assert "--platform win32-x64" in source, name
+        assert "--root " in source, name
+        for duplicate in (
+            "0.2.1-rc.5",
+            "0.3.0-rc.4",
+            "24.14.1",
+            "24.22.3",
+            "58e74bf02fc5bbacc41dcb8bef089961cd5bddd37830b87784e4fc624d145d1f",
+        ):
+            assert duplicate not in source, (name, duplicate)
+        assert _dsh_checker_gate_problems(source) == [], name
+    assert "(Join-Path $dist 'runtime\\dsh')" in installer
+    assert portable.count("--manifest $dshManifest") == 2
+    assert installer.count("--manifest $dshManifest") == 3
+    for invocation in (
+        "& $PythonPath $dshChecker --manifest $dshManifest --root $dshSource --platform win32-x64",
+        "& $PythonPath $dshChecker --manifest $dshManifest --root $stagingDsh --platform win32-x64",
+    ):
+        assert invocation in portable
+    for invocation in (
+        "& $portablePythonExe $dshChecker --manifest $dshManifest --root $DshRuntime --platform win32-x64",
+        "& $portablePythonExe $dshChecker --manifest $dshManifest --root $dshTarget --platform win32-x64",
+        "& $portablePythonExe $dshChecker --manifest $dshManifest --root (Join-Path $dist 'runtime\\dsh') --platform win32-x64",
+    ):
+        assert invocation in installer
+
+
+def test_dsh_checker_gate_check_rejects_missing_or_throwless_gates() -> None:
+    call = (
+        "& $PythonPath $dshChecker --manifest $dshManifest "
+        "--root $dshSource --platform win32-x64"
+    )
+
+    assert _dsh_checker_gate_problems(
+        f"{call}\nif ($LASTEXITCODE -ne 0) {{ throw 'broken' }}"
+    ) == []
+    assert _dsh_checker_gate_problems(call) != []
+    assert _dsh_checker_gate_problems(
+        f"{call}\nWrite-Host 'no gate'"
+    ) != []
+    assert _dsh_checker_gate_problems(
+        f"{call}\nif ($LASTEXITCODE -ne 0) {{ Write-Host 'ignored' }}"
+    ) != []
+
+
 def test_vc_runtime_gate_check_rejects_missing_or_throwless_gates() -> None:
     call = "& $python $checker --check-vc-runtime $runtime"
 
