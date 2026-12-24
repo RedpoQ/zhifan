@@ -22,7 +22,7 @@ from app.services import (
     model_access,
     study_thread_service,
 )
-from app.services.agent import learning_context as agent_learning_context
+from app.services.agent import learning_context as agent_learning_context, wiring
 from app.storage import database
 from tests.support.database_bytes import checkpointed_bytes
 
@@ -109,7 +109,10 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture()
 def client(isolated: Path) -> TestClient:
     assert isolated.exists()
-    return TestClient(app)
+    wiring.reset()
+    with TestClient(app) as test_client:
+        yield test_client
+    wiring.reset()
 
 
 class _ScriptedModel:
