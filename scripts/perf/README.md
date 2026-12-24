@@ -225,3 +225,119 @@ Agent capability and desktop config status pair, which #1227 owns. The driver
 never hides a request: anything it cannot attribute stays in `shell`.
 
 Everything a run writes stays under `<workdir>/.logs/perf/study-thread-bootstrap/`.
+
+`clickToUsableMs` in that report keeps its #1226 meaning: the press on
+「开始学习」 to `h1[data-thread-revision]` first existing in the DOM. It is a
+title-DOM proxy, not the time until a learner can read a valid body; the
+learning-continuity entry below measures that separately and does not replace
+these counts.
+
+## Learning continuity calibration (#1241)
+
+`learning-continuity/bench.sh` calibrates the real 「资料 → 开始学习 → 原文对照」
+journey on isolated uvicorn (empty provider set, isolated data root) and real
+Chromium with reduced motion, against a synthetic fixture the script writes
+itself. It does not replace the #1226 request/title-proxy numbers above.
+
+```bash
+flock /home/redpoq/code/zhifan-learning/.git/lc-verify.lock \
+  bash .logs/taskpack/isolated.sh \
+  bash scripts/perf/learning-continuity/bench.sh --runs 5 --out .logs/lc-1241/run-1
+
+bash .logs/taskpack/isolated.sh bash scripts/frontend-node.sh node --test \
+  ../scripts/perf/learning-continuity/observe.test.mjs \
+  ../scripts/perf/learning-continuity/timeline.test.mjs \
+  ../scripts/perf/learning-continuity/replay.test.mjs \
+  ../scripts/perf/learning-continuity/probe.test.mjs
+```
+
+What one run records, all on the page's own `performance.now()` clock and
+starting from a trusted press rather than driver waiting (a deliberate
+pre-press delay is kept apart as `driverIdleMs`):
+
+| Mark | Meaning |
+| --- | --- |
+| `marks.startStudy.feedbackMs` | 开始学习 press to the control showing the press landed |
+| `marks.startStudy.titleMs` / `containerMs` | press to thread title / workbench container present |
+| `marks.startStudy.actionEffectiveMs` | press to the unit's thread route existing |
+| `marks.openSource.feedbackMs` | 原文对照 press to the source panel appearing |
+| `marks.openSource.bodyVisibleMs` | 原文对照 press to valid body text readable |
+| `activationToSatisfiedMs` | 开始学习 press to valid body text readable |
+| `account.task` / `account.workbench` | interval unions of task waits (each from its trusted press to the target being met) and time with no usable learning action; satisfied time and driver latency between presses are excluded |
+
+Valid body text means the 原文对照 panel is open, a `reading-source-text` block
+reproduces the fixture paragraph this run uploaded, the reading body is
+`loaded` (not a skeleton), its rect is fully inside the viewport on both axes,
+and `document.elementFromPoint` hits it. DOM presence, a heading, a container,
+a summary, a skeleton, an empty state or a finished transfer is not readable
+body text; no length threshold or copy blacklist is used. A usable workbench
+means at least one meaningful learning action is executable — a title, a
+container or a clickable tab strip is not one. Capabilities this page/view
+cannot look at are reported as `not_applicable`/`unobserved` or `unknown` and
+listed as the measurement boundary, never as blocked or available.
+
+`outcome.kind` separates `SATISFIED`, `UNOBSERVED`, `FAILED`, `CANCELLED` and
+`TIMEOUT`; `summariseReports` refuses a `performanceClaim` when any run did not
+settle. The entry applies exactly one write from the app, the 开始学习
+`POST /api/study-threads/open-unit`; any other write or off-origin request is
+recorded and fails the run. No model call is made.
+
+Evidence stays under `--out`: `run-N/snapshot.json` (every probe frame and
+activation), `run-N/report.json`, `run-N/meta.json`, `identity.json` (the
+thread read back from the API is bound to the fixture unit), `summary.json`,
+build/backend logs. Definitions, the shared re-export surface for LC-02–05 and
+the boundary (Linux Chromium + isolated no-model path only) are in
+[`learning-continuity/README.md`](learning-continuity/README.md).
+
+In those reports `clickToUsableMs` keeps its `#1226` meaning: a title-DOM proxy only.
+
+## Learning continuity: start, reopen and resume (#1242)
+
+`learning-continuity/bench-start.sh` measures the three start-learning classes
+(first creation on a fresh unit with no pre-built thread, reopening an existing
+thread, resuming saved work from the 学习记录 list) and two proactive journeys
+(the learner's own 原文对照 press, from a direct entry and from the 资料页 press;
+and a real typed note edit confirmed by the API read-back). Each run records the
+actual `open-unit` receipt (`applied`/201 created, `reused`/200, `already_applied`/200
+replayed), the thread read-back (id, revision, frozen `sourceRef.contentRevisionId`),
+the unit's thread list (no duplicate archive), all network requests with bytes and
+failures, and the split before/after the learner's own press. Cold and warm
+samples (fresh context vs second entry in the same context) are summarised apart.
+
+```bash
+flock /home/redpoq/code/zhifan-learning/.git/lc-verify.lock \
+  bash .logs/taskpack/isolated.sh \
+  bash scripts/perf/learning-continuity/bench-start.sh --out .logs/lc-1242/run-1
+
+bash .logs/taskpack/isolated.sh bash scripts/perf/learning-continuity/run-tests.sh
+```
+
+A satisfied run is never claimed when a receipt, thread/source version, write
+accounting, note read-back or restored state check fails; `summary.json` refuses
+`performanceClaim` on any missing or failed sample. Definitions, scenario table
+and the measurement boundary are in
+[`learning-continuity/README.md`](learning-continuity/README.md).
+## Learning continuity state switching (#1245)
+
+`learning-continuity/switch-bench.sh` records the workbench state-switching and
+restore baseline across a real thread round trip: 原文对照 paragraph and scroll,
+坑点笔记 draft/selection/focus, the 巩固测验 surface, and a second learning
+thread. The no-Provider baseline records what did not restore instead of failing
+on it; it fails only on a broken driver, an unexpected app write, a model call or
+an off-origin request. Two constructs are shaped by the driver and labelled in
+the report: one held `entry-extras` background read (controlled late arrival)
+and one public-API note revision change while away (controlled content
+revision). No provider is configured and `provider_calls` / `answer_attempts`
+are read back as zero from the isolated database.
+
+```bash
+flock /home/redpoq/code/zhifan-learning/.git/lc-verify.lock \
+  bash .logs/taskpack/isolated.sh \
+  bash scripts/perf/learning-continuity/switch-bench.sh --runs 2 --out .logs/lc-1245/switch-1
+
+bash .logs/taskpack/isolated.sh bash scripts/perf/learning-continuity/run-tests.sh
+```
+
+Definitions, the per-dimension restore criteria, denominators, event causes and
+the measurement boundary are in
+[`learning-continuity/README.md`](learning-continuity/README.md).

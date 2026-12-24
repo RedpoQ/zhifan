@@ -255,8 +255,10 @@ try {
   )
   result.marks = marks
   result.visibleMs = marks.header
-  // From the press to a usable workbench. Null for the direct flow, which has no
-  // press to measure from.
+  // From the press to the thread title first existing in the DOM. Null for the
+  // direct flow, which has no press to measure from. This is a title-DOM proxy
+  // kept for #1226 comparability, not time-to-usable-body (#1241 measures that
+  // separately in scripts/perf/learning-continuity).
   result.clickToUsableMs =
     flow === 'click' && typeof result.clickedAtMs === 'number' && typeof marks.header === 'number'
       ? Math.round(marks.header - result.clickedAtMs)
