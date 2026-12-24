@@ -12,6 +12,7 @@ These tests pin the resolution order, not the wording of an endpoint:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -19,9 +20,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
-from app.services import model_access
+from app.services import live_reply, model_access
 from app.services.agent import settings_service, wiring
-from app.services.agent.provider_service import ProviderDraft, ProviderModel
+from app.services.agent.provider_service import (
+    ProviderConfig,
+    ProviderDraft,
+    ProviderModel,
+)
 from app.services.agent.run_credential_delivery import KEYLESS_AUTH_PLACEHOLDER
 from app.services.agent.wiring import build_services
 from app.services.agent_store_sqlite import build_store
@@ -321,3 +326,131 @@ def test_resolving_writes_nothing(tmp_path: Path, db_path: Path) -> None:
     before = snapshot()
     model_access.resolve()
     assert snapshot() == before
+
+class TestStreamingIsDeclaredByTheEndpoint:
+    """#1230 review: a stream is a claim about an endpoint, never about a label.
+
+    A custom OpenAI-compatible proxy is the common case this must not break: it is
+    usually named after the API it imitates, serves ``/v1`` under its own host, and
+    the URL even contains the word. A substring match on the provider row would
+    turn streaming on for it and change the protocol it was working with.
+    """
+
+    def _selected(self, tmp_path: Path, db_path: Path, **overrides: object):
+        """The stored row the endpoint judgement reads."""
+        _add_provider(tmp_path, db_path, apiKey=SECRET_VALUE, **overrides)
+        services = wiring.peek_services()
+        assert services is not None
+        provider_id = services.settings.selection(
+            [config.id for config in services.providers.list()]
+        ).selected_provider_id
+        return next(
+            config
+            for config in services.providers.list()
+            if config.id == provider_id
+        )
+
+    def _client_for(self, tmp_path: Path, db_path: Path, **overrides: object):
+        """The client an observed attempt gets, which is where a stream is decided."""
+        self._selected(tmp_path, db_path, **overrides)
+        with live_reply.attempt("exs_stream_test"):
+            return model_access.client_for_attempt()[0]
+
+    def test_a_named_proxy_on_another_host_keeps_the_plain_protocol(
+        self, tmp_path: Path, db_path: Path
+    ) -> None:
+        client = self._client_for(
+            tmp_path,
+            db_path,
+            name="openai-proxy",
+            baseUrl="https://openai-proxy.internal.example/v1",
+        )
+
+        assert client is not None
+        assert client._stream is False, "a proxy named openai is not api.openai.com"
+
+    def test_a_url_that_contains_a_known_host_keeps_the_plain_protocol(
+        self, tmp_path: Path, db_path: Path
+    ) -> None:
+        """The hostname decides, not the path or a suffix in it."""
+        client = self._client_for(
+            tmp_path,
+            db_path,
+            name="gateway",
+            baseUrl="https://gateway.internal.example/api.deepseek.com/v1",
+        )
+
+        assert client is not None
+        assert client._stream is False
+
+    def test_a_known_host_with_a_custom_path_may_stream(
+        self, tmp_path: Path, db_path: Path
+    ) -> None:
+        client = self._client_for(
+            tmp_path,
+            db_path,
+            name="deepseek",
+            baseUrl="https://api.deepseek.com/v1",
+        )
+
+        assert client is not None
+        assert client._stream is True
+
+    def test_the_operator_can_declare_an_endpoint_that_streams(
+        self, tmp_path: Path, db_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An unknown host is allowed when someone says so, and only then."""
+        monkeypatch.setenv(model_access.STREAMING_OPT_IN_ENV, "gateway.internal.example")
+
+        client = self._client_for(
+            tmp_path,
+            db_path,
+            name="gateway",
+            baseUrl="https://gateway.internal.example/v1",
+        )
+
+        assert client is not None
+        assert client._stream is True
+
+    def test_a_malformed_opt_in_widens_nothing(
+        self, tmp_path: Path, db_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(model_access.STREAMING_OPT_IN_ENV, " , ,gateway internal ,")
+
+        client = self._client_for(
+            tmp_path,
+            db_path,
+            name="gateway",
+            baseUrl="https://gateway.internal.example/v1",
+        )
+
+        assert client is not None
+        assert client._stream is False
+
+    def test_no_base_url_means_no_stream(self) -> None:
+        selected = ProviderConfig(
+            id="broken",
+            name="broken",
+            kind="api_key",
+            protocol="openai-compatible",
+            base_url="",
+            credential_ref=None,
+            models=(ProviderModel(id=MODEL, name=MODEL),),
+            current_model_id=MODEL,
+            created_at=datetime(2024, 1, 1, tzinfo=UTC),
+            updated_at=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+
+        assert model_access._supports_streaming(selected) is False
+
+    def test_the_endpoint_judgement_ignores_the_name_entirely(
+        self, tmp_path: Path, db_path: Path
+    ) -> None:
+        """Two rows, same host: only the host decides, whatever they are called."""
+        selected = self._selected(
+            tmp_path,
+            db_path,
+            name="not-remotely-openai",
+            baseUrl="https://api.deepseek.com/v1",
+        )
+        assert model_access._supports_streaming(selected) is True

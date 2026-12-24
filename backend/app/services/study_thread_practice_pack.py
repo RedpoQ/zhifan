@@ -278,6 +278,7 @@ def generate_structured_practice_pack(
         ..., tuple[PackTarget, str, dict[str, Any] | None]
     ] = read_pack_inputs,
     generate: Callable[..., dict[str, Any]] = generate_pack_from_model,
+    settle: Callable[[sqlite3.Connection, Mapping[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Generate or read the thread's active structured practice pack.
 
@@ -305,6 +306,10 @@ def generate_structured_practice_pack(
     thread whose chapter/revision/version moved during the model call is
     ``RESOURCE_CHANGED`` (409), and the model inputs snapshotted above are not
     read again for that check.
+
+    ``settle`` is the generation session's record hook (#1229): it runs inside the
+    transaction that publishes the pack and raises to refuse it. ``None`` keeps the
+    pre-session behaviour exactly.
     """
     identifier = require_id(thread_id, what="学习线程标识")
     focus = optional_text(
@@ -482,6 +487,8 @@ def generate_structured_practice_pack(
             result=result,
             timestamp=timestamp,
         )
+        if settle is not None:
+            settle(conn, normalized)
         conn.commit()
     return _pack_response(
         APPLIED,

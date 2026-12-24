@@ -26,6 +26,17 @@ import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 
+
+// #1229：出题走会话链（发起 → 轮询 → 读题包）。这些用例断言的是面板行为，所以
+// 把编排层接到同一个 `generatePracticePack` mock 上：一次返回即一次已完成的会话。
+// 会话语义本身在 `lib/study-thread/practice-pack-generation.test.ts` 里断言。
+vi.mock('@/lib/study-thread/practice-pack-generation', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/lib/study-thread/practice-pack-generation')>()
+  const { practicePackGenerationShim } = await import('@/test/practice-pack-session-shim')
+  return { ...actual, ...practicePackGenerationShim }
+})
+
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
   return {
@@ -236,8 +247,12 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
 
     expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
     expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('ready')
-    // 首次出题是内容寻址，不额外付一次模型调用。
-    expect(generatePackMock).toHaveBeenCalledWith(THREAD_ID, {})
+    // 首次出题是内容寻址，不额外付一次模型调用；但每次点击带自己的请求名
+    // （#1229），答复丢了重发同一次点击才认得出是同一次。
+    expect(generatePackMock).toHaveBeenCalledTimes(1)
+    const [, firstInput] = generatePackMock.mock.calls[0]
+    expect(firstInput).not.toMatchObject({ regenerate: true })
+    expect(typeof (firstInput as { idempotencyKey?: string }).idempotencyKey).toBe('string')
   })
 
   it('首次出题走内容寻址，已有题包时「换一组」真的追加新版本', async () => {

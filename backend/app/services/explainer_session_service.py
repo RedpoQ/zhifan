@@ -41,12 +41,14 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.services import explainer_session_view, explainer_slots
+from app.services import explainer_session_view, explainer_slots, live_reply
+from app.services.live_reply import attempt as _open_live_reply
 from app.storage import (
     database,
     explainer_session_repository as repository,
@@ -444,6 +446,7 @@ def _record(
             _settle_quietly(**kwargs)
         else:
             _settle(**kwargs)
+        live_reply.registry.close(session_id)
     if outcome.state == "completed" and outcome.result is not None:
         settle(
             session_id=session_id,
@@ -490,6 +493,16 @@ def _run_synchronously(
     return outcome.result
 
 
+def _running_attempt(session_id: str) -> AbstractContextManager[Any]:
+    """The live preview of this session, bound for as long as it is generating.
+
+    A reader asks by session id (:func:`read_preview`) and the model access asks
+    "is what is running here watched?" (:attr:`app.services.live_reply.running`).
+    Both answers come from the same binding, so neither can be true on its own.
+    """
+    return _open_live_reply(session_id)
+
+
 def _run(
     session: dict[str, Any], scope: write_scope.WriteScope, db_path: Path | str
 ) -> None:
@@ -499,23 +512,29 @@ def _run(
     attempt keeps counting against the concurrency bound until this thread really
     exits, because the provider is still answering it and its write still has to be
     refused.
+
+    This module owns the attempt, so it owns the sink a poller reads: the live
+    reply is bound for this session around the model call and closed when that
+    block ends, whatever the ending. A model call on a thread nobody polls has no
+    binding and keeps the plain JSON protocol (#1230).
     """
     session_id = str(session["id"])
-    try:
-        outcome = _generate(
-            session_id=session_id,
-            learning_unit_id=session["learning_unit_id"],
-            study_thread_id=session["study_thread_id"],
-            force_interactive=bool(session["force_interactive"]),
-            regenerate=bool(session["regenerate"]),
-            scope=scope,
-            db_path=db_path,
-        )
-        _record(session_id=session_id, outcome=outcome, db_path=db_path, quiet=True)
-    finally:
-        with _LIFECYCLE_LOCK:
-            _SCOPES.pop(session_id, None)
-        explainer_slots.release()
+    with _running_attempt(session_id):
+        try:
+            outcome = _generate(
+                session_id=session_id,
+                learning_unit_id=session["learning_unit_id"],
+                study_thread_id=session["study_thread_id"],
+                force_interactive=bool(session["force_interactive"]),
+                regenerate=bool(session["regenerate"]),
+                scope=scope,
+                db_path=db_path,
+            )
+            _record(session_id=session_id, outcome=outcome, db_path=db_path, quiet=True)
+        finally:
+            with _LIFECYCLE_LOCK:
+                _SCOPES.pop(session_id, None)
+            explainer_slots.release()
 
 
 def _settle_quietly(
@@ -564,6 +583,7 @@ def cancel(*, session_id: str, db_path: Path | str) -> dict[str, Any]:
     at most, and neither can publish.
     """
     settle_cancelled(session_id=session_id, db_path=db_path, detached=True)
+    live_reply.registry.close(session_id)
     with _LIFECYCLE_LOCK:
         scope = _SCOPES.pop(session_id, None)
         if scope is not None:
@@ -631,10 +651,26 @@ def _settle(
                 error_message=error_message,
             )
 
+    live_reply.registry.close(session_id)
     if not detached:
         return _write()
     with write_scope.bound_scope(write_scope.WriteScope()):
         return _write()
+
+
+def read_preview(session_id: str, *, db_path: Path | str) -> dict[str, Any]:
+    """The block a panel may show while this attempt is still being generated.
+
+    The answer is bound to the session row, not to the buffer: an attempt that has
+    already settled answers with no preview, because the published revision (or
+    the failure) is the fact now, and a block left over from it would keep a
+    refused reply on screen after the learner was told the attempt failed.
+    """
+    session = read_session(session_id, db_path=db_path)
+    block = live_reply.registry.read(session_id)
+    if session["state"] != "running":
+        return {**session, "preview": None}
+    return {**session, "preview": block}
 
 
 def read_session(session_id: str, *, db_path: Path | str) -> dict[str, Any]:
@@ -690,6 +726,8 @@ def interrupt_unfinished_after_restart(*, db_path: Path | str) -> list[str]:
         return []
     if ids:
         logger.info("marked %s explainer generation session(s) interrupted", len(ids))
+        for session_id in ids:
+            live_reply.registry.close(session_id)
     return ids
 
 
@@ -729,6 +767,7 @@ __all__ = [
     "claim",
     "interrupt_unfinished_after_restart",
     "read_latest",
+    "read_preview",
     "read_session",
     "request_key",
     "run_synchronously",

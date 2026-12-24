@@ -58,6 +58,7 @@ PATH_SCENARIOS = {
         "cache_hit",
         "isolated_fake_model_generate",
         "isolated_fake_model_retry",
+        "isolated_fake_model_first_preview",
     ),
     "consolidation-test": (
         "no_model_miss",
@@ -84,6 +85,12 @@ STAGES = {
     "persistence": "persistenceMs",
     "httpRoundTrip": "httpMs",
 }
+
+#: How many fragments the fake provider splits its explainer reply into for the
+#: first-preview baseline. 24 keeps the synthetic cadence (0.01 s each) short
+#: enough to finish a run quickly while still separating "first block" from
+#: "finished reply" by more than a single tick.
+EXPLAINER_FRAGMENTS = 24
 
 EXPLAINER_RESPONSE = {
     "title": "二分查找的边界",
@@ -459,9 +466,20 @@ class Instrumentation:
 
 
 class FakeModel:
-    def __init__(self, *, retry: bool = False) -> None:
+    def __init__(
+        self, *, retry: bool = False, fragment_delay: float = 0.0
+    ) -> None:
         self.retry = retry
         self.calls: list[str] = []
+        self.fragment_delay = fragment_delay
+        self.sink: Any = None
+
+    def for_sink(self, sink: Any) -> "FakeModel":
+        """A copy of this model that hands fragments to ``sink``, as a client would."""
+        clone = FakeModel(retry=self.retry, fragment_delay=self.fragment_delay)
+        clone.calls = self.calls
+        clone.sink = sink
+        return clone
 
     def answer_with_context(
         self,
@@ -477,6 +495,13 @@ class FakeModel:
         self.calls.append(action)
         started = time.perf_counter()
         try:
+            if action == "explainer" and self.fragment_delay:
+                payload = (
+                    {"title": ""}
+                    if self.retry and call_number == 1
+                    else EXPLAINER_RESPONSE
+                )
+                return self._fragmented_explainer(payload)
             if action == "explainer":
                 if self.retry and call_number == 1:
                     return json.dumps({"title": ""}, ensure_ascii=False)
@@ -492,21 +517,48 @@ class FakeModel:
                 sink.add_model_call(action, time.perf_counter() - started)
 
 
+    def _fragmented_explainer(self, payload: Any) -> str:
+        """The reply as the fragments a streaming provider emits, one per tick.
+
+        The point of this mode is the *timing* of the first presentable block, so
+        the reply is handed over the same way a stream would: the preview buffer
+        sees prefixes of it, exactly as the real adapter feeds them.
+        """
+        if payload is None:
+            text = json.dumps({"title": ""}, ensure_ascii=False)
+        else:
+            text = json.dumps(payload, ensure_ascii=False)
+        step = max(1, math.ceil(len(text) / EXPLAINER_FRAGMENTS))
+        for index in range(0, len(text), step):
+            fragment = text[index : index + step]
+            if self.sink is not None:
+                self.sink(fragment)
+            time.sleep(self.fragment_delay)
+        return text
+
+
 class FakeModelPatch:
     def __init__(self, model: FakeModel) -> None:
         self.model = model
         self._restore: list[tuple[Any, str, Any]] = []
 
     def __enter__(self) -> FakeModel:
-        from app.services import model_access, study_thread_coaching
+        from app.services import live_reply, model_access, study_thread_coaching
 
-        def require_client(conversation_id: str | None = None) -> tuple[Any, str]:
+        def client_for_attempt(conversation_id: str | None = None) -> tuple[Any, str]:
             del conversation_id
-            return self.model, "isolated_fake"
+            return self.model.for_sink(live_reply.running()), "isolated_fake"
 
-        for target in (model_access, study_thread_coaching):
-            self._restore.append((target, "require_client", target.require_client))
-            target.require_client = require_client
+        targets = (
+            (model_access, "client_for_attempt", client_for_attempt),
+            (model_access, "require_client", client_for_attempt),
+            (study_thread_coaching, "require_client", client_for_attempt),
+        )
+        for target, name, replacement in targets:
+            if not hasattr(target, name):
+                continue
+            self._restore.append((target, name, getattr(target, name)))
+            setattr(target, name, replacement)
         return self.model
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
@@ -643,11 +695,21 @@ class StepResult:
 
 @dataclass
 class Step:
+    """One request, or one measured unit of work expressed as a callable.
+
+    A ``measure`` hook exists for a step whose interesting fact is a *moment
+    inside* the work rather than the request's own duration: "when did the first
+    readable block appear, and when did the row settle" cannot be read off one
+    request/response pair. The hook owns the work and answers its milestones; the
+    sample records them beside the ordinary stage timings.
+    """
+
     method: str
     path: str | Callable[[dict[str, Any]], str]
     body: Mapping[str, Any] | Callable[[dict[str, Any]], Mapping[str, Any]] | None = None
     expected_status: tuple[int, ...] = (200,)
     validate: Callable[[Any, int], None] | None = None
+    measure: Callable[[Any, dict[str, Any]], dict[str, float]] | None = None
 
 
 @dataclass
@@ -665,6 +727,7 @@ class ScenarioSpec:
     expected_retries: int
     expect_writes: str | None = None
     fake_retry: bool = False
+    fake_fragment_delay: float = 0.0
     setup: Callable[[dict[str, Any]], None] | None = None
 
 
@@ -674,6 +737,8 @@ def _run_step(
     context: dict[str, Any],
     totals: dict[str, Any],
 ) -> tuple[StepResult, float, float, float, float]:
+    if step.measure is not None:
+        return _run_measured_step(client, step, context, totals)
     path = step.path(context) if callable(step.path) else step.path
     body = step.body(context) if callable(step.body) else step.body
     request_encode_s = 0.0
@@ -752,6 +817,41 @@ def _run_step(
     )
 
 
+def _run_measured_step(
+    client: Any,
+    step: Step,
+    context: dict[str, Any],
+    totals: dict[str, Any],
+) -> tuple[StepResult, float, float, float, float]:
+    """Run a step whose owner measures itself, and record its milestones."""
+    assert step.measure is not None
+    sink = RequestSink()
+    global _ACTIVE_SINK
+    _ACTIVE_SINK = sink
+    started = time.perf_counter()
+    try:
+        milestones = step.measure(client, context)
+    finally:
+        http_s = time.perf_counter() - started
+        _ACTIVE_SINK = None
+        with sink.lock:
+            model_calls = len(sink.model_calls)
+            totals["modelCalls"] += model_calls
+            totals["retries"] += max(0, model_calls - 1)
+            totals["modelCallMs"] += sum(seconds for _, seconds in sink.model_calls) * 1000.0
+            totals["retryMs"] += sum(seconds for _, seconds in sink.model_calls[1:]) * 1000.0
+            totals["persistenceMs"] += sink.persistence_statement_s + sink.persistence_commit_s
+            totals["writeStatements"] += sink.write_statement_count
+            totals["serverRequestParseMs"] += sink.server_request_parse_s * 1000.0
+            totals["serverResponseEncodeMs"] += sink.server_response_encode_s * 1000.0
+    totals["httpMs"] += http_s * 1000.0
+    totals["milestones"] = milestones
+    result = StepResult(200, None, 0, 0)
+    context["steps"].append(result)
+    context["last"] = result
+    return (result, http_s, 0.0, 0.0, sink.server_request_parse_s * 1000.0)
+
+
 def _inject_validation_failure(
     step: Step, scenario: str, run_index: int, step_index: int
 ) -> Step:
@@ -822,7 +922,43 @@ def _scenario_result(
             )
             for stage_name, key in STAGES.items()
         }
+        milestones = _milestone_metrics(valid_samples, spec.cache_state)
+        if milestones:
+            result["milestones"] = milestones
     return result
+
+
+def _milestone_metrics(
+    samples: list[dict[str, Any]], cache_state: str
+) -> dict[str, dict[str, float]]:
+    """p50/p95 of every named milestone any sample recorded.
+
+    A milestone is a moment inside the work (``previewMs`` - the first block a
+    learner could read; ``finishMs`` - the row that landed), so it is summarised
+    with the same nearest-rank rule as a stage and kept beside it rather than
+    folded into one number: the difference between the two is the whole point.
+    """
+    names = sorted(
+        {name for sample in samples for name in (sample.get("milestones") or {})}
+    )
+    summary: dict[str, dict[str, float]] = {}
+    for name in names:
+        values = sorted(
+            float(sample["milestones"][name])
+            for sample in samples
+            if name in (sample.get("milestones") or {})
+        )
+        if not values:
+            continue
+        summary[name] = {
+            "runs": len(values),
+            "p50Ms": round(statistics.median(values), 4),
+            "p95Ms": round(_nearest_rank(values, 0.95), 4),
+            "minMs": round(values[0], 4),
+            "maxMs": round(values[-1], 4),
+            "cacheState": cache_state,
+        }
+    return summary
 
 
 def _metric_block(
@@ -883,6 +1019,7 @@ def run_scenario(
             "requestBytes": 0,
             "responseBytes": 0,
             "httpMs": 0.0,
+            "milestones": {},
         }
         run_errors = 0
         error_text: str | None = None
@@ -905,7 +1042,12 @@ def run_scenario(
             started = time.perf_counter()
             fake_context: Any = None
             if spec.model_mode == "isolated_fake":
-                fake_context = FakeModelPatch(FakeModel(retry=spec.fake_retry))
+                fake_context = FakeModelPatch(
+                    FakeModel(
+                        retry=spec.fake_retry,
+                        fragment_delay=spec.fake_fragment_delay,
+                    )
+                )
                 fake_context.__enter__()
             try:
                 for step_index, step in enumerate(steps, start=1):
@@ -976,6 +1118,8 @@ def run_scenario(
             "machineLoad": run_load,
             "error": error_text,
         }
+        if totals.get("milestones"):
+            sample["milestones"] = dict(totals["milestones"])
         samples.append(sample)
     machine_end = load_snapshot()
     return _scenario_result(
@@ -1203,6 +1347,67 @@ def _explainer_get_path(context: dict[str, Any]) -> str:
     return f"/api/artifacts/explainers?studyThreadId={context['threadId']}"
 
 
+def _first_preview_step(fragment_count: int) -> Step:
+    """One generation measured at two milestones: first block and finished row.
+
+    The step's own wall clock is the request, so it cannot express "when the first
+    sentence became readable". The milestones are recorded from the two facts a
+    panel actually sees - the preview route answering with a block, and the
+    session row reaching ``completed`` - and attached to the sample as
+    ``milestones`` (seconds after this step started).
+    """
+    def measure(client: Any, context: dict[str, Any]) -> dict[str, float]:
+        started = time.perf_counter()
+        opened = client.post(
+            "/api/artifacts/explainers/sessions",
+            content=json.dumps(
+                {"studyThreadId": context["threadId"]}, ensure_ascii=False
+            ).encode("utf-8"),
+            headers={"content-type": "application/json"},
+        )
+        if opened.status_code != 200:
+            raise AssertionError(
+                f"explainer session start returned {opened.status_code}: {opened.text[:200]}"
+            )
+        session_id = opened.json().get("sessionId")
+        if not isinstance(session_id, str) or not session_id:
+            raise AssertionError("explainer session start returned no sessionId")
+        preview_ms: float | None = None
+        deadline = started + 120.0
+        while time.perf_counter() < deadline:
+            read = client.get(
+                f"/api/artifacts/explainers/sessions/{session_id}/preview"
+            )
+            if read.status_code != 200:
+                raise AssertionError(
+                    f"preview read returned {read.status_code}: {read.text[:200]}"
+                )
+            body = read.json()
+            if preview_ms is None and body.get("preview"):
+                preview_ms = (time.perf_counter() - started) * 1000.0
+            if body.get("state") != "running":
+                if body["state"] != "completed":
+                    raise AssertionError(
+                        f"generation settled {body['state']}: {body.get('errorCode')}"
+                    )
+                break
+            time.sleep(0.005)
+        else:
+            raise AssertionError("explainer generation did not settle before the deadline")
+        if preview_ms is None:
+            raise AssertionError("no first presentable block was offered")
+        return {
+            "previewMs": round(preview_ms, 4),
+            "finishMs": round((time.perf_counter() - started) * 1000.0, 4),
+        }
+
+    return Step(
+        "GET",
+        f"/api/artifacts/explainers/sessions?studyThreadId={{threadId}}",
+        measure=measure,
+    )
+
+
 def build_generate_explainer_path(
     client: Any,
     fixture: Fixture,
@@ -1363,6 +1568,37 @@ def build_generate_explainer_path(
         ],
     )
 
+    preview_spec = ScenarioSpec(
+        name="isolated_fake_model_first_preview",
+        description=(
+            "隔离假模型分片答复一次本节讲解生成：量 previewMs（发起到首个可展示块）"
+            "与 finishMs（发起到完整落盘），两者同一请求同一预算。"
+        ),
+        cache_state="miss_generated_isolated_first_preview",
+        status="ISOLATED_MEASURED",
+        measurement_kind="isolated_fake_model",
+        model_mode="isolated_fake",
+        performance_claim=False,
+        limitations=[
+            COMMON_LIMITATION,
+            "Isolated fake model streams the same reply shape with a fixed per-fragment "
+            "delay; fragment cadence and first-block latency are synthetic, not a real "
+            "provider's time-to-first-token.",
+            "Measures 'first presentable block vs. complete reply' for one generation; "
+            "it is not a provider benchmark and not a token-throughput measurement.",
+        ],
+        expected_model_calls=1,
+        expected_retries=0,
+        expect_writes="nonzero",
+        fake_fragment_delay=0.01,
+        setup=lambda ctx: ctx.update(
+            threadId=fixture.open_thread(fixture.next_unit())
+        ),
+        steps_for_run=lambda run, ctx: [
+            _first_preview_step(EXPLAINER_FRAGMENTS),
+        ],
+    )
+
     real_reason = (
         "Real provider calls are disallowed by the task, no provider is configured, "
         "and outbound HTTP is blocked by the benchmark network guard."
@@ -1398,6 +1634,12 @@ def build_generate_explainer_path(
                 retry_spec,
                 runs,
                 simulate_failures=(faults or {}).get(retry_spec.name),
+            ),
+            preview_spec.name: run_scenario(
+                client,
+                preview_spec,
+                runs,
+                simulate_failures=(faults or {}).get(preview_spec.name),
             ),
             "real_provider": _not_run_scenario(
                 "real_provider", "真实 Provider 生成本节讲解", real_reason

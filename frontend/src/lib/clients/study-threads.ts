@@ -304,6 +304,14 @@ export type StudyThreadBundle = {
     regenerate: boolean
     startedAt: string
   } | null
+  /**
+   * 这个线程当前正在进行的出题（#1229），没有则为 `null`/缺省。
+   *
+   * 与 `explainerGeneration` 同一个理由：刷新丢掉面板的本地相位，但丢不掉后端
+   * 那次尝试。发布在途出题让重新挂载的面板**继续观察**一次不是自己发起的生成，
+   * 而不是再开一次；只报在途，结束的属于正常题包读取。
+   */
+  practicePackGeneration?: StudyThreadPracticePackGeneration | null
   hasPracticePack?: boolean
   checkpoints: StudyThreadCheckpoint[]
   activeChallenge: StudyThreadChallenge | null
@@ -382,6 +390,17 @@ export type StudyThreadBootstrapOptions = {
   fresh?: boolean
 }
 export const DEFAULT_SHELL_THREAD_LIMIT = 20
+
+/**
+ * 在途出题的投影（#1229）。字段由后端会话投影给出，前端不重算。
+ */
+export interface StudyThreadPracticePackGeneration {
+  sessionId: string
+  state: 'running' | string
+  regenerate: boolean
+  focusHint: string | null
+  startedAt: string
+}
 
 export type WriteReceiptStatus = 'applied' | 'already_applied'
 

@@ -170,3 +170,81 @@ def _session_rows(db_path: Path) -> list[tuple]:
                 "SELECT id, state FROM explainer_generation_sessions ORDER BY id"
             ).fetchall()
         ]
+
+
+# ---------------------------------------------------------------------------
+# #1229: the same read reports an in-flight practice-pack generation
+# ---------------------------------------------------------------------------
+
+
+def _claim_pack_running(db_path: Path, thread_id: str) -> str:
+    """Insert the running pack row a real request would insert, without a thread.
+
+    The row alone is the whole state: whatever produced it, an attempt that is
+    ``running`` is one whose request has not settled yet - exactly what a re-mounted
+    pane has to resume instead of starting a second generation.
+    """
+    from app.services import practice_pack_session_service as pack_sessions
+
+    held: list[dict] = []
+
+    def _insert(conn) -> None:
+        claimed = pack_sessions.claim(
+            thread_id=thread_id,
+            regenerate=False,
+            focus_hint=None,
+            db_path=db_path,
+            conn=conn,
+        )
+        assert claimed.owned and claimed.session is not None
+        held.append(claimed.session)
+
+    _write(db_path, _insert)
+    return str(held[0]["id"])
+
+
+def test_the_bundle_reports_an_in_flight_pack_generation(db_path: Path) -> None:
+    thread = _create_thread(db_path)
+    session_id = _claim_pack_running(db_path, thread["id"])
+
+    generation = _bundle(db_path, thread["id"])["practicePackGeneration"]
+
+    assert generation is not None
+    assert generation["sessionId"] == session_id
+    assert generation["state"] == "running"
+    assert generation["regenerate"] is False
+
+
+def test_the_bundle_reports_no_pack_generation_when_none_runs(db_path: Path) -> None:
+    thread = _create_thread(db_path)
+
+    assert _bundle(db_path, thread["id"])["practicePackGeneration"] is None
+
+
+def test_a_settled_pack_generation_is_not_reported_by_the_bundle(db_path: Path) -> None:
+    from app.services import practice_pack_session_service as pack_sessions
+
+    thread = _create_thread(db_path)
+    session_id = _claim_pack_running(db_path, thread["id"])
+    pack_sessions.settle_failed(
+        session_id=session_id,
+        error_code="MODEL_GENERATION_FAILED",
+        error_message="这次出题失败。",
+        db_path=db_path,
+    )
+
+    assert _bundle(db_path, thread["id"])["practicePackGeneration"] is None
+
+
+def test_reading_the_bundle_never_starts_a_pack_generation(db_path: Path) -> None:
+    from app.storage import practice_pack_session_repository
+
+    thread = _create_thread(db_path)
+
+    _bundle(db_path, thread["id"])
+
+    with _conn(db_path) as conn:
+        assert (
+            practice_pack_session_repository.latest_for_thread(conn, thread["id"])
+            is None
+        )

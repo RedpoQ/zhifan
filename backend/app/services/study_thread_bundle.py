@@ -27,7 +27,7 @@ from app.services.study_thread_scope import (
     source_kind,
     source_status,
 )
-from app.storage import explainer_session_repository
+from app.storage import explainer_session_repository, practice_pack_session_repository
 from app.storage.review_session_repository import list_schedules
 from app.storage.study_thread_repository import (
     active_open_question,
@@ -80,6 +80,32 @@ def _explainer_generation_state(
         "state": row["state"],
         "forceInteractive": bool(row["force_interactive"]),
         "regenerate": bool(row["regenerate"]),
+        "startedAt": row["created_at"],
+    }
+
+
+def _pack_generation_state(
+    conn: sqlite3.Connection, thread_id: str
+) -> dict[str, Any] | None:
+    """The pack generation running for this thread, or ``None`` (#1229).
+
+    A refresh throws away the pane's local phase but not the attempt: the row keeps
+    saying ``running`` until its own request settles it. Publishing that fact with
+    the bundle is what lets a re-mounted pane resume the *observation* of a
+    generation it did not start, without a second request and without starting one
+    - a read never creates work a learner did not ask for (DEF-07).
+
+    Only an in-flight attempt is reported. A finished one belongs to the normal
+    pack read, which already carries what committed.
+    """
+    row = practice_pack_session_repository.running_for_thread(conn, thread_id)
+    if row is None:
+        return None
+    return {
+        "sessionId": row["id"],
+        "state": row["state"],
+        "regenerate": bool(row["regenerate"]),
+        "focusHint": row["focus_hint"],
         "startedAt": row["created_at"],
     }
 
@@ -217,6 +243,7 @@ def build_thread_bundle(
         "sourceState": source_state,
         "explainerState": _explainer_state(explainer),
         "explainerGeneration": _explainer_generation_state(conn, str(thread["id"])),
+        "practicePackGeneration": _pack_generation_state(conn, str(thread["id"])),
         "hasPracticePack": has_practice_pack,
         "explainerContext": (
             None if explainer is None else explainer.prompt_payload()

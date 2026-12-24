@@ -236,6 +236,9 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m1228_explainer_generation_sessions import (
         MIGRATION as explainer_generation_sessions,
     )
+    from .m1229_practice_pack_generation_sessions import (
+        MIGRATION as practice_pack_generation_sessions,
+    )
 
     return (
         activity_observation,
@@ -285,6 +288,7 @@ def _load_registry() -> tuple[Migration, ...]:
         provider_call_cached_tokens,
         note_source_anchors,
         explainer_generation_sessions,
+        practice_pack_generation_sessions,
     )
 
 

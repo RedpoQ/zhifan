@@ -134,6 +134,7 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
           void loadBundle({ fresh: true })
         }}
         onRefreshThread={() => loadBundle({ fresh: true })}
+        inFlightGeneration={bundle.practicePackGeneration ?? null}
         modelBlockedReason={modelBlockedReason}
         modelCapabilityLoading={modelCapabilityLoading}
       />
