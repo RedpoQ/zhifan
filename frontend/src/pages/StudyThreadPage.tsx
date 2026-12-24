@@ -32,6 +32,7 @@ import { createNote } from '@/lib/clients/notes'
 import {
   DEFAULT_SHELL_THREAD_LIMIT,
   getStudyThreadBundle,
+  invalidateStudyThreadBootstrap,
   getStudyThreadEntryExtras,
   isStudyThreadCode,
   nextIdempotencyKey,
@@ -525,11 +526,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   useEffect(() => {
     let active = true
+    let opened = false
     if (threadId) {
       const seq = ++loadSeqRef.current
       getStudyThreadBundle(threadId)
         .then(async (nextBundle) => {
           if (!active || !mountedRef.current || seq !== loadSeqRef.current) return
+          opened = true
           setBootstrap(reuseStudyThreadBootstrap(threadId, nextBundle.thread.revision))
           applyLoadedBundle(nextBundle)
           setLoading(false)
@@ -551,6 +554,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     }
     return () => {
       active = false
+      if (opened && threadId) invalidateStudyThreadBootstrap(threadId)
     }
     // 只依赖线程身份：`?tab=` 是纯视图状态，换 tab 不得重读整份 bundle（R-11）。
   }, [threadId, applyLoadedBundle])

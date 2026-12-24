@@ -1198,7 +1198,7 @@ export function subscribeStudyThreadBootstrap(
 
 export function invalidateStudyThreadBootstrap(threadId: string): void {
   threadWriteEpoch += 1
-  dropThreadReadSeeds(threadId)
+  invalidateEntryExtras(threadId)
   for (const [key, entry] of [...bootstrapEntries]) {
     if (!key.startsWith(`${threadId}|`)) continue
     entry.generation += 1
@@ -1207,6 +1207,10 @@ export function invalidateStudyThreadBootstrap(threadId: string): void {
     entry.inFlight = null
     bootstrapEntries.delete(key)
   }
+}
+
+function invalidateEntryExtras(threadId: string): void {
+  dropThreadReadSeeds(threadId)
   for (const [key, entry] of [...extrasEntries]) {
     if (!key.startsWith(`${threadId}|`)) continue
     entry.generation += 1
@@ -1256,6 +1260,7 @@ export function getStudyThreadBootstrap(
     return Promise.resolve(entry.data)
   }
   if (options.fresh) {
+    invalidateEntryExtras(threadId)
     entry.data = null
     entry.fetchedAt = 0
   }

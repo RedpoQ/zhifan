@@ -416,6 +416,20 @@ describe('StudyThreadPage bootstrap read path', () => {
     expect(requests.filter((path) => path.includes('/entry-extras'))).toHaveLength(1)
   })
 
+  it('reads the latest revision when reopening after another window edited the thread', async () => {
+    const first = renderPage()
+    await screen.findByTestId('release-badge')
+    first.unmount()
+    bootstrapBody = {
+      ...BOOTSTRAP,
+      threadRevision: 4,
+      bundle: { ...BUNDLE, thread: { ...BUNDLE.thread, revision: 4 } },
+    }
+    renderPage()
+    await waitFor(() => expect(document.querySelector('h1[data-thread-revision]')).toHaveAttribute('data-thread-revision', '4'))
+    await waitFor(() => expect(requests.filter(path => path.includes('/entry-extras'))).toHaveLength(2))
+  })
+
   it('opens every workbench view from the lightweight entry reads without legacy reads', async () => {
     renderPage()
     await screen.findByTestId('release-badge')

@@ -420,6 +420,15 @@ describe('study-thread bootstrap session', () => {
     })
   })
 
+  it('drops old auxiliary facts when the user explicitly refreshes the bundle', async () => {
+    sendMock.mockResolvedValueOnce(jsonResponse(EXTRAS))
+      .mockResolvedValueOnce(jsonResponse(BOOTSTRAP))
+      .mockResolvedValueOnce(jsonResponse({ ...EXTRAS, threads: { threads: [{ id: 'new' }], nextCursor: null } }))
+    await getStudyThreadEntryExtras(THREAD_ID)
+    await getStudyThreadBundle(THREAD_ID, { fresh: true })
+    expect(await getStudyThreadEntryExtras(THREAD_ID)).toMatchObject({ threads: { threads: [{ id: 'new' }] } })
+  })
+
   it('bounds the number of cached thread snapshots', async () => {
     sendMock.mockImplementation(async (req) => {
       const id = decodeURIComponent(req.path.split('/')[3] ?? '')
