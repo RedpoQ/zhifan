@@ -1,5 +1,5 @@
-name: Bug report
-description: Report a reproducible product problem in the alpha build
+name: 缺陷报告
+description: 报告 alpha 版本里可复现的产品问题
 title: "[Bug] "
 labels:
   - bug
@@ -7,60 +7,60 @@ body:
   - type: input
     id: version
     attributes:
-      label: Version
-      description: Which release are you using?
+      label: 版本
+      description: 你用的是哪个版本？
       placeholder: v0.1-alpha
     validations:
       required: true
   - type: input
     id: windows_version
     attributes:
-      label: Windows version
+      label: Windows 版本
       placeholder: Windows 11 24H2
     validations:
       required: true
   - type: textarea
     id: summary
     attributes:
-      label: Problem description
-      description: What went wrong?
+      label: 问题描述
+      description: 发生了什么？
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
-      description: Provide clear steps.
+      label: 复现步骤
+      description: 写出清晰步骤。
       placeholder: |
-        1. Open the app
-        2. Import a file
+        1. 打开软件
+        2. 导入文件
         3. ...
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: Expected behavior
+      label: 期望行为
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
-      label: Actual behavior
+      label: 实际行为
     validations:
       required: true
   - type: textarea
     id: screenshot
     attributes:
-      label: Screenshots
-      description: Add screenshots if useful. Please blur private data first.
+      label: 截图
+      description: 有需要就附截图，请先打码私人信息。
   - type: dropdown
     id: sensitive_check
     attributes:
-      label: Sensitive information check
-      description: Confirm that logs and screenshots are already sanitized.
+      label: 敏感信息确认
+      description: 确认日志和截图已经脱敏。
       options:
-        - Confirmed
-        - Not sure yet
+        - 已确认
+        - 还不确定
     validations:
       required: true

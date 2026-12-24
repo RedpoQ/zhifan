@@ -1,7 +1,11 @@
-This repository is for public updates, issue tracking, feedback collection, and binary alpha release distribution only.
+# Notice
 
-Source code is not included in this repository.
+知返由 RedpoQ 及社区贡献者维护。
 
-No open-source license is granted for the private source code.
+本仓库是知返的公开开发仓，Issue、PR 与二进制 alpha 发布都在这里，源码正在迁入。
+许可证见 `LICENSE`（Functional Source License 1.1，FSL-1.1-ALv2）。
+这不是 OSI 开源许可证：允许 fork 与修改，禁止替代本产品的竞争性商业使用，
+每个版本发布满两年后转为 Apache-2.0。
 
-Do not redistribute this project as a production-ready product.
+第三方依赖、字体、图标、图片与示例资料可能适用各自的许可证，以原始许可证为准。
+使用远程模型时，相关内容可能发送给你配置的模型服务商；不要在公开内容中提交凭据或私人资料。

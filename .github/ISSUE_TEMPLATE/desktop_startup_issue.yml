@@ -1,5 +1,5 @@
-name: Desktop startup issue
-description: Report desktop startup, window, or shutdown cleanup problems
+name: 桌面启动问题
+description: 报告桌面启动、窗口或退出清理问题
 title: "[Startup] "
 labels:
   - bug
@@ -8,63 +8,63 @@ body:
   - type: input
     id: version
     attributes:
-      label: Version
+      label: 版本
       placeholder: v0.1-alpha
     validations:
       required: true
   - type: dropdown
     id: window_visible
     attributes:
-      label: Can you see the main window?
+      label: 能看到主窗口吗？
       options:
-        - Yes
-        - No
+        - 能
+        - 不能
     validations:
       required: true
   - type: dropdown
     id: stuck_preparing
     attributes:
-      label: Is it stuck on the preparing screen?
+      label: 是否卡在准备中界面？
       options:
-        - Yes
-        - No
-        - Not sure
+        - 是
+        - 否
+        - 不确定
     validations:
       required: true
   - type: dropdown
     id: port_8010
     attributes:
-      label: Was port 8010 already occupied?
+      label: 端口 8010 当时是否已被占用？
       options:
-        - Yes
-        - No
-        - Not sure
+        - 是
+        - 否
+        - 不确定
     validations:
       required: true
   - type: dropdown
     id: port_release
     attributes:
-      label: After closing the app, does port 8010 get released?
+      label: 关闭软件后，端口 8010 是否释放？
       options:
-        - Yes
-        - No
-        - Not sure
+        - 是
+        - 否
+        - 不确定
     validations:
       required: true
   - type: input
     id: windows_version
     attributes:
-      label: Windows version
+      label: Windows 版本
       placeholder: Windows 11 24H2
     validations:
       required: true
   - type: textarea
     id: antivirus
     attributes:
-      label: Antivirus or security software
-      description: Mention Windows Defender or third-party tools if relevant.
+      label: 杀毒或安全软件
+      description: 如有 Windows Defender 或其他安全软件，请写明。
   - type: textarea
     id: evidence
     attributes:
-      label: Screenshots or logs
-      description: Please remove private data before attaching anything.
+      label: 截图或日志
+      description: 附上前请先去除私人信息。

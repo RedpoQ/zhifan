@@ -1,5 +1,5 @@
-name: Feature request
-description: Suggest a product improvement for future versions
+name: 功能建议
+description: 为后续版本提产品改进建议
 title: "[Feature] "
 labels:
   - enhancement
@@ -7,29 +7,29 @@ body:
   - type: textarea
     id: request
     attributes:
-      label: Request description
-      description: What would you like to add or improve?
+      label: 建议内容
+      description: 你希望增加或改进什么？
     validations:
       required: true
   - type: textarea
     id: scenario
     attributes:
-      label: Usage scenario
-      description: In what situation would this help?
+      label: 使用场景
+      description: 在什么情况下它能帮到你？
     validations:
       required: true
   - type: dropdown
     id: priority
     attributes:
-      label: Priority
+      label: 重要程度
       options:
-        - High
-        - Medium
-        - Low
+        - 高
+        - 中
+        - 低
     validations:
       required: true
   - type: textarea
     id: alternative
     attributes:
-      label: Acceptable alternatives
-      description: If there is a simpler workaround, describe it here.
+      label: 可接受的替代方案
+      description: 如果有更简单的替代做法，写在这里。

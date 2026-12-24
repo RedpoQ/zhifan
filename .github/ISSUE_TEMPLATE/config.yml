@@ -1,5 +1,14 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Privacy reminder
-    url: https://github.com/RedpoQ/zhifan-feedback/blob/main/SECURITY.md
-    about: Do not submit private documents, usable credentials, or unsanitized logs.
+  - name: 官网与 30 秒上手
+    url: https://zhifan.redpoq.de5.net
+    about: 先看官网的 1 页样例，下载后 5 分钟试一轮。
+  - name: 下载 v0.1-alpha
+    url: https://github.com/RedpoQ/zhifan/releases/tag/v0.1-alpha
+    about: Windows 64 位便携包与 SHA256 校验值。
+  - name: 已知限制
+    url: https://github.com/RedpoQ/zhifan/blob/main/docs/KNOWN_LIMITATIONS.md
+    about: 提交 issue 前先看这里，alpha 的已知问题都在这。
+  - name: 隐私与脱敏提醒
+    url: https://github.com/RedpoQ/zhifan/blob/main/SECURITY.md
+    about: 不要提交私人文档、可用凭据或未脱敏的日志。
