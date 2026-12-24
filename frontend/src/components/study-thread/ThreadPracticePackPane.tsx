@@ -24,7 +24,6 @@ import { Dialog } from '@/components/ui/dialog'
 import { Icon } from '@/components/ui/icon'
 import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import {
-  generatePracticePack,
   getPracticePack,
   correctKeysOf,
   recordPracticePackCoachReveal,
@@ -40,6 +39,7 @@ import {
   type PracticePackRetestVariantResult,
   type SourceState,
   type StudyThreadCheckpoint,
+  type StudyThreadPracticePackGeneration,
   type SubmitPracticePackItemResult,
   type SubmitPracticePackRetestVariantResult,
 } from '@/lib/clients/study-threads'
@@ -49,6 +49,13 @@ import {
   usePaneContent,
   type PracticePaneState,
 } from '@/lib/study-thread/pane-content-state'
+import {
+  cancelPracticePackGeneration,
+  isPackRetryableWithSameKey,
+  resumePracticePackGeneration,
+  runPracticePackGeneration,
+  type PracticePackSessionResolution,
+} from '@/lib/study-thread/practice-pack-generation'
 import { packResponseMatchesThread } from '@/lib/study-thread/practice-pack-progress'
 import { hasPitfallEntry, practicePitfallEntryText } from '@/lib/study-thread/pitfall-notes'
 import type { PracticeNoteSyncState } from '@/lib/study-thread/practice-note-sync'
@@ -82,6 +89,14 @@ interface ThreadPracticePackPaneProps {
   onOpenSource?: () => void
   focusRequest?: { id: number; itemId: string | null; summary: boolean } | null
   onFocusRequestHandled?: (requestId: number) => void
+  /**
+   * 这个线程当前正在进行的出题（#1229），没有则为 `null`/缺省。
+   *
+   * 刷新会丢掉面板的本地相位，但丢不掉后端那次尝试：会话行在结算之前一直是
+   * `running`。随 bundle 一起读出来，重新挂载的面板才能**继续观察**一次不是自己
+   * 发起的出题——不额外发请求，更不新开一次（读接口绝不造出用户没要的工作）。
+   */
+  inFlightGeneration?: StudyThreadPracticePackGeneration | null
 }
 
 /**
@@ -318,6 +333,25 @@ function hasUnsubmittedPracticeDraft(practice: PracticePaneState): boolean {
   )
 }
 
+/**
+ * 一次出题尝试。取消意图记在这里而不是一个全局键：点一次取消之后，再点一次生成
+ * 不能把上一个还没送达的取消意图抹掉——那一次出题还在后端跑。
+ */
+type PackAttempt = {
+  token: number
+  idempotencyKey: string
+  sessionId: string | null
+  /** 用户已经点了取消，还没拿到终态。 */
+  cancelRequested: boolean
+  /** 这次请求的取消已经发给后端（每张尝试只发一次）。 */
+  cancelSent: boolean
+}
+
+/** 取消生效时客户端抛的是 AbortError：它不是失败，不能当成「这次出题失败」。 */
+function isAbortLike(reason: unknown): boolean {
+  return (reason as { name?: unknown } | null)?.name === 'AbortError'
+}
+
 type RegenerateConfirmState = {
   hasDraft: boolean
   hasAnsweredProgress: boolean
@@ -344,6 +378,7 @@ export function ThreadPracticePackPane({
   onOpenSource,
   focusRequest = null,
   onFocusRequestHandled,
+  inFlightGeneration = null,
 }: ThreadPracticePackPaneProps) {
   const hasExplicitSourceState = sourceState !== undefined
   const sourceMode = hasExplicitSourceState
@@ -414,6 +449,17 @@ export function ThreadPracticePackPane({
   // 本轮读取的 token：内存旧缓存先渲染出题包时，服务端最新数据还没回来，
   // 定位请求必须等这一轮读取落地再判定，否则会按旧缓存提前消费（#971）。
   const ownPracticeReadTokenRef = useRef<number | null>(null)
+  // 正在跑的那次出题的 AbortController：只在卸载时中止本地等待，会话本身不因此
+  // 被后端取消（用户没有取消，只是离开了这个面板）。
+  const generationAbortRef = useRef<AbortController | null>(null)
+  // 本次出题尝试：取消、切换和第二次点击都靠它判断「这个回调还属于当前这一次」。
+  // 「已请求取消」也绑在这里，而不是一个全局的键：第二次点击不能把上一次还没
+  // 送达的取消意图清掉。
+  const attemptRef = useRef<PackAttempt | null>(null)
+  const attemptSeqRef = useRef(0)
+  const [cancelRequested, setCancelRequested] = useState(false)
+  const [cancelFailure, setCancelFailure] = useState<string | null>(null)
+
   // 用户在本轮读取完成前已手动跳题/聚焦别的题时，新数据到达不得抢回焦点。
   const noticedFocusRequestRef = useRef<{ id: number; manualSeq: number } | null>(null)
   const manualNavigationSeqRef = useRef(0)
@@ -802,34 +848,238 @@ export function ThreadPracticePackPane({
     }
   }, [threadId, resolveCached])
 
+  /** 每一次出题尝试的序号：用来判断一个异步回调是否还属于当前这一次。 */
+  const beginAttempt = useCallback(
+    (idempotencyKey: string, sessionId: string | null = null): PackAttempt => {
+      attemptSeqRef.current += 1
+      const attempt: PackAttempt = {
+        token: attemptSeqRef.current,
+        idempotencyKey,
+        sessionId,
+        cancelRequested: false,
+        cancelSent: false,
+      }
+      attemptRef.current = attempt
+      setCancelRequested(false)
+      setCancelFailure(null)
+      return attempt
+    },
+    [],
+  )
+
+  /** 这个回调是否仍然属于「当前这一次」出题；取消或新一次之后都不是。 */
+  const attemptIsCurrent = useCallback(
+    (token: number, forThreadId: string) =>
+      attemptRef.current?.token === token && forThreadId === threadId,
+    [threadId],
+  )
+
+  /**
+   * 一次出题的收尾：把读到的题包交给 store，或把失败交回面板。
+   *
+   * 会话链与恢复链都走这里，所以「成功后切到新题组」与「失败保留旧题组」只有
+   * 一份判定（`paneContentStore` 的相位 token 仍然是唯一所有者）。
+   */
+  const settleGeneration = useCallback((
+    generationToken: number,
+    resolution: PracticePackSessionResolution,
+  ) => {
+    if (!paneContentStore.resolvePracticeGeneration(
+      threadId,
+      resolution.pack,
+      generationToken,
+    )) {
+      return
+    }
+    const nextPackKey = practicePackKey(resolution.pack)
+    setHintView({ packKey: nextPackKey, shown: false })
+    setActiveView({
+      packKey: nextPackKey,
+      itemId: resolution.pack?.items[0]?.itemId ?? null,
+    })
+  }, [threadId])
+
+  /**
+   * 重新挂载时继续观察一次在途出题（刷新、切走再回来、第二个窗口）。
+   *
+   * 依据只有一个：bundle 说这个线程有在途尝试。没有就什么都不做——一次普通挂载
+   * 不该产生任何请求，更不该替用户开一次出题（DEF-07）。已经结束的尝试也不走
+   * 这里：它的题包由正常的题包读接口给出。
+   */
+  const inFlightSessionId = inFlightGeneration?.sessionId ?? null
+  const recoveryStartRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!inFlightSessionId) return
+    if (recoveryStartRef.current === inFlightSessionId) return
+    if (paneContentStore.read(threadId).practice.phase === 'generating') return
+    recoveryStartRef.current = inFlightSessionId
+    const generationToken = paneContentStore.beginPracticeGeneration(threadId)
+    const controller = new AbortController()
+    generationAbortRef.current = controller
+    const attempt = beginAttempt(`resume:${inFlightSessionId}`, inFlightSessionId)
+    resumePracticePackGeneration(threadId, inFlightSessionId, {
+      signal: controller.signal,
+      onSession: (session) => {
+        if (!attemptIsCurrent(attempt.token, threadId)) return
+        if (session.sessionId) attempt.sessionId = session.sessionId
+      },
+    })
+      .then((resolution) => {
+        if (controller.signal.aborted) return
+        if (!attemptIsCurrent(attempt.token, threadId)) return
+        settleGeneration(generationToken, resolution)
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return
+        if (!attemptIsCurrent(attempt.token, threadId)) return
+        paneContentStore.failPractice(threadId, reason, 'generate', generationToken)
+      })
+      .finally(() => {
+        if (generationAbortRef.current === controller) {
+          generationAbortRef.current = null
+          attemptRef.current = null
+        }
+      })
+    return () => {
+      controller.abort()
+    }
+    // 依赖稳定的标量而不是父组件每次 render 新建的对象：否则父组件一重渲染，
+    // 这次恢复就会被中止，出题中的面板无故回到空态。
+  }, [inFlightSessionId, threadId, settleGeneration, beginAttempt, attemptIsCurrent])
+
+  /** 本次出题的键作用域：同一个 intent 的重复点击共享一个键。 */
+  const intentOf = useCallback(
+    (currentPack: PracticePack | null) =>
+      JSON.stringify([threadId, practicePackKey(currentPack)]),
+    [threadId],
+  )
+
   async function performGenerate() {
     if (paneContentStore.read(threadId).practice.pendingSubmission) return
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
     const current = paneContentStore.read(threadId).practice.pack
-    const intent = JSON.stringify([threadId, practicePackKey(current)])
+    const intent = intentOf(current)
     return operations.run('practice-pack', intent, async (idempotencyKey) => {
-      const generationToken = paneContentStore.beginPracticeGeneration(threadId)
-      try {
-        // 已经有题包时，「换一组 / 重试」要真的出一组新题：后端把
-        // `regenerate=true` + 幂等键当作追加一个新版本（失败不覆盖旧题包）。
-        // 首次出题仍走内容寻址，已有同内容题包时免费回放。
-        const res = await generatePracticePack(
-          threadId,
-          current
-            ? { regenerate: true, idempotencyKey }
-            : {},
-        )
-        if (!paneContentStore.resolvePracticeGeneration(threadId, res.pack, generationToken)) {
-          return
-        }
-        const nextPackKey = practicePackKey(res.pack)
-        setHintView({ packKey: nextPackKey, shown: false })
-        setActiveView({ packKey: nextPackKey, itemId: res.pack?.items[0]?.itemId ?? null })
-      } catch (reason: unknown) {
-        // 失败保留上一组题；重试按钮再发起一次同样的出题。
-        paneContentStore.failPractice(threadId, reason, 'generate', generationToken)
-      }
+      await runOnce(idempotencyKey, current, intent)
     })
+  }
+
+  async function runOnce(
+    idempotencyKey: string,
+    current: PracticePack | null,
+    intent: string,
+  ) {
+    const generationToken = paneContentStore.beginPracticeGeneration(threadId)
+    const controller = new AbortController()
+    generationAbortRef.current = controller
+    const attempt = beginAttempt(idempotencyKey)
+    try {
+      // 已经有题包时，「换一组 / 重试」要真的出一组新题：后端把
+      // `regenerate=true` + 幂等键当作追加一个新版本（失败不覆盖旧题包）。
+      // 首次出题仍走内容寻址，已有同内容题包时免费回放。
+      //
+      // 走会话链（#1229）：后端用一个持久会话行裁决「这次出题由谁跑」，所以
+      // 重复点击、刷新、第二个窗口都汇到同一次模型调用；完成后题包仍然从既有
+      // 读接口拿（`resolvePracticePackSession` 调用注入的读函数）。
+      const resolution = await runPracticePackGeneration(
+        threadId,
+        current ? { regenerate: true, idempotencyKey } : { idempotencyKey },
+        {
+          signal: controller.signal,
+          onSession: (session) => {
+            if (!attemptIsCurrent(attempt.token, threadId)) return
+            if (session.sessionId) attempt.sessionId = session.sessionId
+            // 取消比会话 id 先到：现在 id 有了，按它精确取消那一次。猜「最近
+            // 一次」会取消掉另一个窗口刚发起的那次出题。
+            if (attempt.cancelRequested && !attempt.cancelSent) void sendCancel(attempt)
+          },
+        },
+      )
+      if (controller.signal.aborted) return
+      if (!attemptIsCurrent(attempt.token, threadId)) return
+      settleGeneration(generationToken, resolution)
+    } catch (reason: unknown) {
+      if (controller.signal.aborted) return
+      if (!attemptIsCurrent(attempt.token, threadId)) return
+      if (attempt.cancelRequested && isAbortLike(reason)) {
+        // 取消生效：不是失败，也不是完成。旧题包留在原位可继续作答。
+        operations.retire('practice-pack', intent)
+        setCancelRequested(false)
+        setCancelFailure(null)
+        paneContentStore.cancelPracticeGeneration(threadId, generationToken)
+        return
+      }
+      // 后端已经明确答过（失败/中断/取消）：这个键被一个结论占用了，同键再问只会
+      // 原样重放那条结论。作废它，下一次点击才是一次新的尝试。结果未知（超时、
+      // 连不上后端）时保留这个键：同键重发取回那个可能已经发布的题包。
+      if (!isPackRetryableWithSameKey(reason)) {
+        operations.retire('practice-pack', intent)
+      }
+      // 失败保留上一组题；重试按钮再发起一次出题。
+      setCancelRequested(false)
+      paneContentStore.failPractice(threadId, reason, 'generate', generationToken)
+    } finally {
+      if (generationAbortRef.current === controller) {
+        generationAbortRef.current = null
+        attemptRef.current = null
+      }
+    }
+  }
+
+  /**
+   * 把这次请求的取消发给后端。
+   *
+   * 只发一次，且只对**这一次**的会话 id 发：按线程「最近一次」会取消掉另一个窗口
+   * 刚发起的那次出题。取消能不能成，由后端返回的终态说了算——它可能已经正式发布
+   * 了题包，那就不是一个「已取消」。
+   */
+  async function sendCancel(attempt: PackAttempt) {
+    const sessionId = attempt.sessionId
+    if (!sessionId) return
+    attempt.cancelSent = true
+    try {
+      const settled = await cancelPracticePackGeneration(threadId, sessionId)
+      if (settled.state === 'cancelled') {
+        // 轮询下一拍收敛到 cancelled 后，由 runOnce 的收尾退回旧题包。
+        return
+      }
+      // 服务端给出别的终态（题包已经正式发布）：交给正常收尾读正式题包，不报取消。
+      attempt.cancelRequested = false
+      setCancelRequested(false)
+    } catch {
+      // 取消没送达就是没取消：继续追踪这一次出题，并让用户能再点一次。
+      attempt.cancelSent = false
+      attempt.cancelRequested = false
+      setCancelRequested(false)
+      setCancelFailure('取消没能送达，这次出题仍在进行。可以再试一次。')
+    }
+  }
+
+  /**
+   * 取消**这一次**出题：只记下意图，等终态再退回。
+   *
+   * 点了取消就把面板画成「空闲」是伪报——后端可能已经正式发布了题包。所以这里
+   * 只标记意图并（在知道会话 id 时）发取消，相位仍停在「生成中」，直到收到
+   * `cancelled`（退回旧题）、`completed`（读正式题包）或失败。
+   */
+  function handleCancelGenerate() {
+    const attempt = attemptRef.current
+    if (attempt) {
+      if (attempt.cancelRequested) return
+      attempt.cancelRequested = true
+      setCancelRequested(true)
+      setCancelFailure(null)
+      if (attempt.sessionId && !attempt.cancelSent) void sendCancel(attempt)
+      return
+    }
+    // 没有在跟踪的尝试：中止本地等待，把相位退回读取状态。
+    operations.retire(
+      'practice-pack',
+      intentOf(paneContentStore.read(threadId).practice.pack),
+    )
+    generationAbortRef.current?.abort()
+    generationAbortRef.current = null
+    paneContentStore.cancelPracticeGeneration(threadId)
   }
 
   function handleGenerateRequest() {
@@ -924,6 +1174,28 @@ export function ThreadPracticePackPane({
     }
     paneContentStore.togglePracticeDraftPick(threadId, itemId, key)
   }
+
+  const cancelGenerationButton = (
+    <Button
+      type="button"
+      variant="secondary"
+      data-testid="practice-cancel-generate"
+      className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2 text-xs"
+      disabled={cancelRequested}
+      onClick={handleCancelGenerate}
+    >
+      {cancelRequested ? '正在取消…' : '取消'}
+    </Button>
+  )
+  const cancelFailureNotice = cancelFailure ? (
+    <p
+      role="alert"
+      data-testid="practice-cancel-failed"
+      className="text-xs text-[var(--error-text)]"
+    >
+      {cancelFailure}
+    </p>
+  ) : null
 
   return (
     <div data-testid="practice-pack-pane" className="flex flex-1 flex-col gap-4">
@@ -1148,13 +1420,19 @@ export function ThreadPracticePackPane({
             </div>
           )}
           {generating && (
-            <p
+            <div
               role="status"
               data-testid="practice-generating"
-              className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+              className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
             >
-              正在出题，通常需要 20–40 秒，请稍候…
-            </p>
+              <span>
+                {cancelRequested
+                  ? '正在取消这次出题，收到后端终态后回到原来的题组…'
+                  : '正在出题，通常需要 20–40 秒，请稍候…'}
+              </span>
+              {cancelGenerationButton}
+              {cancelFailureNotice}
+            </div>
           )}
         </div>
       ) : (
@@ -1317,13 +1595,19 @@ export function ThreadPracticePackPane({
                   </nav>
                 </div>
                 {generating && (
-                  <p
+                  <div
                     role="status"
                     data-testid="practice-regenerating"
-                    className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+                    className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
                   >
-                    正在生成新的题组（通常需要 20–40 秒），当前题目暂时只读；生成完成后会切换到新题组，失败则恢复原题可作答。
-                  </p>
+                    <span>
+                      {cancelRequested
+                        ? '正在取消这次出题，收到后端终态后回到原来的题组…'
+                        : '正在生成新的题组（通常需要 20–40 秒），当前题目暂时只读；生成完成后会切换到新题组，失败则恢复原题可作答。'}
+                    </span>
+                    {cancelGenerationButton}
+                    {cancelFailureNotice}
+                  </div>
                 )}
                 <ol data-testid="practice-item-list" className="flex flex-1 flex-col list-none">
                   <li

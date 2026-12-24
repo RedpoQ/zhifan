@@ -594,6 +594,22 @@ export const paneContentStore = {
     return true
   },
 
+  cancelPracticeGeneration(threadId: string, generationToken?: number): void {
+    if (
+      generationToken !== undefined &&
+      generationToken !== practiceGenerationSeq.get(threadId)
+    ) {
+      return
+    }
+    const settledReadToken = nextPracticeSeq(practiceReadSeq, threadId)
+    const current = read(threadId).practice
+    patchPractice(threadId, {
+      phase: current.pack ? 'ready' : 'idle',
+      practiceReadSettledToken: settledReadToken,
+      failure: null,
+    })
+  },
+
   beginPracticeGeneration(threadId: string): number {
     const generationToken = nextPracticeSeq(practiceGenerationSeq, threadId)
     const readToken = nextPracticeSeq(practiceReadSeq, threadId)
