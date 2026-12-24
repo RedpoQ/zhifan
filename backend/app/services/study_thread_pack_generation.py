@@ -38,6 +38,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from app.services import model_budget
+from app.services.llm_client import LLMTruncatedError
 from app.services.study_thread_common import StudyThreadError
 
 #: ``details.reason`` of "generated twice, still non-compliant". Distinct from
@@ -83,6 +84,13 @@ def _call_model(generate_call: Callable[[], Any]) -> Any:
                 getattr(exc, "message", "还没有可用的模型。"),
                 503,
                 details={"reason": exc.reason, "settingsPath": exc.settings_path},
+            ) from exc
+        if isinstance(exc, LLMTruncatedError):
+            raise StudyThreadError(
+                "MODEL_GENERATION_FAILED",
+                "题包回复达到输出上限，请缩小练习范围后重试。",
+                503,
+                details={"reason": "truncated"},
             ) from exc
         if isinstance(exc, LLMClientError):
             raise StudyThreadError(
@@ -192,16 +200,22 @@ def generate_compliant_pack(
     ``conversation_id`` reaches both attempts, so the second one is the same
     pack in the same conversation rather than a fresh gateway session (#520).
     """
-    raw = generate(
-        snapshot,
-        focus_hint=focus_hint,
-        retry_feedback=None,
-        conversation_id=conversation_id,
-    )
     try:
-        return validate(raw)
+        raw = generate(
+            snapshot,
+            focus_hint=focus_hint,
+            retry_feedback=None,
+            conversation_id=conversation_id,
+        )
     except StudyThreadError as first:
-        feedback = generation_feedback(str(first))
+        if not isinstance(first.__cause__, LLMTruncatedError):
+            raise
+        feedback = "上次输出被截断。请重新生成完整题包，精简题干和解析，省略可选小结。"
+    else:
+        try:
+            return validate(raw)
+        except StudyThreadError as first:
+            feedback = generation_feedback(str(first))
 
     raw = generate(
         snapshot,

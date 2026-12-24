@@ -94,6 +94,23 @@ class LLMResponseError(LLMClientError):
 # ---------------------------------------------------------------------------
 
 
+class LLMTruncatedError(LLMResponseError):
+    def __init__(self, content: str = "") -> None:
+        self.response_chars = len(content)
+        self.parse_position: int | None = None
+        if content:
+            try:
+                json.loads(content)
+            except json.JSONDecodeError as exc:
+                self.parse_position = exc.pos
+            except (ValueError, RecursionError):
+                pass
+        super().__init__(
+            "模型回复达到输出上限，内容被截断（finish_reason=length）。",
+            position=model_call_record.POSITION_CONTENT,
+        )
+
+
 @runtime_checkable
 class LLMClient(Protocol):
     """最小 LLM 客户端协议。"""
@@ -358,7 +375,10 @@ class DeepSeekClient:
                 started_at=started_at,
                 ended_at=datetime.now(UTC),
                 elapsed_ms=int((time.monotonic() - started) * 1000),
-                reason=type(exc).__name__,
+                reason=(
+                    "LLMResponseError" if isinstance(exc, LLMTruncatedError)
+                    else type(exc).__name__
+                ),
                 position=getattr(exc, "position", model_call_record.UNKNOWN),
                 rule=getattr(exc, "rule", None),
                 finish_reason=metadata.get("finishReason"),
@@ -605,16 +625,7 @@ class DeepSeekClient:
                 position=model_call_record.POSITION_RESPONSE,
                 rule="stream_interrupted",
             )
-        if not content.strip():
-            raise LLMResponseError(
-                (
-                    f"响应中 content 无效（finish_reason={finish_reason}）。"
-                    if finish_reason is not None
-                    else "响应中 content 无效。"
-                ),
-                position=model_call_record.POSITION_CONTENT,
-            )
-        return content.strip()
+        return _reply_content(content, finish_reason)
 
     def _read_reply(self, data: Any) -> str:
         """The reply text of one complete JSON body."""
@@ -646,18 +657,19 @@ class DeepSeekClient:
             if isinstance(choices[0].get("finish_reason"), str) else None,
             "tokenUsage": _token_usage(data.get("usage")),
         }
-        content = message.get("content")
-        if not isinstance(content, str) or not content.strip():
-            finish_reason = self.last_response_metadata["finishReason"]
-            raise LLMResponseError(
-                (
-                    f"响应中 content 无效（finish_reason={finish_reason}）。"
-                    if finish_reason is not None
-                    else "响应中 content 无效。"
-                ),
-                position=model_call_record.POSITION_CONTENT,
-            )
-        return str(content).strip()
+        return _reply_content(message.get("content"), self.last_response_metadata["finishReason"])
+
+
+def _reply_content(content: object, finish_reason: str | None) -> str:
+    if finish_reason == "length":
+        raise LLMTruncatedError(content if isinstance(content, str) else "")
+    if not isinstance(content, str) or not content.strip():
+        raise LLMResponseError(
+            f"响应中 content 无效（finish_reason={finish_reason}）。"
+            if finish_reason is not None else "响应中 content 无效。",
+            position=model_call_record.POSITION_CONTENT,
+        )
+    return content.strip()
 
 
 def _emit_reply_start(sink: Callable[[], None] | None) -> None:

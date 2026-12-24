@@ -28,6 +28,7 @@ from app.services.llm_client import (
     LLMRequestError,
     LLMResponseError,
     LLMTimeoutError,
+    LLMTruncatedError,
 )
 
 
@@ -48,6 +49,8 @@ def failure(cause: BaseException) -> tuple[str, str, int]:
     problem (#712).
     """
 
+    if isinstance(cause, LLMTruncatedError):
+        return ("INVALID_MODEL_RESPONSE", "讲解达到输出上限，请缩小范围后重试。", 502)
     if isinstance(cause, LLMRequestError):
         return call_failure(cause, timed_out=isinstance(cause, LLMTimeoutError))
     return (CALL_REQUEST_FAILED_CODE, CALL_REQUEST_FAILED_MESSAGE, 502)

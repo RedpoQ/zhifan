@@ -1028,6 +1028,31 @@ class TestStreamingReply:
 
         assert timeouts == [BUDGET.timeout_seconds]
 
+    @pytest.mark.parametrize("stream", [False, True])
+    @pytest.mark.parametrize("content", ["", '{"items":[', '{"items":[]}'])
+    def test_length_never_returns_a_partial_answer(self, stream: bool, content: str) -> None:
+        calls = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            choice = {"finish_reason": "length", "delta" if stream else "message": {"content": content}}
+            body = {"choices": [choice], "usage": {"completion_tokens": 4000}}
+            if stream:
+                return httpx.Response(
+                    200, text=f"data: {json.dumps(body)}\n\ndata: [DONE]\n\n",
+                    headers={"content-type": "text/event-stream"},
+                )
+            return httpx.Response(200, json=body)
+
+        client = DeepSeekClient(
+            api_key="test", stream=stream,
+            http_client_factory=lambda **kw: httpx.Client(transport=httpx.MockTransport(respond), **kw),
+        )
+        with pytest.raises(LLMResponseError, match="finish_reason=length"):
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
+        assert len(calls) == 1
+        assert client.last_response_metadata["finishReason"] == "length"
+
     def test_an_empty_stream_reports_the_provider_verdict(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

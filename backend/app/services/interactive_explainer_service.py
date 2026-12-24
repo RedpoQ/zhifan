@@ -880,13 +880,13 @@ def _call_model(
     try:
         data = _generate(client, prompt, context)
     except (explainer_model_call.ProviderFailure, ExplainerError) as exc:
-        refused = isinstance(exc, explainer_model_call.ProviderFailure)
-        reason = explainer_retry.retry_exception_reason(exc, refused=refused)
+        reason = explainer_retry.retry_exception_reason(
+            exc, refused=isinstance(exc, explainer_model_call.ProviderFailure)
+        )
         if reason is None:
             raise
-        logger.warning("%s", explainer_retry.exception_retry_message(
-            exc, client, refused=refused
-        ))
+        refused = reason == "provider"
+        logger.warning("%s", explainer_retry.exception_retry_message(exc, client, refused=refused))
         if refused:
             prompt = (_STEPS_ONLY_PROMPT, _STEPS_ONLY_NO_MATERIAL_PROMPT)[no_material]
         else:

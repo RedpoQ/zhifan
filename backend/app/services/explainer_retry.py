@@ -6,6 +6,7 @@ from typing import Any
 
 from app.services import explainer_model_call
 from app.services.explainer_fallback import has_visual_payload
+from app.services.llm_client import LLMTruncatedError
 
 RETRY_PREFIX = "retry:"
 MISSING_TEXT_ALTERNATIVE = "text_alternative:missing"
@@ -41,6 +42,10 @@ def exception_retry_message(
 
 def retry_exception_reason(exc: BaseException, *, refused: bool) -> str | None:
     """Only a provider refusal or an invalid-model-response protocol error retries."""
+    if isinstance(exc, explainer_model_call.ProviderFailure) and isinstance(
+        exc.cause, LLMTruncatedError
+    ):
+        return "invalid_model_response"
     if refused:
         return "provider"
     code = getattr(exc, "code", None)
