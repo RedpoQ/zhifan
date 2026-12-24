@@ -5,7 +5,7 @@ import { BrandMark } from "./components/BrandMark";
 import { InteractiveVisualsSection } from "./components/InteractiveVisualsSection";
 import { WorkflowVisual, type StepKey } from "./components/WorkflowVisuals";
 
-const FEEDBACK_URL = "https://github.com/RedpoQ/zhifan-feedback";
+const FEEDBACK_URL = "https://github.com/RedpoQ/zhifan";
 const NAV_SECTIONS = ["workflow", "visuals", "difference", "trust", "faq"] as const;
 const ALL_TRACKED_SECTIONS = ["workflow", "visuals", "difference", "trust", "faq", "activate"] as const;
 type NavSectionId = (typeof NAV_SECTIONS)[number];
@@ -202,7 +202,11 @@ const FAQ_ITEMS = [
   },
   {
     q: "有 Mac 版吗？这个页面会偷偷跟踪我吗？",
-    a: "目前只有 Windows 64 位版本，Mac 版还没测过。这个页面没有任何 Cookie 跟踪、假人数或倒计时；我们更关心你扫一眼知不知道它是干嘛的，用完觉得别扭可以直接去反馈仓吐槽。",
+    a: "目前只有 Windows 64 位版本，Mac 版还没测过。这个页面没有任何 Cookie 跟踪、假人数或倒计时；我们更关心你扫一眼知不知道它是干嘛的，用完觉得别扭可以直接去 GitHub Issues 吐槽。",
+  },
+  {
+    q: "开源吗？许可证是什么？",
+    a: "采用 Functional Source License 1.1（FSL-1.1-ALv2），不是 OSI 开源许可证：可以读、改、fork、自用和非竞争性商用，但不能拿它做替代知返的商业产品；每个版本发布满两年后转为 Apache-2.0。源码正在迁入公开仓库 RedpoQ/zhifan，Issue 与下载已经在那里。",
   },
 ];
 
@@ -406,7 +410,7 @@ export default function App() {
               className="mx-auto mt-region mb-0 px-inline max-w-[44em] text-[16px] heading-balance"
               style={{ color: "var(--ink-secondary)" }}
             >
-              聊天框只会把答案甩给你，知返的学习 Agent 会先让你试一步——看你卡在哪，再画张图、换个例子点破你。教材、笔记和进度都在自己电脑上，模型随你选。
+              不替你答，先让你试一步，再按卡点讲解、隔天提醒复习。教材、笔记和进度默认留在自己电脑上，模型随你选。
             </p>
             <div className="mt-group flex flex-wrap justify-center items-center gap-x-group gap-y-inline">
               <a
@@ -869,7 +873,7 @@ export default function App() {
                     1. 下载解压就能开
                   </span>
                   <span style={{ color: "var(--ink-secondary)" }}>
-                    去 GitHub Release 的 <code className="text-[13px]">Assets</code> 下载 Windows 64 位 <code className="text-[13px]">.zip</code>，解压双击运行。
+                    去 GitHub Release 的 <code className="text-[13px]">Assets</code> 下载 Windows 64 位 <code className="text-[13px]">.zip</code>，解压双击运行。会弹「未知发布者」提示（包还没签名），点「更多信息 → 仍要运行」；SHA256 校验值见 Release 说明。
                   </span>
                 </li>
                 <li className="flex flex-col gap-tight">
@@ -959,7 +963,7 @@ export default function App() {
                   className="inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] font-medium hover:underline"
                   style={{ color: "var(--primary)" }}
                 >
-                  <span>用完觉得哪里别扭？去反馈仓直说</span>
+                  <span>用完觉得哪里别扭？去 GitHub Issues 直说</span>
                   <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </a>
                 <a
@@ -981,9 +985,12 @@ export default function App() {
       <footer className="border-t" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
         <div className="mx-auto max-w-[1040px] px-region sm:px-group py-region flex items-center justify-between gap-region flex-wrap text-[14px]">
           <div className="flex flex-col gap-tight">
-            <span style={{ color: "var(--ink-muted)" }}>知返 Zhifan · 带你边做边学的桌面学习 Agent</span>
+            <span style={{ color: "var(--ink-muted)" }}>知返 Zhifan · 本地优先的 AI 学习 Agent 工作台</span>
             <span className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
               无 Cookie 跟踪 · 无弹窗与虚假紧迫感
+            </span>
+            <span className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
+              许可证 FSL-1.1-ALv2（source-available，非 OSI 开源）· 允许 fork 与修改，禁止竞争性商业售卖，两年后转 Apache-2.0
             </span>
           </div>
           <div className="flex items-center gap-group flex-wrap" style={{ color: "var(--ink-secondary)" }}>
@@ -1003,7 +1010,7 @@ export default function App() {
               常见问题
             </a>
             <a href={FEEDBACK_URL} target="_blank" rel="noreferrer" className="inline-flex items-center min-h-[44px] hover:underline">
-              公开反馈
+              GitHub 仓库
             </a>
           </div>
         </div>
