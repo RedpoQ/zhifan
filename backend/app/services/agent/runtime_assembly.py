@@ -24,16 +24,34 @@ The composition is deliberately conservative:
 * the runtime's ``home_root`` and the per-run credential artifacts live under the
   application data directory (``<data>/agent-runtime/...``), never ``~/.dsh``;
   both are ``0700`` and per-run homes are removed when a run settles;
-* assembly pins and probes the DSH release before registering it; unknown versions
-  or tool configurations leave the registry empty instead of trying a fallback. A
-  failed probe names its step (``version`` / ``default-config`` /
+* assembly pins and probes the DSH release before registering it; a binary whose
+  tool configuration cannot be judged safe leaves the registry empty instead of
+  trying a fallback. A failed probe names its step (``version`` / ``default-config`` /
   ``effective-config``), the exact argv and how long it ran, because
   ``no_runtime`` alone cannot tell a slow machine from a wrong binary; the same
   argv is reproducible with ``backend/scripts/dsh-probe-check.py``;
 
-Version compatibility is pinned to DSH 0.2.1-rc.5, the release used for the
-2026-11-15 product security acceptance recorded in the active task. The version,
-module roster and composed tool configuration are checked at assembly.
+Version compatibility is capability-based: the reported version is logged and must
+parse, but a binary that reports something else assembles when the capabilities
+below hold. The two probe stages judge different things on purpose.
+
+* The **default** roster is upstream's list and has not been through product
+authorization yet, so only :data:`REQUIRED_SDK_MODULE_IDS` is enforced there;
+  anything else may be present or absent. A module upstream removed (a newer
+  release stops shipping ``tool-working-directory``) is therefore not a reason to
+  refuse assembly; it cannot be enabled either, because nothing re-adds it.
+* The **effective** roster has the product patches applied, so it is fail-closed.
+  Every module that is still enabled must be one this product has reviewed, every
+  convergence-disabled module that is still shipped must be disabled, the only
+  model-facing tool may be ``tool-skill``, and the Learning Profile plugin must be
+  present and enabled. An enabled module outside that reviewed set rejects
+  assembly and is named by id, including an unknown id with no ``tool-`` prefix,
+  because a new upstream module can register tools or inject context under any
+  name.
+
+Neither stage is a security proof on its own: the runtime receipt and the actual
+tool events guard the per-run surface, and OS-level sandboxing is DSH's own
+``sandbox/mode`` and ``approval`` behaviour, not something these probes verify.
 """
 
 from __future__ import annotations
@@ -53,6 +71,7 @@ from app.services.agent.dsh_runtime import (
     DshRuntime,
     DshRuntimeConfig,
 )
+from app.services.agent.dsh_runtime_selection import ResolvedLaunch, active_launch
 from app.services.agent.learning_profile import (
     PLUGIN_ID,
     PROFILE_DIRNAME,
@@ -67,6 +86,11 @@ from app.services.agent.run_credential_delivery import (
     sweep_stale_directories,
     write_private_text,
 )
+from app.services.agent.runtime_registry import (
+    RuntimeSource,
+    dsh_runtime_info,
+    native_runtime_info,
+)
 from app.storage.database import infer_data_dir_from_db_path
 
 logger = logging.getLogger(__name__)
@@ -74,9 +98,6 @@ logger = logging.getLogger(__name__)
 DSH_BIN_ENV = "ZHIFAN_DSH_BIN"
 AGENT_RUNTIME_ENV = "ZHIFAN_AGENT_RUNTIME"
 EXPECTED_DSH_VERSION = "0.2.1-rc.5"
-#: Pinned from the DSH 0.2.1-rc.5 runtime used for the product security
-#: acceptance (2026-11-15); any binary change requires re-running that review.
-#:
 #: Raised from 3.0 s on 2026-12-05: the packaged Windows build reported
 #: ``no_runtime`` on every start with ``DSH probe failed (TimeoutExpired)``, so the
 #: sidebar could never hold a conversation. A cold ``--dump-config`` on that machine
@@ -84,8 +105,19 @@ EXPECTED_DSH_VERSION = "0.2.1-rc.5"
 #: takes 0.21 s - the bound was measuring disk temperature, not the harness. 20 s
 #: still bounds a wedged probe; it does not weaken the version/module checks.
 DSH_PROBE_TIMEOUT_SECONDS = 20.0
-# IDs captured from the pinned rc.5 sdk profile. Reject additions, removals and
-# unexpected composition changes until the new profile has been reviewed.
+REQUIRED_SDK_MODULE_IDS = frozenset((
+    "sdk-app-startup",
+    "sdk-jsonrpc-server",
+    "agent",
+    "agent-loop",
+    "llm",
+    "llm-pi-ai",
+    "system-prompt",
+    "tools",
+    "skill",
+    "skill-filesystem",
+    "tool-skill",
+))
 EXPECTED_SDK_MODULE_IDS = frozenset((
     "tool-plugin-manager", "plugin-manager", "timer", "hmr", "llm",
     "deepseek-llm-api-extensions", "session", "session-log-deepseek", "typert",
@@ -112,20 +144,27 @@ EXPECTED_SDK_MODULE_IDS = frozenset((
     "llm-deepseek-account", "sdk-app-startup", "sdk-jsonrpc-server",
     "workspace-dependencies", "skill-office",
 ))
+REVIEWED_INFRASTRUCTURE_MODULE_IDS = frozenset((
+    "tool-registry-native",
+    "session-data-persisted",
+    "deepseek-auth",
+))
+REVIEWED_ENABLED_MODULE_IDS = (
+    EXPECTED_SDK_MODULE_IDS
+    | REVIEWED_INFRASTRUCTURE_MODULE_IDS
+    | frozenset((PLUGIN_ID,))
+)
 RUNTIME_DIRNAME = "agent-runtime"
 DSH_HOMES_DIRNAME = "dsh-homes"
 CONVERGENCE_PATCH_FILENAME = "convergence.patch.yml"
 PERSONA_PATCH_FILENAME = "persona.patch.yml"
 
-#: Every model-facing tool module of DSH's ``sdk`` profile, disabled by the
-#: static convergence patch. The Learning Profile later re-enables only
-#: ``tool-skill``; MCP domain tools are added per run. Keep this list explicit: a
-#: new DSH release that adds a tool must add it here, not rely on a negation.
 CONVERGENCE_DISABLED_MODULES: tuple[str, ...] = (
     # shell / filesystem / network
     "tool-bash",
     "tool-pwsh",
     "tool-jobs",
+    "tool-plugin-manager",
     "tool-fs",
     "tool-fs-search",
     "tool-web",
@@ -148,16 +187,36 @@ CONVERGENCE_DISABLED_MODULES: tuple[str, ...] = (
     # and send it to the provider; the product owns its own system prompt.
     "agent-instructions",
 )
+REVIEWED_SAFE_MODULE_IDS = REVIEWED_ENABLED_MODULE_IDS - frozenset(
+    CONVERGENCE_DISABLED_MODULES
+)
 
 
-def convergence_patch_text() -> str:
-    """The static profile patch that replaces DSH's default tool roster."""
+def _convergence_disabled_module_ids(modules: list[dict[str, str]]) -> list[str]:
+    """Every shipped module that is not in the reviewed safe enabled set."""
 
+    return [
+        module["id"]
+        for module in modules
+        if module["id"] not in REVIEWED_SAFE_MODULE_IDS
+    ]
+
+
+def convergence_patch_text(
+    default_modules: list[dict[str, str]] | None = None,
+) -> str:
+    """The profile patch that replaces DSH's default tool roster."""
+
+    disabled = (
+        list(CONVERGENCE_DISABLED_MODULES)
+        if default_modules is None
+        else _convergence_disabled_module_ids(default_modules)
+    )
     lines = [
         "# Generated by Zhifan at startup; the Learning Profile re-enables only",
         "# tool-skill after this convergence layer disables the built-in roster.",
     ]
-    for module_id in CONVERGENCE_DISABLED_MODULES:
+    for module_id in disabled:
         lines += [f"- id: {module_id}", "  disabled: true"]
     return "\n".join(lines) + "\n"
 
@@ -173,6 +232,29 @@ def persona_patch_text() -> str:
     """
 
     return render_dsh_persona_patch(PRODUCT_PERSONA)
+
+
+DSH_VERSION_PATTERN = re.compile(
+    r"(?P<major>[0-9]{1,4})\.(?P<minor>[0-9]{1,4})\.(?P<patch>[0-9]{1,4})"
+    r"(?P<suffix>[-+][0-9A-Za-z][0-9A-Za-z.+-]{0,31})?"
+)
+
+
+def _parse_dsh_version(output: str) -> str:
+    """The reported release, kept for diagnostics, or a refusal to name the binary.
+
+    The version is not an allowlist: any release whose capabilities pass assembles.
+    It still has to be readable, because the failure detail quotes it back and
+    ``<unparseable>`` tells the user nothing about which binary was probed.
+    """
+
+    version = output.strip()
+    if DSH_VERSION_PATTERN.fullmatch(version) is None:
+        raise ValueError(
+            "DSH version is unparseable: "
+            f"{version[:64]!r} is not a version string"
+        )
+    return version
 
 
 def _parse_module_blocks(config_text: str) -> list[dict[str, str]]:
@@ -208,12 +290,12 @@ def _parse_module_blocks(config_text: str) -> list[dict[str, str]]:
     return modules
 
 
-def _validate_convergence_patch(text: str) -> None:
+def _validate_convergence_patch(text: str, expected_module_ids: list[str]) -> None:
     """Reject empty, incomplete, malformed, or duplicated generated overlays."""
 
     if not text.strip():
         raise ValueError("generated convergence patch is empty")
-    expected = set(CONVERGENCE_DISABLED_MODULES)
+    expected = set(expected_module_ids)
     found: list[str] = []
     lines = text.splitlines()
     index = 0
@@ -227,7 +309,7 @@ def _validate_convergence_patch(text: str) -> None:
             raise ValueError("generated convergence patch is not parseable")
         found.append(match.group(1))
         index += 2
-    if len(found) != len(CONVERGENCE_DISABLED_MODULES) or set(found) != expected:
+    if len(found) != len(expected) or set(found) != expected:
         raise ValueError(
             "generated convergence patch module count mismatch "
             f"(expected={len(expected)}, actual={len(found)})"
@@ -343,6 +425,7 @@ def _run_dsh_probe(
 NON_TOOL_MIDDLEWARE = frozenset((
     ("timeout-policy", "@deepseek-ai/dsh-tool-call-timeout-policy"),
     ("tool-result-pruner", "@deepseek-ai/dsh-compaction-tool-result-pruner"),
+    ("tool-registry-native", "@deepseek-ai/dsh-tool-registry-native"),
 ))
 _NON_TOOL_MIDDLEWARE_IDS = frozenset(module_id for module_id, _ in NON_TOOL_MIDDLEWARE)
 _NON_TOOL_MIDDLEWARE_PACKAGES = frozenset(package for _, package in NON_TOOL_MIDDLEWARE)
@@ -362,10 +445,16 @@ def _is_model_tool_module(module: dict[str, str]) -> bool:
     )
 
 
-def _validate_dsh_configuration(
-    launch: tuple[str, ...], convergence_text: str, temporary_parent: Path
-) -> float:
-    """Probe version, shipped ids, and the composed Learning Profile once."""
+def validate_dsh_configuration(
+    launch: tuple[str, ...],
+    temporary_parent: Path,
+    probe: dict[str, str | None],
+) -> tuple[str, float]:
+    """Probe version, shipped ids, and the composed Learning Profile once.
+
+    ``probe`` records the stage being judged and the release already read, so a
+    rejection can name both without re-running any probe.
+    """
 
     started = time.monotonic()
     with tempfile.TemporaryDirectory(
@@ -376,19 +465,15 @@ def _validate_dsh_configuration(
         home.mkdir(mode=0o700)
         patch = probe_root / CONVERGENCE_PATCH_FILENAME
         persona = probe_root / PERSONA_PATCH_FILENAME
-        patch.write_text(convergence_text, encoding="utf-8", newline="\n")
         persona.write_text(persona_patch_text(), encoding="utf-8", newline="\n")
         profile = materialize_learning_profile(probe_root / PROFILE_DIRNAME)
 
-        version = _run_dsh_probe(launch, ("--version",), home, step="version").strip()
-        actual_version = (
-            version if re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", version) else "<unparseable>"
-        )
-        if version != EXPECTED_DSH_VERSION:
-            raise ValueError(
-                f"DSH version mismatch (expected={EXPECTED_DSH_VERSION}, actual={actual_version})"
-            )
+        probe["step"] = "version"
+        version = _parse_dsh_version(_run_dsh_probe(launch, ("--version",), home, step="version"))
+        probe["version"] = version
+        logger.info("DSH probe version=%s reference=%s", version, EXPECTED_DSH_VERSION)
 
+        probe["step"] = "default-config"
         default_config = _run_dsh_probe(
             launch,
             ("--profile", DEFAULT_PROFILE, "--dump-default-config"),
@@ -397,12 +482,15 @@ def _validate_dsh_configuration(
         )
         default_modules = _parse_module_blocks(default_config)
         default_ids = {module["id"] for module in default_modules}
-        missing = [item for item in CONVERGENCE_DISABLED_MODULES if item not in default_ids]
+        missing = sorted(REQUIRED_SDK_MODULE_IDS - default_ids)
         if missing:
-            raise ValueError(f"DSH default config is missing disabled module id: {missing[0]}")
-        if default_ids != EXPECTED_SDK_MODULE_IDS:
-            raise ValueError("DSH default config module roster does not match pinned profile")
+            raise ValueError(f"DSH default config is missing required module id: {missing[0]}")
+        convergence_text = convergence_patch_text(default_modules)
+        disabled_ids = _convergence_disabled_module_ids(default_modules)
+        _validate_convergence_patch(convergence_text, disabled_ids)
+        patch.write_text(convergence_text, encoding="utf-8", newline="\n")
 
+        probe["step"] = "effective-config"
         effective_config = _run_dsh_probe(
             launch,
             (
@@ -417,16 +505,20 @@ def _validate_dsh_configuration(
         )
         effective_modules = _parse_module_blocks(effective_config)
         by_id = {module["id"]: module for module in effective_modules}
-        if set(by_id) != EXPECTED_SDK_MODULE_IDS | {PLUGIN_ID}:
-            raise ValueError("effective DSH Learning Profile roster does not match pinned composition")
-        for module_id in set(CONVERGENCE_DISABLED_MODULES) - {"tool-skill"}:
-            module = by_id.get(module_id)
-            if module is None or module.get("disabled") != "true":
-                raise ValueError(f"Learning Profile did not disable module id: {module_id}")
+        if PLUGIN_ID not in by_id:
+            raise ValueError(f"effective DSH config is missing the Learning Profile plugin: {PLUGIN_ID}")
         if by_id[PLUGIN_ID].get("disabled") == "true":
             raise ValueError("Learning Profile Cordis plugin is disabled")
+        if by_id.get("tool-skill") is None:
+            raise ValueError("Learning Profile is missing the controlled skill tool module: tool-skill")
         if by_id["tool-skill"].get("disabled") == "true":
             raise ValueError("Learning Profile did not enable the controlled skill tool")
+        unreviewed = sorted(
+            module.get("id", "")
+            for module in effective_modules
+            if module.get("disabled") != "true"
+            and module.get("id") not in REVIEWED_ENABLED_MODULE_IDS
+        )
         enabled_tools = [
             module.get("id", "")
             for module in effective_modules
@@ -435,16 +527,33 @@ def _validate_dsh_configuration(
         unexpected_tools = [module_id for module_id in enabled_tools if module_id != "tool-skill"]
         if unexpected_tools:
             safe_tool_ids = [
-                item for item in unexpected_tools[:5]
+                item for item in unexpected_tools
                 if re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", item)
-            ]
+            ][:5]
+            extra_tools = len(unexpected_tools) - len(safe_tool_ids)
             raise ValueError(
                 "effective config exposes enabled tool module(s): "
                 + (", ".join(safe_tool_ids) if safe_tool_ids else "<unrecognized id>")
+                + (f" (+{extra_tools} more)" if extra_tools > 0 else "")
             )
         if enabled_tools != ["tool-skill"]:
             raise ValueError("Learning Profile did not expose exactly the controlled skill tool")
-    return time.monotonic() - started
+        if unreviewed:
+            safe_ids = [
+                item for item in unreviewed
+                if re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", item)
+            ][:5]
+            extra = len(unreviewed) - len(safe_ids)
+            raise ValueError(
+                "effective config enables module id(s) outside the reviewed set: "
+                + (", ".join(safe_ids) if safe_ids else "<unrecognized id>")
+                + (f" (+{extra} more)" if extra > 0 else "")
+            )
+        for module_id in set(disabled_ids) - {"tool-skill"}:
+            module = by_id.get(module_id)
+            if module is not None and module.get("disabled") != "true":
+                raise ValueError(f"Learning Profile did not disable module id: {module_id}")
+    return convergence_text, time.monotonic() - started
 
 
 PACKAGED_DSH_ROOT = Path(__file__).resolve().parents[4] / "runtime" / "dsh"
@@ -456,12 +565,16 @@ def resolve_dsh_launch(explicit: Path | None = None) -> tuple[str, ...]:
     configured = explicit if explicit is not None else os.environ.get(DSH_BIN_ENV)
     if configured:
         launch = (str(Path(configured).expanduser().resolve()),)
+        source = RuntimeSource.EXPLICIT
+    elif (activated := active_launch()) is not None:
+        launch, source = activated
     elif PACKAGED_DSH_ROOT.is_dir():
         entry = PACKAGED_DSH_ROOT / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
         if not entry.is_file():
             logger.warning("packaged DSH CLI is missing")
             return ()
         launch = (str(PACKAGED_DSH_ROOT / "node.exe"), str(entry))
+        source = RuntimeSource.PACKAGED
     else:
         try:  # noqa: PLC0415 - optional runtime package
             from deepseek_harness_runtime import resolve_bundled_launch_args
@@ -470,24 +583,27 @@ def resolve_dsh_launch(explicit: Path | None = None) -> tuple[str, ...]:
         except Exception as exc:  # noqa: BLE001 - absence is a valid state
             logger.info("no bundled DSH runtime available: %s", exc)
             return ()
+        source = RuntimeSource.BUNDLED
 
     if launch and Path(launch[0]).is_file() and os.access(launch[0], os.X_OK):
-        return launch
+        return ResolvedLaunch(launch, source)
+    if configured:
+        logger.error("explicit DSH binary unusable: %s; no substitution", configured)
+        return ResolvedLaunch((), source)
     logger.warning("DSH runtime candidate is not a usable executable")
     return ()
 
 
-def _publish_rejection(services, detail: str) -> None:
-    """Record why this attempt failed, so ``GET /api/agent/capability`` can say it.
+def _publish_outcome(services, detail: str | None, info=None) -> None:
+    """Record how this attempt ended, so ``GET /api/agent/capability`` can say it.
 
     Kept separate from logging: the log is for us, the detail is for the user who
     sees "Agent 暂不可用" and needs to know whether to configure a key, install a
     runtime, or wait for a probe.
     """
 
-    note = getattr(services.runtimes, "note_assembly_detail", None)
-    if callable(note):
-        note(detail)
+    services.runtimes.note_assembly_detail(detail)
+    services.runtimes.note_runtime_info(info)
 
 
 def _register_native_runtime(services) -> bool:
@@ -500,6 +616,7 @@ def _register_native_runtime(services) -> bool:
         dispatcher=services.dispatcher,
     )
     services.runtimes.register(adapter)
+    _publish_outcome(services, None, native_runtime_info())
     logger.info("agent runtime assembled: kind=%s in-process", adapter.kind)
     return True
 
@@ -521,24 +638,32 @@ def register_persisted_runtime(
     if os.environ.get(AGENT_RUNTIME_ENV, "").strip().lower() == "native":
         return _register_native_runtime(services)
     launch = resolve_dsh_launch(dsh_bin)
+    source = launch.source if isinstance(launch, ResolvedLaunch) else None
     if not launch:
-        reason = "找不到可执行的 DSH 运行时（既没有显式 dsh_bin，也没有安装 runtime 包）"
+        reason = (
+            "显式指定的 DSH 运行时不可用或不可执行（不会替换为其他版本）"
+            if source is RuntimeSource.EXPLICIT
+            else "找不到可执行的 DSH 运行时（既没有显式 dsh_bin，也没有安装 runtime 包）"
+        )
         logger.warning("agent runtime assembly rejected: no usable DSH executable (no_runtime)")
-        _publish_rejection(services, reason)
+        _publish_outcome(services, reason, dsh_runtime_info(failed_step="launch"))
         return False
 
+    probe: dict[str, str | None] = {"step": "prepare", "version": None}
     try:
-        convergence_text = convergence_patch_text()
-        _validate_convergence_patch(convergence_text)
-        probe_seconds = _validate_dsh_configuration(
-            launch, convergence_text, Path(data_dir).parent
+        convergence_text, probe_seconds = validate_dsh_configuration(
+            launch, Path(data_dir).parent, probe
         )
     except (OSError, ValueError) as exc:
         logger.warning(
             "agent runtime assembly rejected (no_runtime): %s",
             str(exc),
         )
-        _publish_rejection(services, f"运行时探测失败：{exc}")
+        _publish_outcome(
+            services,
+            f"运行时探测失败：{exc}",
+            dsh_runtime_info(probe["version"], source, failed_step=probe["step"]),
+        )
         return False
     logger.info("agent runtime security probes passed in %.3fs", probe_seconds)
 
@@ -561,7 +686,11 @@ def register_persisted_runtime(
             "convergence patch could not be written: %s",
             exc,
         )
-        _publish_rejection(services, f"运行时目录或收敛补丁写入失败：{exc}")
+        _publish_outcome(
+            services,
+            f"运行时目录或收敛补丁写入失败：{exc}",
+            dsh_runtime_info(probe["version"], source, failed_step="prepare"),
+        )
         return False
 
     # A crash can leave a prepared run directory or a per-run DSH home behind.
@@ -584,6 +713,7 @@ def register_persisted_runtime(
         )
     )
     services.runtimes.register(adapter)
+    _publish_outcome(services, None, dsh_runtime_info(probe["version"], source))
     logger.info(
         "agent runtime assembled: kind=%s bin=%s home_root=%s profile=%s tools=controlled-skill",
         adapter.kind,
@@ -616,7 +746,7 @@ def start_persisted_runtime_assembly(
             )
         except Exception as exc:  # noqa: BLE001 - a background thread must not die loudly
             logger.warning("Agent runtime assembly failed in background: %s", exc)
-            _publish_rejection(services, f"运行时装配异常：{exc}")
+            _publish_outcome(services, f"运行时装配异常：{exc}")
         finally:
             services.runtimes.finish_assembly(
                 assembled=assembled,
@@ -652,6 +782,9 @@ __all__ = [
     "PROBE_STEPS",
     "PROFILE_DIRNAME",
     "PROFILE_ID",
+    "REQUIRED_SDK_MODULE_IDS",
+    "REVIEWED_ENABLED_MODULE_IDS",
+    "REVIEWED_INFRASTRUCTURE_MODULE_IDS",
     "RUNTIME_DIRNAME",
     "convergence_patch_text",
     "persona_patch_text",

@@ -69,9 +69,15 @@ Assert-Path $versionManifest 'VERSION.json'
 Assert-Path (Join-Path $frontendDist 'index.html') 'frontend dist (run `npm run build` in frontend first)'
 $vcRuntimeChecker = Join-Path $RepoRoot 'scripts\portable_python_runtime.py'
 Assert-Path $vcRuntimeChecker 'portable VC runtime layout checker'
+$dshManifest = Join-Path $RepoRoot 'runtime\dsh\manifest.json'
+Assert-Path $dshManifest 'DSH release manifest'
+$dshChecker = Join-Path $RepoRoot 'scripts\dsh_packaging_runtime.py'
+Assert-Path $dshChecker 'DSH packaging runtime checker'
 $portablePythonExe = Join-Path $PortablePython 'python.exe'
 & $portablePythonExe $vcRuntimeChecker --check-vc-runtime $PortablePython
 if ($LASTEXITCODE -ne 0) { throw 'portable interpreter is missing required VC++ runtime DLLs' }
+& $portablePythonExe $dshChecker --manifest $dshManifest --root $DshRuntime --platform win32-x64
+if ($LASTEXITCODE -ne 0) { throw 'DSH runtime does not match runtime/dsh/manifest.json' }
 
 Write-Host '==> Staging desktop\resources'
 if (Test-Path -LiteralPath $resources) { Remove-Item -Recurse -Force $resources }
@@ -94,6 +100,8 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy python runtime failed (exit $LASTEXIT
 $dshTarget = Join-Path $resources 'runtime\dsh'
 & robocopy $DshRuntime $dshTarget /E /NFL /NDL /NJH /NJS /NP /XJ /XD '.bin' '.logs' /XF '.npmrc' | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy DSH runtime failed (exit $LASTEXITCODE)" }
+& $portablePythonExe $dshChecker --manifest $dshManifest --root $dshTarget --platform win32-x64
+if ($LASTEXITCODE -ne 0) { throw 'staged DSH runtime does not match runtime/dsh/manifest.json' }
 
 # The backend reads this beside itself (`app/version.py`).
 Copy-Item -LiteralPath $versionManifest -Destination (Join-Path $resources 'VERSION.json')
@@ -138,5 +146,7 @@ foreach ($required in @(
 }
 & $portablePythonExe $vcRuntimeChecker --check-vc-runtime (Join-Path $dist 'backend\portable-python')
 if ($LASTEXITCODE -ne 0) { throw 'built artifact is missing required VC++ runtime DLLs' }
+& $portablePythonExe $dshChecker --manifest $dshManifest --root (Join-Path $dist 'runtime\dsh') --platform win32-x64
+if ($LASTEXITCODE -ne 0) { throw 'built artifact DSH runtime does not match runtime/dsh/manifest.json' }
 
 Write-Host 'OK: the installer carries the backend, its interpreter, the DSH runtime and VERSION.json.'

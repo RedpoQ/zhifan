@@ -151,9 +151,11 @@ class FakeProvider(BaseHTTPRequestHandler):
                 event("content_block_stop", index=index)
         else:
             event("content_block_start", index=0, content_block={"type": "text", "text": ""})
-            event("content_block_delta", index=0, delta={
-                "type": "text_delta", "text": "partial probe" if cancel else "ZHIFAN_COMPLETED",
-            })
+            chunks = ["partial probe"] if cancel else list(self.server.text_chunks or ["ZHIFAN_COMPLETED"])
+            for chunk in chunks:
+                event("content_block_delta", index=0, delta={
+                    "type": "text_delta", "text": chunk,
+                })
         if cancel:
             self.server.cancel_started.set()
             self.server.finish_cancel.wait(TIMEOUT)
@@ -174,6 +176,7 @@ def fake_provider(directory):
         server.domain_calls = ()
         server.cancel_started = Event()
         server.finish_cancel = Event()
+        server.text_chunks = None
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -570,7 +573,7 @@ def test_real_product_learning_profile_adapter():
 
 def start_mcp_run(
     directory: Path, runtime: DshRuntime, request: RuntimeStartRequest,
-    *, selected_tools=None, context=None, wait=True,
+    *, selected_tools=None, context=None, wait=True, authorized=None,
 ):
     db_path = directory / "index" / "zhifan.sqlite3"
     init_database(db_path)
@@ -579,11 +582,12 @@ def start_mcp_run(
     runs = RunService(store, tool_catalog=catalog)
     conversation = ConversationService(store).create(title="MCP domain read")
     selected = tuple(spec.name for spec in catalog.all() if spec.risk is ToolRisk.READ)
-    authorized = MaterialContext(
-        document_id="doc-a", learning_unit_id="unit-a", content_revision_id="rev-a",
-        document_title="Document A", unit_title="Unit A", excerpt="AUTHORIZED_EXCERPT_A",
-        char_count=19, truncated=False, unit_status="RESOLVED", fingerprint="fingerprint-a",
-    )
+    if authorized is None:
+        authorized = MaterialContext(
+            document_id="doc-a", learning_unit_id="unit-a", content_revision_id="rev-a",
+            document_title="Document A", unit_title="Unit A", excerpt="AUTHORIZED_EXCERPT_A",
+            char_count=19, truncated=False, unit_status="RESOLVED", fingerprint="fingerprint-a",
+        )
     record = runs.create_run(
         conversation_id=conversation.id,
         user_input=request.user_input,

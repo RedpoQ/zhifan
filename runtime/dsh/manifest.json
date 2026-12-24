@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "defaultRelease": "0.3.0-rc.4",
+  "package": "@deepseek-ai/dsh",
+  "profile": "sdk",
+  "registry": "https://registry.npmjs.org",
+  "entry": "node_modules/@deepseek-ai/dsh/lib/bin.js",
+  "node": {
+    "linux-x64": {
+      "package": "node-linux-x64",
+      "version": "24.22.3",
+      "tarball": "https://registry.npmjs.org/node-linux-x64/-/node-linux-x64-24.22.3.tgz",
+      "integrity": "sha512-KHsob+Fv9YerATvYujMbiyJqnRCvLtrcr/eTNqRqiOSGp97EOiRP1yP47+knGgQ/xnc3XY8xzkW587dlZzNqRA==",
+      "binary": "bin/node",
+      "binarySha256": "a7ec1b37e6ff9d187e4198c5b6df9a4eb1c74dd31804fb3bac55cc4ceca1ac01"
+    },
+    "win32-x64": {
+      "package": "node-win-x64",
+      "version": "24.22.3",
+      "tarball": "https://registry.npmjs.org/node-win-x64/-/node-win-x64-24.22.3.tgz",
+      "integrity": "sha512-aqVwIzdna4CA6EcE1gE9waFVuXn4zbRtKjI9BbXvw0vXxHV3Fbs4TKIP5dK3nwmifhfZMarisx+qNWgGYouaMA==",
+      "binary": "bin/node.exe",
+      "binarySha256": "86fc4785327db5f5c7558dc6156c543b433c313e813a222e088086222ab4afa6"
+    }
+  },
+  "releases": {
+    "0.2.1-rc.5": {
+      "engines": null,
+      "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.1-rc.5.tgz",
+      "integrity": "sha512-WkyJZv4zl9sCAxSzRctGm58m0rilGqwR6pniBiLOz5CPDfHfDuAUicg0AAazXI7oj/Cph6/cjNTncA/rpLTXpw==",
+      "lock": "locks/0.2.1-rc.5"
+    },
+    "0.3.0-rc.4": {
+      "engines": "^24.22.3 || >=26.13.1",
+      "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0-rc.4.tgz",
+      "integrity": "sha512-oFCpk2UMNSwwVECCq7HIbOD7zwg7z9CXkaDKXhUd00AdsE7fG6WFd4P32AN+qmO+uwvloK5QqHMReu1823p37Q==",
+      "lock": "locks/0.3.0-rc.4"
+    }
+  }
+}

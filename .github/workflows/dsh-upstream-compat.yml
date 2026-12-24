@@ -1,0 +1,107 @@
+name: dsh-upstream-compat
+
+# Nightly compatibility watch for upstream @deepseek-ai/dsh dist-tags (#1275).
+#
+# Trigger semantics:
+#
+#   schedule           one watch per day against main.
+#   workflow_dispatch  the same watch on demand.
+#
+# This workflow is not a required check. It never runs on pull requests, pushes
+# or releases, so an upstream failure stays an alert and cannot block stable CI;
+# architecture-gate remains the formal gate for the bundled runtimes.
+#
+# Runner routing mirrors architecture-gate.yml. The job needs the canonical
+# backend virtual environment, npm for preparing an isolated upstream candidate,
+# and bubblewrap (`bwrap`) for the loopback-only network namespace the contract
+# matrix asserts. Missing `bwrap` fails the watch explicitly after writing a
+# BLOCKED report; it never reports green without the namespace.
+#
+# Permissions are read-only repository contents. No secrets are referenced, no
+# model is called, and the job neither edits runtime/dsh/manifest.json nor
+# activates, switches or publishes a runtime. The sanitized report under .logs
+# is published to the job summary and uploaded as an artifact.
+
+on:
+  schedule:
+    - cron: '37 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dsh-upstream-compat
+  cancel-in-progress: false
+
+jobs:
+  upstream-compat:
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_BACKEND || '["self-hosted","zhifan-ci-fast"]') }}
+    timeout-minutes: 60
+    steps:
+      # HTTPS to github.com is unusable from this runner pool. See
+      # docs/CI_SELF_HOSTED_RUNNERS.md and architecture-gate.yml.
+      - name: Route github.com over SSH
+        shell: bash
+        run: |
+          authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
+          case "$authenticated" in
+            *"successfully authenticated"*) ;;
+            *)
+              echo "::error::This runner cannot reach github.com over SSH, and HTTPS is"
+              echo "::error::measured unusable here. Provision ~/.ssh for the runner user"
+              echo "::error::or revert the transport step. Output was: $authenticated"
+              exit 1
+              ;;
+          esac
+          git config --global url."git@github.com:".insteadOf "https://github.com/"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+
+      - uses: ./.github/actions/setup-backend-runtime
+
+      - name: Report bubblewrap availability
+        shell: bash
+        run: |
+          if command -v bwrap >/dev/null 2>&1; then
+            bwrap --version
+          else
+            echo "bwrap is missing; the watch will report BLOCKED and fail"
+          fi
+
+      - name: Run DSH upstream compatibility watch
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/.logs/dsh-upstream-compat"
+          bash scripts/backend-python.sh ../scripts/ci/dsh-upstream-compat.py \
+            --out-dir "$GITHUB_WORKSPACE/.logs/dsh-upstream-compat"
+
+      - name: Publish DSH upstream compatibility summary
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$GITHUB_WORKSPACE/.logs/dsh-upstream-compat/report.md"
+          if [[ -f "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "DSH upstream compatibility report was not produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload DSH upstream compatibility report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-upstream-compat-report
+          path: .logs/dsh-upstream-compat/
+          retention-days: 14
+          if-no-files-found: error

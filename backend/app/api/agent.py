@@ -31,9 +31,7 @@ from app.services.agent.action_dispatcher import (
     WriteTarget,
 )
 from app.services.agent.provider_connectivity import ProviderConnectivity
-from app.services.agent.provider_service import (
-    ProviderConfigService,
-)
+from app.services.agent.provider_service import ProviderConfigService
 from app.services.agent.run_command import start_conversation_run
 from app.services.agent.run_events import (
     DEFAULT_EVENT_PAGE_SIZE,
@@ -412,6 +410,11 @@ class AgentCapabilityResponse(BaseModel):
     the selected provider can authenticate, keyless included");
     ``credentialConfigured`` is the narrower "a credential reference exists".
     With no selected provider both are false and ``authStatus`` is ``disabled``.
+
+    ``runtimeInfo`` is the last assembly's diagnostic summary, read from the
+    runtime registry and never re-probed: ``kind``, ``version``, ``source`` (a
+    category, not a path), ``compatibility`` and ``failedStep`` (all optional,
+    ``null`` until an assembly finishes, with no credential, path or output).
     """
 
     runtime_ready: bool
@@ -444,6 +447,7 @@ class AgentCapabilityResponse(BaseModel):
     providerConnectivity: ProviderConnectivityPayload = Field(
         default_factory=ProviderConnectivityPayload
     )
+    runtimeInfo: dict[str, object] | None = None
 
 
 class UsageResponse(BaseModel):
@@ -1047,11 +1051,9 @@ def get_capability() -> AgentCapabilityResponse:
     selection = services.settings.selection(
         [profile.profile_id for profile in profiles]
     )
-    readiness = (
-        services.providers.auth_readiness(selection.selected_provider_id)
-        if selection.selected_provider_id is not None
-        else None
-    )
+    readiness = None
+    if selection.selected_provider_id is not None:
+        readiness = services.providers.auth_readiness(selection.selected_provider_id)
     # The frozen field means "a run can authenticate" (keyless included); the
     # camelCase pair reports the narrower credential facts for the new UI.
     credential_configured = readiness.ready if readiness is not None else False
@@ -1071,6 +1073,7 @@ def get_capability() -> AgentCapabilityResponse:
     reason_detail = None
     if reason == REASON_NO_RUNTIME and runtime_state == "unavailable":
         reason_detail = getattr(services.runtimes, "assembly_detail", None)
+    runtime_info = getattr(services.runtimes, "runtime_info", None)
 
     return AgentCapabilityResponse(
         runtime_ready=runtime_ready,
@@ -1083,14 +1086,11 @@ def get_capability() -> AgentCapabilityResponse:
         selectionReady=selection.ready,
         authMode=readiness.auth_mode if readiness is not None else "custom",
         authStatus=readiness.auth_status if readiness is not None else "disabled",
-        credentialConfigured=(
-            readiness.credential_configured if readiness is not None else False
-        ),
-        credentialReadable=(
-            readiness.credential_readable if readiness is not None else False
-        ),
+        credentialConfigured=bool(readiness and readiness.credential_configured),
+        credentialReadable=bool(readiness and readiness.credential_readable),
         authentication_ready=credential_configured,
         providerConnectivity=ProviderConnectivityPayload(**connectivity.to_wire()),
+        runtimeInfo=runtime_info.to_wire() if runtime_info is not None else None,
     )
 
 
