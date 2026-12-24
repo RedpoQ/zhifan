@@ -26,6 +26,7 @@ acceptance_agent_runtime.py``); nothing here needs network, a model or the SDK.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -94,6 +95,7 @@ from app.services.agent.runtime_assembly import (
     register_persisted_runtime,
     resolve_dsh_launch,
 )
+from app.services.agent.runtime_registry import RuntimeCompatibility, RuntimeSource
 from app.services.agent.usage_service import ProviderProfileRegistry
 from app.storage import database
 from tests.agent_support import make_services
@@ -553,22 +555,34 @@ class NullRecorder:
         return None
 
 
-def _executable(tmp_path: Path, *, stub_env: dict[str, str] | None = None) -> Path:
-    binary = tmp_path / "dsh"
+def _write_stub_wrapper(
+    path: Path,
+    *,
+    stub_env: dict[str, str] | None = None,
+    call_log: Path | None = None,
+) -> Path:
     fixture = Path(__file__).parent / "fixtures" / "stub_dsh.py"
-    call_log = tmp_path / "dsh-calls.log"
     exports = "".join(
         f"export {name}={shlex.quote(value)}\n"
         for name, value in (stub_env or {}).items()
     )
-    binary.write_text(
-        f"#!/bin/sh\n{exports}export STUB_DSH_CALL_LOG={shlex.quote(str(call_log))}\n"
+    logged = ""
+    if call_log is not None:
+        logged = f"export STUB_DSH_CALL_LOG={shlex.quote(str(call_log))}\n"
+    path.write_text(
+        f"#!/bin/sh\n{exports}{logged}"
         f"exec {shlex.quote(sys.executable)} {shlex.quote(str(fixture))} \"$@\"\n",
         encoding="utf-8",
         newline="\n",
     )
-    binary.chmod(0o755)
-    return binary
+    path.chmod(0o755)
+    return path
+
+
+def _executable(tmp_path: Path, *, stub_env: dict[str, str] | None = None) -> Path:
+    return _write_stub_wrapper(
+        tmp_path / "dsh", stub_env=stub_env, call_log=tmp_path / "dsh-calls.log"
+    )
 
 
 def _runtime(
@@ -1866,3 +1880,227 @@ def test_probe_completes_when_a_descendant_holds_the_output_open(
 
     assert output.strip() == "0.2.1-rc.5"
     assert time.monotonic() - started < 5.0
+
+
+# ---------------------------------------------------------------------------
+# Runtime diagnostics in GET /api/agent/capability (#1270)
+# ---------------------------------------------------------------------------
+
+
+def test_capability_reuses_the_recorded_summary_without_reprobing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(tmp_path, stub_env={"STUB_DSH_VERSION": "0.3.0-rc.4"}),
+    ) is True
+    wiring.configure(services)
+
+    probes: list[list[str]] = []
+    real_run = runtime_assembly_module.subprocess.run
+
+    def record_run(args, **kwargs):
+        probes.append(list(args))
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(runtime_assembly_module.subprocess, "run", record_run)
+
+    first = _capability()
+    second = _capability()
+
+    assert probes == [], "a capability read must not rerun the DSH probes"
+    assert first == second
+    assert first["runtime_ready"] is True
+    assert first["runtime_state"] == "ready"
+    assert first["runtimeInfo"] == {
+        "kind": "dsh",
+        "version": "0.3.0-rc.4",
+        "source": "explicit",
+        "compatibility": "compatible",
+        "failedStep": None,
+    }
+    assert str(tmp_path) not in json.dumps(first, ensure_ascii=False)
+
+
+def test_assembly_summary_names_the_packaged_source_category(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "runtime" / "dsh"
+    entry = root / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("", encoding="utf-8")
+    _write_stub_wrapper(root / "node.exe", call_log=tmp_path / "dsh-calls.log")
+    monkeypatch.setattr("app.services.agent.runtime_assembly.PACKAGED_DSH_ROOT", root)
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+
+    services = _services(tmp_path / "unused.sqlite3")
+    assert register_persisted_runtime(services, data_dir=tmp_path / "data") is True
+    wiring.configure(services)
+
+    body = _capability()
+
+    assert body["runtimeInfo"] == {
+        "kind": "dsh",
+        "version": "0.2.1-rc.5",
+        "source": "packaged",
+        "compatibility": "compatible",
+        "failedStep": None,
+    }
+    assert str(tmp_path) not in json.dumps(body, ensure_ascii=False)
+
+
+def test_assembly_summary_names_the_bundled_source_category(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+    monkeypatch.setattr(
+        "app.services.agent.runtime_assembly.PACKAGED_DSH_ROOT", tmp_path / "absent"
+    )
+    fixture = Path(__file__).parent / "fixtures" / "stub_dsh.py"
+    module = types.ModuleType("deepseek_harness_runtime")
+    module.resolve_bundled_launch_args = lambda: (sys.executable, str(fixture))  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "deepseek_harness_runtime", module)
+
+    services = _services(tmp_path / "unused.sqlite3")
+    assert register_persisted_runtime(services, data_dir=tmp_path / "data") is True
+
+    info = services.runtimes.runtime_info
+    assert info is not None
+    assert info.source is RuntimeSource.BUNDLED
+    assert info.compatibility is RuntimeCompatibility.COMPATIBLE
+    assert str(tmp_path) not in json.dumps(info.to_wire(), ensure_ascii=False)
+
+
+def test_assembly_summary_keeps_an_unparseable_version_unknown(
+    tmp_path: Path,
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(tmp_path, stub_env={"STUB_DSH_VERSION": "not a version"}),
+    ) is False
+
+    info = services.runtimes.runtime_info
+    assert info is not None
+    assert info.to_wire() == {
+        "kind": "dsh",
+        "version": None,
+        "source": "explicit",
+        "compatibility": "incompatible",
+        "failedStep": "version",
+    }
+    assert "not a version" not in json.dumps(info.to_wire(), ensure_ascii=False)
+
+
+def test_assembly_summary_reports_the_default_config_stage(tmp_path: Path) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(tmp_path, stub_env={"STUB_DSH_MISSING_ID": "tool-skill"}),
+    ) is False
+
+    info = services.runtimes.runtime_info
+    assert info is not None
+    assert info.to_wire() == {
+        "kind": "dsh",
+        "version": "0.2.1-rc.5",
+        "source": "explicit",
+        "compatibility": "incompatible",
+        "failedStep": "default-config",
+    }
+    assert str(tmp_path) not in json.dumps(info.to_wire(), ensure_ascii=False)
+
+
+def test_assembly_summary_names_the_timed_out_probe_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    real_run = subprocess.run
+
+    def timed_out_on_the_effective_config(args, **kwargs):
+        if "--dump-config" in args:
+            raise subprocess.TimeoutExpired(cmd=list(args), timeout=kwargs["timeout"])
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(
+        runtime_assembly_module.subprocess, "run", timed_out_on_the_effective_config
+    )
+
+    assert register_persisted_runtime(
+        services, data_dir=tmp_path / "data", dsh_bin=_executable(tmp_path)
+    ) is False
+
+    info = services.runtimes.runtime_info
+    assert info is not None
+    assert info.to_wire() == {
+        "kind": "dsh",
+        "version": "0.2.1-rc.5",
+        "source": "explicit",
+        "compatibility": "incompatible",
+        "failedStep": "effective-config",
+    }
+
+
+def test_assembly_summary_reports_a_prepare_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+
+    def refuse_write(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runtime_assembly_module, "write_private_text", refuse_write)
+
+    assert register_persisted_runtime(
+        services, data_dir=tmp_path / "data", dsh_bin=_executable(tmp_path)
+    ) is False
+
+    info = services.runtimes.runtime_info
+    assert info is not None
+    assert info.to_wire() == {
+        "kind": "dsh",
+        "version": "0.2.1-rc.5",
+        "source": "explicit",
+        "compatibility": "unavailable",
+        "failedStep": "prepare",
+    }
+    assert str(tmp_path) not in json.dumps(info.to_wire(), ensure_ascii=False)
+
+
+def test_assembly_summary_never_carries_raw_probe_output_or_paths(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "leaky_runtime.py"
+    script.write_text(
+        "import sys\n"
+        "sys.stderr.write('SECRET=sk-live-0001 /home/private/.dsh\\n')\n"
+        "sys.stderr.flush()\n"
+        "raise SystemExit(3)\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    binary = tmp_path / "leaky-dsh"
+    binary.write_text(
+        f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} \"$@\"\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    binary.chmod(0o755)
+    services = _services(tmp_path / "unused.sqlite3")
+
+    assert register_persisted_runtime(
+        services, data_dir=tmp_path / "data", dsh_bin=binary
+    ) is False
+
+    info = services.runtimes.runtime_info
+    assert info is not None
+    wire = json.dumps(info.to_wire(), ensure_ascii=False)
+    assert info.compatibility is RuntimeCompatibility.INCOMPATIBLE
+    assert info.failed_step == "version"
+    assert info.version is None
+    for forbidden in ("sk-live-0001", "SECRET", "/home/private", str(tmp_path)):
+        assert forbidden not in wire

@@ -85,6 +85,11 @@ from app.services.agent.run_credential_delivery import (
     sweep_stale_directories,
     write_private_text,
 )
+from app.services.agent.runtime_registry import (
+    RuntimeSource,
+    dsh_runtime_info,
+    native_runtime_info,
+)
 from app.storage.database import infer_data_dir_from_db_path
 
 logger = logging.getLogger(__name__)
@@ -440,9 +445,15 @@ def _is_model_tool_module(module: dict[str, str]) -> bool:
 
 
 def _validate_dsh_configuration(
-    launch: tuple[str, ...], temporary_parent: Path
+    launch: tuple[str, ...],
+    temporary_parent: Path,
+    probe: dict[str, str | None],
 ) -> tuple[str, float]:
-    """Probe version, shipped ids, and the composed Learning Profile once."""
+    """Probe version, shipped ids, and the composed Learning Profile once.
+
+    ``probe`` records the stage being judged and the release already read, so a
+    rejection can name both without re-running any probe.
+    """
 
     started = time.monotonic()
     with tempfile.TemporaryDirectory(
@@ -456,9 +467,12 @@ def _validate_dsh_configuration(
         persona.write_text(persona_patch_text(), encoding="utf-8", newline="\n")
         profile = materialize_learning_profile(probe_root / PROFILE_DIRNAME)
 
+        probe["step"] = "version"
         version = _parse_dsh_version(_run_dsh_probe(launch, ("--version",), home, step="version"))
+        probe["version"] = version
         logger.info("DSH probe version=%s reference=%s", version, EXPECTED_DSH_VERSION)
 
+        probe["step"] = "default-config"
         default_config = _run_dsh_probe(
             launch,
             ("--profile", DEFAULT_PROFILE, "--dump-default-config"),
@@ -475,6 +489,7 @@ def _validate_dsh_configuration(
         _validate_convergence_patch(convergence_text, disabled_ids)
         patch.write_text(convergence_text, encoding="utf-8", newline="\n")
 
+        probe["step"] = "effective-config"
         effective_config = _run_dsh_probe(
             launch,
             (
@@ -543,18 +558,31 @@ def _validate_dsh_configuration(
 PACKAGED_DSH_ROOT = Path(__file__).resolve().parents[4] / "runtime" / "dsh"
 
 
+class ResolvedLaunch(tuple):
+    """A launch vector that remembers which source category produced it."""
+
+    def __new__(
+        cls, args: tuple[str, ...], source: RuntimeSource | None
+    ) -> ResolvedLaunch:
+        launch = super().__new__(cls, args)
+        launch.source = source
+        return launch
+
+
 def resolve_dsh_launch(explicit: Path | None = None) -> tuple[str, ...]:
     """Resolve one launch vector for both assembly probes and runtime runs."""
 
     configured = explicit if explicit is not None else os.environ.get(DSH_BIN_ENV)
     if configured:
         launch = (str(Path(configured).expanduser().resolve()),)
+        source = RuntimeSource.EXPLICIT
     elif PACKAGED_DSH_ROOT.is_dir():
         entry = PACKAGED_DSH_ROOT / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
         if not entry.is_file():
             logger.warning("packaged DSH CLI is missing")
             return ()
         launch = (str(PACKAGED_DSH_ROOT / "node.exe"), str(entry))
+        source = RuntimeSource.PACKAGED
     else:
         try:  # noqa: PLC0415 - optional runtime package
             from deepseek_harness_runtime import resolve_bundled_launch_args
@@ -563,24 +591,24 @@ def resolve_dsh_launch(explicit: Path | None = None) -> tuple[str, ...]:
         except Exception as exc:  # noqa: BLE001 - absence is a valid state
             logger.info("no bundled DSH runtime available: %s", exc)
             return ()
+        source = RuntimeSource.BUNDLED
 
     if launch and Path(launch[0]).is_file() and os.access(launch[0], os.X_OK):
-        return launch
+        return ResolvedLaunch(launch, source)
     logger.warning("DSH runtime candidate is not a usable executable")
     return ()
 
 
-def _publish_rejection(services, detail: str) -> None:
-    """Record why this attempt failed, so ``GET /api/agent/capability`` can say it.
+def _publish_outcome(services, detail: str | None, info=None) -> None:
+    """Record how this attempt ended, so ``GET /api/agent/capability`` can say it.
 
     Kept separate from logging: the log is for us, the detail is for the user who
     sees "Agent 暂不可用" and needs to know whether to configure a key, install a
     runtime, or wait for a probe.
     """
 
-    note = getattr(services.runtimes, "note_assembly_detail", None)
-    if callable(note):
-        note(detail)
+    services.runtimes.note_assembly_detail(detail)
+    services.runtimes.note_runtime_info(info)
 
 
 def _register_native_runtime(services) -> bool:
@@ -593,6 +621,7 @@ def _register_native_runtime(services) -> bool:
         dispatcher=services.dispatcher,
     )
     services.runtimes.register(adapter)
+    _publish_outcome(services, None, native_runtime_info())
     logger.info("agent runtime assembled: kind=%s in-process", adapter.kind)
     return True
 
@@ -614,22 +643,28 @@ def register_persisted_runtime(
     if os.environ.get(AGENT_RUNTIME_ENV, "").strip().lower() == "native":
         return _register_native_runtime(services)
     launch = resolve_dsh_launch(dsh_bin)
+    source = launch.source if isinstance(launch, ResolvedLaunch) else None
     if not launch:
         reason = "找不到可执行的 DSH 运行时（既没有显式 dsh_bin，也没有安装 runtime 包）"
         logger.warning("agent runtime assembly rejected: no usable DSH executable (no_runtime)")
-        _publish_rejection(services, reason)
+        _publish_outcome(services, reason, dsh_runtime_info(failed_step="launch"))
         return False
 
+    probe: dict[str, str | None] = {"step": "prepare", "version": None}
     try:
         convergence_text, probe_seconds = _validate_dsh_configuration(
-            launch, Path(data_dir).parent
+            launch, Path(data_dir).parent, probe
         )
     except (OSError, ValueError) as exc:
         logger.warning(
             "agent runtime assembly rejected (no_runtime): %s",
             str(exc),
         )
-        _publish_rejection(services, f"运行时探测失败：{exc}")
+        _publish_outcome(
+            services,
+            f"运行时探测失败：{exc}",
+            dsh_runtime_info(probe["version"], source, failed_step=probe["step"]),
+        )
         return False
     logger.info("agent runtime security probes passed in %.3fs", probe_seconds)
 
@@ -652,7 +687,11 @@ def register_persisted_runtime(
             "convergence patch could not be written: %s",
             exc,
         )
-        _publish_rejection(services, f"运行时目录或收敛补丁写入失败：{exc}")
+        _publish_outcome(
+            services,
+            f"运行时目录或收敛补丁写入失败：{exc}",
+            dsh_runtime_info(probe["version"], source, failed_step="prepare"),
+        )
         return False
 
     # A crash can leave a prepared run directory or a per-run DSH home behind.
@@ -675,6 +714,7 @@ def register_persisted_runtime(
         )
     )
     services.runtimes.register(adapter)
+    _publish_outcome(services, None, dsh_runtime_info(probe["version"], source))
     logger.info(
         "agent runtime assembled: kind=%s bin=%s home_root=%s profile=%s tools=controlled-skill",
         adapter.kind,
@@ -707,7 +747,7 @@ def start_persisted_runtime_assembly(
             )
         except Exception as exc:  # noqa: BLE001 - a background thread must not die loudly
             logger.warning("Agent runtime assembly failed in background: %s", exc)
-            _publish_rejection(services, f"运行时装配异常：{exc}")
+            _publish_outcome(services, f"运行时装配异常：{exc}")
         finally:
             services.runtimes.finish_assembly(
                 assembled=assembled,
