@@ -1,5 +1,5 @@
-name: Import or learning map issue
-description: Report document import or learning map title problems
+name: 导入或学习地图问题
+description: 报告文档导入或学习地图标题异常
 title: "[Import] "
 labels:
   - bug
@@ -8,14 +8,14 @@ body:
   - type: input
     id: version
     attributes:
-      label: Version
+      label: 版本
       placeholder: v0.1-alpha
     validations:
       required: true
   - type: dropdown
     id: file_type
     attributes:
-      label: File type
+      label: 文件类型
       options:
         - PDF
         - MD
@@ -26,47 +26,47 @@ body:
   - type: input
     id: file_size
     attributes:
-      label: Document size
+      label: 文档大小
       placeholder: 12 MB
   - type: dropdown
     id: sample_share
     attributes:
-      label: Can you share a sanitized sample?
+      label: 能否分享脱敏后的样例？
       options:
-        - Yes
-        - No
-        - Maybe
+        - 能
+        - 不能
+        - 也许可以
     validations:
       required: true
   - type: dropdown
     id: import_success
     attributes:
-      label: Did the import finish successfully?
+      label: 导入是否完成？
       options:
-        - Yes
-        - No
-        - Partially
+        - 是
+        - 否
+        - 部分完成
     validations:
       required: true
   - type: dropdown
     id: title_issue
     attributes:
-      label: Is the learning map title abnormal?
+      label: 学习地图标题是否异常？
       options:
-        - Yes
-        - No
-        - Not sure
+        - 是
+        - 否
+        - 不确定
     validations:
       required: true
   - type: textarea
     id: details
     attributes:
-      label: Details
-      description: Describe what you imported and what went wrong.
+      label: 详细说明
+      description: 描述你导入了什么以及出了什么问题。
     validations:
       required: true
   - type: textarea
     id: screenshots
     attributes:
-      label: Error screenshots
-      description: Please remove private data before attaching.
+      label: 报错截图
+      description: 附上前请先去除私人信息。
