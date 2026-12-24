@@ -330,11 +330,15 @@ $stagingData = Join-Path $stagingDir "data"
 # the binary is one of the locations it accepts).
 $stagingDist = Join-Path $stagingDir "dist"
 $builderScript = Join-Path $repoRoot "scripts\portable_python_runtime.py"
+$dshManifest = Join-Path $repoRoot "runtime\dsh\manifest.json"
+$dshChecker = Join-Path $repoRoot "scripts\dsh_packaging_runtime.py"
 
 Assert-PathExists -Path $frontendDir -Message "frontend directory not found: $frontendDir"
 Assert-PathExists -Path $backendDir -Message "backend directory not found: $backendDir"
 Assert-PathExists -Path $desktopDir -Message "desktop module not found: $desktopDir"
 Assert-PathExists -Path $builderScript -Message "portable python runtime builder missing: $builderScript"
+Assert-PathExists -Path $dshManifest -Message "DSH release manifest missing: $dshManifest"
+Assert-PathExists -Path $dshChecker -Message "DSH packaging runtime checker missing: $dshChecker"
 
 Write-Step "Preparing release directory"
 Ensure-Directory -Path $releaseDir
@@ -418,24 +422,19 @@ Invoke-Robocopy -Source $backendDir -Destination $stagingBackend -ExtraArgs @(
 if (![string]::IsNullOrWhiteSpace($DshRuntimeRoot)) {
     Write-Step "Copying locked Windows DSH runtime"
     $dshSource = (Resolve-Path -LiteralPath $DshRuntimeRoot).Path
-    $nodeExe = Join-Path $dshSource "node.exe"
-    Assert-PathExists -Path $nodeExe -Message "packaged Node executable is missing"
     Assert-PathExists -Path (Join-Path $dshSource "NODE-LICENSE.txt") -Message "packaged Node license is missing"
-    Assert-PathExists -Path (Join-Path $dshSource "package-lock.json") -Message "DSH runtime package lock is missing"
-    $nodeHash = (Get-FileHash -LiteralPath $nodeExe -Algorithm SHA256).Hash
-    if ($nodeHash -ne "58e74bf02fc5bbacc41dcb8bef089961cd5bddd37830b87784e4fc624d145d1f") {
-        throw "Windows DSH runtime requires the locked Node v24.14.1 x64 executable."
-    }
-    $dshPackage = Join-Path $dshSource "node_modules\@deepseek-ai\dsh"
-    Assert-PathExists -Path (Join-Path $dshPackage "lib\bin.js") -Message "packaged DSH CLI entry is missing"
-    $dshVersion = (Get-Content -LiteralPath (Join-Path $dshPackage "package.json") -Raw | ConvertFrom-Json).version
-    if ($dshVersion -cne "0.2.1-rc.5") {
-        throw "Windows DSH runtime must use DSH 0.2.1-rc.5."
+    & $PythonPath $dshChecker --manifest $dshManifest --root $dshSource --platform win32-x64
+    if ($LASTEXITCODE -ne 0) {
+        throw "Windows DSH runtime does not match runtime/dsh/manifest.json: $dshSource"
     }
     $stagingDsh = Join-Path $stagingDir "runtime\dsh"
     Invoke-Robocopy -Source $dshSource -Destination $stagingDsh -IncludeBuiltFiles -ExtraArgs @(
         "/XJ", "/XD", ".bin", ".logs", "/XF", ".npmrc"
     )
+    & $PythonPath $dshChecker --manifest $dshManifest --root $stagingDsh --platform win32-x64
+    if ($LASTEXITCODE -ne 0) {
+        throw "portable package DSH runtime does not match runtime/dsh/manifest.json: $stagingDsh"
+    }
     Assert-PathExists -Path (Join-Path $stagingDsh "node_modules\@deepseek-ai\dsh\lib\bin.js") `
         -Message "portable package is missing the staged DSH CLI"
 }
