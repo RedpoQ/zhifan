@@ -174,7 +174,7 @@ const TRUST_PILLARS = [
     items: [
       "导入、阅读、记笔记、看历史和排复习都不联网、不花模型额度。",
       "Agent 讲解、互动图解和点评支持填自己的 API Key，也能接本地免 Key 模型（如 Ollama / LM Studio）；没配模型时直接提示，绝不瞎编。",
-      "现在公开可下的是 v0.1-alpha 早期版（支持文本型 PDF / Markdown / PPTX；扫描图 PDF 需要先转文字）。",
+      "现在公开可下的是 v0.1-alpha 早期版（支持文本型 PDF、DOCX、PPTX 和 Markdown；扫描图 PDF 需要先转文字）。",
     ],
   },
 ] as const;
@@ -410,7 +410,7 @@ export default function App() {
               className="mx-auto mt-region mb-0 px-inline max-w-[44em] text-[16px] heading-balance"
               style={{ color: "var(--ink-secondary)" }}
             >
-              不替你答，先让你试一步，再按卡点讲解、隔天提醒复习。教材、笔记和进度默认留在自己电脑上，模型随你选。
+              不替你答，先让你试一步，再按卡点讲解、按学习记录安排后续复习。教材、笔记和进度默认留在自己电脑上，模型随你选。
             </p>
             <div className="mt-group flex flex-wrap justify-center items-center gap-x-group gap-y-inline">
               <a
@@ -883,7 +883,7 @@ export default function App() {
                   <span style={{ color: "var(--ink-secondary)" }}>
                     不用找自己的书，先用这页《沉没成本与机会成本》试一轮。
                     <a
-                      href="./active-recall-mini.md"
+                      href="./sunk-cost-mini.md"
                       download="zhifan-econ-sample.md"
                       className="mt-tight inline-flex items-center gap-tight min-h-[44px] sm:min-h-[36px] font-medium hover:underline"
                       style={{ color: "var(--primary)" }}

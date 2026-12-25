@@ -1,6 +1,6 @@
 # Security
 
-请不要在公开 Issue、Discussion 或 Pull Request 中粘贴：
+请不要在公开 Issue 或 Pull Request 中粘贴：
 
 - API key、访问令牌或密码
 - 私人学习资料全文

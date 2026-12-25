@@ -1,6 +1,6 @@
 # Contributing to Zhifan
 
-感谢你愿意参与知返。知返是一个本地优先的 AI 学习工作台，欢迎通过 Issue、Discussion 和 Pull Request 帮助我们改进产品、文档、测试和开发体验。
+感谢你愿意参与知返。知返是一个本地优先的 AI 学习工作台，欢迎通过 Issue 和 Pull Request 帮助我们改进产品、文档和开发体验。
 
 ## 先讨论，再实现
 

@@ -14,7 +14,7 @@ body:
     attributes:
       label: 版本
       description: 知返版本（`VERSION.json` / Release 标签）或提交 SHA。
-      placeholder: 例如 v0.2-alpha.2 或 639fb5b8
+      placeholder: 例如 v0.1-alpha、v0.2-alpha.2 或提交 SHA
     validations:
       required: true
 
