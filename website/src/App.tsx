@@ -428,7 +428,12 @@ export default function App() {
                 rel="noreferrer"
                 className="inline-flex items-center gap-tight min-h-[44px] font-medium text-[var(--primary)] hover:underline"
               >
-                去 GitHub 下载 Windows 早期版 (v0.1-alpha) <ArrowUpRight size={15} aria-hidden />
+                <span>
+                  去 GitHub 下载 <span className="whitespace-nowrap">Windows 早期版</span>{" "}
+                  <span className="whitespace-nowrap">
+                    (v0.1-alpha) <ArrowUpRight size={15} aria-hidden className="inline align-[-2px]" />
+                  </span>
+                </span>
               </a>
             </div>
             <p className="mx-auto mt-stack mb-0 max-w-[60ch] text-[13px] heading-balance" style={{ color: "var(--ink-muted)" }}>
@@ -878,7 +883,7 @@ export default function App() {
                     1. 下载解压就能开
                   </span>
                   <span style={{ color: "var(--ink-secondary)" }}>
-                    打开 GitHub Releases 的最新版本，展开 <code className="text-[13px]">Assets</code> 下载 Windows 64 位 <code className="text-[13px]">.zip</code>，解压双击运行。会弹「未知发布者」提示（包还没签名），点「更多信息 → 仍要运行」；SHA256 校验值见 Release 说明。
+                    打开 GitHub Releases 的最新版本（当前是 <code className="text-[13px]">v0.1-alpha</code>），展开 <code className="text-[13px]">Assets</code> 下载 Windows 64 位 <code className="text-[13px]">.zip</code>，解压双击运行。会弹「未知发布者」提示（包还没签名），点「更多信息 → 仍要运行」；SHA256 校验值见 Release 说明。
                   </span>
                 </li>
                 <li className="flex flex-col gap-tight">
@@ -915,7 +920,7 @@ export default function App() {
                   rel="noreferrer"
                   className="cta-primary inline-flex items-center gap-tight min-h-[44px] px-group rounded-[12px] text-[15px] font-semibold"
                 >
-                  <span>去 GitHub Releases 下载 (v0.1-alpha)</span>
+                  <span>去 GitHub Releases 下载最新版</span>
                   <ArrowUpRight className="w-4 h-4 shrink-0" />
                 </a>
 
