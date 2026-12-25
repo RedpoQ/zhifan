@@ -42,11 +42,7 @@
 
 ## 一次学习会怎样进行
 
-<p align="center">
-  <img src="assets/workflow.svg" alt="学习流程：导入资料、打开学习单元、先写自己的理解、讲解与练习、隔天复习" width="760" />
-</p>
-
-下面两张截图来自当前主线本地运行的真实界面，使用仓库里的样例资料 `active-recall-mini.md`。
+两张截图来自当前主线本地运行的真实界面，使用仓库里的样例资料 `active-recall-mini.md`。
 
 ### 资料与学习单元
 
