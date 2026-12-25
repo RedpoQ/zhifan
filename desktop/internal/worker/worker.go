@@ -117,7 +117,7 @@ func envKey(entry string) string {
 	return strings.ToUpper(entry)
 }
 
-// PortablePythonDir is the interpreter directory a packaged build ships
+// PortablePythonDir is the interpreter directory a packaged build
 // writes into a portable package's backend.
 const PortablePythonDir = ".portable-python"
 
