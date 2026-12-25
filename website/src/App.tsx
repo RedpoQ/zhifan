@@ -175,7 +175,7 @@ const TRUST_PILLARS = [
     items: [
       "导入、阅读、记笔记、看历史和排复习都不联网、不花模型额度。",
       "Agent 讲解、互动图解和点评支持填自己的 API Key，也能接本地免 Key 模型（如 Ollama / LM Studio）；没配模型时直接提示，绝不瞎编。",
-      "现在公开可下的是 v0.1-alpha 早期版（支持文本型 PDF、DOCX、PPTX 和 Markdown；扫描图 PDF 需要先转文字）。",
+      "现在公开可下的是早期版（支持文本型 PDF、DOCX、PPTX 和 Markdown；扫描图 PDF 需要先转文字）。",
     ],
   },
 ] as const;
@@ -186,8 +186,8 @@ const FAQ_ITEMS = [
     a: "早期版免费下载、不用注册。不填 Key 也能导入资料、阅读、记笔记、自己练一遍和看历史；想要 Agent 陪你拆题、点评和画图，填常用 OpenAI 兼容 API Key 或连本机 Ollama / LM Studio 就行。没可用模型时会明明白白提示你。",
   },
   {
-    q: "上面展示的界面，和现在能下载的 v0.1-alpha 一样吗？",
-    a: "说实话，不完全一样。现在公开可下载的 v0.1-alpha 已经能跑通「导资料 → 拆单元 → 自己试答回看原文 → 错题复查」；本页示意的新版工作台、多轮 Agent 陪学和按需互动图解还在内测打磨。你可以先用下面的 1 页样例花 5 分钟感受下。",
+    q: "上面展示的界面，和现在能下载的版本一样吗？",
+    a: "说实话，不完全一样。现在公开可下载的早期版已经能跑通「导资料 → 拆单元 → 自己试答回看原文 → 错题复查」；本页示意的新版工作台、多轮 Agent 陪学和按需互动图解还在内测打磨。你可以先用下面的 1 页样例花 5 分钟感受下。",
   },
   {
     q: "我的教材和笔记会被传到网上吗？",
@@ -428,12 +428,8 @@ export default function App() {
                 rel="noreferrer"
                 className="inline-flex items-center gap-tight min-h-[44px] font-medium text-[var(--primary)] hover:underline"
               >
-                <span>
-                  去 GitHub 下载 <span className="whitespace-nowrap">Windows 早期版</span>{" "}
-                  <span className="whitespace-nowrap">
-                    (v0.1-alpha) <ArrowUpRight size={15} aria-hidden className="inline align-[-2px]" />
-                  </span>
-                </span>
+                <span className="whitespace-nowrap">去 GitHub 下载 Windows 早期版</span>
+                <ArrowUpRight size={15} aria-hidden className="shrink-0" />
               </a>
             </div>
             <p className="mx-auto mt-stack mb-0 max-w-[60ch] text-[13px] heading-balance" style={{ color: "var(--ink-muted)" }}>
@@ -883,7 +879,7 @@ export default function App() {
                     1. 下载解压就能开
                   </span>
                   <span style={{ color: "var(--ink-secondary)" }}>
-                    打开 GitHub Releases 的最新版本（当前是 <code className="text-[13px]">v0.1-alpha</code>），展开 <code className="text-[13px]">Assets</code> 下载 Windows 64 位 <code className="text-[13px]">.zip</code>，解压双击运行。会弹「未知发布者」提示（包还没签名），点「更多信息 → 仍要运行」；SHA256 校验值见 Release 说明。
+                    打开 GitHub Releases 的最新版本，展开 <code className="text-[13px]">Assets</code> 下载 Windows 64 位 <code className="text-[13px]">.zip</code>，解压双击运行。会弹「未知发布者」提示（包还没签名），点「更多信息 → 仍要运行」；SHA256 校验值见 Release 说明。
                   </span>
                 </li>
                 <li className="flex flex-col gap-tight">

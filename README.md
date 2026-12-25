@@ -28,7 +28,7 @@
 </p>
 
 > [!NOTE]
-> 当前版本处于 early alpha。界面、数据格式和桌面体验仍在持续开发。当前唯一公开安装包 `v0.1-alpha` 早于当前主线，界面以本页截图为准。
+> 当前版本处于 early alpha。界面、数据格式和桌面体验仍在持续开发。公开的 Windows 便携版早于当前主线，界面以本页截图为准。
 
 ## ✨ 它能帮你做什么
 
@@ -135,4 +135,4 @@ cd frontend && npm install && npm run dev
 | 当前限制与未完成部分 | [docs/LIMITS.md](docs/LIMITS.md) |
 | 参与贡献 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 安全与隐私 | [SECURITY.md](SECURITY.md) |
-| Windows 便携版（v0.1-alpha，早于当前主线） | [Releases](https://github.com/RedpoQ/zhifan/releases) |
+| Windows 便携版（早于当前主线） | [Releases](https://github.com/RedpoQ/zhifan/releases) |
