@@ -527,18 +527,6 @@ export function scheduleReviewNextCheck(
   )
 }
 
-export function listReviewSchedules(
-  options: { sessionId?: string; limit?: number; signal?: AbortSignal } = {},
-): Promise<ReviewSchedule[]> {
-  const query: Record<string, string> = {}
-  if (options.sessionId) query.sessionId = options.sessionId
-  if (options.limit !== undefined) query.limit = String(options.limit)
-  return request<{ schedules: ReviewSchedule[] }>('GET', '/api/review-schedules', {
-    ...(Object.keys(query).length ? { query } : {}),
-    signal: options.signal,
-  }).then((body) => body.schedules)
-}
-
 export function listTodayChecks(
   options: { limit?: number; signal?: AbortSignal } = {},
 ): Promise<TodayCheckItem[]> {

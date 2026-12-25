@@ -177,7 +177,7 @@ export function resetThreadReadSeedsForTests(): void {
 }
 
 /** Park the projection's slices for the readers that want them. */
-export function seedThreadReads(extras: StudyThreadEntryExtras): void {
+function seedThreadReads(extras: StudyThreadEntryExtras): void {
   if (!scope || scope.threadId !== extras.threadId) return
   scope.threads = {
     threads: extras.threads.threads,
