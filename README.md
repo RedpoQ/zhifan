@@ -2,13 +2,13 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/brand/zhifan-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="design/brand/zhifan-banner-light.svg" />
-    <img alt="知返 Zhifan" src="design/brand/zhifan-banner-light.svg" width="760" />
+    <img alt="知返 Zhifan" src="design/brand/zhifan-banner-light.svg" width="880" />
   </picture>
 </p>
 
 <p align="center">
-  <strong>把一份教材变成今天就能完成的学习任务。</strong><br>
-  导入教材或笔记，先自己试答一步，再按卡点获得讲解、练习和后续复习。
+  <strong>不替你答，先让你试一步，再按卡点讲解、按学习记录安排后续复习。</strong><br>
+  导入教材或笔记，把一份资料变成今天就能完成的学习任务。
 </p>
 
 <p align="center">
@@ -17,15 +17,14 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/%E6%9C%AC%E5%9C%B0%E4%BC%98%E5%85%88-%E6%95%B0%E6%8D%AE%E7%95%99%E5%9C%A8%E6%9C%AC%E6%9C%BA-2B4C7E?style=flat-square" alt="本地优先" />
-  <img src="https://img.shields.io/badge/%E5%85%8D%E6%B3%A8%E5%86%8C-%E5%BC%80%E7%AE%B1%E5%8D%B3%E7%94%A8-B3402D?style=flat-square" alt="免注册" />
-  <img src="https://img.shields.io/badge/%E6%A8%A1%E5%9E%8B%E5%8F%AF%E9%80%89-%E4%B8%8D%E5%A1%AB%E4%B9%9F%E8%83%BD%E7%94%A8-46505C?style=flat-square" alt="模型可选" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat-square" alt="AGPL-3.0-or-later license" /></a>
-  <a href="https://github.com/RedpoQ/zhifan/issues"><img src="https://img.shields.io/github/issues/RedpoQ/zhifan?style=flat-square" alt="Open issues" /></a>
+  <img src="https://img.shields.io/badge/%E6%9C%AC%E5%9C%B0%E4%BC%98%E5%85%88-%E6%95%B0%E6%8D%AE%E7%95%99%E5%9C%A8%E6%9C%AC%E6%9C%BA-2B4C7E?style=flat-square" alt="本地优先，数据留在本机" />
+  <img src="https://img.shields.io/badge/%E5%85%8D%E6%B3%A8%E5%86%8C-%E5%BC%80%E7%AE%B1%E5%8D%B3%E7%94%A8-2B4C7E?style=flat-square" alt="免注册，开箱即用" />
+  <img src="https://img.shields.io/badge/%E6%A8%A1%E5%9E%8B%E5%8F%AF%E9%80%89-%E4%B8%8D%E5%A1%AB%E4%B9%9F%E8%83%BD%E7%94%A8-2B4C7E?style=flat-square" alt="模型可选，不填也能用" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-2B4C7E?style=flat-square" alt="AGPL-3.0-or-later license" /></a>
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/walkthrough.gif" alt="知返界面操作演示：今天、资料、学习单元、练习、笔记" width="760" />
+  <img src="assets/screenshots/walkthrough.gif" alt="知返界面操作演示：今天、资料、学习单元、练习、笔记" width="880" />
 </p>
 
 > [!NOTE]
@@ -65,24 +64,50 @@
 > [!TIP]
 > 不想先安装也可以：产品网站上可以直接点开互动演示；样例资料只有 1 页，5 分钟能走完一轮。
 
+<details>
+<summary>从源码运行（命令）</summary>
+
+```bash
+git clone https://github.com/RedpoQ/zhifan.git
+cd zhifan
+python3.12 -m venv backend/.venv
+backend/.venv/bin/python -m pip install -e ./backend
+
+# 终端 A：后端 http://127.0.0.1:8010
+bash scripts/dev-backend.sh
+
+# 终端 B：前端 http://127.0.0.1:5173
+cd frontend && npm install && npm run dev
+```
+
+需要 Python 3.12 和 Node.js 24；桌面窗口还需要 Go 1.27.3、GTK 4 和 WebKitGTK 6。完整说明见 [docs/INSTALL.md](docs/INSTALL.md)。
+
+</details>
+
 ## 🧭 一次学习会怎样进行
 
 <p align="center">
-  <img src="assets/workflow.svg" alt="学习流程：导入资料 → 打开学习单元 → 先写自己的理解 → 讲解与练习 → 后续复习" width="760" />
+  <img src="assets/workflow.svg" alt="学习流程：导入资料 → 打开学习单元 → 先写自己的理解 → 讲解与练习 → 后续复习" width="880" />
 </p>
 
-下面两张截图来自当前主线本地运行的真实界面，使用仓库里的样例资料 `active-recall-mini.md`。
+下面三张截图来自当前主线本地运行的真实界面，使用仓库里的样例资料 `active-recall-mini.md`。
+
+### 今天：今天先做什么
+
+<p align="center">
+  <img src="assets/screenshots/today.png" alt="知返今天页" width="880" />
+</p>
 
 ### 资料与学习单元
 
 <p align="center">
-  <img src="assets/screenshots/learning-units.png" alt="知返资料与学习单元" width="760" />
+  <img src="assets/screenshots/learning-units.png" alt="知返资料与学习单元" width="880" />
 </p>
 
 ### 练习
 
 <p align="center">
-  <img src="assets/screenshots/practice.png" alt="知返练习页" width="760" />
+  <img src="assets/screenshots/practice.png" alt="知返练习页" width="880" />
 </p>
 
 ## 🔌 模型什么时候会被调用
