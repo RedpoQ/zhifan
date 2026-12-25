@@ -29,6 +29,8 @@
 
 > 当前版本处于 early alpha。界面、数据格式和桌面体验仍在持续开发。
 
+### 今天学习台
+
 <p align="center">
   <img src="docs/evidence/learning-ui-desktop/01-workspace.png" alt="知返今天学习台" width="760" />
 </p>
@@ -42,8 +44,12 @@
 - 记录笔记、学习历史和需要回看的内容
 - 根据已有学习记录安排后续复习
 
+### 学习地图预览
+
+下面两张图来自仓库中的产品设计资产，用来说明目标交互。当前 alpha 版本的实际界面以发布包和主线代码为准。
+
 <p align="center">
-  <img src="docs/design-assets/learning-map/p1-path-view/01-structure-view/screen.png" alt="知返学习地图" width="760" />
+  <img src="docs/design-assets/learning-map/p1-path-view/01-structure-view/screen.png" alt="知返学习地图预览" width="760" />
 </p>
 
 ## 一次学习会怎样进行
@@ -54,8 +60,10 @@
 4. 使用 AI 讲解、练习和反馈处理卡点。
 5. 之后回到复习队列，继续巩固薄弱内容。
 
+### 学习工作台预览
+
 <p align="center">
-  <img src="docs/design-assets/study-workbench/p1-active-learning-flow/01-answering-state/screen.png" alt="知返学习工作台" width="760" />
+  <img src="docs/design-assets/study-workbench/p1-active-learning-flow/01-answering-state/screen.png" alt="知返学习工作台预览" width="760" />
 </p>
 
 ## 下载并开始
