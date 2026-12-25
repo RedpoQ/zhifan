@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "zhifan-backend"
 version = "0.2.0-alpha.2"
-description = "Minimal FastAPI backend skeleton for Zhifan / Local Knowledge Studio."
+description = "知返 Zhifan 后端（FastAPI + SQLite）。"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

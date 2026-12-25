@@ -10,8 +10,8 @@ import (
 
 // Environment variables the host reads before it opens a window.
 const (
-	// envMode picks which frontend the window shows: "dev" (default) loads
-	// the Vite dev server, "release" serves the built frontend from disk.
+	// envMode picks which frontend the window shows: "dev" loads the Vite
+	// dev server; unset or "release" serves the built frontend from disk.
 	envMode = "ZHIFAN_HOST_MODE"
 	// envDevURL overrides the dev server URL.
 	envDevURL = "VITE_DEV_URL"
