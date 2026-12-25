@@ -36,7 +36,6 @@ vi.mock('@/lib/clients/release', async (importOriginal) => {
 })
 
 vi.mock('@/lib/api', () => ({
-  completeReviewTask: vi.fn(),
   generateLearningUnits: vi.fn(),
   generateQuestions: vi.fn(),
   getDocumentById: vi.fn(),
@@ -47,12 +46,9 @@ vi.mock('@/lib/api', () => ({
   getNextPracticeQuestion: vi.fn(),
   getQuestions: vi.fn(),
   getReviewTask: vi.fn(),
-  getReviewValidationQuestion: vi.fn(),
   getReviewTasks: vi.fn(),
   getWeaknessDetail: vi.fn(),
-  startReviewTask: vi.fn(),
   submitAnswer: vi.fn(),
-  submitReviewValidation: vi.fn(),
 }))
 
 const document: DocumentDetailResponse = {
@@ -125,16 +121,6 @@ function task(status: ReviewTaskResponse['status'] = 'pending'): ReviewTaskRespo
 const missingTask = '复习任务不存在'
 const completeFailure = '完成回看请求失败'
 
-// 验证相关 fixture 的关键字段：断言读这些变量，不再重复写死文案。
-const wrongMissingPoint = '缺少核心定义'
-const staleMissingPoint = '旧轮次仍缺少定义'
-const staleWrongExcerpt = '旧轮次的错误依据'
-const validatedExplanation = '本轮作答已覆盖核心定义和适用条件。'
-const validatedExcerpt = '验证后的原文依据'
-const failedExplanation = '需要同时说明定义和适用条件。'
-const failedMissingPoint = '仍缺少适用条件'
-const failedExcerpt = '失败验证后的原文依据'
-
 // 断言用的数据期望值：来自 fixture 与后端错误，不是界面文案。
 const oldQuestionFeedback = 'Question A 旧题反馈'
 const oldQuestionWeakness = 'Question A 旧薄弱点'
@@ -156,8 +142,6 @@ const withheldExplanation = '仅在提交后显示的解释'
 const answerEvidence = '本题依据'
 const queueRouteStub = '已有复习队列页面'
 const questionAAnswer = 'Question A 答案'
-
-const validationTaskStem = '什么是核心概念？'
 
 /** 练习题目录（`practiceQuestions`）里第 n 题的题干：断言读它，不重复写死格式。 */
 function practiceStem(index: number): string {
@@ -484,29 +468,6 @@ beforeEach(() => {
   vi.mocked(api.getWeaknessItems).mockResolvedValue({ documentId: 'doc-1', items: [], total: 0 })
   vi.mocked(api.getReviewTasks).mockResolvedValue({ documentId: 'doc-1', tasks: [task()], total: 1 })
   vi.mocked(api.getReviewTask).mockResolvedValue(task('in_progress'))
-  vi.mocked(api.startReviewTask).mockResolvedValue(task('in_progress'))
-  vi.mocked(api.completeReviewTask).mockResolvedValue(task('awaiting_validation'))
-  vi.mocked(api.getReviewValidationQuestion).mockResolvedValue({
-    reviewTaskId: 'review-1',
-    questionId: 'question-1',
-    learningUnitId: 'lu-1',
-    type: 'concept_recall',
-    interactionMode: 'text',
-    stem: '什么是核心概念？',
-    options: [],
-    difficulty: 'basic',
-  })
-  vi.mocked(api.submitReviewValidation).mockResolvedValue({
-    reviewTaskId: 'review-1',
-    attemptId: 'attempt-validation-1',
-    result: 'correct',
-    missingPoints: [],
-    errorReason: '',
-    taskStatus: 'validated',
-    validationCount: 1,
-    validatedAt: '2026-07-21T00:03:00Z',
-    replayed: false,
-  })
   vi.mocked(api.getWeaknessDetail).mockResolvedValue({
     id: 'weakness-1',
     documentId: 'doc-1',
@@ -725,7 +686,6 @@ describe('ReviewTask queue', () => {
     await user.click(screen.getByRole('button', { name: '回看对应单元' }))
 
     // 停用的队列不再写库：点击只做一次普通单元跳转，不带 reviewTaskId。
-    expect(api.startReviewTask).not.toHaveBeenCalled()
     const location = await screen.findByTestId('location')
     expect(location).toHaveTextContent('/study/doc-1')
     expect(location).not.toHaveTextContent('reviewTaskId')
@@ -739,7 +699,6 @@ describe('ReviewTask queue', () => {
     await user.click(await screen.findByRole('button', { name: '回看对应单元' }))
 
     // reviewStatus 只是历史列：页面没有「开始复习」这个动作可调用。
-    expect(api.startReviewTask).not.toHaveBeenCalled()
     expect(await screen.findByTestId('location')).toHaveTextContent('/study/doc-1')
   })
 
@@ -778,7 +737,6 @@ describe('ReviewTask queue', () => {
     expect(screen.queryByText(/已掌握|永久掌握/)).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '回看对应单元' }))
-    expect(api.startReviewTask).not.toHaveBeenCalled()
     expect(await screen.findByTestId('location')).toHaveTextContent('/study/doc-1')
   })
 
@@ -793,8 +751,6 @@ describe('ReviewTask queue', () => {
     const location = await screen.findByTestId('location')
     expect(location).toHaveTextContent('/study/doc-1')
     expect(location).not.toHaveTextContent('mode=validation')
-    expect(api.startReviewTask).not.toHaveBeenCalled()
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
   it('renders empty and API error states', async () => {
@@ -815,14 +771,12 @@ describe('ReviewTask queue', () => {
 
   it('never writes when opening a weakness unit, even if the retired start would fail', async () => {
     const user = userEvent.setup()
-    vi.mocked(api.startReviewTask).mockRejectedValueOnce(new Error(startFailure))
     mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'pending')])
     renderQueue()
 
     await user.click(await screen.findByRole('button', { name: '回看对应单元' }))
 
     // 打开单元不依赖任何写接口，所以退役的失败路径不会把列表卡住。
-    expect(api.startReviewTask).not.toHaveBeenCalled()
     expect(screen.queryByText(startFailure)).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByTestId('location')).toHaveTextContent('/study/doc-1')
@@ -877,7 +831,6 @@ describe('ReviewTask learning-unit view', () => {
     // R1-005 阶段 1：reviewTaskId 深链只是历史只读，没有完成动作。
     expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull()
     expect(screen.queryByRole('button', { name: '完成本次回看' })).not.toBeInTheDocument()
-    expect(api.completeReviewTask).not.toHaveBeenCalled()
     expect(screen.getByTestId('location')).toHaveTextContent('/study/doc-1?reviewTaskId=review-1')
   })
 
@@ -897,8 +850,6 @@ describe('ReviewTask learning-unit view', () => {
     expect(
       screen.queryByRole('button', { name: /提交本轮验证|完成本次回看/ }),
     ).not.toBeInTheDocument()
-    expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
   it('treats a pending task with an earlier correct validation as historical', async () => {
@@ -944,12 +895,9 @@ describe('ReviewTask learning-unit view', () => {
     expect(globalThis.document.querySelector('[data-review-task-status="error"]')).toHaveTextContent(
       /旧学习内容不能继续执行/,
     )
-    expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
-    expect(api.completeReviewTask).not.toHaveBeenCalled()
   })
 
   it('never sends a completion request from the historical view', async () => {
-    vi.mocked(api.completeReviewTask).mockRejectedValueOnce(new Error(completeFailure))
     renderReviewWorkbench()
 
     await waitFor(() =>
@@ -957,351 +905,8 @@ describe('ReviewTask learning-unit view', () => {
     )
     // 完成按钮已被移除，因此退役的失败路径不可能被触发。
     expect(screen.queryByRole('button', { name: '完成本次回看' })).not.toBeInTheDocument()
-    expect(api.completeReviewTask).not.toHaveBeenCalled()
     expect(screen.queryByText(completeFailure)).not.toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent('/study/doc-1?reviewTaskId=review-1')
-  })
-})
-
-describe('ReviewTask validation view', () => {
-  it('shows an unknown validation as unobserved without claiming failure', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
-    vi.mocked(api.submitReviewValidation).mockResolvedValue({
-      reviewTaskId: 'review-1', attemptId: 'unknown-attempt', result: 'unknown',
-      missingPoints: [], errorReason: '', taskStatus: 'awaiting_validation',
-      validationCount: 1, validatedAt: '2026-07-21T00:03:00Z', replayed: false,
-    })
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    // 历史深链不重建验证流程：没有提交入口，也就不会产生「未知结果」面板。
-    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
-    expect(globalThis.document.querySelector('[data-validation-status="unknown"]')).toBeNull()
-    expect(globalThis.document.querySelector('[data-validation-status="failed"]')).toBeNull()
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-    // 反向断言：未知结果不得写成「任务已回到待复习」。
-    expect(screen.queryByText(/任务已回到待复习/)).not.toBeInTheDocument()
-  })
-
-  it('loads the historical unit without restoring the safe validation question', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: validationTaskStem })).not.toBeInTheDocument()
-    expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-    expect(api.getQuestions).not.toHaveBeenCalled()
-    expect(api.generateQuestions).not.toHaveBeenCalled()
-    expect(globalThis.document.querySelector('a[href="/weakness/document/doc-1"]')).not.toBeNull()
-  })
-
-  it('renders an evidence validation as a historical unit instead of an input', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
-    vi.mocked(api.getReviewValidationQuestion).mockResolvedValue({
-      reviewTaskId: 'review-1',
-      questionId: 'question-evidence-1',
-      learningUnitId: 'lu-1',
-      type: 'evidence_tracing',
-      interactionMode: 'text',
-      stem: '请选择最能支持结论的原文依据：主动回忆要求独立作答。',
-      options: [],
-      difficulty: 'L3',
-    })
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    // 验证题根本不加载：既没有文本输入，也不会渲染依据选项提示。
-    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
-    expect(screen.queryByText('这是相近但不能直接支持结论的干扰依据')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /依据 A/ })).not.toBeInTheDocument()
-    expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
-  })
-
-  it('does not turn a persisted judgment into a text input', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
-    vi.mocked(api.getReviewValidationQuestion).mockResolvedValue({
-      reviewTaskId: 'review-1',
-      questionId: 'question-safe-judgment',
-      learningUnitId: 'lu-1',
-      type: 'judgment',
-      interactionMode: 'text',
-      stem: '核心概念需要结合适用条件理解。这个说法是否正确？',
-      options: [],
-      difficulty: 'L1',
-    })
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '正确' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '错误' })).not.toBeInTheDocument()
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-  })
-
-  it('shows a wrong result as still needing review', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
-    vi.mocked(api.submitReviewValidation).mockResolvedValue({
-      reviewTaskId: 'review-1',
-      attemptId: 'attempt-validation-wrong',
-      result: 'wrong',
-      missingPoints: ['缺少核心定义'],
-      errorReason: '答案未覆盖关键点',
-      taskStatus: 'pending',
-      validationCount: 1,
-      validatedAt: '2026-07-21T00:03:00Z',
-      replayed: false,
-    })
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    // 历史记录的原因可以展示，但不得出现「验证失败 / 仍需复习」的当前结论。
-    expect(
-      screen.getByText(new RegExp(`当时记录的原因：${wrongMissingPoint}`)),
-    ).toBeInTheDocument()
-    expect(screen.queryByText(/仍需复习/)).not.toBeInTheDocument()
-    expect(globalThis.document.querySelector('[data-validation-status="failed"]')).toBeNull()
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-  })
-
-  it('does not surface a contradictory replay as a current result', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
-    vi.mocked(api.submitReviewValidation).mockResolvedValue({
-      reviewTaskId: 'review-1',
-      attemptId: 'attempt-old-wrong',
-      result: 'wrong',
-      missingPoints: ['旧轮次仍缺少定义'],
-      errorReason: '旧轮次答案错误',
-      taskStatus: 'validated',
-      validationCount: 1,
-      validatedAt: '2026-07-21T00:03:00Z',
-      replayed: true,
-    })
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    expect(globalThis.document.querySelector('[data-validation-status="stale_round"]')).toBeNull()
-    expect(screen.queryByText(/历史结果不会覆盖当前任务/)).not.toBeInTheDocument()
-    expect(screen.queryByText(staleMissingPoint)).not.toBeInTheDocument()
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-  })
-
-  it('shows a committed historical replay without fetching or reactivating its task', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValueOnce(task('awaiting_validation'))
-    vi.mocked(api.submitReviewValidation).mockResolvedValue({
-      reviewTaskId: 'review-1',
-      attemptId: 'attempt-before-reprocess',
-      result: 'correct',
-      missingPoints: [],
-      errorReason: '',
-      taskStatus: 'validated',
-      validationCount: 1,
-      validatedAt: '2026-07-21T00:03:00Z',
-      replayed: true,
-      historical: true,
-    })
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    // 深链没有提交动作，所以不会重新取任务，也不会出现「已通过」结果卡。
-    expect(globalThis.document.querySelector('[data-validation-status="passed"]')).toBeNull()
-    expect(globalThis.document.querySelector('[data-validation-source]')).toBeNull()
-    expect(screen.queryByText(/旧任务不会恢复为当前任务/)).not.toBeInTheDocument()
-    expect(api.getReviewTask).toHaveBeenCalledTimes(1)
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-  })
-
-  it('does not present an old correct replay as the current result after the task reopens', async () => {
-    const reopenedTask = {
-      ...task('pending'),
-      sourceAttemptId: 'attempt-new-wrong',
-      validationAttemptId: 'attempt-old-correct',
-      validationCount: 1,
-      validationResult: 'correct' as const,
-      validatedAt: '2026-07-21T00:03:00Z',
-    }
-    vi.mocked(api.getReviewTask).mockResolvedValue(reopenedTask)
-    vi.mocked(api.submitReviewValidation).mockResolvedValue({
-      reviewTaskId: 'review-1',
-      attemptId: 'attempt-old-correct',
-      result: 'correct',
-      missingPoints: [],
-      errorReason: '',
-      taskStatus: 'validated',
-      validationCount: 1,
-      validatedAt: '2026-07-21T00:03:00Z',
-      replayed: true,
-    })
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    expect(globalThis.document.querySelector('[data-validation-status="stale_round"]')).toBeNull()
-    expect(globalThis.document.querySelector('[data-validation-status="passed"]')).toBeNull()
-    expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).toHaveAttribute(
-      'data-task-status',
-      'pending',
-    )
-    expect(api.getReviewTask).toHaveBeenCalledTimes(1)
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-  })
-
-  it('keeps an unknown historical status verbatim instead of the pending copy', async () => {
-    const unexpectedTask = {
-      ...task('pending'),
-      status: 'archived',
-    } as unknown as ReviewTaskResponse
-    vi.mocked(api.getReviewTask).mockResolvedValue(unexpectedTask)
-    vi.mocked(api.submitReviewValidation).mockResolvedValue({
-      reviewTaskId: 'review-1',
-      attemptId: 'attempt-replayed',
-      result: 'unknown',
-      missingPoints: [],
-      errorReason: '',
-      taskStatus: 'pending',
-      validationCount: 1,
-      validatedAt: '2026-07-21T00:03:00Z',
-      replayed: true,
-    })
-    renderReviewWorkbench()
-
-    const historical = await waitFor(() => {
-      const view = globalThis.document.querySelector('[data-review-view-status="historical"]')
-      expect(view).not.toBeNull()
-      return view as HTMLElement
-    })
-    // 未知状态原样冻结，不套用「待复习」的旧文案。
-    expect(historical).toHaveAttribute('data-task-status', 'archived')
-    expect(historical).toHaveTextContent('archived')
-    expect(screen.queryByText(/当前任务仍需复习/)).not.toBeInTheDocument()
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-  })
-
-  it('treats an old failed replay as historical when newer failure evidence exists', async () => {
-    const newerFailure = {
-      ...task('pending'),
-      sourceAttemptId: 'attempt-new-ordinary-wrong',
-      validationAttemptId: 'attempt-old-validation-wrong',
-      validationCount: 1,
-      validationResult: 'wrong' as const,
-      validatedAt: '2026-07-21T00:03:00Z',
-    }
-    vi.mocked(api.getReviewTask).mockResolvedValue(newerFailure)
-    vi.mocked(api.submitReviewValidation).mockResolvedValue({
-      reviewTaskId: 'review-1',
-      attemptId: 'attempt-old-validation-wrong',
-      result: 'wrong',
-      missingPoints: ['旧轮次的错误依据'],
-      errorReason: '旧轮次错误',
-      taskStatus: 'pending',
-      validationCount: 1,
-      validatedAt: '2026-07-21T00:03:00Z',
-      replayed: true,
-    })
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    expect(globalThis.document.querySelector('[data-validation-status="stale_round"]')).toBeNull()
-    expect(screen.queryByText(/历史结果不会覆盖当前任务/)).not.toBeInTheDocument()
-    expect(screen.queryByText(staleWrongExcerpt)).not.toBeInTheDocument()
-    expect(api.getReviewTask).toHaveBeenCalledTimes(1)
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-  })
-
-  it('keeps the page and input around when the validation API fails', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
-    vi.mocked(api.submitReviewValidation).mockRejectedValueOnce(new Error('保存验证失败'))
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    // 没有验证表单，也就没有会丢失的输入；页面停留在同一条历史深链上。
-    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
-    expect(screen.queryByText('保存验证失败')).not.toBeInTheDocument()
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-    expect(screen.getByTestId('location')).toHaveTextContent('reviewTaskId=review-1')
-  })
-
-  it('never reuses a validation key because no validation request is sent', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
-    vi.mocked(api.submitReviewValidation).mockRejectedValue(new Error('网络结果未知'))
-    renderReviewWorkbench()
-
-    await waitFor(() =>
-      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
-    )
-    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: /提交本轮验证|完成本次回看/ }),
-    ).not.toBeInTheDocument()
-    expect(api.submitReviewValidation).not.toHaveBeenCalled()
-  })
-
-  it('restores a persisted validated result only as frozen history', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValue(task('validated'))
-    renderReviewWorkbench()
-
-    const historical = await waitFor(() => {
-      const view = globalThis.document.querySelector('[data-review-view-status="historical"]')
-      expect(view).not.toBeNull()
-      return view as HTMLElement
-    })
-    expect(historical).toHaveAttribute('data-task-status', 'validated')
-    // 已保存的验证解释与原文出处不再作为当前结果展示。
-    expect(globalThis.document.querySelector('[data-validation-status="passed"]')).toBeNull()
-    expect(screen.queryByText(validatedExplanation)).not.toBeInTheDocument()
-    expect(screen.queryByText(validatedExcerpt)).not.toBeInTheDocument()
-    expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
-  })
-
-  it('restores a failed validation as frozen history without its feedback', async () => {
-    vi.mocked(api.getReviewTask).mockResolvedValue({
-      ...task('pending'),
-      validationAttemptId: 'attempt-validation-wrong',
-      validationCount: 1,
-      validationResult: 'wrong',
-      validatedAt: '2026-07-21T00:03:00Z',
-      validationFeedback: {
-        result: 'wrong',
-        missingPoints: ['仍缺少适用条件'],
-        errorReason: '定义不完整',
-        explanation: '需要同时说明定义和适用条件。',
-        sourceRefs: [{ page: 1, excerpt: '失败验证后的原文依据', chunkId: 'validation-chunk-2' }],
-        createdAt: '2026-07-21T00:03:00Z',
-      },
-    })
-    renderReviewWorkbench()
-
-    const historical = await waitFor(() => {
-      const view = globalThis.document.querySelector('[data-review-view-status="historical"]')
-      expect(view).not.toBeNull()
-      return view as HTMLElement
-    })
-    expect(historical).toHaveAttribute('data-task-status', 'pending')
-    expect(globalThis.document.querySelector('[data-validation-status="failed"]')).toBeNull()
-    expect(screen.queryByText(failedExplanation)).not.toBeInTheDocument()
-    expect(screen.queryByText(failedMissingPoint)).not.toBeInTheDocument()
-    expect(screen.queryByText(failedExcerpt)).not.toBeInTheDocument()
-    expect(screen.queryByText(/重新开始下一轮复习/)).not.toBeInTheDocument()
   })
 })
 

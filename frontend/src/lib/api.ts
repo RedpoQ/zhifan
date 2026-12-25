@@ -34,8 +34,6 @@ import type {
   ReprocessDocumentResponse,
   ReviewTaskListResponse,
   ReviewTaskResponse,
-  ReviewValidationQuestion,
-  ReviewValidationResponse,
   TeachingOutlineResponse,
   UnitsPolicyResponse,
   UploadDocumentResponse,
@@ -670,82 +668,6 @@ export async function getReviewTask(reviewTaskId: string): Promise<ReviewTaskRes
   }
 
   return parseJson<ReviewTaskResponse>(response)
-}
-
-async function updateReviewTask(
-  reviewTaskId: string,
-  action: 'start' | 'complete',
-): Promise<ReviewTaskResponse> {
-  const response = await getTransport().send({
-    method: 'POST',
-    path: `/api/review-tasks/${reviewTaskId}/${action}`,
-  })
-
-  if (!isSuccess(response.status)) {
-    const errorInfo = readErrorCode(response)
-    throw createApiError(
-      errorInfo.code,
-      REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
-        errorInfo.message ??
-        '更新复习任务失败',
-    )
-  }
-
-  return parseJson<ReviewTaskResponse>(response)
-}
-
-export function startReviewTask(reviewTaskId: string): Promise<ReviewTaskResponse> {
-  return updateReviewTask(reviewTaskId, 'start')
-}
-
-export function completeReviewTask(reviewTaskId: string): Promise<ReviewTaskResponse> {
-  return updateReviewTask(reviewTaskId, 'complete')
-}
-
-export async function getReviewValidationQuestion(
-  reviewTaskId: string,
-): Promise<ReviewValidationQuestion> {
-  const response = await getTransport().send({
-    method: 'GET',
-    path: `/api/review-tasks/${reviewTaskId}/validation-question`,
-  })
-  if (!isSuccess(response.status)) {
-    const errorInfo = readErrorCode(response)
-    throw createApiError(
-      errorInfo.code,
-      REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
-        errorInfo.message ??
-        '获取验证题失败',
-    )
-  }
-  return parseJson<ReviewValidationQuestion>(response)
-}
-
-export async function submitReviewValidation(
-  reviewTaskId: string,
-  answer: string,
-  answerPayload: AnswerPayload | undefined,
-  idempotencyKey: string,
-): Promise<ReviewValidationResponse> {
-  const response = await getTransport().send({
-    method: 'POST',
-    path: `/api/review-tasks/${reviewTaskId}/validate`,
-    json: {
-      answer: answer.trim(),
-      ...(answerPayload ? { answerPayload } : {}),
-      idempotencyKey,
-    },
-  })
-  if (!isSuccess(response.status)) {
-    const errorInfo = readErrorCode(response)
-    throw createApiError(
-      errorInfo.code,
-      REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
-        errorInfo.message ??
-        '提交复习验证失败',
-    )
-  }
-  return parseJson<ReviewValidationResponse>(response)
 }
 
 export async function getWeaknessDetail(

@@ -15,7 +15,6 @@ import type {
 import { StudyWorkbenchPage } from '@/pages/StudyWorkbenchPage'
 
 vi.mock('@/lib/api', () => ({
-  completeReviewTask: vi.fn(),
   generateLearningUnits: vi.fn(),
   generateQuestions: vi.fn(),
   getDocumentById: vi.fn(),
@@ -23,13 +22,10 @@ vi.mock('@/lib/api', () => ({
   getNextPracticeQuestion: vi.fn(),
   getQuestions: vi.fn(),
   getReviewTask: vi.fn(),
-  getReviewValidationQuestion: vi.fn(),
   getReviewTasks: vi.fn(),
   getWeaknessDetail: vi.fn(),
   getWeaknessItems: vi.fn(),
-  startReviewTask: vi.fn(),
   submitAnswer: vi.fn(),
-  submitReviewValidation: vi.fn(),
 }))
 
 const document: DocumentDetailResponse = {
@@ -151,16 +147,6 @@ function renderReviewWorkbench() {
     total: 1,
   })
   vi.mocked(api.getReviewTask).mockResolvedValue(reviewTask('awaiting_validation'))
-  vi.mocked(api.getReviewValidationQuestion).mockResolvedValue({
-    reviewTaskId: 'review-1',
-    questionId: 'question-1',
-    learningUnitId: activeUnit.id,
-    type: 'multiple_choice',
-    interactionMode: 'text',
-    stem: '什么是核心概念？',
-    options: [],
-    difficulty: 'L1',
-  })
 
   return render(
     <MemoryRouter initialEntries={[{ pathname: '/study/doc-1', search: '?reviewTaskId=review-1' }]}>
@@ -193,8 +179,6 @@ beforeEach(() => {
   vi.mocked(api.getWeaknessItems).mockResolvedValue({ documentId: 'doc-1', items: [], total: 0 })
   vi.mocked(api.getReviewTasks).mockResolvedValue({ documentId: 'doc-1', tasks: [], total: 0 })
   vi.mocked(api.getReviewTask).mockResolvedValue(reviewTask('in_progress'))
-  vi.mocked(api.startReviewTask).mockResolvedValue(reviewTask('in_progress'))
-  vi.mocked(api.completeReviewTask).mockResolvedValue(reviewTask('awaiting_validation'))
 })
 
 /** 工作台的状态锚点：属性都由页面已有状态派生，断言不再依赖逐字文案。 */
