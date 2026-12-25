@@ -211,15 +211,6 @@ export type TodayCheckItem = {
   capabilityConclusion: null
 }
 
-export type ReviewSessionTransition = 'already_open' | 'already_closed' | 'applied' | 'already_applied'
-
-export type ReviewTeachingSegmentResult = {
-  status: ReviewSessionTransition
-  segment: ReviewTeachingSegment
-  /** Present when closing: the same session, activity and records to resume. */
-  session?: ReviewSession
-}
-
 export type LegacyReviewItem = {
   source: LegacyReviewShape
   identity: {
@@ -281,11 +272,6 @@ export const LEGACY_REVIEW_STATUS_LABELS: Record<LegacyReviewStatus, string> = {
   in_progress: '复习中',
   awaiting_validation: '等待再次验证',
   validated: '本轮验证通过',
-}
-
-export const LEGACY_REVIEW_SHAPE_LABELS: Record<LegacyReviewShape, string> = {
-  legacy_weakness: '旧弱点复习',
-  legacy_recall: '旧自主回忆复习',
 }
 
 const ERROR_CODES = new Set([
@@ -517,37 +503,6 @@ export function recordReviewFeedback(
   )
 }
 
-export function openReviewTeachingSegment(
-  sessionId: string,
-  input: {
-    reason: string
-    artifactKind?: ReviewTeachingArtifactKind
-    artifactId?: string
-    draftRef?: string
-    dedupeKey?: string
-  },
-  signal?: AbortSignal,
-): Promise<ReviewTeachingSegmentResult> {
-  return request(
-    'POST',
-    `/api/review-sessions/${encodeURIComponent(sessionId)}/teaching-segments`,
-    { json: input, signal },
-  )
-}
-
-export function closeReviewTeachingSegment(
-  sessionId: string,
-  segmentId: string,
-  endedAt?: string,
-  signal?: AbortSignal,
-): Promise<ReviewTeachingSegmentResult> {
-  return request(
-    'POST',
-    `/api/review-sessions/${encodeURIComponent(sessionId)}/teaching-segments/${encodeURIComponent(segmentId)}/close`,
-    { json: endedAt ? { endedAt } : {}, signal },
-  )
-}
-
 export function getReviewNextSuggestion(
   sessionId: string,
   dueAt?: string,
@@ -595,22 +550,6 @@ export function listTodayChecks(
   }).then((body) => body.items)
 }
 
-export function updateReviewSchedule(
-  scheduleId: string,
-  input: {
-    state: ReviewScheduleState
-    expectedRevision: number
-    dueAt?: string
-    reason?: string
-  },
-  signal?: AbortSignal,
-): Promise<ReviewSchedule> {
-  return request('POST', `/api/review-schedules/${encodeURIComponent(scheduleId)}`, {
-    json: input,
-    signal,
-  })
-}
-
 export function deferReviewCheck(
   scheduleId: string,
   input: { expectedRevision: number; dueAt?: string; reason?: string },
@@ -643,15 +582,4 @@ export function listLegacyReviewTasks(
     ...(Object.keys(query).length ? { query } : {}),
     signal: options.signal,
   })
-}
-
-export function getLegacyReviewTask(
-  reviewTaskId: string,
-  signal?: AbortSignal,
-): Promise<LegacyReviewItem> {
-  return request<LegacyReviewItem>(
-    'GET',
-    `/api/review/legacy-tasks/${encodeURIComponent(reviewTaskId)}`,
-    { signal },
-  )
 }

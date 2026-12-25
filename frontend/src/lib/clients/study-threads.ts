@@ -1008,7 +1008,6 @@ export async function openUnitThread(
   const data = { threadId, threadRevision, bundle }
   bootstrapEntries.set(key, { data, fetchedAt: now, lastUsedAt: now, inFlight: null, generation: 0 })
   pruneEntries(bootstrapEntries, now, key)
-  notifyBootstrap(threadId, data)
   return result
 }
 
@@ -1034,7 +1033,6 @@ export const STUDY_THREAD_BOOTSTRAP_CACHE_MAX_ENTRIES = 32
 let threadWriteEpoch = 0
 const bootstrapEntries = new Map<string, BootstrapEntry>()
 const extrasEntries = new Map<string, ExtrasEntry>()
-const bootstrapListeners = new Map<string, Set<(bootstrap: StudyThreadBootstrap) => void>>()
 
 function bootstrapKey(threadId: string, checkpointLimit?: number): string {
   const checkpoint = checkpointLimit === undefined ? '' : String(checkpointLimit)
@@ -1138,12 +1136,6 @@ function normalizeExtras(raw: Record<string, unknown>): StudyThreadEntryExtras {
   }
 }
 
-function notifyBootstrap(threadId: string, bootstrap: StudyThreadBootstrap): void {
-  const listeners = bootstrapListeners.get(threadId)
-  if (!listeners) return
-  for (const listener of listeners) listener(bootstrap)
-}
-
 export function peekStudyThreadBootstrap(
   threadId: string,
   checkpointLimit?: number,
@@ -1181,21 +1173,6 @@ export function reuseStudyThreadBootstrap(
   return null
 }
 
-export function subscribeStudyThreadBootstrap(
-  threadId: string,
-  listener: (bootstrap: StudyThreadBootstrap) => void,
-): () => void {
-  const listeners = bootstrapListeners.get(threadId) ?? new Set<(bootstrap: StudyThreadBootstrap) => void>()
-  listeners.add(listener)
-  bootstrapListeners.set(threadId, listeners)
-  return () => {
-    const current = bootstrapListeners.get(threadId)
-    if (!current) return
-    current.delete(listener)
-    if (current.size === 0) bootstrapListeners.delete(threadId)
-  }
-}
-
 export function invalidateStudyThreadBootstrap(threadId: string): void {
   threadWriteEpoch += 1
   invalidateEntryExtras(threadId)
@@ -1224,7 +1201,6 @@ function invalidateEntryExtras(threadId: string): void {
 export function resetStudyThreadBootstrapForTests(): void {
   bootstrapEntries.clear()
   extrasEntries.clear()
-  bootstrapListeners.clear()
 }
 
 function afterThreadWrite<T>(threadId: string, promise: Promise<T>): Promise<T> {
@@ -1284,7 +1260,6 @@ export function getStudyThreadBootstrap(
         entry.lastUsedAt = completedAt
         pruneEntries(bootstrapEntries, completedAt, key)
         seedExplainerMiss(bootstrap, raw.explainerMiss)
-        notifyBootstrap(threadId, bootstrap)
       }
       return bootstrap
     })

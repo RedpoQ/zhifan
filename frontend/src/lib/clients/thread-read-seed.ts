@@ -208,12 +208,6 @@ export function dropThreadReadSeeds(threadId: string): void {
   scope.generation += 1
 }
 
-/** The bound scope's projection read, or `null` when nothing is bound. */
-export function entryExtrasForScope(threadId: string): Promise<StudyThreadEntryExtras> | null {
-  if (scope?.threadId !== threadId) return null
-  return scope.ensureExtras()
-}
-
 /**
  * Wait for the bound scope's projection, treating a failed read as "no seed".
  *

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { buildNowPlan, type NowPlanFacts } from '@/lib/coach/now-plan'
-import { EVIDENCE_RECOVERY_V1_STORAGE_KEY } from '@/lib/evidence-recovery-flag'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 
 const EMPTY_NEXT_ACTION_FACTS: NowPlanFacts = {
@@ -18,7 +17,6 @@ const EMPTY_NEXT_ACTION_FACTS: NowPlanFacts = {
 }
 
 afterEach(() => {
-  window.localStorage.removeItem(EVIDENCE_RECOVERY_V1_STORAGE_KEY)
   threadWorkbenchBridge.resetForTests()
 })
 

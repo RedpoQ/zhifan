@@ -40,10 +40,7 @@ def _valid_practice_context() -> dict[str, object]:
     }
 
 
-def test_central_workbench_practice_item_enabled_by_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+def test_central_workbench_practice_item_enabled_by_default() -> None:
     parsed = central_workbench(_valid_practice_context(), expected_thread_id="thread-1")
     assert parsed is not None
     assert parsed["practiceItem"] is not None
@@ -53,10 +50,7 @@ def test_central_workbench_practice_item_enabled_by_default(
     assert "当前中央没有可读取的工件" not in rendered
 
 
-def test_central_workbench_option_a_hides_stem_at_zero_attempts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+def test_central_workbench_option_a_hides_stem_at_zero_attempts() -> None:
     parsed = central_workbench(_valid_practice_context(), expected_thread_id="thread-1")
     assert parsed is not None
     assert parsed["practiceItem"]["itemId"] == "pack-item-1"
@@ -67,10 +61,7 @@ def test_central_workbench_option_a_hides_stem_at_zero_attempts(
     assert "二叉树中某个结点的左右子结点互换后" not in rendered
 
 
-def test_central_workbench_exposes_stem_after_first_attempt(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+def test_central_workbench_exposes_stem_after_first_attempt() -> None:
     ctx = _valid_practice_context()
     ctx["centralWorkbench"]["practiceItem"]["attemptCount"] = 1
     parsed = central_workbench(ctx, expected_thread_id="thread-1")
@@ -82,10 +73,7 @@ def test_central_workbench_exposes_stem_after_first_attempt(
     assert "精准复盘错因" in rendered
 
 
-def test_central_workbench_exposes_stem_when_reveal_requested(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+def test_central_workbench_exposes_stem_when_reveal_requested() -> None:
     ctx = _valid_practice_context()
     ctx["centralWorkbench"]["practiceItem"]["revealRequested"] = True
     parsed = central_workbench(ctx, expected_thread_id="thread-1")
@@ -110,11 +98,9 @@ def test_central_workbench_exposes_stem_when_reveal_requested(
     ],
 )
 def test_central_workbench_rejects_protected_answer_fields(
-    monkeypatch: pytest.MonkeyPatch,
     forbidden_key: str,
     forbidden_value: object,
 ) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
     ctx = _valid_practice_context()
     ctx["centralWorkbench"]["practiceItem"][forbidden_key] = forbidden_value
     with pytest.raises(HTTPException) as exc_info:
@@ -122,10 +108,7 @@ def test_central_workbench_rejects_protected_answer_fields(
     assert exc_info.value.status_code == 422
 
 
-def test_central_workbench_rejects_is_correct_inside_visible_options(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+def test_central_workbench_rejects_is_correct_inside_visible_options() -> None:
     ctx = _valid_practice_context()
     ctx["centralWorkbench"]["practiceItem"]["visibleOptions"][0]["isCorrect"] = False
     with pytest.raises(HTTPException) as exc_info:
@@ -133,16 +116,13 @@ def test_central_workbench_rejects_is_correct_inside_visible_options(
     assert exc_info.value.status_code == 422
 
 
-def test_derive_read_only_recovery_projection_is_enabled_by_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_derive_read_only_recovery_projection_is_enabled_by_default() -> None:
     empty_thread = {
         "title": "数据结构的二叉树",
         "problem_statement": "数据结构的二叉树",
         "checkpoint_summary": None,
         "next_action": None,
     }
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
     derived = derive_read_only_recovery_projection(
         empty_thread, unfinished_practice_item_id="item-2"
     )
@@ -152,10 +132,7 @@ def test_derive_read_only_recovery_projection_is_enabled_by_default(
     assert derived["targetTab"] == "challenge"
 
 
-def test_derive_read_only_recovery_projection_follows_fixed_priority(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+def test_derive_read_only_recovery_projection_follows_fixed_priority() -> None:
     thread = {
         "title": "线程标题",
         "problem_statement": "主问题陈述",
@@ -192,10 +169,7 @@ def test_derive_read_only_recovery_projection_follows_fixed_priority(
     assert "只有主问题陈述" in derive_read_only_recovery_projection(untitled)["nextAction"]
 
 
-def test_derive_read_only_recovery_projection_keeps_manual_values(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+def test_derive_read_only_recovery_projection_keeps_manual_values() -> None:
     manual_thread = {
         "title": "子网掩码课题",
         "problem_statement": "子网掩码怎么算",
@@ -225,10 +199,7 @@ def test_derive_read_only_recovery_projection_keeps_manual_values(
     assert "item-3" in half["nextAction"]
 
 
-def test_list_threads_derives_checkpoint_without_writing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+def test_list_threads_derives_checkpoint_without_writing(tmp_path: Path) -> None:
     db_path = tmp_path / "index" / "zhifan.sqlite3"
     database.init_database(db_path)
     created = study_thread_service.create_thread(
@@ -389,7 +360,6 @@ def test_coach_reveal_endpoint_is_enabled_by_default(
 
     from app.api.study_threads import router
 
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
     path = tmp_path / "index" / "zhifan.sqlite3"
     monkeypatch.setattr(database, "get_default_database_path", lambda: path)
     database.init_database(path)
@@ -496,7 +466,6 @@ def test_practice_pack_read_reports_no_exposure_for_untouched_items(
 def test_practice_pack_read_derives_coach_reveal_state_without_writing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
     path = tmp_path / "index" / "zhifan.sqlite3"
     monkeypatch.setattr(database, "get_default_database_path", lambda: path)
     database.init_database(path)
@@ -1334,10 +1303,7 @@ def test_retest_variant_retries_once_with_feedback_then_accepts(
     assert calls[1]["retry_feedback"]
 
 
-def test_central_workbench_hides_retest_variant_stem_at_zero_attempts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("ZHIFAN_EVIDENCE_RECOVERY_V1", raising=False)
+def test_central_workbench_hides_retest_variant_stem_at_zero_attempts() -> None:
     ctx = _valid_practice_context()
     ctx["centralWorkbench"]["practiceItem"] = {
         "itemId": "retest-variant-1-item-1",

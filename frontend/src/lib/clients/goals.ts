@@ -440,16 +440,6 @@ export function acceptPlan(
   })
 }
 
-export function listPlanTasks(
-  goalId: string,
-  revisionId: string,
-  signal?: AbortSignal,
-): Promise<{ planRevisionId: string; goalId: string; revisionNo: number | null; tasks: PlanTask[] }> {
-  return request('GET', `${goalPath(goalId)}/plans/${encodeURIComponent(revisionId)}/tasks`, {
-    signal,
-  })
-}
-
 export function updatePlanTask(
   goalId: string,
   taskId: string,

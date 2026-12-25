@@ -182,24 +182,6 @@ export type NoteBacklink = {
 
 export type NoteBacklinkList = { items: NoteBacklink[]; total: number }
 
-export type NoteLinkCandidates = {
-  label: string
-  candidates: { id: string; title: string; updatedAt: string }[]
-  count: number
-}
-
-export type DeleteNoteFolderResult = {
-  status: 'applied'
-  folder: NoteFolder
-  movedNoteCount: number
-}
-
-export type DeleteNoteTagResult = {
-  status: 'applied'
-  tagId: string
-  detachedNoteCount: number
-}
-
 export type NoteErrorDetails = {
   noteId?: string
   folderId?: string
@@ -501,37 +483,6 @@ export async function listNoteFolders(): Promise<NoteFolderList> {
   return request<NoteFolderList>({ method: 'GET', path: `${BASE}/folders` })
 }
 
-export async function createNoteFolder(input: {
-  name: string
-  parentId?: string | null
-  folderId?: string
-}): Promise<NoteFolder> {
-  return request<NoteFolder>({
-    method: 'POST',
-    path: `${BASE}/folders`,
-    json: {
-      name: input.name,
-      ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
-      ...(input.folderId !== undefined ? { folderId: input.folderId } : {}),
-    },
-  })
-}
-
-export async function renameNoteFolder(folderId: string, name: string): Promise<NoteFolder> {
-  return request<NoteFolder>({
-    method: 'PUT',
-    path: `${BASE}/folders/${encodeURIComponent(folderId)}`,
-    json: { name },
-  })
-}
-
-export async function deleteNoteFolder(folderId: string): Promise<DeleteNoteFolderResult> {
-  return request<DeleteNoteFolderResult>({
-    method: 'DELETE',
-    path: `${BASE}/folders/${encodeURIComponent(folderId)}`,
-  })
-}
-
 /**
  * 把笔记放进文件夹；`folderId = null` 是显式的“移到未整理”。
  * 这不是正文写入：不改 revision，也不需要 `expectedRevision`。
@@ -553,21 +504,6 @@ export async function moveNoteToFolder(
 
 export async function listNoteTags(): Promise<NoteTagList> {
   return request<NoteTagList>({ method: 'GET', path: `${BASE}/tags` })
-}
-
-export async function createNoteTag(name: string, tagId?: string): Promise<NoteTag> {
-  return request<NoteTag>({
-    method: 'POST',
-    path: `${BASE}/tags`,
-    json: { name, ...(tagId !== undefined ? { tagId } : {}) },
-  })
-}
-
-export async function deleteNoteTag(tagId: string): Promise<DeleteNoteTagResult> {
-  return request<DeleteNoteTagResult>({
-    method: 'DELETE',
-    path: `${BASE}/tags/${encodeURIComponent(tagId)}`,
-  })
 }
 
 /** 覆盖式设置标签集合；同样的集合重复提交是同一状态。 */
@@ -609,18 +545,6 @@ export async function listNoteBacklinks(noteId: string): Promise<NoteBacklinkLis
   return request<NoteBacklinkList>({
     method: 'GET',
     path: `${notePath(noteId)}/backlinks`,
-  })
-}
-
-/**
- * 重名消歧候选：返回**全部**同名笔记，而不是“最合适的一条”。
- * 由用户显式选择，避免静默连接到错的笔记（A17）。
- */
-export async function getNoteLinkCandidates(label: string): Promise<NoteLinkCandidates> {
-  return request<NoteLinkCandidates>({
-    method: 'GET',
-    path: `${BASE}/link-candidates`,
-    query: toQuery({ label }),
   })
 }
 

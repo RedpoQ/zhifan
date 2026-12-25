@@ -15,7 +15,7 @@
  *   （{@link EXPLAINER_SESSION_POLL_MS}），不发明「超时就当作失败」的判定：
  *   前端先判死正是 #149 R-02 要避免的「报错但后台仍在生成」。
  */
-import { ArtifactApiError, type UnitExplainerResponse } from '@/lib/clients/artifacts'
+import { ArtifactApiError } from '@/lib/clients/artifacts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 /** 一次生成尝试在存储里的状态。`idle` 只出现在「这个绑定没有任何尝试」时。 */
@@ -299,15 +299,4 @@ export async function pollExplainerSession(
       handlers.signal?.addEventListener('abort', onAbort, { once: true })
     })
   }
-}
-
-/**
- * 会话完成之后取正式讲解。
- *
- * 完成只说明「有一个 revision 落库了」，正文仍然从既有的讲解读接口拿，
- * 这里不复制解码与降级判定（那是 `decodeExplainerArtifact` 的所有权）。
- */
-export type ExplainerSessionResolution = {
-  session: ExplainerSession
-  explainer: UnitExplainerResponse
 }
