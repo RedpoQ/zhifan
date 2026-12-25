@@ -66,23 +66,6 @@ export interface UnitExplainerResponse {
   }
 }
 
-export type ArtifactRevisionSummary = {
-  revision: number
-  title: string
-  kind: ArtifactKind
-  rendererKind: string
-  schemaVersion: number
-  catalogVersion: number
-  createdAt: string
-  updatedAt: string
-}
-
-export type ArtifactRevisionList = {
-  artifactId: string
-  currentRevision: number
-  revisions: ArtifactRevisionSummary[]
-}
-
 export interface ArtifactSubmissionResult {
   status: 'applied' | 'already_applied'
   observation: Record<string, unknown>
@@ -194,63 +177,6 @@ export async function submitArtifactAnswer(
 
   if (response.status < 200 || response.status >= 300) throw readError(response)
   return parseJsonResponse<ArtifactSubmissionResult>(response, '提交')
-}
-
-export async function listArtifactRevisions(
-  artifactId: string,
-  signal?: AbortSignal,
-): Promise<ArtifactRevisionList> {
-  const response = await getTransport().send({
-    method: 'GET',
-    path: `${artifactPath(artifactId)}/revisions`,
-    ...(signal ? { signal } : {}),
-  })
-
-  if (response.status < 200 || response.status >= 300) throw readError(response)
-  return parseJsonResponse<ArtifactRevisionList>(response, '修订历史')
-}
-
-export async function editArtifactRevision(
-  artifactId: string,
-  input: {
-    expectedRevision: number
-    document: unknown
-    title?: string
-    raw?: string
-  },
-  signal?: AbortSignal,
-): Promise<ArtifactView> {
-  const response = await getTransport().send({
-    method: 'POST',
-    path: `${artifactPath(artifactId)}/revisions`,
-    json: {
-      expectedRevision: input.expectedRevision,
-      document: input.document,
-      ...(input.title === undefined ? {} : { title: input.title }),
-      ...(input.raw === undefined ? {} : { raw: input.raw }),
-    },
-    ...(signal ? { signal } : {}),
-  })
-
-  if (response.status < 200 || response.status >= 300) throw readError(response)
-  return parseJsonResponse<ArtifactView>(response, '保存新修订')
-}
-
-export async function restoreArtifactRevision(
-  artifactId: string,
-  sourceRevision: number,
-  expectedRevision: number,
-  signal?: AbortSignal,
-): Promise<ArtifactView> {
-  const response = await getTransport().send({
-    method: 'POST',
-    path: `${artifactPath(artifactId)}/revisions/${sourceRevision}/restore`,
-    json: { expectedRevision },
-    ...(signal ? { signal } : {}),
-  })
-
-  if (response.status < 200 || response.status >= 300) throw readError(response)
-  return parseJsonResponse<ArtifactView>(response, '恢复旧修订')
 }
 
 export async function listArtifactSubmissions(

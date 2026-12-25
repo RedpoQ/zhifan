@@ -427,28 +427,6 @@ export function recordReviewResponse(
   })
 }
 
-export type RecordReviewFeedbackInput = {
-  body: string
-  sourceType?: ReviewFeedbackSource
-  verdict?: ReviewFeedbackVerdict | null
-  modelRef?: string
-  producedAt?: string
-  dedupeKey?: string
-}
-
-export function recordReviewFeedback(
-  sessionId: string,
-  responseId: string,
-  input: RecordReviewFeedbackInput,
-  signal?: AbortSignal,
-): Promise<ReviewWriteResult<ReviewFeedback, 'feedback'>> {
-  return request(
-    'POST',
-    `/api/review-sessions/${encodeURIComponent(sessionId)}/responses/${encodeURIComponent(responseId)}/feedback`,
-    { json: input, signal },
-  )
-}
-
 export function getReviewNextSuggestion(
   sessionId: string,
   dueAt?: string,
@@ -482,26 +460,4 @@ export function listTodayChecks(
     ...(Object.keys(query).length ? { query } : {}),
     signal: options.signal,
   }).then((body) => body.items)
-}
-
-export function deferReviewCheck(
-  scheduleId: string,
-  input: { expectedRevision: number; dueAt?: string; reason?: string },
-  signal?: AbortSignal,
-): Promise<ReviewSchedule> {
-  return request('POST', `/api/review-schedules/${encodeURIComponent(scheduleId)}/defer`, {
-    json: input,
-    signal,
-  })
-}
-
-export function ignoreReviewCheck(
-  scheduleId: string,
-  input: { expectedRevision: number; reason?: string },
-  signal?: AbortSignal,
-): Promise<ReviewSchedule> {
-  return request('POST', `/api/review-schedules/${encodeURIComponent(scheduleId)}/ignore`, {
-    json: input,
-    signal,
-  })
 }

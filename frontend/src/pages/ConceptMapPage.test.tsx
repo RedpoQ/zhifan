@@ -9,7 +9,6 @@ import {
   previewConceptCandidates,
   type ConceptCandidate,
   type ConceptCandidateProjection,
-  type ConceptMapOverlays,
   type ConceptRelationCandidate,
   type LearningWorkspaceProjection,
 } from '@/lib/clients/study-threads'
@@ -115,7 +114,16 @@ const PROJECTION: ConceptCandidateProjection = {
   ],
 }
 
-const OVERLAYS: ConceptMapOverlays = {
+const OVERLAYS: {
+  projectionVersion: string
+  workspace: { id: string; revision: number }
+  stamp: string
+  readOnly: boolean
+  writesFormalFacts: boolean
+  limitations: string[]
+  objective: LearningWorkspaceProjection['objective']
+  concepts: LearningWorkspaceProjection['evidenceOverlays']
+} = {
   projectionVersion: 'concept_overlay_projection_v1',
   workspace: { id: 't-1', revision: 3 },
   stamp: 'sha256:overlay',

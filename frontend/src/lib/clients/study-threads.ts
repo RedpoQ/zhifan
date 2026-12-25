@@ -461,31 +461,6 @@ export type UpdateStudyThreadResult = {
   thread: StudyThread
 }
 
-export type AppendCheckpointNoteInput = {
-  confirmed: true
-  expectedRevision: number
-  appendMarkdown: string
-}
-
-export type AppendCheckpointInput = {
-  idempotencyKey: string
-  expectedThreadRevision: number
-  entryKind: CheckpointEntryKind
-  learnerQuote?: string | null
-  sourceRef?: StudyThreadSourceRef | null
-  evidenceQuote?: string | null
-  checkpointSummary?: string | null
-  nextAction?: string | null
-  note?: AppendCheckpointNoteInput | null
-}
-
-export type AppendCheckpointResult = {
-  status: WriteReceiptStatus
-  checkpoint: StudyThreadCheckpoint
-  thread: StudyThread
-  note: NoteRecord | null
-}
-
 export type ShelveQuestionInput = {
   idempotencyKey: string
   expectedThreadRevision: number
@@ -743,17 +718,6 @@ export type ConceptMapOverlayObjective = {
   contentText: string | null
   criterionAcceptedTexts: string[]
   basis: string
-}
-
-export type ConceptMapOverlays = {
-  projectionVersion: string
-  workspace: { id: string; revision: number }
-  stamp: string
-  readOnly: boolean
-  writesFormalFacts: boolean
-  limitations: string[]
-  objective: ConceptMapOverlayObjective
-  concepts: ConceptOverlay[]
 }
 
 export type LearningWorkspaceMounts = {
@@ -1360,28 +1324,6 @@ export function getStudyThreadSourceRecovery(
   })
 }
 
-export function getConceptCandidates(
-  threadId: string,
-  signal?: AbortSignal,
-): Promise<ConceptCandidateProjection> {
-  return request<ConceptCandidateProjection>({
-    method: 'GET',
-    path: `/api/study-threads/${encodeURIComponent(threadId)}/concept-candidates`,
-    signal,
-  })
-}
-
-export function getConceptMapOverlays(
-  threadId: string,
-  signal?: AbortSignal,
-): Promise<ConceptMapOverlays> {
-  return request<ConceptMapOverlays>({
-    method: 'GET',
-    path: `/api/study-threads/${encodeURIComponent(threadId)}/concept-map-overlays`,
-    signal,
-  })
-}
-
 export function getLearningWorkspaceProjection(
   threadId: string,
   options: { signal?: AbortSignal } = {},
@@ -1414,19 +1356,6 @@ export function updateStudyThread(
   return afterThreadWrite(threadId, request<UpdateStudyThreadResult>({
     method: 'PATCH',
     path: `/api/study-threads/${encodeURIComponent(threadId)}`,
-    json: input,
-    signal,
-  }))
-}
-
-export function appendThreadCheckpoint(
-  threadId: string,
-  input: AppendCheckpointInput,
-  signal?: AbortSignal,
-): Promise<AppendCheckpointResult> {
-  return afterThreadWrite(threadId, request<AppendCheckpointResult>({
-    method: 'POST',
-    path: `/api/study-threads/${encodeURIComponent(threadId)}/checkpoints`,
     json: input,
     signal,
   }))
@@ -1507,18 +1436,6 @@ export function submitThreadChallenge(
     json: input,
     signal,
   }))
-}
-
-export function getThreadChallengeSubmission(
-  threadId: string,
-  promptId: string,
-  signal?: AbortSignal,
-): Promise<StudyThreadSavedSubmission> {
-  return request<StudyThreadSavedSubmission>({
-    method: 'GET',
-    path: `/api/study-threads/${encodeURIComponent(threadId)}/challenges/${encodeURIComponent(promptId)}`,
-    signal,
-  })
 }
 
 /**
