@@ -5,19 +5,14 @@ Runs the official dev loop of the desktop host: `go tool mygo dev`.
 
 .DESCRIPTION
 One command, and nothing here rebuilds or restarts anything itself: `go tool
-mygo dev` owns that loop (docs/../cli.md "mygo dev"). It writes the TypeScript
-client, runs `devCommand` from `desktop/mygo.json` (Vite), waits for `devUrl`,
-builds the development app and launches it. A change to the Go code, `mygo.json`
-or the icon rebuilds and relaunches it; frontend changes are the Vite dev
-server's to handle, so the page updates without a reload.
+mygo dev` owns that loop. It writes the TypeScript client, runs `devCommand`
+from `desktop/mygo.json` (Vite), waits for `devUrl`, builds the development app
+and launches it. A change to the Go code, `mygo.json` or the icon rebuilds and
+relaunches it; frontend changes are the Vite dev server's to handle, so the page
+updates without a reload.
 
-Measured on this machine (Windows amd64 app, Vite in WSL), upper bounds:
-
-    frontend change -> page shows it     110-129 ms   (same page, no reload)
-    Go change       -> window back       2.9-3.1 s     (rebuild 1.9-2.0 s + page ready 0.7 s)
-
-The Go toolchain lives in WSL, so this runs the loop there and passes your
-terminal through: `r` rebuilds, `c` clears, `q` quits, as the CLI documents.
+The loop runs inside WSL and passes your terminal through: `r` rebuilds, `c`
+clears, `q` quits, as the CLI documents.
 
 .PARAMETER SkipDevServer
 Do not start `devCommand` (passed as `-skip-dev-command`), for when a Vite dev
@@ -67,8 +62,7 @@ if ($SkipDevServer) { $flags += '-skip-dev-command' }
 if ($Background) { $flags += '-background' }
 if ($Lang -ne '') { $flags += @('-lang', $Lang) }
 
-# A login shell is what finds `go`: the toolchain lives in ~/.local/bin, which
-# the profile puts on PATH.
+# A login shell is what finds `go` on the user's PATH.
 # The dev loop is the one place the host must not treat itself as a packaged
 # build: it waits for Vite instead of serving the embedded frontend, and it does
 # not autostart a backend the dev script already hosts.

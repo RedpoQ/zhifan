@@ -23,7 +23,7 @@ body:
     attributes:
       label: 平台
       description: 操作系统版本与架构，以及运行方式（便携包、安装版、本机开发窗口或浏览器开发模式）。
-      placeholder: 例如 Windows 11 x64 便携包 / Omarchy Linux 本机 go tool mygo dev
+      placeholder: 例如 Windows 11 x64 便携包 / Linux 从源码运行
     validations:
       required: true
 

@@ -183,8 +183,8 @@ CONVERGENCE_DISABLED_MODULES: tuple[str, ...] = (
     "tool-todo",
     "tool-goal",
     "workspace-dependencies",
-    # not a tool, but it would inject the checkout's AGENTS.md into the prompt
-    # and send it to the provider; the product owns its own system prompt.
+    # not a tool, but it would inject the checkout's agent instructions into the
+    # prompt and send it to the provider; the product owns its own system prompt.
     "agent-instructions",
 )
 REVIEWED_SAFE_MODULE_IDS = REVIEWED_ENABLED_MODULE_IDS - frozenset(

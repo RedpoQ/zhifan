@@ -16,8 +16,7 @@ build/
 __pycache__/
 *.pyc
 .venv/
-# 不带尾斜杠的一条：`.venv/` 只匹配目录，匹配不到 worktree 里指向仓库外的
-# `backend/.venv` 软链；不补这条，`git add -A` 会把一条绝对路径符号链接提交进去。
+# 不带尾斜杠的一条：`.venv/` 只匹配目录，匹配不到 `backend/.venv` 这种软链。
 .venv
 venv/
 .pytest_cache/
@@ -27,9 +26,9 @@ data/documents/*
 data/index/*
 data/wrong_questions/*
 data/diagnostics/
-# Agent runtime assembly artifacts (convergence patch, per-run homes) are written at runtime.
+# Agent runtime assembly artifacts (per-run homes) are written at runtime.
 data/agent-runtime/
-# Prepared DSH candidate runtimes; large, machine-local.
+# Prepared DSH candidate runtimes; large and machine-local.
 data/dsh-runtime/
 !data/documents/.gitkeep
 !data/index/.gitkeep
@@ -66,7 +65,7 @@ yarn.lock
 # python package metadata
 *.egg-info/
 
-# local logs and agent decision trails
+# local logs and scratch output
 .logs/
 /.audit/
 

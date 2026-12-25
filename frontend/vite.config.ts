@@ -39,10 +39,10 @@ const versionManifest = loadVersionManifest()
 /**
  * 发布产物的窗口级 CSP。
  *
- * 用户裁决（#658，2026-12-09）：MyGo 宿主没有窗口级 CSP 载体（既没有响应头可写，
+ * MyGo 宿主没有窗口级 CSP 载体（既没有响应头可写，
  * 也没有 webview 配置项），页面自己能给的唯一一种就是 `<meta http-equiv>`。所以这
  * 条策略是**页面自己的最小防护**，不是宿主保证；`frame-ancestors` / `report-uri`
- * 这类 meta 表达不了的指令不在这里，也不需要的原因见 `docs/KNOWN_LIMITATIONS.md`。
+ * 这类 meta 表达不了的指令不在这里。
  *
  * 每条指令都对应本应用真实要做的事：
  * - `script-src 'self'`：所有脚本都是同源打包产物，没有 inline/远程脚本，也不 eval；

@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://zhifan.redpoq.de5.net"><img src="https://img.shields.io/badge/%E2%96%B6%20%E6%89%93%E5%BC%80%E4%BA%A7%E5%93%81%E7%BD%91%E7%AB%99-%E5%85%88%E8%AF%95%E4%B8%80%E5%BC%A0%E4%BA%92%E5%8A%A8%E5%9B%BE-2B4C7E?style=for-the-badge" alt="打开产品网站，先试一张互动图" /></a>
-  <a href="docs/INSTALL.md"><img src="https://img.shields.io/badge/%E2%AC%87%20%E5%AE%89%E8%A3%85%E4%B8%8E%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C--161A1F?style=for-the-badge" alt="安装与从源码运行" /></a>
+  <a href="docs/INSTALL.md"><img src="https://img.shields.io/badge/%E2%AC%87%20%E5%AE%89%E8%A3%85%E4%B8%8E%E4%BB%8E%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C--161A1F?style=for-the-badge" alt="安装与从源码运行" /></a>
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 </p>
 
 > [!NOTE]
-> 当前版本处于 early alpha。界面、数据格式和桌面体验仍在持续开发。
+> 当前版本处于 early alpha。界面、数据格式和桌面体验仍在持续开发。当前唯一公开安装包 `v0.1-alpha` 早于当前主线，界面以本页截图为准。
 
 ## ✨ 它能帮你做什么
 
@@ -59,7 +59,7 @@
 
 1. 打开[产品网站](https://zhifan.redpoq.de5.net)，先试一张互动图，看它怎么带你把一个概念弄明白。
 2. 按[安装与从源码运行](docs/INSTALL.md)在自己电脑上启动知返。
-3. 导入[1 页样例资料](docs/examples/active-recall-mini.md)，先写一句自己的理解，再按[模型配置](docs/MODELS.md)添加模型查看讲解和反馈。
+3. 导入[1 页样例资料](docs/examples/active-recall-mini.md)，先写一句自己的理解，再按[模型配置](docs/MODELS.md)添加模型，查看讲解和反馈。
 
 > [!TIP]
 > 不想先安装也可以：产品网站上可以直接点开互动演示；样例资料只有 1 页，5 分钟能走完一轮。
@@ -92,7 +92,7 @@ cd frontend && npm install && npm run dev
 
 下面三张截图来自当前主线本地运行的真实界面，使用仓库里的样例资料 `active-recall-mini.md`。
 
-### 今天：今天先做什么
+### 今天：先做什么
 
 <p align="center">
   <img src="assets/screenshots/today.png" alt="知返今天页" width="880" />
@@ -135,3 +135,4 @@ cd frontend && npm install && npm run dev
 | 当前限制与未完成部分 | [docs/LIMITS.md](docs/LIMITS.md) |
 | 参与贡献 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 安全与隐私 | [SECURITY.md](SECURITY.md) |
+| Windows 便携版（v0.1-alpha，早于当前主线） | [Releases](https://github.com/RedpoQ/zhifan/releases) |
