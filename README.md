@@ -44,26 +44,26 @@
 - 记录笔记、学习历史和需要回看的内容
 - 根据已有学习记录安排后续复习
 
-### 学习地图预览
-
-下面两张图来自仓库中的产品设计资产，用来说明目标交互。当前 alpha 版本的实际界面以发布包和主线代码为准。
-
-<p align="center">
-  <img src="assets/screenshots/learning-map.png" alt="知返学习地图预览" width="760" />
-</p>
-
 ## 一次学习会怎样进行
 
 1. 导入一份资料，或输入一个想弄懂的问题。
-2. 阅读资料，查看学习地图和当前单元。
+2. 在「资料」中打开文件，查看资料与学习单元。
 3. 先写下自己的理解，保留一次真实尝试。
 4. 使用 AI 讲解、练习和反馈处理卡点。
-5. 之后回到复习队列，继续巩固薄弱内容。
+5. 之后回到「练习」，继续巩固需要复习的内容。
 
-### 学习工作台预览
+下面截图来自当前主线本地运行的真实界面，使用仓库里的样例资料 `active-recall-mini.md`。
+
+### 资料与学习单元
 
 <p align="center">
-  <img src="assets/screenshots/study-workbench.png" alt="知返学习工作台预览" width="760" />
+  <img src="assets/screenshots/learning-units.png" alt="知返资料与学习单元" width="760" />
+</p>
+
+### 练习
+
+<p align="center">
+  <img src="assets/screenshots/practice.png" alt="知返练习页" width="760" />
 </p>
 
 ## 下载并开始
