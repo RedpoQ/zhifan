@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="300" viewBox="0 0 1280 300" fill="none" role="img" aria-label="知返学习流程：导入资料、打开学习单元、先写自己的理解、获得讲解与练习、后续复习">
+  <defs>
+    <linearGradient id="wf-bg" x1="0" y1="0" x2="1280" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F7F9FC"/>
+      <stop offset="100%" stop-color="#E9EFF7"/>
+    </linearGradient>
+    <linearGradient id="wf-badge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#345C99"/>
+      <stop offset="100%" stop-color="#223E6B"/>
+    </linearGradient>
+    <marker id="wf-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5L8 5L1 8.5" stroke="#94A3B8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      .t { font-family: "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif; }
+      .num { font-size: 16px; font-weight: 700; fill: #FFFFFF; }
+      .title { font-size: 21px; font-weight: 700; fill: #161A1F; letter-spacing: -0.2px; }
+      .desc { font-size: 14.5px; fill: #596879; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1280" height="300" rx="22" fill="url(#wf-bg)"/>
+  <rect x="1" y="1" width="1278" height="298" rx="21" stroke="#D8E1EC" stroke-width="1.5"/>
+
+  <!-- Step 1 -->
+  <g>
+    <rect x="40" y="46" width="220" height="208" rx="16" fill="#FFFFFF" stroke="#DCE4EE" stroke-width="1.5"/>
+    <rect x="60" y="66" width="36" height="36" rx="10" fill="url(#wf-badge)"/>
+    <text class="t num" x="78" y="90" text-anchor="middle">1</text>
+    <text class="t title" x="60" y="140">导入资料</text>
+    <text class="t desc" x="60" y="174">PDF · DOCX · PPTX</text>
+    <text class="t desc" x="60" y="196">或 Markdown 笔记</text>
+  </g>
+  <path d="M270 150H291" stroke="#94A3B8" stroke-width="1.6" marker-end="url(#wf-arrow)"/>
+
+  <!-- Step 2 -->
+  <g>
+    <rect x="300" y="46" width="220" height="208" rx="16" fill="#FFFFFF" stroke="#DCE4EE" stroke-width="1.5"/>
+    <rect x="320" y="66" width="36" height="36" rx="10" fill="url(#wf-badge)"/>
+    <text class="t num" x="338" y="90" text-anchor="middle">2</text>
+    <text class="t title" x="320" y="140">打开学习单元</text>
+    <text class="t desc" x="320" y="174">看结构、要点</text>
+    <text class="t desc" x="320" y="196">与原文位置</text>
+  </g>
+  <path d="M530 150H551" stroke="#94A3B8" stroke-width="1.6" marker-end="url(#wf-arrow)"/>
+
+  <!-- Step 3 -->
+  <g>
+    <rect x="560" y="46" width="220" height="208" rx="16" fill="#FFFFFF" stroke="#DCE4EE" stroke-width="1.5"/>
+    <rect x="580" y="66" width="36" height="36" rx="10" fill="url(#wf-badge)"/>
+    <text class="t num" x="598" y="90" text-anchor="middle">3</text>
+    <text class="t title" x="580" y="140">先写自己的理解</text>
+    <text class="t desc" x="580" y="174">保留一次真实尝试</text>
+    <text class="t desc" x="580" y="196">再看讲解和反馈</text>
+  </g>
+  <path d="M790 150H811" stroke="#94A3B8" stroke-width="1.6" marker-end="url(#wf-arrow)"/>
+
+  <!-- Step 4 -->
+  <g>
+    <rect x="820" y="46" width="220" height="208" rx="16" fill="#FFFFFF" stroke="#DCE4EE" stroke-width="1.5"/>
+    <rect x="840" y="66" width="36" height="36" rx="10" fill="url(#wf-badge)"/>
+    <text class="t num" x="858" y="90" text-anchor="middle">4</text>
+    <text class="t title" x="840" y="140">讲解与练习</text>
+    <text class="t desc" x="840" y="174">围绕卡点讲解</text>
+    <text class="t desc" x="840" y="196">补上遗漏和偏差</text>
+  </g>
+  <path d="M1050 150H1071" stroke="#94A3B8" stroke-width="1.6" marker-end="url(#wf-arrow)"/>
+
+  <!-- Step 5 -->
+  <g>
+    <rect x="1080" y="46" width="160" height="208" rx="16" fill="#FFFFFF" stroke="#DCE4EE" stroke-width="1.5"/>
+    <rect x="1100" y="66" width="36" height="36" rx="10" fill="#B3402D"/>
+    <text class="t num" x="1118" y="90" text-anchor="middle">5</text>
+    <text class="t title" x="1100" y="140">后续复习</text>
+    <text class="t desc" x="1100" y="174">回到练习</text>
+    <text class="t desc" x="1100" y="196">巩固要回看的内容</text>
+  </g>
+</svg>
