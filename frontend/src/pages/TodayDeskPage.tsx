@@ -816,7 +816,7 @@ export function TodayDeskPage() {
         />
         <form
           onSubmit={handleTopicSubmit}
-          className={`flex flex-wrap items-center gap-1 rounded-panel border py-1.5 pr-2 pl-4 shadow-[0_1px_2px_rgba(20,24,31,0.03)] focus-within:border-[var(--ring)] ${
+          className={`flex flex-wrap items-center gap-1 rounded-panel border py-1 pr-2 pl-4 shadow-[0_1px_2px_rgba(20,24,31,0.03)] focus-within:border-[var(--ring)] ${
             isDragActive ? 'border-dashed border-[var(--primary)] bg-[var(--primary-fixed)]'
               : 'border-[var(--border)] bg-[var(--panel-bg)]'
           }`}
