@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" fill="none">
+  <defs>
+    <pattern id="dot-grid-d" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.15" fill="#94A3B8" fill-opacity="0.18"/>
+    </pattern>
+    <radialGradient id="grid-fade-d" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="grid-mask-d">
+      <rect width="1280" height="400" fill="url(#grid-fade-d)"/>
+    </mask>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="1280" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141820"/>
+      <stop offset="100%" stop-color="#0D1016"/>
+    </linearGradient>
+    <filter id="logo-shadow-d" x="330" y="130" width="152" height="156" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+    <linearGradient id="glaze-d" x1="12" y1="4" x2="39" y2="37" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F3F6FA"/>
+      <stop offset="55%" stop-color="#ECF0F6"/>
+      <stop offset="100%" stop-color="#E3E9F2"/>
+    </linearGradient>
+    <linearGradient id="spine-d" x1="9" y1="7" x2="36" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CFD8E4"/>
+      <stop offset="100%" stop-color="#BCC7D6"/>
+    </linearGradient>
+    <linearGradient id="fold-d" x1="30" y1="4" x2="38.5" y2="12.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B67AB"/>
+      <stop offset="100%" stop-color="#24457A"/>
+    </linearGradient>
+    <linearGradient id="rib-d" x1="16" y1="37" x2="21.4" y2="44.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D65C43"/>
+      <stop offset="100%" stop-color="#B84029"/>
+    </linearGradient>
+    <linearGradient id="ribsh-d" x1="18.7" y1="36.8" x2="18.7" y2="40.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5E170B" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#5E170B" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="1278" height="398" rx="20" fill="url(#bg-dark)" stroke="#232A36" stroke-width="2"/>
+  <rect width="1280" height="400" rx="20" fill="url(#dot-grid-d)" mask="url(#grid-mask-d)"/>
+
+  <g transform="translate(350 144) scale(2.3333)" filter="url(#logo-shadow-d)">
+    <path d="M13.2 4.9L10.1 7.9C9.72 8.28 9.5 8.8 9.5 9.35V36.8C9.5 38.46 10.84 39.8 12.5 39.8H35.2C35.75 39.8 36.28 39.58 36.66 39.2L38.1 37.75V35.2H12.5V6.6L13.2 4.9Z" fill="url(#spine-d)" stroke="#17202A" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M12.2 38.25H35.4M10.95 9.2V36.2" stroke="#98A6B8" stroke-width="0.55" stroke-linecap="round"/>
+    <path d="M13.1 36.2L10.35 38.95" stroke="#17202A" stroke-width="1.15" stroke-linecap="round"/>
+    <path d="M16 36.8V44.15C16 44.52 16.41 44.73 16.71 44.51L18.7 43.05L20.69 44.51C20.99 44.73 21.4 44.52 21.4 44.15V36.8H16Z" fill="url(#rib-d)"/>
+    <path d="M16 36.8H21.4V40.6H16V36.8Z" fill="url(#ribsh-d)"/>
+    <path d="M12.5 6.8C12.5 5.25 13.75 4 15.3 4H29.8L38.5 12.7V34C38.5 35.55 37.25 36.8 35.7 36.8H15.3C13.75 36.8 12.5 35.55 12.5 34V6.8Z" fill="url(#glaze-d)" stroke="#17202A" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M13.5 33.6V7C13.5 5.9 14.4 5 15.5 5H29.2" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="0.85" stroke-linecap="round"/>
+    <path d="M29.8 12.7H38.5V15C34.8 14.45 31.4 14.3 29.8 12.7Z" fill="#1B2A44" fill-opacity="0.14"/>
+    <path d="M29.8 4V10.8C29.8 11.85 30.65 12.7 31.7 12.7H38.5L29.8 4Z" fill="url(#fold-d)" stroke="#17202A" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M30.8 5.4L37.1 11.7" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="0.65" stroke-linecap="round"/>
+    <circle cx="17.8" cy="20.6" r="1.22" fill="#3B67AB"/>
+    <path d="M21.8 20.6H33.3" stroke="#334155" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M21.8 25.6H30.1" stroke="#64748B" stroke-width="1.12" stroke-linecap="round"/>
+  </g>
+
+  <text x="498" y="198" fill="#F1F5F9" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" font-size="60" font-weight="600" letter-spacing="-1.5">
+    Zhifan<tspan dx="18" fill="#94A3B8" font-size="27" font-weight="500" letter-spacing="3">知返</tspan>
+  </text>
+  <text x="500" y="242" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="400" letter-spacing="1.2">
+    个人主动学习工作台  ·  组织 · 理解 · 训练 · 复习
+  </text>
+</svg>

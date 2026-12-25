@@ -1,0 +1,71 @@
+name: 功能建议
+description: 提出功能或体验改进建议。较大的改动请先讨论方向。
+title: '[Feature] '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索已有 Issue。知返是本地优先的学习工作台，不做通用 RAG 聊天、云协作或通用 Agent 平台。
+
+        不要粘贴 API key、token、密码、私人资料全文或未脱敏的日志、数据库、导出文件。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 知返版本（`VERSION.json` / Release 标签）或提交 SHA。
+      placeholder: 例如 v0.2-alpha.2 或 639fb5b8
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: 平台
+      description: 操作系统版本与架构，以及运行方式。
+      placeholder: 例如 Windows 11 x64 便携包 / 浏览器开发模式
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤（或当前使用步骤）
+      description: 说明现在的操作步骤，以及在哪一步感到不便或缺少能力。
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望行为与建议方案
+      description: 你希望发生什么，目标用户是谁，怎样算解决了问题。
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 已考虑的替代方案
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 补充信息（截图、示例）
+      description: 只粘贴脱敏后的截图或示例；不要附上私人资料全文或未脱敏日志。
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: sanitized
+    attributes:
+      label: 脱敏确认
+      options:
+        - label: 我已确认以上内容已脱敏：不包含 API key、token、密码、私人资料全文或未脱敏的日志、数据库、导出文件。
+          required: true

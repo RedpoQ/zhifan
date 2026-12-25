@@ -1,0 +1,83 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# frontend build
+dist/
+build/
+.vite/
+
+# env
+.env
+.env.local
+.env.*.local
+
+# python
+__pycache__/
+*.pyc
+.venv/
+# 不带尾斜杠的一条：`.venv/` 只匹配目录，匹配不到 worktree 里指向仓库外的
+# `backend/.venv` 软链；不补这条，`git add -A` 会把一条绝对路径符号链接提交进去。
+.venv
+venv/
+.pytest_cache/
+
+# data
+data/documents/*
+data/index/*
+data/wrong_questions/*
+# Diagnostic artifacts (#545): appended at runtime, never a fact source.
+data/diagnostics/
+# Agent runtime assembly artifacts (convergence patch, per-run homes) are written at runtime.
+data/agent-runtime/
+# Prepared DSH candidate runtimes (scripts/dsh-runtime.py); large, machine-local.
+data/dsh-runtime/
+!data/documents/.gitkeep
+!data/index/.gitkeep
+!data/wrong_questions/.gitkeep
+data/index/*.sqlite3
+data/index/*.sqlite3-*
+*.db
+*.sqlite
+*.sqlite3
+
+# temporary
+tmp/
+.cache/
+
+# logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# editor
+.vscode/
+.idea/
+
+# package managers
+pnpm-lock.yaml
+yarn.lock
+
+# Tauri
+frontend/src-tauri/target/
+frontend/src-tauri/gen/schemas
+
+# python package metadata
+*.egg-info/
+
+# local logs and agent decision trails
+.logs/
+/.audit/
+
+# Alma 编辑器的快照/回滚数据（objects/ + index.json 全仓 sha256）。1.6GB 级的
+# 本地历史，只对打开过该项目的那台机器有意义，永远不该被 add。
+.alma-snapshots/
+
+# 派工任务包与审查包：worktree 内的临时协作文件，不进仓库（放 .logs/ 或这里）
+.zf/

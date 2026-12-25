@@ -1,0 +1,668 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./fonts.css";
+@import "./themes.css";
+
+/* 圆角 / 字号 / 阴影 / 间距 / 字体族只在 tokens.css 定义；这里只管配色与基础样式。 */
+
+/* Semantic aliases share the neutral palette; page & component tokens map here. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary-foreground: var(--on-primary);
+  --color-destructive: var(--error-text);
+  --color-destructive-foreground: var(--on-primary);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-ring: var(--ring);
+  --color-input: var(--field-border);
+}
+
+@theme {
+  /* Legacy aliases (neutralized to match UI_DESIGN_SPEC.md §2) */
+  --color-paper: #FAFAFA;
+  --color-surface-soft: #EDEFF3;
+  --color-primary-dark: #16396E;
+  --color-ink: #14181F;
+  --color-muted: #5B6472;
+  --color-border-green: #DCE6F4;
+  --color-track: #E5E5E2;
+  --color-success-border: #B7DFC7;
+  --color-success-chip-bg: #E9F5EE;
+  --color-error-chip-bg: #FBECEB;
+  --color-citation-bg: #F1F5FA;
+  --color-citation-text: #1A4380;
+  --color-question-bg: #F3F3F1;
+  --color-wash: rgba(250, 250, 250, 0.92);
+
+  /* Paper desktop palette (90% neutral / 10% calm indigo) */
+  --color-app-bg: #F8F8F7;
+  --color-panel-bg: #FFFFFF;
+  --color-surface: #FAFAFA;
+  --color-surface-container: #EEF2F7;
+  --color-surface-container-low: #F4F6F9;
+  --color-surface-container-high: #E5EBF3;
+  --color-surface-container-highest: #DCE4F0;
+  --color-primary: #2B4C7E;
+  --color-on-primary: #FFFFFF;
+  --color-primary-fixed: #EAF0F8;
+  --color-on-primary-fixed: #13284A;
+  --color-on-primary-fixed-variant: #213B63;
+  --color-secondary: #3F4754;
+  --color-on-surface: #14181F;
+  --color-on-surface-variant: #3F4754;
+  --color-secondary-container: #E6EAF0;
+  --color-outline: #666666;
+  --color-outline-variant: #C8C8C4;
+  --color-border-default: #E5E5E2;
+  --color-border-soft: #EFEFED;
+  --color-border: #E5E5E2;
+  --color-border-strong: #CECECA;
+  --color-success-bg: #E9F5EE;
+  --color-success-text: #1E5F3A;
+  --color-info-bg: #EBF2FA;
+  --color-info-border: #C3D8F0;
+  --color-info-text: #1E4B8A;
+  --color-review-bg: #FBF1E6;
+  --color-review-text: #9A4512;
+  --color-warning-bg: #FAF3E1;
+  --color-warning-border: #E8D5A3;
+  --color-warning-text: #85520B;
+  --color-error-bg: #FBECEB;
+  --color-error-border: #E8B8B5;
+  --color-error-text: #9E2A2B;
+  --color-path-line: #D4D4D0;
+  --color-surface-tint: #2C5599;
+  --color-inverse-surface: #1E1E1E;
+  --color-inverse-on-surface: #F8F8F7;
+
+  /* Review Queue tokens */
+  --color-brand-blue: #2B4C7E;
+  --color-brand-blue-hover: #213B63;
+  --color-brand-blue-soft: #EAF0F8;
+  --color-brand-border: #C5D4EB;
+}
+
+@layer base {
+  /* 原生窗口到首帧沿用 --app-bg。进入工作台后再应用纸白主题的分区颜色。 */
+  :root[data-theme="paper"] {
+    --desk-canvas: #F5F6F8;
+    --desk-sidebar: #ECEEF2;
+    --review-dot: #CC770A;
+    --border-soft: rgba(20, 32, 54, 0.06);
+    --surface-soft: #EAECF0;
+  }
+
+  :root {
+    --background: var(--app-bg);
+    --foreground: var(--on-surface);
+    --card: var(--panel-bg);
+    --primary-foreground: var(--on-primary);
+    --muted-foreground: var(--secondary);
+    --accent: var(--secondary-container);
+    --ring: var(--primary);
+    --primary-hover: #213B63;
+    --state-hover: #E6EAF0;
+    --state-pressed: #DCE2EA;
+
+    /* Legacy aliases */
+    --paper: #FAFAFA;
+    --surface-soft: #EDEFF3;
+    --primary-dark: #213B63;
+    --ink: #14181F;
+    --secondary: #3F4754;
+    --muted: #5B6472;
+    --border-green: #DCE6F4;
+    --track: #E5E5E2;
+    --success-border: #B7DFC7;
+    --success-chip-bg: #E9F5EE;
+    --error-chip-bg: #FBECEB;
+    --citation-bg: #EAF0F8;
+    --citation-text: #213B63;
+    --question-bg: #F6F4EF;
+    --wash: rgba(248, 248, 247, 0.92);
+
+    /* Paper desktop palette */
+    --app-bg: #F8F8F7;
+    /* 隐藏系统标题栏（#1276）：MyGo 桥接会把真实值写进 --mygo-titlebar-*；
+       浏览器里没有原生标题栏，默认 0 不占空间。 */
+    --mygo-titlebar-height: 0px;
+    --mygo-titlebar-inset-left: 0px;
+    --mygo-titlebar-inset-right: 0px;
+    --panel-bg: #FFFFFF;
+    --surface: #FAFAFA;
+    --surface-container: #EEF2F7;
+    --surface-container-low: #F4F6F9;
+    --surface-container-high: #E5EBF3;
+    --surface-container-highest: #DCE4F0;
+    --primary: #2B4C7E;
+    --on-primary: #FFFFFF;
+    --primary-fixed: #EAF0F8;
+    --on-primary-fixed: #13284A;
+    --on-primary-fixed-variant: #213B63;
+    --on-surface: #14181F;
+    --on-surface-variant: #3F4754;
+    --secondary-container: #E6EAF0;
+    --outline: #666666;
+    --outline-variant: #C8C8C4;
+    --border: #E5E5E2;
+    --border-strong: #CECECA;
+    --border-default: #E5E5E2;
+    --border-soft: #EFEFED;
+    --field-border: #767672;
+    --success-bg: #E9F5EE;
+    --success-text: #1E5F3A;
+    --info-bg: #EBF2FA;
+    --info-border: #C3D8F0;
+    --info-text: #1E4B8A;
+    --review-bg: #FBF1E6;
+    --review-text: #9A4512;
+    --warning-bg: #FAF3E1;
+    --warning-border: #E8D5A3;
+    --warning-text: #85520B;
+    --error-bg: #FBECEB;
+    --error-border: #E8B8B5;
+    --error-text: #9E2A2B;
+    --path-line: #D4D4D0;
+    --surface-tint: #2C5599;
+    --inverse-surface: #1E1E1E;
+    --inverse-on-surface: #F8F8F7;
+
+    /* Review Queue tokens */
+    --brand-blue: #1F4B8F;
+    --brand-blue-hover: #183B72;
+    --brand-blue-soft: #EEF3FA;
+    --brand-border: #CBD9EE;
+  }
+
+  html {
+    background: var(--app-bg);
+    overscroll-behavior: none;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    min-width: 320px;
+    background: var(--app-bg);
+    color: var(--on-surface);
+    font-family: var(--font-sans);
+    line-height: 1.65;
+    letter-spacing: 0.005em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+  }
+
+  #root {
+    min-height: 100vh;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  :where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  :where(button, input, textarea, select):disabled {
+    cursor: not-allowed;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+
+  kbd {
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+}
+
+/* Desktop-native chrome discipline: UI chrome is non-selectable while study content stays selectable */
+.shell-sidebar,
+[data-testid="shell-topbar"],
+[data-testid="settings-nav"],
+[data-testid="agent-panel-header"],
+[data-testid="agent-rail"],
+[data-testid="desktop-startup-gate"],
+[role="tablist"],
+[role="separator"] {
+  user-select: none;
+}
+
+/* 隐藏系统标题栏（#1276）：MyGo 只读 --app-region 决定拖拽区；它会被子元素
+   继承，所以拖拽区内所有可交互控件统一改回 no-drag，点击/输入/切换标签不被吞。 */
+.shell-drag {
+  --app-region: drag;
+}
+
+.shell-no-drag,
+.shell-drag :is(button, a[href], input, textarea, select, summary, label, [contenteditable="true"]) {
+  --app-region: no-drag;
+}
+
+/* 自绘顶栏至少与窗口控制按钮同高（48 / 36 两种设计高度都对齐，不悬浮错位），
+   右侧操作区按 --mygo-titlebar-inset-right 为按钮让出空间。 */
+.shell-titlebar {
+  min-height: var(--mygo-titlebar-height, 0px);
+}
+
+.shell-titlebar-inset,
+.shell-titlebar-inset-compact {
+  padding-right: calc(var(--mygo-titlebar-inset-right, 0px) + 0.75rem);
+}
+
+.shell-titlebar-inset-compact {
+  padding-right: calc(var(--mygo-titlebar-inset-right, 0px) + 0.5rem);
+}
+
+@media (min-width: 768px) {
+  .shell-titlebar-inset {
+    padding-right: calc(var(--mygo-titlebar-inset-right, 0px) + 1rem);
+  }
+
+  .shell-titlebar-inset-compact {
+    padding-right: calc(var(--mygo-titlebar-inset-right, 0px) + 0.75rem);
+  }
+}
+
+/* 窗口失焦（blur）降噪：保持正文与公式高可读，仅弱化壳层边框与次要控件对比度 */
+.app-shell[data-window-focused="false"] .shell-sidebar,
+.app-shell[data-window-focused="false"] [data-testid="shell-topbar"],
+.app-shell[data-window-focused="false"] [data-shell-leaf="agent"],
+.app-shell[data-window-focused="false"] [data-testid="agent-rail"],
+.app-shell[data-window-focused="false"] [data-testid="settings-nav"] {
+  border-color: var(--border-soft);
+  opacity: 0.78;
+  transition: opacity var(--duration-micro) var(--ease-desktop),
+    border-color var(--duration-micro) var(--ease-desktop);
+}
+
+@media (max-width: 767px) {
+  .app-shell[data-window-focused="false"] [data-shell-leaf="agent"] {
+    opacity: 1;
+  }
+}
+
+.app-shell[data-window-focused="false"] .shell-resizer {
+  opacity: 0.65;
+  transition: opacity var(--duration-micro) var(--ease-desktop);
+}
+
+/* 启动屏 2px 往复进度条（遵守 GPU transform 与 prefers-reduced-motion） */
+@keyframes startup-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(65%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.startup-progress-bar {
+  width: 44%;
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--primary);
+  animation: startup-indeterminate 1.4s var(--ease-desktop) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup-progress-bar {
+    animation: none;
+    transform: translateX(64%);
+  }
+
+  .motion-backdrop-enter,
+  .motion-dialog-enter,
+  .motion-popover-enter,
+  .motion-panel-enter-right,
+  .motion-step-forward,
+  .motion-step-back,
+  .motion-content-settle {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+/* 桌面连续性过渡关键帧（仅合成属性 transform/opacity，140–180ms cubic-bezier(0.22, 1, 0.36, 1)） */
+@keyframes motion-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes motion-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes motion-popover-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes motion-panel-in-right {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motion-step-forward {
+  from {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motion-step-back {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motion-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes zhifan-startup-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.zhifan-startup-exit {
+  animation: zhifan-startup-exit var(--duration-panel, 150ms) var(--ease-desktop) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zhifan-startup-exit {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+.motion-backdrop-enter {
+  animation: motion-backdrop-in var(--duration-micro) var(--ease-desktop) both;
+}
+
+.motion-dialog-enter {
+  animation: motion-dialog-in var(--duration-panel) var(--ease-desktop) both;
+}
+
+.motion-popover-enter {
+  animation: motion-popover-in var(--duration-micro) var(--ease-desktop) both;
+}
+
+.motion-panel-enter-right {
+  animation: motion-panel-in-right var(--duration-panel) var(--ease-desktop) both;
+}
+
+.motion-step-forward {
+  animation: motion-step-forward var(--duration-micro) var(--ease-desktop) both;
+}
+
+.motion-step-back {
+  animation: motion-step-back var(--duration-micro) var(--ease-desktop) both;
+}
+
+.motion-content-settle {
+  animation: motion-fade-in var(--duration-micro) var(--ease-desktop) both;
+}
+
+/* Zero-reflow disclosure / collapse via CSS grid-template-rows */
+.ui-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--duration-exit) var(--ease-exit),
+    opacity var(--duration-exit) var(--ease-exit);
+}
+
+.ui-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--duration-panel) var(--ease-desktop),
+    opacity var(--duration-micro) var(--ease-desktop);
+}
+
+.ui-collapse > .ui-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* ChatGPT-inspired calm chat motion (respects prefers-reduced-motion via global rule) */
+@keyframes chat-turn-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-dot-breathe {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+}
+
+.chat-turn-enter {
+  animation: chat-turn-in var(--duration-panel) var(--ease-desktop) both;
+}
+
+.chat-thinking-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background-color: var(--ink);
+  animation: chat-dot-breathe 1.3s ease-in-out infinite;
+}
+
+@keyframes chat-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.chat-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--secondary) 0%,
+    var(--secondary) 38%,
+    var(--ink) 50%,
+    var(--secondary) 62%,
+    var(--secondary) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: chat-shimmer 2.1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-shimmer-text {
+    background: none;
+    color: var(--secondary);
+    animation: none;
+  }
+}
+
+/* Slim overlay-style desktop scrollbars (4px grid: 8px track) */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb, color-mix(in srgb, var(--ink) 16%, transparent));
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover, color-mix(in srgb, var(--ink) 28%, transparent));
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::selection {
+  background-color: var(--brand-blue-soft);
+  color: var(--ink);
+}
+
+input,
+textarea {
+  caret-color: var(--primary);
+}
+
+.shell-navigation-dialog {
+  position: fixed;
+  inset: 0 auto 0 0;
+  margin: 0;
+  width: min(20rem, 90vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0;
+  border: 0;
+  overflow-y: auto;
+  color: var(--foreground);
+  background: var(--panel-bg);
+}
+
+.shell-navigation-dialog::backdrop {
+  background: rgb(24 24 24 / 42%);
+}
+
+.shell-skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: var(--z-tooltip);
+  padding: 0.5rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--panel-bg);
+  transform: translateY(-200%);
+}
+
+.shell-skip-link:focus {
+  transform: translateY(0);
+}
+
+/* 设置布局（S1）：窄屏是一条顶部分类带 + 下方内容，宽屏才是左导航 + 内容。
+   这个方向只属于设置模式——工作台永远是横向三栏，所以用 data-settings 收窄影响面。 */
+.app-shell[data-settings="true"] {
+  flex-direction: column;
+}
+
+@media (min-width: 768px) {
+  .app-shell[data-settings="true"] {
+    flex-direction: row;
+  }
+}
+
+/* The compatibility workbench owns its header/footer. Match its fixed footer
+   to the collapsible shell without changing the business component. */
+@media (min-width: 768px) {
+  .app-shell[data-study="true"] main footer.fixed {
+    left: var(--shell-sidebar-width);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

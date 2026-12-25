@@ -1,0 +1,62 @@
+name: 使用问题
+description: 询问安装、配置或使用方式。缺陷请用「缺陷报告」，功能建议请用「功能建议」。
+title: '[Question] '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索已有 Issue 与 `docs/` 中的文档。不要粘贴 API key、token、密码、私人资料全文或未脱敏的日志、数据库、导出文件。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 知返版本（`VERSION.json` / Release 标签）或提交 SHA。
+      placeholder: 例如 v0.2-alpha.2 或 639fb5b8
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: 平台
+      description: 操作系统版本与架构，以及运行方式。
+      placeholder: 例如 Windows 11 x64 便携包 / 浏览器开发模式
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤或使用场景
+      description: 你做了什么，在哪一步需要帮助。
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: question
+    attributes:
+      label: 问题描述
+      description: 具体想确认什么，已经尝试过哪些方式。
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 补充信息（脱敏后的报错或截图）
+      description: 只粘贴脱敏后的关键行或截图；不要附上未脱敏日志、数据库或私人资料。
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: sanitized
+    attributes:
+      label: 脱敏确认
+      options:
+        - label: 我已确认以上内容已脱敏：不包含 API key、token、密码、私人资料全文或未脱敏的日志、数据库、导出文件。
+          required: true

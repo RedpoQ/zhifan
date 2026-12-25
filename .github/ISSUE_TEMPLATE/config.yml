@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题报告
+    url: https://github.com/RedpoQ/zhifan/security/advisories/new
+    about: 请私下报告可能影响安全性的问题，不要公开粘贴细节或凭据。
+  - name: 贡献指南
+    url: https://github.com/RedpoQ/zhifan/blob/main/CONTRIBUTING.md
+    about: 提交 Issue 与 PR 前请先阅读贡献流程与验证要求。

@@ -1,0 +1,20 @@
+changelog:
+  categories:
+    - title: 缺陷修复
+      labels:
+        - bug
+    - title: 新功能与改进
+      labels:
+        - enhancement
+    - title: 文档
+      labels:
+        - documentation
+    - title: 依赖与维护
+      labels:
+        - dependencies
+    - title: 其他变更
+      labels:
+        - '*'
+  exclude:
+    labels:
+      - skip-changelog

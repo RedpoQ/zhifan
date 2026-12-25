@@ -1,0 +1,118 @@
+/**
+ * 设计 token 源：字体族 / 圆角 / 间距 / 字号 / 阴影 / 动效标度（docs/UI_DESIGN_SPEC.md §2–§3）。
+ *
+ * 只有这一个文件定义这些标度，页面与组件只用语义类名，不再写一次性数值。
+ *
+ * 1. 圆角（桌面端实用圆角，8px–20px）：
+ *    - `rounded-control` 8px：小按钮、输入框、导航项、状态标签；
+ *    - `rounded-card` 12px：分区容器、工具条、列表条目、菜单浮层；
+ *    - `rounded-panel` 16px：页面主面板、启动面板、标准弹窗；
+ *    - `rounded-modal` 20px：大弹窗 / 模态层；
+ *    Tailwind 自带的 `rounded-sm/md/lg/xl/2xl/3xl` 对齐到 8 / 12 / 16px。
+ *
+ * 2. 严格 4px 间距栅格：
+ *    - Tailwind `--spacing: 0.25rem`（4px），所有间距与行高取 4px 的整数倍；
+ *    - 单栏阅读型页面留白 24–32px（1.5 倍），多栏学习工作台紧凑间距 12–16px；
+ *    - 阅读行宽上限 `--measure-reading: 68ch`（规范区间 65ch–72ch），中文长文行高 `--leading-reading: 1.7`。
+ *
+ * 3. 本地字体栈（零 CDN）：
+ *    - `--font-sans`：`Geist` + 本地 `Noto Sans SC` + 系统 CJK 回退；
+ *    - `--font-mono`：`Geist Mono` + 系统等宽回退。
+ *
+ * 4. 极简阴影（单层轻阴影，禁止多层堆叠）：
+ *    - `shadow-card`：主层级面板 1px 轻抬升；
+ *    - `shadow-panel`：覆盖浮层 / 抽屉 / 模态窗。
+ */
+
+@theme {
+  /* ---------- 字体族：本地 Geist + Noto Sans SC ---------- */
+  --font-sans:
+    "Geist", "Noto Sans SC", "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono:
+    "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  /* ---------- 圆角：8 / 12 / 16 / 20px ---------- */
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+  --radius-modal: 20px;
+
+  /* 让 Tailwind 默认圆角阶梯收敛到同一套实用标度。 */
+  --radius-xs: 8px;
+  --radius-sm: 8px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 16px;
+
+  /* ---------- 间距：严格 4px 网格 + 格式塔语义阶梯（内紧外松，含嵌套递进） ---------- */
+  --spacing: 0.25rem;
+  /* Tailwind v4 `--spacing-*` 语义阶梯：生成 `gap-tight`、`p-region`、`space-y-group` 等原生工具类。 */
+  --spacing-tight: 4px;     /* 1: 强绑定微距（图标与文字、动作条相邻按钮） */
+  --spacing-inline: 8px;    /* 2: 同组元素距（按钮组、列表项、表单标签与输入、气泡纵边距） */
+  --spacing-stack: 12px;    /* 3: 块内节奏（段落、同轮问答、紧凑工作台内边距） */
+  --spacing-region: 16px;   /* 4: 共同区域（气泡横边距、面板留白、卡片内边距、字段组距） */
+  --spacing-group: 24px;    /* 6: 同级区块分离（设置分组、单栏阅读内边距、跨轮额外留白） */
+  --spacing-section: 32px;  /* 8: 跨区大留白（页面级大分区、阅读底缓冲） */
+  /* 兼容既有 `--space-*` 自定义属性引用。 */
+  --space-tight: var(--spacing-tight);
+  --space-inline: var(--spacing-inline);
+  --space-stack: var(--spacing-stack);
+  --space-region: var(--spacing-region);
+  --space-group: var(--spacing-group);
+  --space-section: var(--spacing-section);
+  --space-reading-padding: var(--spacing-group);
+  --space-reading-gap: var(--spacing-section);
+  --space-workbench-padding: var(--spacing-stack);
+  --space-workbench-gap: var(--spacing-region);
+  --measure-reading: 68ch;
+  --leading-reading: 1.7;
+
+  /* ---------- 字号：4px 倍数行高 ---------- */
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-detail: 13px;
+  --text-detail--line-height: 20px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  /* 卡片标题（语义别名，落在 16px 档）。唯一出口：`components/ui/typography.ts`。 */
+  --text-card-title: 16px;
+  --text-card-title--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-doc-h1: 22px;
+  --text-doc-h1--line-height: 32px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 40px;
+
+  /* ---------- 极简阴影：单层柔和抬升 ---------- */
+  --shadow-card: 0 2px 10px rgba(20, 32, 54, 0.04);
+  --shadow-panel: 0 12px 32px rgba(20, 32, 54, 0.08);
+  --shadow-sm: var(--shadow-card);
+
+  /* ---------- 动效标度（110–180ms，退场快于进场） ---------- */
+  --duration-exit: 110ms;
+  --duration-micro: 140ms;
+  --duration-panel: 180ms;
+  --ease-desktop: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* ---------- 层级阶梯（z-index 单一来源） ---------- */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-header: 30;
+  --z-dock: 40;
+  --z-modal: 50;
+  --z-popover: 60;
+  --z-toast: 70;
+  --z-tooltip: 80;
+}

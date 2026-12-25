@@ -1,0 +1,9 @@
+# 默认维护责任
+* @RedpoQ
+
+# 按仓库结构分配维护责任
+/backend/ @RedpoQ
+/frontend/ @RedpoQ
+/desktop/ @RedpoQ
+/docs/ @RedpoQ
+/.github/ @RedpoQ

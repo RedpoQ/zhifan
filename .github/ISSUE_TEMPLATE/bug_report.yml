@@ -1,0 +1,72 @@
+name: 缺陷报告
+description: 报告可复现的问题。请先搜索已有 Issue。
+title: '[Bug] '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索已有 Issue。不要粘贴 API key、token、密码、私人资料全文或未脱敏的日志、数据库、导出文件；截图与日志请先脱敏。
+
+        如果问题可能影响安全性，请走仓库安全页面私下报告，不要在这里公开细节。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 知返版本（`VERSION.json` / Release 标签）或提交 SHA。
+      placeholder: 例如 v0.2-alpha.2 或 639fb5b8
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: 平台
+      description: 操作系统版本与架构，以及运行方式（便携包、安装版、本机开发窗口或浏览器开发模式）。
+      placeholder: 例如 Windows 11 x64 便携包 / Omarchy Linux 本机 go tool mygo dev
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从启动到问题出现的最小步骤。有样例资料时请说明资料类型，不要附带私人资料全文。
+      placeholder: |
+        1. 启动知返
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 实际发生了什么；有报错信息可粘贴脱敏后的关键行。
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 补充信息（日志、截图、频率）
+      description: 只粘贴脱敏后的日志片段或截图；不要附上完整数据库、导出文件或未脱敏日志。
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: sanitized
+    attributes:
+      label: 脱敏确认
+      options:
+        - label: 我已确认以上内容已脱敏：不包含 API key、token、密码、私人资料全文或未脱敏的日志、数据库、导出文件。
+          required: true
