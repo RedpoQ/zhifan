@@ -206,7 +206,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "开源吗？许可证是什么？",
-    a: "采用 Functional Source License 1.1（FSL-1.1-ALv2），不是 OSI 开源许可证：可以读、改、fork、自用和非竞争性商用，但不能拿它做替代知返的商业产品；每个版本发布满两年后转为 Apache-2.0。源码正在迁入公开仓库 RedpoQ/zhifan，Issue 与下载已经在那里。",
+    a: "采用 GNU Affero General Public License version 3 or later（AGPL-3.0-or-later），是 OSI 认可的开源许可证：可以读、改、fork、自用和商用；如果把修改后的知返作为网络服务提供给他人，需要按同一许可证公开对应源码。源码、Issue 和 Release 都在 RedpoQ/zhifan。",
   },
 ];
 
@@ -990,7 +990,7 @@ export default function App() {
               无 Cookie 跟踪 · 无弹窗与虚假紧迫感
             </span>
             <span className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
-              许可证 FSL-1.1-ALv2（source-available，非 OSI 开源）· 允许 fork 与修改，禁止竞争性商业售卖，两年后转 Apache-2.0
+              许可证 AGPL-3.0-or-later（OSI 开源）· 可 fork、修改与商用；修改后作为网络服务提供时需公开对应源码
             </span>
           </div>
           <div className="flex items-center gap-group flex-wrap" style={{ color: "var(--ink-secondary)" }}>
