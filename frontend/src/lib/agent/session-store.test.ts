@@ -998,6 +998,75 @@ describe('先诊后教闭环 (Diagnostic Tutor Loop)', () => {
     store.detach('panel-closed')
   })
 
+  it('收到 interactive_html artifact_ready 时打开 explainer 标签页而不是 openui', async () => {
+    listMessages.mockResolvedValue(page([]))
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'artifact_ready',
+          timestamp: '2026-11-16T00:00:00Z',
+          payload: {
+            artifactId: 'art_explain_1',
+            kind: 'interactive_html',
+            rendererKind: 'interactive_html',
+            title: '静态图解',
+            revision: 2,
+            presentation: { renderer: 'static_svg', mount: 'controlled_html' },
+          },
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    const store = createAgentSessionStore()
+
+    expect(await store.send('给我一张图解')).toBe(true)
+    await vi.waitFor(() => {
+      expect(findOpenContentTab({ kind: 'explainer', id: 'art_explain_1', revision: 2 })).not.toBeNull()
+    })
+    expect(findOpenContentTab({ kind: 'openui', id: 'art_explain_1' })).toBeNull()
+    store.detach('panel-closed')
+  })
+
+  it('线程内新呈现路径的 artifact_ready 自动打开对应标签页且不留未读提醒', async () => {
+    listMessages.mockResolvedValue(page([]))
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'artifact_ready',
+          timestamp: '2026-11-16T00:00:00Z',
+          payload: {
+            artifactId: 'art_thread_openui',
+            kind: 'openui',
+            rendererKind: 'openui',
+            title: '对照卡',
+            revision: 1,
+            presentation: { renderer: 'openui', mount: 'openui' },
+          },
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: null })
+
+    expect(await store.send('给我一张对照卡')).toBe(true)
+    await vi.waitFor(() => {
+      expect(findOpenContentTab({ kind: 'openui', id: 'art_thread_openui' })).not.toBeNull()
+    })
+    expect(store.getSnapshot().pendingArtifactIds).not.toContain('art_thread_openui')
+    store.detach('panel-closed')
+  })
+
   it('startCoachReview 发起基于已保存作答的点评并在终态回读 recommendations（#351）', async () => {
     listMessages.mockResolvedValueOnce(page([]))
     getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: {} })

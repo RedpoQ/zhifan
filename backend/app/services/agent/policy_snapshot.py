@@ -168,6 +168,13 @@ class ToolPolicySnapshot:
             thread_revision=self.authorized_thread_revision,
         )
 
+    def context_fields(self) -> Mapping[str, object]:
+        return {
+            "authorized_material": self.authorized_material,
+            "authorized_thread_id": self.authorized_thread_id,
+            "authorized_thread_revision": self.authorized_thread_revision,
+        }
+
     @classmethod
     def from_wire(cls, value: object) -> ToolPolicySnapshot:
         from app.services.agent.learning_context import (

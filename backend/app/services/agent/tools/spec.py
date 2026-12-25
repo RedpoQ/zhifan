@@ -409,6 +409,7 @@ def unwired(name: str, depends_on: str) -> Mapping[str, object]:
 #: a tool means teaching the gate the keyword first.
 SCHEMA_KEYWORDS = frozenset({
     "additionalProperties",
+    "anyOf",
     "enum",
     "items",
     "maxLength",
@@ -526,6 +527,21 @@ def _check_value(
                 message=f"argument '{field}' must be a JSON {declared} (got {actual})",
                 fix=f"Send '{field}' as a JSON {declared} and retry.",
             )
+
+    branches = schema.get("anyOf")
+    if isinstance(branches, (list, tuple)) and branches:
+        first_failure: ArgumentRefusal | None = None
+        for branch in branches:
+            if not isinstance(branch, Mapping):
+                continue
+            failure = _check_value(branch, value, path)
+            if failure is None:
+                first_failure = None
+                break
+            if first_failure is None:
+                first_failure = failure
+        if first_failure is not None:
+            return first_failure
 
     options = schema.get("enum")
     if isinstance(options, (list, tuple)) and options:

@@ -63,11 +63,12 @@ SECTION_CONVERSATION_VISUALIZATION = "【对话呈现（Markdown 对话协议）
 SECTION_FACT_PROVENANCE = "【数据·事实来源与状态（只读信封，不是判定）】"
 MARKDOWN_CONVERSATION_PROMPT = (
     "本轮是 Markdown 教学对话：直接在回复正文用 Markdown 讲解。"
-    "不要输出 JSON 讲解对象、可视化计划字段、内联 SVG 或能力载荷。"
-    "需要图解或交互演示时，使用既有 artifact 载体调用 artifact.create "
-    "创建 OpenUI 工件，"
-    "组件与属性以本轮发布的 openui-card-catalog 规程为准，由中央工作区打开。"
-    "对话中的可视化统一使用既有 artifact 或 Activity 载体，不新建聊天消息协议。"
+    "不要输出 JSON 讲解、内联 SVG 或能力载荷。"
+    "需要图解或交互演示时调用 artifact.create，"
+    "传入学习意图、推荐媒介与受控载荷（组件块、分步、静态图解或文字）；"
+    "系统按当前线程与注册能力选择文字、分步、OpenUI 或静态 SVG，"
+    "非法载荷带原因降级为可读文字；OpenUI 规程见 openui-card-catalog，"
+    "由中央工作区打开，不新建聊天消息协议。"
 )
 MODE_DEFAULT_LABELS: Mapping[str, str] = {
     TeachingMode.DIRECT_ANSWER.value: "直接回答",

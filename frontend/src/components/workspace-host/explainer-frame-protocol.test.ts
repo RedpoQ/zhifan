@@ -20,6 +20,16 @@ describe('explainer capability degraded reasons', () => {
       expect(copy.detail).toContain('步骤与文字讲解')
     }
   })
+
+  it('把 OpenUI、步骤与选择回退原因映射为可读降级说明', () => {
+    const openui = describeExplainerDegradedReason('openui:unknown_component')
+    expect(openui.headline).toContain('OpenUI 卡片未通过校验')
+    expect(openui.detail).toContain('不在登记目录内')
+    const steps = describeExplainerDegradedReason('steps:rejected')
+    expect(steps.headline).toContain('分步讲解未通过校验')
+    const selection = describeExplainerDegradedReason('selection:invalid_intent')
+    expect(selection.headline).toContain('回退为文字讲解')
+  })
 })
 
 describe('explainer frame state protocol', () => {

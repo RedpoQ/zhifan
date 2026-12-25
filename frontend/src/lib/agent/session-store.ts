@@ -73,7 +73,7 @@ import {
   StudyThreadApiError,
   startCoachExplain as requestCoachExplain,
 } from '@/lib/clients/study-threads'
-import { openContent } from '@/lib/workspace/open-content'
+import { artifactContentRef, openContent } from '@/lib/workspace/open-content'
 import type { ReadingSelectionRequest } from '@/lib/workspace/reading-selection'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 
@@ -1203,6 +1203,7 @@ export function createAgentSessionStore(): AgentSessionStore {
   async function adoptRun(runId: string, initialRun: RunView | null, ticket: number): Promise<void> {
     stopTracker()
     const openedArtifacts = new Set<string>()
+    const autoOpened = new Set<string>()
     const next = new AgentRunTracker(AGENT_RUN_SOURCE, runId, initialRun)
     tracker = next
     unsubscribeTracker = next.subscribe((snapshot) => {
@@ -1215,9 +1216,26 @@ export function createAgentSessionStore(): AgentSessionStore {
         const id = artifactId.trim()
         if (openedArtifacts.has(id)) continue
         openedArtifacts.add(id)
-        // 线程模式下绝不异步抢焦：只记录通知入口，由用户主动点击去中央查看。
-        if (!state.context.selection.studyThreadId) {
-          openContent({ kind: 'openui', id })
+        const payload = event.payload ?? {}
+        const rendererKind =
+          typeof payload.rendererKind === 'string' ? payload.rendererKind : null
+        const artifactKind = typeof payload.kind === 'string' ? payload.kind : null
+        const revision =
+          typeof payload.revision === 'number' ? payload.revision : null
+        const presentation = payload.presentation
+        const selectedPresentation =
+          typeof presentation === 'object' && presentation !== null
+        const ref = artifactContentRef({
+          artifactId: id,
+          artifactKind,
+          rendererKind,
+          revision,
+        })
+        const explainerPresentation =
+          rendererKind === 'interactive_html' || artifactKind === 'interactive_html'
+        if (!state.context.selection.studyThreadId || selectedPresentation || explainerPresentation) {
+          openContent(ref)
+          autoOpened.add(id)
         }
         if (!state.artifactIds.includes(id) && !newlyReady.includes(id)) {
           newlyReady.push(id)
@@ -1225,6 +1243,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
       const inThread = Boolean(state.context.selection.studyThreadId)
       const isTerminal = TERMINAL_RUN_STATES.has(snapshot.state)
+      const pendingReady = inThread ? newlyReady.filter((id) => !autoOpened.has(id)) : []
       patch({
         run: snapshot,
         ...(isTerminal ? { activeReviewBasis: null } : {}),
@@ -1233,8 +1252,8 @@ export function createAgentSessionStore(): AgentSessionStore {
         ...(newlyReady.length > 0
           ? {
               artifactIds: [...state.artifactIds, ...newlyReady],
-              ...(inThread
-                ? { pendingArtifactIds: mergeArtifactIds(state.pendingArtifactIds, newlyReady) }
+              ...(pendingReady.length > 0
+                ? { pendingArtifactIds: mergeArtifactIds(state.pendingArtifactIds, pendingReady) }
                 : {}),
             }
           : {}),

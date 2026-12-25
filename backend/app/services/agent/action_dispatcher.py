@@ -752,7 +752,7 @@ class ActionDispatcher:
                 command=command,
                 fingerprint=fingerprint,
                 confirmed_id=confirmed_id,
-                authorized_material=resolved_policy.authorized_material,
+                policy=resolved_policy,
             )
         return self._apply_separately(
             spec=spec,
@@ -772,7 +772,7 @@ class ActionDispatcher:
         command: WriteCommand,
         fingerprint: str,
         confirmed_id: str | None,
-        authorized_material: MaterialContext | None,
+        policy: ToolPolicySnapshot,
     ) -> WriteResult:
         """Commit the handler's row, its receipt and its event together.
 
@@ -811,7 +811,7 @@ class ActionDispatcher:
                 self._context,
                 run_id=run_id,
                 idempotency_key=command.idempotency_key,
-                authorized_material=authorized_material,
+                **policy.context_fields(),
                 connection=txn.connection(),
             )
             result: ToolResult = handler(context, command.payload)

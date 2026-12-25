@@ -216,6 +216,31 @@ export function describeExplainerDegradedReason(reason: string): DegradedReasonC
       detail: '已保留安全可读文本；可以重新生成再试。',
     }
   }
+  if (normalized.startsWith('openui:')) {
+    return {
+      headline: 'OpenUI 卡片未通过校验，已降级为可读文字。',
+      detail:
+        normalized === 'openui:unknown_component'
+          ? '模型给出的组件不在登记目录内；已保留可读文字，可以重新生成再试。'
+          : '组件或属性不符合登记契约；已保留可读文字，可以重新生成再试。',
+    }
+  }
+  if (normalized.startsWith('steps:')) {
+    return {
+      headline: '分步讲解未通过校验，已降级为可读文字。',
+      detail: '当前不包含分步演示；已保留文字讲解，可以重新生成再试。',
+    }
+  }
+  if (
+    normalized.startsWith('selection:') ||
+    normalized.startsWith('payload:') ||
+    normalized.startsWith('visualization:')
+  ) {
+    return {
+      headline: '模型没有给出可用的呈现选择，已回退为文字讲解。',
+      detail: '已保留可读文字内容；可以重新生成再试。',
+    }
+  }
   if (normalized === 'svg:rejected' || normalized.startsWith('svg:')) {
     return {
       headline: 'SVG 图示未通过校验，已降级为可读内容。',

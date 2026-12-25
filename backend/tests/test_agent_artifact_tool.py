@@ -365,13 +365,14 @@ def test_a_card_records_no_chunk_passage_whatever_its_props_say(
     assert [ref["kind"] for ref in view["sources"]] == ["learning_unit"]
 
 
-def test_a_card_in_a_thread_still_records_the_chapter_it_was_made_in(db_path: Path) -> None:
-    """The write entry hands the handler the material, and not the thread.
+def test_a_card_in_a_thread_records_the_thread_and_the_chapter_it_was_made_in(
+    db_path: Path,
+) -> None:
+    """The write entry hands the handler the run's authorized thread and material.
 
-    ``authorized_thread_id`` is filled on the read entry only (``execute_read``);
-    a card therefore records the chapter it was made in and no thread entry. The
-    identity that is actually handed over is what gets stored - inventing the
-    other one here would be this layer knowing more than its contract.
+    The dispatcher now fills ``authorized_thread_id`` / revision for the
+    transactional write entry too, so the stored identity is the thread followed
+    by the chapter at its content revision.
     """
     _seed_material(db_path)
     harness = Harness(db_path)
@@ -384,7 +385,10 @@ def test_a_card_in_a_thread_still_records_the_chapter_it_was_made_in(db_path: Pa
     result = harness.dispatch(command, policy=_material_policy(harness, thread=True))
 
     view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
-    assert view["sources"] == [LEARNING_UNIT_SOURCE]
+    assert view["sources"] == [
+        {"kind": "study_thread", "id": THREAD_ID},
+        LEARNING_UNIT_SOURCE,
+    ]
 
 
 def test_a_card_without_material_records_no_source(db_path: Path) -> None:
@@ -749,8 +753,7 @@ def test_the_model_facing_declaration_is_honest() -> None:
     schema = spec.input_schema
     assert schema["type"] == "object"
     assert schema["additionalProperties"] is False
-    # Required stays exactly what it was; the new fields are optional.
-    assert schema["required"] == ["title", "blocks"]
+    assert schema["required"] == ["title"]
     assert set(schema["properties"]) == {
         "title",
         "blocks",
@@ -759,6 +762,13 @@ def test_the_model_facing_declaration_is_honest() -> None:
         "ephemeral",
         "questionId",
         "practiceQuestion",
+        "learningIntent",
+        "recommendedMedium",
+        "visualization",
+        "svg",
+        "steps",
+        "summaryMarkdown",
+        "textAlternative",
     }
     assert schema["properties"]["kind"]["default"] == "openui"
     assert schema["properties"]["ephemeral"]["default"] is False

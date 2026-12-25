@@ -38,12 +38,18 @@ from app.models.question_types import (
     SINGLE_CHOICE,
     normalize_question_type,
 )
-from app.services import artifact_service, artifact_sources, coach_question_service
+from app.services import (
+    artifact_service,
+    artifact_sources,
+    coach_question_service,
+    intelligent_ui_service,
+)
 from app.services.agent.runtime_adapter import EventType
 from app.services.agent.tools.spec import (
     CommittedEvent,
     ToolContext,
     ToolGroup,
+    ToolNotAllowed,
     ToolResult,
     ToolRisk,
     ToolSpec,
@@ -514,9 +520,22 @@ def _artifact_create(
     what gets judged.
     """
     title = require_argument(arguments, "title")
-    blocks = list(arguments["blocks"])
-    kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
     sources = _identity_sources(context)
+    if intelligent_ui_service.is_presentation_request(arguments):
+        try:
+            view = intelligent_ui_service.create_presentation_artifact(
+                context=context,
+                arguments=arguments,
+                title=title,
+                sources=sources,
+                openui_catalog_version=ARTIFACT_CATALOG_VERSION,
+                openui_schema_version=ARTIFACT_SCHEMA_VERSION,
+            )
+        except intelligent_ui_service.PresentationRefused as exc:
+            raise ToolNotAllowed(str(exc), detail=exc.detail) from exc
+        return _stored_view_result(view)
+    blocks = list(arguments.get("blocks") or [])
+    kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
     practice_question_id = _artifact_practice_question(arguments)
     practice_question = arguments.get("practiceQuestion")
     if practice_question is not None:
@@ -640,6 +659,7 @@ def _artifact_ready(result: ToolResult) -> tuple[CommittedEvent, ...]:
                 "rendererKind": view["rendererKind"],
                 "title": view["title"],
                 "revision": view["revision"],
+                **intelligent_ui_service.ready_presentation_payload(view),
             },
         ),
     )
@@ -651,17 +671,22 @@ SPECS: tuple[ToolSpec, ...] = (
         group=ToolGroup.ARTIFACT,
         risk=ToolRisk.WRITE,
         description=(
-            "Create a teaching artifact opened in a new central view. Pass "
-            "practiceQuestion to also store the question it asks, so the answer "
-            "can be judged and reviewed."
+            "Create a teaching presentation opened in a new central view. Pass "
+            "learningIntent and recommendedMedium (or visualization) with blocks, "
+            "steps, svg or readable text so the system selects a registered text, "
+            "steps, OpenUI or static SVG renderer and degrades to readable text "
+            "with a reason on invalid payload. Pass practiceQuestion to also store "
+            "the question it asks, so the answer can be judged and reviewed."
         ),
         input_schema={
             "type": "object",
             "additionalProperties": False,
-            "required": ["title", "blocks"],
+            "required": ["title"],
+            "anyOf": intelligent_ui_service.ARTIFACT_CREATE_ANY_OF,
             "properties": {
                 "title": {"type": "string"},
                 "blocks": {"type": "array", "items": {"type": "object"}},
+                **intelligent_ui_service.PRESENTATION_ARGUMENT_PROPERTIES,
                 "kind": {
                     "type": "string",
                     "enum": list(_TOOL_ARTIFACT_KINDS),
