@@ -26,11 +26,10 @@ venv/
 data/documents/*
 data/index/*
 data/wrong_questions/*
-# Diagnostic artifacts (#545): appended at runtime, never a fact source.
 data/diagnostics/
 # Agent runtime assembly artifacts (convergence patch, per-run homes) are written at runtime.
 data/agent-runtime/
-# Prepared DSH candidate runtimes (scripts/dsh-runtime.py); large, machine-local.
+# Prepared DSH candidate runtimes; large, machine-local.
 data/dsh-runtime/
 !data/documents/.gitkeep
 !data/index/.gitkeep
@@ -64,10 +63,6 @@ Thumbs.db
 pnpm-lock.yaml
 yarn.lock
 
-# Tauri
-frontend/src-tauri/target/
-frontend/src-tauri/gen/schemas
-
 # python package metadata
 *.egg-info/
 
@@ -75,9 +70,3 @@ frontend/src-tauri/gen/schemas
 .logs/
 /.audit/
 
-# Alma 编辑器的快照/回滚数据（objects/ + index.json 全仓 sha256）。1.6GB 级的
-# 本地历史，只对打开过该项目的那台机器有意义，永远不该被 add。
-.alma-snapshots/
-
-# 派工任务包与审查包：worktree 内的临时协作文件，不进仓库（放 .logs/ 或这里）
-.zf/

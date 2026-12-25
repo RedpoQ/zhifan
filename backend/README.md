@@ -5,7 +5,7 @@ FastAPI + SQLite 后端，服务于知返桌面端和浏览器开发模式。
 ## 环境
 
 - Python 版本见 `backend/.python-version`
-- 依赖与 dev extra 见 `backend/pyproject.toml`
+- 依赖见 `backend/pyproject.toml`
 
 ## 安装
 
@@ -13,7 +13,7 @@ FastAPI + SQLite 后端，服务于知返桌面端和浏览器开发模式。
 python_version="$(cat backend/.python-version)"
 python_home="$(mise where "python@$python_version")" || exit 1
 "$python_home/bin/python" -m venv backend/.venv
-backend/.venv/bin/python -m pip install -e './backend[dev]'
+backend/.venv/bin/python -m pip install -e ./backend
 ```
 
 ## 启动

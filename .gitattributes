@@ -1,7 +1,0 @@
-# Frozen test fixtures are evidence, not source: their exact bytes are part of
-# the assertion (backend/tests/fixtures/source-fidelity/SHA256.json and the
-# parser/locator tests). With core.autocrlf=true a checkout would rewrite every
-# LF into CRLF and break those hashes on Windows, so end-of-line translation is
-# disabled for this tree. Do not "fix" the fixtures instead of this rule.
-backend/tests/fixtures/** -text
-frontend/src-tauri/src/tests/fixtures/** -text

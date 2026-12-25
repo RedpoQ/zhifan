@@ -22,43 +22,5 @@ dependencies = [
   "uvicorn>=0.30,<1.0",
 ]
 
-[project.optional-dependencies]
-dev = [
-  "pytest>=8.0,<9.0",
-  "pytest-xdist>=3.5,<4.0",
-  "ruff==0.17.6",
-  "mypy>=1.12,<2",
-]
-
 [tool.setuptools.packages.find]
 include = ["app*"]
-
-[tool.pytest.ini_options]
-addopts = "-q"
-markers = [
-    "real_migrations: the case builds or upgrades a database and needs the real migration path, not the copied template",
-]
-testpaths = ["tests"]
-tmp_path_retention_count = 1
-tmp_path_retention_policy = "failed"
-
-[tool.ruff]
-target-version = "py312"
-
-[tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "ARG", "SIM", "C4", "PIE", "RET"]
-ignore = ["RUF001", "RUF002", "RUF003"]
-
-[tool.ruff.lint.isort]
-combine-as-imports = true
-
-[tool.ruff.lint.per-file-ignores]
-# Migrations are immutable: each applied step's ledger row stores the sha256 of
-# the module bytes, so reordering imports here makes every existing database
-# refuse to start (LedgerDrift). The ledger wins; formatting must not touch them.
-"**/app/storage/migrations/*.py" = ["I001"]
-"app/services/agent/learning_context.py" = ["E402", "I001", "PLC0414"]
-"app/services/document_ingestion.py" = ["PLC0414"]
-"app/services/interactive_explainer_service.py" = ["PLC0414"]
-"app/services/study_thread_service.py" = ["F401", "PLC0414"]
-"app/storage/repositories.py" = ["PLC0414"]

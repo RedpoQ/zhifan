@@ -68,8 +68,7 @@ const PRODUCTION_CSP = [
  * 只在 `vite build` 的产物里插入 CSP meta，dev server 一个字节都不注入。
  *
  * `apply: 'build'` 是这条边界的执行者：开发服务器要用 inline 引导脚本与 WebSocket
- * 做 HMR，同一条策略会先打断开发环境本身（真窗口里验证过注入被拦的路径见
- * `desktop/scripts/smoke-windows.ps1` 的 `-Mode dev` / `-Mode release` 对照）。
+ * 做 HMR，同一条策略会先打断开发环境本身（开发模式和打包后的 release 都验证过）。
  *
  * `injectTo: 'head-prepend'`：策略必须先于它要管的资源出现，后面的脚本/样式才在
  * 约束内；插在 head 末尾的话，已解析的资源不再受它管。
@@ -134,8 +133,6 @@ export default defineConfig({
       '/health': 'http://127.0.0.1:8010',
     },
   },
-  // Tauri expects a fixed port, fail if port is not available
   clearScreen: false,
-  // Env variables starting with TAURI_ are exposed to the client
-  envPrefix: ['VITE_', 'TAURI_'],
+  envPrefix: ['VITE_'],
 })

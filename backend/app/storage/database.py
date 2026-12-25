@@ -80,8 +80,7 @@ def _normalized_absolute_path(path: Path) -> str:
 def _known_data_root_candidates(current_data_root: Path) -> list[Path]:
     """Return only bounded, discoverable legacy locations; never walk a drive.
 
-    Portable artifacts are named ``zhifan-*`` by
-    ``scripts/package_windows_portable.ps1``. An older extracted package can
+    Portable artifacts are named ``zhifan-*``. An older extracted package can
     therefore be found among the current package's immediate siblings. The two
     APPDATA shapes are compatibility probes only; current code stores config in
     ``~/.zhifan`` and does not use APPDATA as its learning-data root.

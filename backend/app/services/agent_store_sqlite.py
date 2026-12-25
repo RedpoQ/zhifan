@@ -15,7 +15,7 @@ What it does own: the transaction boundaries (one ``BEGIN IMMEDIATE`` per
 write, commit only after every row of that write is in place) and the
 translation of database constraint violations into the port's error types.
 
-Contract points implemented here, matching ``memory_store.MemoryAgentStore``:
+Contract points implemented here:
 
 * ``seq`` is assigned by the store, never by the caller (messages, run events);
 * ``transition_run`` is compare-and-set: the caller's ``allowed_from`` set and

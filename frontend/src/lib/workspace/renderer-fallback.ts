@@ -3,8 +3,7 @@
  *
  * 词表所有权在后端 `backend/app/services/learning_ui_renderer.py`：
  * `RENDERER_KINDS`、`MOUNT_KINDS`、`RENDERER_MOUNTS` 与
- * `RENDERER_FALLBACK_REASONS` 在这里逐项镜像，
- * `backend/tests/test_learning_ui_renderer.py` 机检两侧一致，任何一侧漂移都会红。
+ * `RENDERER_FALLBACK_REASONS` 在这里逐项镜像，两侧必须保持一致。
  *
  * 两个名字、两件事（与后端同一套语义）：
  * - `renderer` 是**能力族**的渲染器（后端选出来的那一级，例如 `static_svg`）；

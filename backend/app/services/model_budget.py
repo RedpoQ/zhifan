@@ -17,8 +17,7 @@ Rules this module keeps:
 * **one row per action.** The row is the only place its numbers appear. Call
   sites pass the row (``client.answer_with_context(..., budget=...)``) and the
   frontend's request window is generated from the same table
-  (``frontend/src/lib/model-budgets.generated.ts``,
-  ``backend/scripts/generate_model_budgets.py``), so an action never has a second copy.
+  (``frontend/src/lib/model-budgets.generated.ts``), so an action never has a second copy.
 * **a number changes with the run that measured it.** ``evidence`` cites one.
   A row without a measurement keeps the value production already sends.
 * **``attempts`` is part of the declaration.** A retry multiplies the time the
@@ -169,9 +168,8 @@ CHAT_PROBE = Budget(
 )
 
 
-#: Every declared action, in a stable order. The generator
-#: (``backend/scripts/generate_model_budgets.py``) and the declaration test iterate this
-#: tuple; the frontend table is keyed by :attr:`Budget.action`.
+#: Every declared action, in a stable order. The generator and the declaration test
+#: iterate this tuple; the frontend table is keyed by :attr:`Budget.action`.
 ACTIONS: tuple[Budget, ...] = (
     EXPLAINER,
     QUESTION_GENERATION,

@@ -43,8 +43,7 @@ export type OpenUIComponentName =
 
 /** 随后端提示词发布的组件清单。仅由前端提供的组件也在下方 catalog 中注册。 */
 // 这两个清单没有 TypeScript 导入方，仍不是死代码：
-// `backend/tests/test_openui_catalog_consistency.py` 以正则读取本文件，把它们与
-// 后端提示词里的 v2 组件表逐项比对。删除它们会让一致性契约消失（PR #308 的教训）。
+// 后端提示词里的 v2 组件表与本文件逐项对应，删除它们会让一致性契约消失。
 export const OPENUI_COMPONENT_NAMES: readonly OpenUIComponentName[] = [
   'markdown',
   'steps',

@@ -11,8 +11,8 @@
  * 所有者约定：**时长归后端**。这里不出现独立设定的数字，只做
  * 「后端预算 × 尝试次数 + {@link REQUEST_BUDGET_MARGIN_MS}」的推导，每个动作的
  * 超时与尝试次数来自 `model-budgets.generated.ts`，而它是
- * `backend/app/services/model_budget.py` 生成出来的（#527）。动作的预算变了，改的是
- * 那个登记表，再跑 `python3 backend/scripts/generate_model_budgets.py`；这里不重新推导。
+ * `backend/app/services/model_budget.py` 生成出来的。动作的预算变了，改的是
+ * 那个登记表，再重新生成这张表；这里不重新推导。
  *
  * 不在这里的办法：把所有请求都拉到 120 s。默认值要覆盖的是「一次 30 s 模型调用」，
  * 拉长它只会让真正挂住的请求更晚报错。
