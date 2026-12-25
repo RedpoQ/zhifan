@@ -6,6 +6,7 @@ import { InteractiveVisualsSection } from "./components/InteractiveVisualsSectio
 import { WorkflowVisual, type StepKey } from "./components/WorkflowVisuals";
 
 const FEEDBACK_URL = "https://github.com/RedpoQ/zhifan";
+const RELEASES_URL = `${FEEDBACK_URL}/releases`;
 const NAV_SECTIONS = ["workflow", "visuals", "difference", "trust", "faq"] as const;
 const ALL_TRACKED_SECTIONS = ["workflow", "visuals", "difference", "trust", "faq", "activate"] as const;
 type NavSectionId = (typeof NAV_SECTIONS)[number];
@@ -384,11 +385,13 @@ export default function App() {
           </nav>
 
           <a
-            href="#activate"
+            href={RELEASES_URL}
+            target="_blank"
+            rel="noreferrer"
             className="cta-primary inline-flex items-center gap-tight min-h-[44px] px-region rounded-full text-[14px] font-semibold whitespace-nowrap"
           >
-            <span>5 分钟上手</span>
-            <ArrowDown className="w-4 h-4" />
+            <span>下载 Windows 版</span>
+            <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
           </a>
         </div>
       </header>
@@ -420,10 +423,12 @@ export default function App() {
                 先亲手试一张互动图 <ArrowDown size={16} aria-hidden />
               </a>
               <a
-                href="#activate"
+                href={RELEASES_URL}
+                target="_blank"
+                rel="noreferrer"
                 className="inline-flex items-center gap-tight min-h-[44px] font-medium text-[var(--primary)] hover:underline"
               >
-                下载 Windows 早期版 (v0.1-alpha) <ArrowDown size={15} aria-hidden />
+                去 GitHub 下载 Windows 早期版 (v0.1-alpha) <ArrowUpRight size={15} aria-hidden />
               </a>
             </div>
             <p className="mx-auto mt-stack mb-0 max-w-[60ch] text-[13px] heading-balance" style={{ color: "var(--ink-muted)" }}>
@@ -873,7 +878,7 @@ export default function App() {
                     1. 下载解压就能开
                   </span>
                   <span style={{ color: "var(--ink-secondary)" }}>
-                    去 GitHub Release 的 <code className="text-[13px]">Assets</code> 下载 Windows 64 位 <code className="text-[13px]">.zip</code>，解压双击运行。会弹「未知发布者」提示（包还没签名），点「更多信息 → 仍要运行」；SHA256 校验值见 Release 说明。
+                    打开 GitHub Releases 的最新版本，展开 <code className="text-[13px]">Assets</code> 下载 Windows 64 位 <code className="text-[13px]">.zip</code>，解压双击运行。会弹「未知发布者」提示（包还没签名），点「更多信息 → 仍要运行」；SHA256 校验值见 Release 说明。
                   </span>
                 </li>
                 <li className="flex flex-col gap-tight">
@@ -905,12 +910,12 @@ export default function App() {
 
               <div className="mt-group pt-region border-t flex flex-wrap items-center gap-stack" style={{ borderColor: "var(--border)" }}>
                 <a
-                  href={`${FEEDBACK_URL}/releases/tag/v0.1-alpha`}
+                  href={RELEASES_URL}
                   target="_blank"
                   rel="noreferrer"
                   className="cta-primary inline-flex items-center gap-tight min-h-[44px] px-group rounded-[12px] text-[15px] font-semibold"
                 >
-                  <span>下载 Windows 便携版 (v0.1-alpha)</span>
+                  <span>去 GitHub Releases 下载 (v0.1-alpha)</span>
                   <ArrowUpRight className="w-4 h-4 shrink-0" />
                 </a>
 
