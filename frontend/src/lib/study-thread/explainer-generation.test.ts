@@ -425,6 +425,19 @@ describe('生成中的首次内容预览（#1230）', () => {
   const completed = () =>
     session({ state: 'completed', artifactId: 'art_1', artifactRevision: 1, finishedAt: 't' })
 
+  it('轮询从同一响应读取状态和预览，空正文清空预览', async () => {
+    transport.send
+      .mockResolvedValueOnce(respond(200, { ...session(), preview: { title: '标题', text: '正文' } }))
+      .mockResolvedValueOnce(respond(200, { ...completed(), preview: { title: '标题', text: '' } }))
+    const onPreview = vi.fn()
+    await pollExplainerSession('exs_1', { onTick: vi.fn(), onPreview, intervalMs: 0 })
+    expect(transport.send).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/api/artifacts/explainers/sessions/exs_1/preview',
+    })
+    expect(onPreview.mock.calls).toEqual([[{ title: '标题', text: '正文' }], [null]])
+  })
+
   it('读到空预览时把清空交给调用方，旧正文不会留在面板上', async () => {
     // 同一次生成里，模型重试会让会话的预览先变成空、再出现新的一段。后端
     // 换了 attempt，前端必须跟着清掉旧块，否则面板会把上一次被拒的句子

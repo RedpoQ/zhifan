@@ -610,21 +610,6 @@ def insert_feedback(
     )
 
 
-def list_feedbacks(
-    conn: sqlite3.Connection, response_id: str
-) -> list[sqlite3.Row]:
-    return list(
-        conn.execute(
-            """
-            SELECT * FROM review_response_feedback
-            WHERE response_id = ?
-            ORDER BY produced_at, id;
-            """,
-            (response_id,),
-        ).fetchall()
-    )
-
-
 def list_session_feedbacks(
     conn: sqlite3.Connection, session_id: str
 ) -> list[sqlite3.Row]:

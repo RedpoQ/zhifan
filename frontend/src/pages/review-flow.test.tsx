@@ -910,6 +910,41 @@ describe('ReviewTask learning-unit view', () => {
   })
 })
 
+describe('Historical review deep links', () => {
+  it.each(['awaiting_validation', 'validated', 'pending', 'archived'] as const)(
+    'keeps %s read-only and hides past validation feedback',
+    async (status) => {
+      const historicalTask = task(status === 'archived' ? 'pending' : status)
+      const feedback = task('validated').validationFeedback!
+      vi.mocked(api.getReviewTask).mockResolvedValue({
+        ...historicalTask,
+        status: status as ReviewTaskResponse['status'],
+        ...(status === 'pending' ? {
+          validationAttemptId: 'attempt-wrong',
+          validationCount: 1,
+          validatedAt: feedback.createdAt,
+          validationResult: 'wrong',
+          validationFeedback: { ...feedback, result: 'wrong', missingPoints: ['仍缺少适用条件'] },
+        } : {}),
+      })
+      renderReviewWorkbench()
+
+      const view = () => globalThis.document.querySelector('[data-review-view-status="historical"]')
+      await waitFor(() => expect(view()).toHaveAttribute('data-task-status', status))
+      if (status === 'archived') expect(view()).toHaveTextContent('archived')
+      expect(api.getReviewTask).toHaveBeenCalledTimes(1)
+      expect(api.getQuestions).not.toHaveBeenCalled()
+      expect(api.generateQuestions).not.toHaveBeenCalled()
+      expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
+      expect(view()).toHaveAttribute('data-validation-status', 'relearning')
+      expect(globalThis.document.querySelector('[data-validation-source]')).toBeNull()
+      expect(screen.queryByText(feedback.explanation)).not.toBeInTheDocument()
+      expect(screen.queryByText(feedback.sourceRefs[0].excerpt)).not.toBeInTheDocument()
+      expect(screen.queryByText('仍缺少适用条件')).not.toBeInTheDocument()
+    },
+  )
+})
+
 describe('Practice safe-read view', () => {
   it('keeps an old local selection explicit instead of choosing the current unit by position', async () => {
     vi.mocked(api.getLearningUnits).mockResolvedValue({

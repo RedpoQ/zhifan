@@ -78,7 +78,6 @@ from app.storage.note_repository import (
     find_notes_by_title,
     find_revision_by_idempotency_key,
     get_note_folder,
-    get_note_revision as _get_note_revision_row,
     get_note_tag,
     get_note_view,
     insert_note,
@@ -283,22 +282,6 @@ def get_note_in_tx(conn: sqlite3.Connection, note_id: str) -> dict[str, Any] | N
     """Read one live-or-deleted note inside a caller-owned transaction."""
     row = get_note_view(conn, _require_id(note_id))
     return None if row is None else _note_dict(row)
-
-
-def get_note_revision_in_tx(
-    conn: sqlite3.Connection, note_id: str, revision: int
-) -> dict[str, Any] | None:
-    """Read a historical revision (the quote a checkpoint was written against)."""
-    row = _get_note_revision_row(conn, _require_id(note_id), _require_revision(revision))
-    if row is None:
-        return None
-    return {
-        "noteId": row["note_id"],
-        "revision": int(row["revision"]),
-        "title": row["title"],
-        "bodyMarkdown": row["body_markdown"],
-        "createdAt": row["created_at"],
-    }
 
 
 def create_note_in_tx(

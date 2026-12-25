@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
-from hashlib import sha256
+from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
 
 import httpx
 
 from app.models.desktop_config import (
-    ConfigStatus,
     ConnectionTestResult,
     DesktopConfig,
     DesktopConfigRequest,
@@ -34,16 +32,6 @@ logger = logging.getLogger(__name__)
 # Shared by sync route writers and async test completion. Never held across
 # network I/O; nested read/merge/save calls use the same short critical section.
 _CONFIG_LOCK = RLock()
-_latest_connection_test_id: object | None = None
-
-
-@dataclass(frozen=True)
-class ConnectionTestIdentity:
-    target: tuple[ProviderId, str]
-    credential_digest: str = field(repr=False)
-    test_id: object = field(repr=False)
-
-
 PROVIDER_CATALOG: dict[ProviderId, ProviderInfo] = {
     "deepseek": ProviderInfo(
         id="deepseek",
@@ -415,7 +403,7 @@ def _merge_request_into_config(current: DesktopConfig, request: DesktopConfigReq
     return merged
 
 
-def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_state: bool = False) -> DesktopConfig:
+def save_config(config: DesktopConfig | DesktopConfigRequest) -> DesktopConfig:
     with _CONFIG_LOCK:
         current = load_config()
         if isinstance(config, DesktopConfigRequest):
@@ -423,7 +411,7 @@ def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_s
         else:
             normalized = _normalize_desktop_config(config)
 
-        if not preserve_test_state and _connection_target_changed(current.llm, normalized.llm):
+        if _connection_target_changed(current.llm, normalized.llm):
             normalized.llm.last_test_success = None
             normalized.llm.last_test_message = None
 
@@ -630,30 +618,6 @@ def update_llm_config(
         ))
 
 
-def build_config_status(config: DesktopConfig) -> ConfigStatus:
-    llm = _normalize_llm_config(config.llm)
-    configured = bool(llm.api_key)
-    if not configured:
-        state = "unconfigured"
-    elif llm.last_test_success is True:
-        state = "connected"
-    elif llm.last_test_success is False:
-        state = "failed"
-    else:
-        state = "configured"
-
-    return ConfigStatus(
-        configured=configured,
-        provider=llm.provider if configured else None,
-        has_api_key=configured,
-        base_url=llm.base_url if configured else None,
-        model=llm.model if configured else None,
-        llm_enabled=llm.enabled,
-        state=state,
-        last_test_message=llm.last_test_message,
-    )
-
-
 def _models_endpoint(base_url: str) -> str:
     return f"{base_url.rstrip('/')}/models"
 
@@ -758,40 +722,3 @@ async def test_connection(llm: LLMProviderConfig) -> ConnectionTestResult:
         provider=normalized.provider,
         model=normalized.model,
     )
-
-
-def begin_connection_test(
-    request: LLMProviderConfigRequest | None,
-) -> tuple[LLMProviderConfig, ConnectionTestIdentity]:
-    """Apply explicit request edits, then capture identity without a writable snapshot."""
-    global _latest_connection_test_id
-    with _CONFIG_LOCK:
-        current = load_config()
-        if request is not None:
-            current = save_config(DesktopConfigRequest(llm=request, backend_port=current.backend_port))
-        llm = _normalize_llm_config(current.llm)
-        _latest_connection_test_id = object()
-        identity = ConnectionTestIdentity(
-            target=_credential_target(llm),
-            credential_digest=sha256(llm.api_key.encode("utf-8")).hexdigest(),
-            test_id=_latest_connection_test_id,
-        )
-        return llm, identity
-
-
-def save_test_result(identity: ConnectionTestIdentity, result: ConnectionTestResult) -> bool:
-    """Return whether this completion was applied to the latest config."""
-    with _CONFIG_LOCK:
-        current = load_config()
-        # GET /models is model-agnostic. A changed credential invalidates its
-        # authentication result even when provider + URL remain unchanged.
-        if (
-            identity.test_id is not _latest_connection_test_id
-            or identity.target != _credential_target(current.llm)
-            or identity.credential_digest != sha256(current.llm.api_key.encode("utf-8")).hexdigest()
-        ):
-            return False
-        current.llm.last_test_success = result.success
-        current.llm.last_test_message = result.message
-        save_config(current, preserve_test_state=True)
-        return True

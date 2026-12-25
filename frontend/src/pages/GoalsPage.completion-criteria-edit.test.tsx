@@ -38,7 +38,7 @@ vi.mock('@/lib/clients/goals', async (importOriginal) => {
     acceptPlan: vi.fn(),
     updatePlanTask: vi.fn(),
     getGoalProgress: vi.fn(),
-      getBudgetConflicts: vi.fn(),
+    getBudgetConflicts: vi.fn(),
     parseExternalReport: vi.fn(),
     recordExternalReport: vi.fn(),
   }

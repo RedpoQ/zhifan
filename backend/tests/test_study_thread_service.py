@@ -712,6 +712,14 @@ def test_read_entry_points_never_create_a_thread(db_path: Path) -> None:
     assert _counts(db_path) == before
 
 
+def test_conversation_thread_has_no_source_pack(db_path: Path) -> None:
+    conversation_id = _seed_conversation(db_path)
+    thread = _create(db_path, source={"conversationId": conversation_id})["bundle"]["thread"]
+    pack = study_thread_service.get_practice_pack(thread["id"], db_path=db_path)
+    assert pack["status"] == "missing"
+    assert pack["reason"] == "thread_has_no_source_unit"
+
+
 def test_a_conversation_thread_challenges_with_a_concept_scope(db_path: Path) -> None:
     """No artifact and no document: the challenge scope is the topic, not a unit."""
 

@@ -152,18 +152,8 @@ def _submit(db_path, occurred_at, key, *, question="question", card=None, wrong=
     return result
 
 
-def _create_thread(api: TestClient, key: str, source: dict | None = None) -> str:
-    response = api.post(
-        "/api/study-threads",
-        json={"idempotencyKey": key, "problemStatement": "复习合成资料", "sourceRef": source},
-    )
-    assert response.status_code == 201, response.text
-    return response.json()["bundle"]["thread"]["id"]
-
-
-def test_unit_and_project_release_agree_and_reads_preserve_facts(db_path):
+def test_unit_release_reads_preserve_facts(db_path):
     api = TestClient(app)
-    thread = _create_thread(api, "bound", {"documentId": "doc", "learningUnitId": "u2"})
     unit_url = "/api/learning-units/u1/release"
     assert api.get(unit_url).json()["state"] == "not_started"
 
@@ -207,9 +197,8 @@ def test_fsrs_ratings_without_attempts_cannot_release_unit(db_path):
     assert projection["consecutive_independent_passes"] == 0
 
 
-def test_missing_thread_or_unit_and_thread_without_source(db_path):
+def test_missing_unit_release(db_path):
     api = TestClient(app)
-    thread = _create_thread(api, "unbound")
     assert api.get("/api/learning-units/missing/release").status_code == 404
 
 

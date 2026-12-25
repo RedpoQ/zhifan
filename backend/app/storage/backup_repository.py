@@ -223,11 +223,6 @@ def insert_backup(
     )
 
 
-def get_backup(conn: sqlite3.Connection, backup_id: str) -> dict[str, Any] | None:
-    row = conn.execute("SELECT * FROM backups WHERE id = ?;", (backup_id,)).fetchone()
-    return None if row is None else dict(row)
-
-
 def list_backups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT * FROM backups ORDER BY created_at DESC, id DESC;"

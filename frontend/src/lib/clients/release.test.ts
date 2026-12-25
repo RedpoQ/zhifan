@@ -4,7 +4,6 @@ import {
   getDueReviewTarget,
   getStudySelection,
   getTodayReviews,
-  decodeReleaseSummary,
   decodeUnitRelease,
   getLearningUnitRelease,
   getLearningUnitsRelease,
@@ -57,7 +56,6 @@ describe('release client（B0 只读投影）', () => {
         requiredCrossDayIndependentPasses: 1,
       },
     })
-    expect(decodeReleaseSummary({ released: 1, total: 2 })).toEqual({ released: 1, total: 2 })
   })
 
   it('形状不符时抛错，不返回一个假的 0/0 或「已释放」', () => {
@@ -65,7 +63,6 @@ describe('release client（B0 只读投影）', () => {
     expect(() =>
       decodeUnitRelease({ ...RELEASE_WIRE, conditions: { in_session_independent_pass: 'yes' } }),
     ).toThrow(/conditions/)
-    expect(() => decodeReleaseSummary({ released: '1' })).toThrow(/summary\.released/)
   })
 
   it('GET 学习单元释放投影走传输层，路径对 id 做编码', async () => {

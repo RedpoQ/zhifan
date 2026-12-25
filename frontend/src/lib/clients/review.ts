@@ -6,7 +6,7 @@ import { getTransport, type TransportResponse } from '@/lib/transport'
  * Review domain client (W6).
  *
  * This is the only module that talks to `/api/review-sessions`,
- * `/api/review-schedules` and `/api/review/legacy-tasks`. It goes through the
+ * `/api/review-schedules` and `/api/review/today-checks`. It goes through the
  * shared `getTransport()` (HTTP in the browser, IPC on the desktop), so pages and
  * components never touch `fetch` or `invoke` (architecture gate G9 / contract
  * §4).
@@ -30,7 +30,6 @@ export type ReviewSourceType = 'user_report' | 'app_observed' | 'model_inference
 export type ReviewTeachingArtifactKind = 'note' | 'lesson' | 'openui' | 'document'
 export type ReviewScheduleState = 'scheduled' | 'deferred' | 'ignored' | 'reviewed'
 export type LegacyReviewStatus = 'pending' | 'in_progress' | 'awaiting_validation' | 'validated'
-export type LegacyReviewShape = 'legacy_weakness' | 'legacy_recall'
 
 export type ConceptScope = { conceptId: string; label?: string; goalId?: string }
 export type NoteScope = { noteId: string; noteRevision?: number; title?: string }
@@ -209,59 +208,6 @@ export type TodayCheckItem = {
   threadId: string | null
   mastery: null
   capabilityConclusion: null
-}
-
-export type LegacyReviewItem = {
-  source: LegacyReviewShape
-  identity: {
-    reviewTaskId: string
-    shape: LegacyReviewShape
-    documentId: string
-    learningUnitId: string
-    questionId: string
-  }
-  reviewTaskId: string
-  originAttemptId: string
-  legacyStatus: LegacyReviewStatus
-  documentId: string
-  documentTitle: string | null
-  learningUnitId: string
-  learningUnitTitle: string | null
-  questionId: string
-  questionStem: string | null
-  concept: string | null
-  missingPoint: string | null
-  errorReason: string | null
-  sourceRefs: Record<string, unknown>[]
-  generationPath: string | null
-  createdAt: string
-  startedAt: string | null
-  actionCompletedAt: string | null
-  verification: {
-    roundStatus: 'verified_this_round' | 'awaiting_this_round_check' | 'not_checked_this_round'
-    legacyStatus: LegacyReviewStatus
-    result: string | null
-    validationCount: number
-    verificationAttempts: number
-    validatedAt: string | null
-    scope: 'this_round'
-    mastery: null
-  }
-  mastery: null
-  capabilityConclusion: null
-  scopeCurrent: boolean
-  readOnly: true
-  transform: { owner: 'review_task_service' | 'recall_service'; note: string }
-  originAttempt: { attemptId: string; result: string | null; createdAt: string } | null
-}
-
-export type LegacyReviewList = {
-  items: LegacyReviewItem[]
-  counts: Record<LegacyReviewShape, number>
-  readOnly: true
-  copiedState: false
-  legacyStatuses: LegacyReviewStatus[]
-  mastery: null
 }
 
 /** Copy the UI must use instead of "已掌握" when a session ends. */
@@ -557,17 +503,5 @@ export function ignoreReviewCheck(
   return request('POST', `/api/review-schedules/${encodeURIComponent(scheduleId)}/ignore`, {
     json: input,
     signal,
-  })
-}
-
-export function listLegacyReviewTasks(
-  options: { documentId?: string; limit?: number; signal?: AbortSignal } = {},
-): Promise<LegacyReviewList> {
-  const query: Record<string, string> = {}
-  if (options.documentId) query.documentId = options.documentId
-  if (options.limit !== undefined) query.limit = String(options.limit)
-  return request<LegacyReviewList>('GET', '/api/review/legacy-tasks', {
-    ...(Object.keys(query).length ? { query } : {}),
-    signal: options.signal,
   })
 }

@@ -5,7 +5,6 @@ import {
   deferReviewCheck,
   getReviewSession,
   ignoreReviewCheck,
-  listLegacyReviewTasks,
   recordReviewFeedback,
   recordReviewResponse,
 } from './review'
@@ -158,54 +157,6 @@ describe('review client', () => {
       status: 409,
       message: '复习会话状态已变化，请重新读取。',
     })
-  })
-
-  it('passes the legacy projection through without inventing state', async () => {
-    transport.send.mockResolvedValueOnce(
-      respond(200, {
-        items: [
-          {
-            source: 'legacy_recall',
-            reviewTaskId: 'recall-review-1',
-            identity: {
-              reviewTaskId: 'recall-review-1',
-              shape: 'legacy_recall',
-              documentId: 'doc-1',
-              learningUnitId: 'lu-1',
-              questionId: 'question-2',
-            },
-            legacyStatus: 'awaiting_validation',
-            verification: {
-              roundStatus: 'awaiting_this_round_check',
-              legacyStatus: 'awaiting_validation',
-              result: 'unknown',
-              validationCount: 1,
-              verificationAttempts: 1,
-              validatedAt: '2026-11-05T10:03:00+00:00',
-              scope: 'this_round',
-              mastery: null,
-            },
-            mastery: null,
-          },
-        ],
-        counts: { legacy_weakness: 0, legacy_recall: 1 },
-        readOnly: true,
-        copiedState: false,
-        legacyStatuses: ['awaiting_validation', 'in_progress', 'pending', 'validated'],
-        mastery: null,
-      }),
-    )
-
-    const listed = await listLegacyReviewTasks()
-
-    expect(transport.send).toHaveBeenCalledWith({
-      method: 'GET',
-      path: '/api/review/legacy-tasks',
-    })
-    expect(listed.readOnly).toBe(true)
-    expect(listed.copiedState).toBe(false)
-    expect(listed.items[0].reviewTaskId).toBe('recall-review-1')
-    expect(listed.items[0].mastery).toBeNull()
   })
 
   it('surfaces an unknown code without pretending it is a known one', async () => {

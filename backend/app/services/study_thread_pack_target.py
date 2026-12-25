@@ -193,20 +193,6 @@ def _read_explainer_artifact_view(
     return artifact if isinstance(artifact, Mapping) else None
 
 
-def read_explainer_artifact(
-    *,
-    artifact_id: str,
-    revision: int | None = None,
-    db_path: Path | str | None = None,
-) -> ExplainerContext | None:
-    """Read an explainer artifact directly by id when its draft fingerprint moved."""
-
-    artifact = _read_explainer_artifact_view(
-        artifact_id=artifact_id, revision=revision, db_path=db_path
-    )
-    return _explainer_context_from_artifact(artifact)
-
-
 def _connection_db_path(conn: sqlite3.Connection) -> Path | None:
     """The database file this read connection is open on, if it is a file at all."""
 

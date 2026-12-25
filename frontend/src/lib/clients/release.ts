@@ -31,11 +31,6 @@ export type UnitRelease = {
   conditions: ReleaseConditions
 }
 
-export type ReleaseSummary = {
-  released: number
-  total: number
-}
-
 /** 复习目标的两形态：Objective 版本优先，没有时才回退到学习单元（#289）。 */
 export type ReviewTargetKind = 'objective' | 'unit'
 
@@ -280,14 +275,6 @@ export function decodeUnitRelease(input: unknown): UnitRelease {
   }
 }
 
-export function decodeReleaseSummary(input: unknown): ReleaseSummary {
-  const root = readObject(input, 'summary')
-  return {
-    released: readFiniteNumber(root, 'released', 'summary'),
-    total: readFiniteNumber(root, 'total', 'summary'),
-  }
-}
-
 function readNullableString(
   source: Record<string, unknown>,
   key: string,
@@ -334,7 +321,9 @@ function readStringList(
     if (typeof entry !== 'string') throw parseFailure(`${path}.${key}[${index}]`)
     return entry
   })
-}function decodePreparationItem(input: unknown, path: string): DueReviewPreparationItem {
+}
+
+function decodePreparationItem(input: unknown, path: string): DueReviewPreparationItem {
   const row = readObject(input, path)
   return {
     available: readBoolean(row, 'available', path),

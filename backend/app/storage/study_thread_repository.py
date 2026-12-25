@@ -402,12 +402,6 @@ def insert_checkpoint(
     )
 
 
-def get_checkpoint(conn: sqlite3.Connection, checkpoint_id: str) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT * FROM study_thread_checkpoints WHERE id = ?;", (checkpoint_id,)
-    ).fetchone()
-
-
 def list_checkpoints(
     conn: sqlite3.Connection, thread_id: str, *, limit: int | None = None
 ) -> list[sqlite3.Row]:
