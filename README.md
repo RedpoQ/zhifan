@@ -2,66 +2,161 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/brand/zhifan-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="design/brand/zhifan-banner-light.svg" />
-    <img alt="Zhifan 知返" src="design/brand/zhifan-banner-light.svg" width="100%" />
+    <img alt="知返 Zhifan" src="design/brand/zhifan-banner-light.svg" width="720" />
   </picture>
 </p>
 
-# 知返 / Zhifan Learning
+<h1 align="center">知返 Zhifan</h1>
 
-[![License: AGPL v3+](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
-[![Issues](https://img.shields.io/github/issues/RedpoQ/zhifan-learning)](https://github.com/RedpoQ/zhifan-learning/issues)
+<p align="center">
+  把一份资料变成今天可以完成的学习任务。
+</p>
 
-知返是 AI 原生、本地优先、以统一学习 Agent 为核心的个人学习工作台。目标是让用户在软件内理解、练习、修正和复习，并把产品外的必要学习记录接回来，帮助下一次继续。
+<p align="center">
+  <a href="https://github.com/RedpoQ/zhifan/releases/tag/v0.1-alpha">下载 Windows 版</a> ·
+  <a href="https://zhifan.redpoq.de5.net">产品网站</a> ·
+  <a href="https://github.com/RedpoQ/zhifan/issues">反馈问题</a> ·
+  <a href="CONTRIBUTING.md">参与贡献</a>
+</p>
 
-目标产品支持从问题、目标、资料或笔记开始，先学习，再逐步规划。Agent 与直接操作界面共享目标、内容和活动。完整范围见 [PRD](docs/PRD.md)，其中的目标能力不表示当前代码已交付。
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg" alt="AGPL-3.0-or-later license" /></a>
+  <a href="https://github.com/RedpoQ/zhifan/releases"><img src="https://img.shields.io/github/v/release/RedpoQ/zhifan?include_prereleases&label=release" alt="Latest release" /></a>
+  <a href="https://github.com/RedpoQ/zhifan/issues"><img src="https://img.shields.io/github/issues/RedpoQ/zhifan" alt="Open issues" /></a>
+</p>
 
-产品边界：不做通用 RAG 聊天、云协作/账号同步、通用 Agent 平台或需云后端的题库产品；扩大范围需要明确的产品决定（[PRODUCT_CHARTER](docs/PRODUCT_CHARTER.md) §8）。
+知返是一个本地优先的 AI 学习工作台。你先阅读和尝试，再根据卡点获得讲解、练习和后续复习。资料、笔记和学习进度默认保存在自己的电脑上。
 
-## 开源与协作
+> 当前版本处于 early alpha。界面、数据格式和桌面体验仍在持续开发。
 
-知返按 [GNU Affero General Public License version 3 or later](LICENSE) 发布。欢迎提交 Issue、Discussion 和 Pull Request，参与代码、文档、测试和产品反馈。提交较大的功能或架构调整前，请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 并在 Issue 中讨论方案。
+<p align="center">
+  <img src="docs/evidence/learning-ui-desktop/01-workspace.png" alt="知返今天学习台" width="760" />
+</p>
 
-知返当前处于持续开发阶段。已实现范围、已知缺口和未验收平台见 [CURRENT_PRODUCT_SCOPE](docs/CURRENT_PRODUCT_SCOPE.md)。安全问题请阅读 [SECURITY.md](SECURITY.md)，不要在公开内容中提交凭据或私人学习资料。
+## 你可以用知返做什么
 
+- 导入 PDF、DOCX、PPTX 或 Markdown 资料
+- 阅读资料，并从资料建立学习单元
+- 从一个问题或一份资料开始学习
+- 先写下自己的理解，再查看讲解和反馈
+- 记录笔记、学习历史和需要回看的内容
+- 根据已有学习记录安排后续复习
 
+<p align="center">
+  <img src="docs/design-assets/learning-map/p1-path-view/01-structure-view/screen.png" alt="知返学习地图" width="760" />
+</p>
 
-| 项目 | 事实 |
-| --- | --- |
-| Desktop 通信 | React/`desktop-api.ts` → 生成的 `desktop-client` → `window.mygo.call("Desktop.*")` → Go/MyGo 宿主（`desktop/`）→ stdio NDJSON → Python worker → FastAPI；正式业务不依赖本地 HTTP 监听 |
-| 技术栈 | React + TypeScript + Vite（前端）/ FastAPI + SQLite（后端）/ Go + MyGo（桌面宿主，`desktop/`）；Python 版本固定见 `backend/.python-version` |
-| 浏览器开发 | React 通过同一业务 client 的 HTTP Transport 使用 FastAPI |
-| 本地与模型 | 数据默认本地保存；使用远程模型时会发送该功能所需内容。资料、阅读、笔记、历史与复习调度不调用模型；需要模型的能力在无可用模型时明确失败，keyless Provider 属于合法模型配置（[PRODUCT_DEFINITION](docs/PRODUCT_DEFINITION.md) `DEF-07`） |
+## 一次学习会怎样进行
 
-当前实现、未验收项与限制见 [CURRENT_PRODUCT_SCOPE](docs/CURRENT_PRODUCT_SCOPE.md)。实时任务状态见 GitHub Issue/PR 与 Herdr task board；代码事实见 Git。
-代码版本号不等于公开发布。
+1. 导入一份资料，或输入一个想弄懂的问题。
+2. 阅读资料，查看学习地图和当前单元。
+3. 先写下自己的理解，保留一次真实尝试。
+4. 使用 AI 讲解、练习和反馈处理卡点。
+5. 之后回到复习队列，继续巩固薄弱内容。
 
-## 开发入口
+<p align="center">
+  <img src="docs/design-assets/study-workbench/p1-active-learning-flow/01-answering-state/screen.png" alt="知返学习工作台" width="760" />
+</p>
 
-先读 [文档地图](docs/README.md) 定位要看的文件；Coding Agent 从 [AGENTS.md](AGENTS.md) 开工。
+## 下载并开始
 
-- [产品目的](docs/PRODUCT_CHARTER.md) / [产品行为与验收](docs/PRD.md) / [UX 基线与未决项](docs/UX_BASELINE.md)
-- [当前开发路线](docs/ACTIVE_DEVELOPMENT_ROADMAP.md) / [架构所有权](docs/ARCHITECTURE_CONTRACT.md)
-- [环境与运行](docs/DEVELOPMENT_ENVIRONMENT.md) / [检查与验收](docs/TEST_GATE.md) / [审查](docs/REVIEW_POLICY.md)
-- [Git 工作流](docs/GIT_WORKFLOW.md) / [历史决策](docs/DECISIONS.md)
+### Windows x64 便携版
 
-环境与验证命令见 [DEVELOPMENT_ENVIRONMENT](docs/DEVELOPMENT_ENVIRONMENT.md) 和 [TEST_GATE](docs/TEST_GATE.md)。
+当前唯一公开 Release 是 [`v0.1-alpha`](https://github.com/RedpoQ/zhifan/releases/tag/v0.1-alpha)。它包含一个 Windows x64 便携包：
 
-## 代码入口
+[下载 `zhifan-v0.1-alpha-windows-x64-portable.zip`](https://github.com/RedpoQ/zhifan/releases/download/v0.1-alpha/zhifan-v0.1-alpha-windows-x64-portable.zip)
 
-| 区域 | 职责 |
-| --- | --- |
-| backend/app/api/ | 协议、参数与错误映射 |
-| backend/app/services/ | 学习、资料、任务和配置的应用服务 |
-| backend/app/storage/ | SQLite、来源快照与存储原语 |
-| backend/app/ipc_worker.py | Desktop IPC 到 ASGI 的传输适配 |
-| frontend/src/lib/api.ts | 前端业务函数 |
-| frontend/src/lib/transport.ts | HTTP/IPC 选择与请求传输 |
-| frontend/src/lib/desktop-api.ts | 宿主绑定适配、IPC 与生命周期边界 |
-| desktop/ | Go/MyGo 宿主：窗口、进程、请求关联与传输边界 |
-| docs/ | 产品、现状、合同与历史 |
+1. 下载并解压 zip 文件。
+2. 运行 `zhifan-desktop.exe`。
+3. 在「资料」中导入一份 PDF、DOCX、PPTX 或 Markdown 文件。
+4. 用仓库里的 [active-recall-mini.md](docs/examples/active-recall-mini.md) 先试一次。
 
-## 数据与反馈
+这个安装包早于当前主线源码。它是早期 alpha 构建，没有 Linux 或 macOS 安装包，也没有安装器。Windows 可能显示 SmartScreen 未知发布者提示，因为当前安装包没有代码签名。
 
-Desktop 普通配置与凭据分离；Windows 使用 DPAPI，其他平台使用受限权限文件，不把后者称为加密。密钥不进入普通配置、学习内容或普通导出；具体行为见实现事实与相关合同。
+### 从源码运行
 
-[原创示例](docs/examples)可用于资料路径。报告问题时给出候选版本、系统、启动方式、操作、期望与实际结果，移除 Key、私人内容及认证信息。
+源码运行适合开发和体验当前主线。需要 Python 3.12、Node.js 24。桌面窗口开发还需要 Go 1.27.3、GTK 4 和 WebKitGTK 6。
+
+```bash
+git clone https://github.com/RedpoQ/zhifan.git
+cd zhifan
+```
+
+然后按 [开发环境](docs/DEVELOPMENT_ENVIRONMENT.md) 设置 `backend/.venv`，启动后端和前端：
+
+```bash
+bash scripts/dev-backend.sh
+cd frontend && npm run dev
+```
+
+浏览器开发地址默认是 `http://127.0.0.1:5173`。Linux 桌面开发窗口可以运行：
+
+```bash
+cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev
+```
+
+## 模型配置
+
+资料导入、解析、阅读、笔记、历史和复习调度不调用模型。
+
+题目生成、AI 学习任务、资料问答、讲解和反馈需要可用模型。打开「设置 → AI 与模型」，添加并选中一个提供商，然后进行连接测试。
+
+知返支持 OpenAI-compatible 端点、本地模型和多个远程 Provider。没有可用模型时，模型能力会明确失败，并引导你去设置页面。知返不会伪造题目、反馈或学习结论。
+
+## 隐私与数据
+
+- 默认没有账号、云同步或多人协作。
+- SQLite、全文索引、原始资料和学习记录默认保存在本机。
+- 使用远程模型时，执行该功能所需的输入和资料片段可能发送给你配置的模型服务商。
+- 不需要模型的功能不会发送学习内容。
+- API key、私人资料和日志不会进入公开仓库。
+- 提交 Issue 前，请删除 API key、token、密码、私人资料全文和未脱敏日志。
+
+详细说明见 [SECURITY.md](SECURITY.md) 和 [开发环境](docs/DEVELOPMENT_ENVIRONMENT.md)。
+
+## 当前限制
+
+- 知返仍处于 early alpha，接口和数据格式可能变化。
+- Windows 便携版早于当前主线源码，不能代表当前全部功能。
+- 复杂 PDF、扫描件和复杂 DOCX/PPTX 的解析质量仍在改进。
+- AI 生成质量和长期学习效果还没有完成全面的真实用户验收。
+- macOS 没有构建和验收记录。
+- 账号、云同步、团队协作和学校管理后台不在当前产品范围内。
+
+当前实现范围和验证边界见 [CURRENT_PRODUCT_SCOPE.md](docs/CURRENT_PRODUCT_SCOPE.md)。
+
+## 参与贡献
+
+知返采用 [GNU Affero General Public License version 3 or later](LICENSE) 发布，欢迎提交 Issue、文档修正、测试改进和 Pull Request。
+
+- 先查看已有 [Issues](https://github.com/RedpoQ/zhifan/issues)。
+- 较大的功能、架构调整或交互变化，请先开 Issue 讨论目标和验证方式。
+- 提交 Bug 时提供版本、系统、启动方式、复现步骤、期望行为和实际行为。
+- 提交 PR 时说明改动范围、验证命令和未覆盖的平台。
+- 不要在公开内容中提交密钥、私人学习资料或未脱敏日志。
+
+详细规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 开发者入口
+
+| 你要了解的内容 | 文档 |
+|---|---|
+| 产品定义和边界 | [PRODUCT_DEFINITION.md](docs/PRODUCT_DEFINITION.md) |
+| 当前实现和缺口 | [CURRENT_PRODUCT_SCOPE.md](docs/CURRENT_PRODUCT_SCOPE.md) |
+| 开发环境 | [DEVELOPMENT_ENVIRONMENT.md](docs/DEVELOPMENT_ENVIRONMENT.md) |
+| 架构所有权 | [ARCHITECTURE_CONTRACT.md](docs/ARCHITECTURE_CONTRACT.md) |
+| 测试和验证门禁 | [TEST_GATE.md](docs/TEST_GATE.md) |
+| 分支、worktree 和 PR 流程 | [GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) |
+| 文档地图 | [docs/README.md](docs/README.md) |
+
+## 技术栈
+
+- React、TypeScript、Vite
+- FastAPI、SQLite、FTS5
+- Go、MyGo、WebKitGTK 或 Windows WebView2
+
+正式桌面业务通过 Go/MyGo 宿主和本地 Python worker 通信。浏览器开发使用同一套业务 client 连接 FastAPI。
+
+## 许可证
+
+知返采用 GNU Affero General Public License version 3 or later。完整条款见 [LICENSE](LICENSE)。第三方依赖、字体、图标和示例资料沿用各自许可证。
