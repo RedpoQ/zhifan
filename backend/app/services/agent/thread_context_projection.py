@@ -129,7 +129,7 @@ def project_due_review(bundle: Mapping[str, object]) -> dict[str, object] | None
 def project_continuity_state(
     raw: object, *, revoked: bool = False
 ) -> dict[str, object] | None:
-    """Bound the owner's mainline and active-question projection (#998).
+    """Bound the owner's mainline and active-question projection.
 
     ``None`` means the bundle carried no continuityState. A revoked thread drops
     both the mainline pointers and the active question: no content under the

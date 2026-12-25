@@ -1,7 +1,7 @@
 /**
- * 笔记视图（W4-02）：Markdown 正文的读取、编辑、保存与冲突恢复。
+ * 笔记视图：Markdown 正文的读取、编辑、保存与冲突恢复。
  *
- * 与宿主的分工（W3 `TabRendererProps` / `ViewAdapter`）：
+ * 与宿主的分工（`TabRendererProps` / `ViewAdapter`）：
  * - 宿主经由 `createAdapter` 创建 {@link NoteViewAdapter}，把它作为 `adapter` prop
  *   传给本组件；本组件**不做第二套 adapter**，也**不**把 `adapter` 当可选项忽略：
  *   编辑器实例通过 `attachEditor()` 交给它，加载/保存后 `reportRevision()` 登记
@@ -15,7 +15,7 @@
  * 其它边界：
  * - 数据只经 `lib/clients/notes.ts` 与 `lib/clients/review.ts`（再经 `getTransport()`），
  *   组件不直接 `fetch`；
- * - 正文草稿归 W3 的 `ResourceDraftStore`（按资源身份共享，两个 pane 打开同一笔记
+ * - 正文草稿归 `ResourceDraftStore`（按资源身份共享，两个 pane 打开同一笔记
  *   共用一份草稿），每个 pane 的选区/滚动归自己的编辑器实例；
  * - 保存必须带 `expectedRevision`。冲突时**保留本地草稿**、显示服务端 revision，
  *   由用户决定「读取最新版本」或「放弃草稿」；绝不静默覆盖、绝不自动重试写入；
@@ -27,7 +27,7 @@
  *   `lib/workspace/next-step.ts` 的 `noteReviewSteps`）：没会话、有进行中、其它；
  *   会话列表没加载到或加载失败时整条不渲染，不显示 0、不猜。
  *
- * 加载/保存/冲突状态都显式呈现（计划 §10）：加载失败与「没有笔记」不是同一种空。
+ * 加载/保存/冲突状态都显式呈现：加载失败与「没有笔记」不是同一种空。
  * 读取沿用 `lib/use-document.ts` 的形状：请求键 + 快照，`loading` 由渲染期派生，
  * 而不是在 effect 里先 setState 再请求。
  */
@@ -191,7 +191,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
     if (view.status === 'ready') reportTitle?.(view.note.title)
   }, [reportTitle, view])
 
-  // 共享草稿：同一笔记在另一个 pane 输入时这里也会更新（A06）。
+  // 共享草稿：同一笔记在另一个 pane 输入时这里也会更新。
   const draft = useSyncExternalStore(
     useCallback((listener: () => void) => noteDraftStore.subscribe(content, listener), [content]),
     useCallback(() => noteDraftStore.get(content), [content]),

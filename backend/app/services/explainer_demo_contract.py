@@ -1,4 +1,4 @@
-"""The demo contract between the model and the trusted templates (#435).
+"""The demo contract between the model and the trusted templates.
 
 The model answers with declarative JSON only; this module owns what that JSON is
 allowed to say. Three shapes exist and the model must pick one:
@@ -6,7 +6,7 @@ allowed to say. Three shapes exist and the model must pick one:
 * ``steps`` — a paging panel (pure definitions, or a two-definition comparison);
 * ``mechanism`` — participants + timed messages + per-participant state, i.e.
   content that actually has a process (时序 / 状态迁移 / 协议交互 / 逐行执行);
-* ``param`` — a parameter family plus its ranges (#456): the reader drags a
+* ``param`` — a parameter family plus its ranges: the reader drags a
   coefficient and the curve, the vertex, the axis of symmetry, the discriminant
   and the roots are recomputed together. The model picks the family and the
   ranges *only*; every derived number is computed by
@@ -36,7 +36,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-#: The three demo shapes the model must choose between (#435, #456). ``steps`` is
+#: The three demo shapes the model must choose between. ``steps`` is
 #: the paging panel for pure definitions; ``mechanism`` is a message/state
 #: diagram for content that actually has a process (时序 / 状态迁移 / 协议交互 /
 #: 逐行执行); ``param`` is the slider-driven function family, where the model
@@ -77,7 +77,7 @@ DEMO_HTML_SHAPES = (
 #: The shape capabilities a stored row records. A row written by a build that
 #: could only paging (1) or only paging + messages (2) carries no marker, so an
 #: explicit "转为可交互演示" regenerates it once instead of serving the older
-#: shape forever — which is exactly the complaint #456 started from.
+#: shape forever — which is exactly the complaint that prompted the marker.
 DEMO_CAPABILITY_VERSION = 6
 
 #: Mechanism bounds. Deliberately small: a diagram the user can follow, and a
@@ -100,7 +100,7 @@ VERDICT_TONES = ("ok", "warn")
 _PARTICIPANT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
 
 
-#: The shared demo contract (#435). The judgement — which shape the content
+#: The shared demo contract. The judgement — which shape the content
 #: needs — belongs to the model, so it is stated in the prompt with a literal
 #: example instead of being guessed in code. Both prompts carry it, because a
 #: no-material explanation has exactly the same requirement.
@@ -306,7 +306,7 @@ def parse_mechanism_demo(demo: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-#: Param bounds (#456). Small on purpose: a reader can follow three sliders, and
+#: Param bounds. Small on purpose: a reader can follow three sliders, and
 #: the arithmetic for a family is ours, so a family we cannot compute is refused
 #: rather than guessed.
 _MIN_PARAMS = 2
@@ -465,7 +465,8 @@ def parse_demo(raw_demo: Any) -> tuple[dict[str, Any] | None, str, str | None]:
     """``(demo, shape, fallback_reason)`` for one model response.
 
     A missing or unknown ``shape`` is the steps panel: that is what every
-    explainer stored before #435 is, so an older model answer keeps working. A
+    explainer stored before shape versioning existed is, so an older model answer
+    keeps working. A
     ``mechanism`` or ``param`` answer the template cannot draw **degrades** to
     steps with a reason instead of failing the user's request; only a response
     with no usable steps at all stays an ``INVALID_MODEL_RESPONSE``. A shape
@@ -512,8 +513,9 @@ def validate_data_demo(data: Mapping[str, Any]) -> None:
 def read_demo_fields(document: Any) -> dict[str, Any]:
     """What a stored document records about its demo, tolerant of older rows.
 
-    ``shape`` is ``None`` for a row stored before #435 (no ``demoShape``) and
-    ``version`` is ``None`` for a row stored before the capability marker
+    ``shape`` is ``None`` for a row stored before shape versioning existed (no
+    ``demoShape``) and ``version`` is ``None`` for a row stored before the
+    capability marker
     existed; both are what makes an explicit request regenerate such a row once
     rather than serving its old shape forever.
     """

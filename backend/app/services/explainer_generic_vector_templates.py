@@ -1,4 +1,4 @@
-"""Trusted vector shell and 2D geometry for the generic explainer (#886).
+"""Trusted vector shell and 2D geometry for the generic explainer.
 
 A vector scene declares two component variables and a domain containing the
 origin; magnitude and atan2 angle readouts are computed by both runtimes.

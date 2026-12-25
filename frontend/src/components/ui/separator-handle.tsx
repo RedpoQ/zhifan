@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
 
 /**
  * 分隔线交互原语：外壳三栏的 `PaneResizer` 与内容分屏的 `SplitHandle` 共用这一份
- * 实现（`.logs/AUDIT_UX_20261112.md` F11：同一交互规则复制两份）。
+ * 实现（同一交互规则复制两份）。
  *
  * 它只拥有**交互与可访问语义**：`role="separator"`、`aria-value*`、指针拖动、
  * 双击、方向键步进、`Home`/`End`/`Enter` 的**按键→动作**映射，以及比视觉宽出一截
@@ -177,7 +177,7 @@ export function SeparatorHandle({
     if (!start) return
     // `preventDefault()` 挡住拖动时选中相邻文本，但它同时取消了浏览器「按下即聚焦」
     // 的默认行为：鼠标用户点完分隔线，焦点仍在 body，接着按 End/方向键毫无反应
-    // （Windows 真机验收 §9 偏差 3：只能 Tab 6 次才到得了这条线）。
+    // （只能 Tab 6 次才到得了这条线）。
     // 所以保留 preventDefault，并显式把焦点给自己——与 Tab 到达时完全同一条路径，
     // 不改键盘语义、也不用 `tabIndex=-1` 绕开。
     event.preventDefault()
@@ -257,7 +257,7 @@ export function SeparatorHandle({
         指针事件冒泡到本元素，所以拖动逻辑只有一份。
         层级不能省：外壳右侧分隔线的命中块有 2.5px 落在 `AgentDock` 的盒子里，
         而面板是 `md:sticky`（定位元素）；同 `z-index: auto` 时它按 DOM 顺序
-        画在命中层之上，实际只有 9.5px 可点（UX 审查 D2）。
+        画在命中层之上，实际只有 9.5px 可点。
       */}
       <span
         aria-hidden="true"

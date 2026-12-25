@@ -18,7 +18,7 @@ import { TERMINAL_RUN_STATES } from './agent'
  * - polling stops at the first terminal state and on `stop()`;
  * - when the run turns terminal the event tail is drained once more before the
  *   stream closes, because an `applied` receipt can land between the last drain
- *   and the terminal `getRun` answer (PR #860 W2); `eventsComplete` says whether
+ *   and the terminal `getRun` answer; `eventsComplete` says whether
  *   that final drain reached the end without a gap, so callers never turn an
  *   incomplete stream into "the confirmation produced no result";
  * - a response that arrives after `stop()` is dropped (a stopped observer has no
@@ -53,7 +53,7 @@ export type RunTrackerSnapshot = {
    *
    * 与 `state` 是**两件事**：`state` 只说服务端的事实，这个只回答「输入能不能继续」。
    * 取消请求的网络往返不能成为解锁输入的前提，否则点了停止之后按钮还要等一个 RTT
-   * 才恢复（D-05 的另一半）。
+   * 才恢复。
    */
   cancelRequested: boolean
   /**
@@ -61,7 +61,7 @@ export type RunTrackerSnapshot = {
    *
    * 只有它为 true 时，「事件里没有 applied」才可以读成「确认没有带来执行结果」。
    * 进入终态时总会补拉一次事件：applied 回执可能恰好落在「本轮事件读完」与
-   * 「getRun 看到终态」之间（PR #860 W2）。
+   * 「getRun 看到终态」之间。
    */
   eventsComplete: boolean
 }
@@ -109,7 +109,7 @@ export class AgentRunTracker {
   private inFlight = false
   /**
    * 观察代次：`stop()` 与 `start()` 都 +1。在途响应自己记下开始时的代次，回来时
-   * 代次不一致就整份丢弃（D-05）。只靠 `stopped` 挡不住：响应已经在路上。
+   * 代次不一致就整份丢弃。只靠 `stopped` 挡不住：响应已经在路上。
    */
   private epoch = 0
 
@@ -337,7 +337,7 @@ export function runHasNotFinished(snapshot: RunTrackerSnapshot | null): boolean 
  * 这一条 run 现在还该拦住下一条发送吗？
  *
  * 判据只有一个：run 未到终态，且用户没有要求停止。用户要求停止之后就不再拦——
- * 能不能发是用户的决定，不该等取消请求的网络往返（D-05）。run 是否真的结束仍然
+ * 能不能发是用户的决定，不该等取消请求的网络往返。run 是否真的结束仍然
  * 只看 `state`，两件事不合并。
  */
 export function runBlocksSending(snapshot: RunTrackerSnapshot | null): boolean {

@@ -1,5 +1,5 @@
 /**
- * 讲解生成会话的客户端（#1228，契约 `DESKTOP_V1_CONTRACTS.md` §6.2）。
+ * 讲解生成会话的客户端。
  *
  * 为什么单独一个模块而不是继续放在 `artifacts.ts` 里：这两组调用回答的是不同
  * 问题。`artifacts.ts` 的 `generateUnitExplanation` 是「给我一份讲解」，请求一直
@@ -8,12 +8,12 @@
  * 需要能分辨二者（一个是 await 结果，一个是靠 state 驱动 UI）。
  *
  * 边界：
- * - 只经 `lib/transport.ts` 的 `getTransport()`，本文件不 `fetch`、不 `invoke`（§2.2 / G9）；
+ * - 只经 `lib/transport.ts` 的 `getTransport()`，本文件不 `fetch`、不 `invoke`；
  * - 后端说「没有会话」时返回 `null` 或 `idle`，不抛错。一个还没生成过的章节是正常
- *   输入（DEF-03 同理），把它变成错误会让面板把「未生成」画成「失败」；
+ *   输入，把它变成错误会让面板把「未生成」画成「失败」；
  * - 不合成保存期限。生成能跑多久由后端的预算表决定，这里只做轮询节奏
  *   （{@link EXPLAINER_SESSION_POLL_MS}），不发明「超时就当作失败」的判定：
- *   前端先判死正是 #149 R-02 要避免的「报错但后台仍在生成」。
+ *   前端先判死正是要避免的「报错但后台仍在生成」。
  */
 import { ArtifactApiError } from '@/lib/clients/artifacts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
@@ -36,7 +36,7 @@ export interface ExplainerSession {
   artifactRevision: number | null
   forceInteractive: boolean
   regenerate: boolean
-  /** 冻结错误码（§1.5），不是自造字符串。 */
+  /** 冻结错误码，不是自造字符串。 */
   errorCode: string | null
   errorMessage: string | null
   createdAt: string | null
@@ -45,7 +45,7 @@ export interface ExplainerSession {
 }
 
 /**
- * 生成中可以先读到的第一段正文（#1230）。
+ * 生成中可以先读到的第一段正文。
  *
  * 只有两个字段，而且永远是正文的前缀：`title` 是模型已经写完的标题，`text` 是
  * 已经成型、可以展示的正文段落。它不是讲解的投影——没有 artifact、没有来源、
@@ -142,7 +142,7 @@ export async function getExplainerSession(
 }
 
 /**
- * 取消一次生成。取消不改旧工件：未提交的写入会被后端拒绝（§9.3）。
+ * 取消一次生成。取消不改旧工件：未提交的写入会被后端拒绝。
  */
 export async function cancelExplainerSession(
   sessionId: string,

@@ -1,4 +1,4 @@
-"""Visualization selection and declarative scene contract for #132 / #886.
+"""Visualization selection and declarative scene contract.
 
 The generic explainer picks a *visualization form* from the learning goal
 rather than from a knowledge topic, then answers with a restricted declarative

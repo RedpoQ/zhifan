@@ -13,15 +13,14 @@ import (
 
 // The diagnostic and preview abilities. Each keeps the signature of its Tauri
 // command (`frontend/src/lib/desktop-api.ts`) and delegates to the package that
-// owns the behaviour: `internal/diag` for the bounded log lifecycle
-// (`docs/MYGO_HOST_CONTRACT.md` §3.1 A13/A14, §3.2 B8) and `internal/preview` for
-// the content-addressed hand-off (§3.1 A12, §3.2 B9, §3.3 C3).
+// owns the behaviour: `internal/diag` for the bounded log lifecycle and
+// `internal/preview` for the content-addressed hand-off.
 //
 // What is left here is what a binding is for: resolving the platform directory,
 // mapping the wire types, and turning a package failure into the failure shape
-// §5.4 fixes for that command.
+// the command fixes.
 //
-// Owner: the M4 implementer. Do not edit from another milestone.
+// Owner: the implementation of these abilities.
 
 // GetDiagnosticLogInfo reports where the persisted diagnostic log lives and how
 // much of the budget it uses.
@@ -54,7 +53,7 @@ func (DesktopService) GetDiagnosticLogInfo(ctx context.Context) (DiagnosticLogIn
 // went.
 //
 // Only names `diag` writes are candidates, so a file the user dropped in the
-// directory survives (A14). Its failure is a message, as `desktop-api.ts` reads it.
+// directory survives. Its failure is a message, as `desktop-api.ts` reads it.
 func (DesktopService) ClearDiagnosticLogs(ctx context.Context) (int, error) {
 	dir, err := diagnosticLogDir()
 	if err != nil {

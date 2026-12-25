@@ -73,7 +73,7 @@ interface CommandPaletteProps {
  *
  * 只触发导航、外壳偏好与已打开工作区标签切焦，不发起额外网络请求。
  *
- * 条目只列**真正的落脚页**（Issue #159）：`/overview` 与 `/review` 已重定向到 `/`，
+ * 条目只列**真正的落脚页**：`/overview` 与 `/review` 已重定向到 `/`，
  * 不能再作为可跳转项出现（会沉到首页，等于假的入口）；保留的 `/goals`、`/analysis`
  * 与 `/learning` 都能直接到达目标页。
  */

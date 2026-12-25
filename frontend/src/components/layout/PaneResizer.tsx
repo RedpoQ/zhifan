@@ -72,8 +72,8 @@ type PaneResizerProps = {
  * 命中区比视觉宽：视觉是 7px 细线（`SHELL_RESIZER_WIDTH`），指针目标外扩到
  * `POINTER_TARGET_MIN`（透明绝对定位块，不参与布局）。外扩出来的 2.5px 会落到相邻
  * 栏位的盒子里（右侧分隔线的右半边就压在 `AgentDock` 上），而相邻面板是定位元素，
- * 所以命中层带 `HIT_TARGET_Z_INDEX` 显式压住它——否则声明的宽度会被面板块盖掉一截
- * （UX 审查 D2）。规则与层级见 `lib/chrome/hit-target.ts`。
+ * 所以命中层带 `HIT_TARGET_Z_INDEX` 显式压住它——否则声明的宽度会被面板块盖掉一截。
+ * 规则与层级见 `lib/chrome/hit-target.ts`。
  */
 export function PaneResizer({
   label,

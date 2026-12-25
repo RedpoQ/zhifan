@@ -1,14 +1,14 @@
 /**
  * 笔记内容类型的注册入口（与 `workspace-host/adapters/reading/index.ts` 同一形状）。
  *
- * 挂载方（W0 的 Shell 或测试）把它注册到自己的 ViewRegistry：
+ * 挂载方（Shell 或测试）把它注册到自己的 ViewRegistry：
  *
  * ```ts
  * const registry = createViewRegistry()
  * registry.register('note', createNoteViewEntry())
  * ```
  *
- * 本文件不改 `registry.ts`（W3 的文件）：注册项由领域 Work 提供，宿主只负责登记。
+ * 本文件不改 `registry.ts`：注册项由领域 Work 提供，宿主只负责登记。
  * `createAdapter` 必须在注册项里给出——宿主只在有 `createAdapter` 时才创建
  * `ViewAdapter` 并通过 `TabRendererProps.adapter` 传给渲染器。
  */

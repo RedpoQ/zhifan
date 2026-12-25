@@ -44,7 +44,7 @@ class EmptySecret(SecretStoreError):
 
     This is not the same fact as "the file is missing or corrupt": nothing was
     ever saved under this reference, so the user's action is to enter a key, not
-    to repair a key that already exists (#712). ``save_secret`` refuses to write
+    to repair a key that already exists. ``save_secret`` refuses to write
     this state for that reason; only an import from an older configuration
     leaves it behind.
     """

@@ -18,7 +18,7 @@ import type { SectionReadingResponse } from '@/lib/api-types'
 import { learnHereFromSection } from '@/lib/study-thread/learn-here'
 
 /**
- * 资料自己那一段的正文：`/read/:documentId?section=<锚点>`（Issue #387）。
+ * 资料自己那一段的正文：`/read/:documentId?section=<锚点>`。
  *
  * 这是「导入后还没组织教学」时的阅读落点：身份是资料结构与它的区间锚点，不是
  * 学习单元——读取不创建单元、线程或题目，也不调用模型。锚点由大纲显示（所有者是
@@ -27,7 +27,7 @@ import { learnHereFromSection } from '@/lib/study-thread/learn-here'
  * 学习单元阅读仍是 `ReadingPage`（`/read/:documentId/:unitId`），两条路径各自独立：
  * 旧链接、历史定位与「在工作区阅读」都不经过这里。
  *
- * 「在此处学习」（#1185）是这个页面上唯一的写入动作：用户点了才组织当前资料一次，
+ * 「在此处学习」是这个页面上唯一的写入动作：用户点了才组织当前资料一次，
  * 再从组织结果里找回这一章的单元，落到它的学习线程。打开、滚动、切章节都不写库。
  */
 export function SectionReadingPage() {

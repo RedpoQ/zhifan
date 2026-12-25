@@ -1,4 +1,4 @@
-"""Accept one coach recommendation, and report every recommendation's status (#351).
+"""Accept one coach recommendation, and report every recommendation's status.
 
 Two rules live here, and they are the same rule read two ways:
 
@@ -23,7 +23,7 @@ The third rule is the slot rule: one active challenge per thread, owned by
 ``study_thread_challenge.start_challenge``. This module never writes that slot; it
 refuses with ``active_challenge_conflict`` and lets the owner keep its own state.
 
-The fourth is that **accepting is not sending** (#390). An ``explain_step``
+The fourth is that **accepting is not sending**. An ``explain_step``
 receipt only records that the learner took the route; the prompt it carries is
 sent by a separate command (``app.services.agent.coach_explain_dispatch``), which
 is why the transcript reports ``status`` and ``explainRunId`` separately: the
@@ -183,7 +183,7 @@ def _acceptance_receipt(
 
 
 # ---------------------------------------------------------------------------
-# Delivery (#390): accepting is not sending
+# Delivery: accepting is not sending
 # ---------------------------------------------------------------------------
 
 

@@ -1,4 +1,4 @@
-"""The one executable script the controlled circuit template iframe runs (#1174).
+"""The one executable script the controlled circuit template iframe runs.
 
 This module owns **every byte** of the circuit template's JavaScript, exactly as
 :mod:`app.services.explainer_demo_script` owns the demo shapes'. It is a frozen

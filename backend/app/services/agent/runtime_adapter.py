@@ -6,7 +6,7 @@ a future DSH adapter implement :class:`RuntimeAdapter`; the run state machine
 stays in :mod:`app.services.agent.run_service` so an adapter can never decide a
 run's terminal state on its own.
 
-Cancel semantics (fixed by W0 for Desktop V1):
+Cancel semantics (fixed for Desktop V1):
 
 * the adapter's ``cancel`` means "terminate the running runtime, then stop";
 * subsequent writes are refused by :mod:`action_dispatcher` because the run is
@@ -110,7 +110,7 @@ PROVIDER_ERROR_TO_DOMAIN: Mapping[ProviderErrorKind, str] = {
     # A credential was sent and refused: the caller must act on the key.
     ProviderErrorKind.AUTH_INVALID: "AUTH_INVALID",
     # The credential was accepted, this model is not allowed to it: the caller
-    # must act on the model, not on the key (#173).
+    # must act on the model, not on the key.
     ProviderErrorKind.MODEL_NOT_ENTITLED: "MODEL_NOT_ENTITLED",
     ProviderErrorKind.REQUEST_FAILED: "PROVIDER_REQUEST_FAILED",
     ProviderErrorKind.PROVIDER_UNAVAILABLE: "PROVIDER_UNAVAILABLE",
@@ -143,7 +143,7 @@ FINISH_REASON_TO_STATE: Mapping[FinishReason, RunState] = {
 
 
 class EventType(StrEnum):
-    """The frozen AgentEvent types (DESKTOP_V1_CONTRACTS §1.4)."""
+    """The frozen AgentEvent types."""
 
     TEXT_DELTA = "text_delta"
     TOOL_PROPOSED = "tool_proposed"

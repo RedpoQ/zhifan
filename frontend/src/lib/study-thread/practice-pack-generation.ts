@@ -1,5 +1,5 @@
 /**
- * 巩固题包生成的会话编排（#1229）：发起 → 轮询 → 取题包；取消时取消会话本身。
+ * 巩固题包生成的会话编排：发起 → 轮询 → 取题包；取消时取消会话本身。
  *
  * 这一层存在的理由与讲解那侧相同：把「一次出题从哪来、到哪结束」收成一处。面板
  * 不该知道会话行、轮询节奏、`interrupted` 与 `failed` 的区别；会话客户端不该
@@ -11,7 +11,7 @@
  *    拿（0 次模型调用、不写库）。解码与降级留在那个所有者里，本层不造第二份投影。
  * 2. **中止就是取消，而且是对后端的取消**。只 abort 本地轮询会把一次出题留在
  *    后端继续跑，学习者以为它停了、其实下次刷新又冒出结果。取消让未提交的题包
- *    写入被拒绝（§9.3），旧题包保持不变。
+ *    写入被拒绝，旧题包保持不变。
  * 3. **中断/失败/取消都收敛到「旧题仍然可以练」**。它们不是同一句话，但对面板是
  *    同一件事：这次没有换上新题包，已经显示的题目不该消失。区分留给调用方读
  *    `session.state`，本层只保证不把旧内容清掉。
@@ -56,7 +56,7 @@ export interface RunPracticePackGenerationOptions {
   /** 每一次轮询（含第一次）都会回调，面板据此画状态。 */
   onSession?: (session: PracticePackSession) => void
   /**
-   * 生成中先读到的第一道题（#1231）；`null` 表示「这次还没有可读的题」。
+   * 生成中先读到的第一道题；`null` 表示「这次还没有可读的题」。
    *
    * 和 `onSession` 分开，因为它们是两件事：会话说这次尝试跑到哪了，预览说现在能先
    * 读到哪道题。合在一起会让每个 `state` 变化都带一道题，而那道题只有一次。
@@ -145,7 +145,7 @@ export async function runPracticePackGeneration(
  * 继续观察一次**已经存在**的出题：刷新、重连、或者第二个窗口。
  *
  * 这条路径从不创建会话：它只在 bundle 说这个线程有在途尝试时被调用，否则一次
- * 普通挂载就会替用户开一次生成——读页面不该产生模型调用（DEF-07）。
+ * 普通挂载就会替用户开一次生成——读页面不该产生模型调用。
  */
 export async function resumePracticePackGeneration(
   threadId: string,
@@ -159,7 +159,7 @@ export async function resumePracticePackGeneration(
   options.onSession?.(first)
 
   // 恢复只恢复这次尝试的状态，不恢复半截模型输出：一次已经写到一半的回复不是可以
-  // 恢复的事实，刷新即清空（#1231）。所以 `onPreview` 不往轮询里传——重新挂载的面板
+  // 恢复的事实，刷新即清空。所以 `onPreview` 不往轮询里传——重新挂载的面板
   // 看到的是「正在出题」，而不是一段没人验证过的题面。
   return finishPracticePackGeneration(threadId, first, {
     ...options,
@@ -218,7 +218,7 @@ async function finishPracticePackGeneration(
  *
  * 按线程取消会取消掉别人的请求：同一个线程在另一个窗口里刚发起的一次出题，会
  * 因为这里的点击而被取消，而用户点的是自己屏幕上那一次。返回取消后的会话；后端
- * 说这个会话已经收敛时原样返回它的终态（一个已提交的题包不会被取消撤销，§9.3）。
+ * 说这个会话已经收敛时原样返回它的终态（一个已提交的题包不会被取消撤销）。
  */
 export async function cancelPracticePackGeneration(
   threadId: string,

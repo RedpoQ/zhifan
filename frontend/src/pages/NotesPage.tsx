@@ -103,7 +103,7 @@ export function NotesPage() {
   const listRef = useRef<HTMLUListElement | null>(null)
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null)
   const rowDeleteRefs = useRef(new Map<string, HTMLButtonElement>())
-  // 焦点恢复请求必须是 state，不能是 ref（#430）。
+  // 焦点恢复请求必须是 state，不能是 ref。
   //
   // 用 ref 时它由一个「每次渲染都跑」的 effect 读取并清空：在「处理器写入请求」和
   // 「挂载焦点目标的这次提交」之间只要有任意一次无关提交，那次提交的 effect 就会读到

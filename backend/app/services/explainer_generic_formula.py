@@ -1,4 +1,4 @@
-"""Restricted formula DSL for the generic interactive explainer (#132).
+"""Restricted formula DSL for the generic interactive explainer.
 
 Only numbers, declared variables, ``+ - * / ^``, parentheses and four finite
 functions (``sin``, ``cos``, ``sqrt``, ``abs``) are accepted. No expression is

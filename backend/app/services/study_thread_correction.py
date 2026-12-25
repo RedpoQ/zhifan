@@ -189,7 +189,7 @@ def parse_correction_reply(
     item_id: str,
     question_id: str,
 ) -> dict[str, object]:
-    """Validate one structured wrong-answer correction reply (#709).
+    """Validate one structured wrong-answer correction reply.
 
     The checks are "limited validation" over a declared structure, not prose
     judgement: the reply must say it is a correction, carry a non-empty cause and

@@ -4,7 +4,7 @@ Three things are fixed here and nowhere else:
 
 * **the product persona and the resident teaching contract** — the learning
   behaviour rules, plus the daily coaching method that used to sit behind four
-  separately loaded skill bodies (#758). The contract merges what diagnosis,
+  separately loaded skill bodies. The contract merges what diagnosis,
   explanation, elicitation and practice each said, because those four are what
   every turn needs and a learner should not pay a tool round before the coach
   can diagnose or explain. The bodies stay loadable as extra detail; nothing here
@@ -87,7 +87,7 @@ SECTION_HISTORY = "【数据·此前的对话（按时间顺序）】"
 #: The saved answer a coach review was asked about. Its own header because it is
 #: neither the material nor the transcript: it is the fact the review is about.
 SECTION_SUBMISSION = "【数据·本次已保存的作答（点评依据）】"
-#: Recalled prior records (LONGTERM_MEMORY_CONTRACT §4). Its own header and the
+#: Recalled prior records. Its own header and the
 #: explicit "not evidence" wording, because a candidate is a *pointer* to an
 #: existing row, never Evidence, Verification or a mastery judgement.
 SECTION_RECALL = "【数据·此前相关记录（只读投影，不是证据）】"
@@ -189,7 +189,7 @@ def render_recall_section(recall: Mapping[str, object] | None) -> str:
     Only admitted candidates are rendered, each with its stable reference, its
     kind and the source state the owner reported. The rule counters are
     deliberately absent: how many out-of-scope rows were refused is itself the
-    existence of those rows (R4).
+    existence of those rows.
     """
 
     if not isinstance(recall, Mapping):

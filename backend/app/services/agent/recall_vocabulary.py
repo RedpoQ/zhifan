@@ -1,22 +1,19 @@
 """The vocabulary of the long-term-memory recall projection.
 
-Split out of ``recall_projection`` (G11 file-size budget) and kept dependency-free
+Split out of ``recall_projection`` (file-size budget) and kept dependency-free
 on purpose: the selector, the readers and their tests all name the same four
 keys, the same seven refusal rules and the same three states, and there must be
 exactly one place where those strings are written.
-
-See ``docs/architecture/LONGTERM_MEMORY_CONTRACT.md`` §4.3 (keys), §4.4 (refusal
-rules) and §5.4 (states).
 """
 
 from __future__ import annotations
 
-#: Candidate kinds, in the order §4.5 ranks them.
+#: Candidate kinds, in priority order.
 KIND_PENDING_ACTION = "pending_action"
 KIND_WEAKNESS_RECURRENCE = "weakness_recurrence"
 KIND_SAME_MATERIAL_EVIDENCE = "same_material_evidence"
 
-#: §4.5: an unfinished action outranks a teaching input, which outranks a fact
+#: An unfinished action outranks a teaching input, which outranks a fact
 #: the user already knows. Missing the first loses work; the second changes this
 #: run's teaching; the third only repeats what is known.
 KIND_PRIORITY = {
@@ -33,14 +30,15 @@ AUTHORIZED_BY_SCOPE = "scope"
 AUTHORIZED_BY_EXPLICIT_GRANT = "explicit_grant"
 AUTHORIZED_BY_UNKNOWN = "unknown"
 
-#: The recall keys (§4.3). K2 is a within-unit fact (the same normalized concept
-#: twice), so it annotates an already K1-matched row instead of matching alone.
+#: The recall keys. The same-weakness key is a within-unit fact (the same
+#: normalized concept twice), so it annotates a row that already matched the
+#: same-unit key instead of matching alone.
 KEY_SAME_UNIT = "K1"
 KEY_SAME_WEAKNESS = "K2"
 KEY_SAME_OBJECTIVE = "K3"
 KEY_SAME_ACTION = "K4"
 
-#: The refusal rules (§4.4). Values are the counted identities used in
+#: The refusal rules. Values are the counted identities used in
 #: ``RecallProjection.rejections``; every row that is read goes through exactly
 #: one of them or is admitted.
 RULE_SCOPE = "R1"
@@ -61,8 +59,8 @@ RECALL_RULES = (
     RULE_NOT_A_SOURCE,
 )
 
-#: §2.1, read as a closed whitelist: a candidate may name a row of these tables
-#: and no other. "What the model said last time" is not on the list (R7), so a
+#: Read as a closed whitelist: a candidate may name a row of these tables
+#: and no other. "What the model said last time" is not on the list, so a
 #: summary can never become a recall source.
 RECALL_SOURCE_DOMAINS = frozenset(
     {

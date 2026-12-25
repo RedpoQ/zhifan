@@ -1,7 +1,7 @@
 """The in-process lease one chapter's generation holds, and its waiters.
 
 Why this is not the session table: ``POST /api/artifacts/explainers`` must stay a
-0-write route - the #1225 explainer baseline records ``writeStatements == 0`` for
+0-write route - the explainer baseline records ``writeStatements == 0`` for
 its no-model and cache-hit scenarios, and a caller that hits the cache pays
 nothing. So the legacy route can only dedup *inside this process*, and a durable
 row would be a write it is not allowed to make.

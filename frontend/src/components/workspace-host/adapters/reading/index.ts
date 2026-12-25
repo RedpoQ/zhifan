@@ -1,7 +1,7 @@
 /**
  * 阅读内容类型的注册入口。
  *
- * 挂载方（W0 的 Shell 或测试）把它注册到自己的 ViewRegistry：
+ * 挂载方（Shell 或测试）把它注册到自己的 ViewRegistry：
  *
  * ```ts
  * const registry = createViewRegistry()

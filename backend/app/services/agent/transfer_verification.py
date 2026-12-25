@@ -1,4 +1,4 @@
-"""Separate finished work from independent capability and verify transfer (#1004).
+"""Separate finished work from independent capability and verify transfer.
 
 Pure rules over existing practice submissions, formal Answer Attempts, hint
 records and graded-help facts. It recaps what the learner did and what help

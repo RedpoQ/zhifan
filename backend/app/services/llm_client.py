@@ -50,7 +50,7 @@ class LLMRequestError(LLMClientError):
 
     ``position`` names the stage that failed (``request`` or ``http``) and
     ``http_status`` carries the status a refusal answered with, so the failure
-    record can say where the call died instead of only that it died (#524 F2).
+    record can say where the call died instead of only that it died.
     """
 
     def __init__(
@@ -74,7 +74,7 @@ class LLMResponseError(LLMClientError):
 
     ``position`` is the field the reply failed at, using the reply's own path
     (``choices[0].message.content``), so a 502 says where parsing stopped
-    instead of only that it did (#524 F2).
+    instead of only that it did.
     """
 
     def __init__(
@@ -128,8 +128,7 @@ class LLMClient(Protocol):
         ``budget`` is the action's row from :mod:`app.services.model_budget`. It is
         required, not defaulted: a call that carries no declaration silently takes
         whatever timeout and completion budget the client was built with, which is
-        how four actions ended up with two different budgets depending on wiring
-        (#527).
+        how four actions ended up with two different budgets depending on wiring.
 
         Raises:
             LLMClientError: 调用失败时抛出。
@@ -268,11 +267,11 @@ class DeepSeekClient:
     switch:
 
     * ``stream`` asks for an event stream. ``None`` means "the plain JSON shape",
-      so a client built without it behaves exactly as it did before #1230;
+      so a client built without it behaves exactly as it did before;
     * ``on_fragment`` receives the reply's text as it arrives, fragment by
       fragment, and carries *text and nothing else*. What a caller accumulates
       from those fragments is the caller's business, which is what lets the next
-      streamed action (#1231) reuse this seam instead of adding a second one;
+      streamed action reuse this seam instead of adding a second one;
     * ``http_client_factory`` builds one attempt's transport. Production leaves it
       unset and this client owns the timeout; a caller that must supply its own
       transport (an isolated baseline, a probe with a stub) hands the factory over
@@ -313,13 +312,13 @@ class DeepSeekClient:
         #: Send the action's budget under ``max_completion_tokens`` instead of
         #: ``max_tokens``. A shape choice, not a second budget: providers that
         #: reject ``max_tokens`` (MiMo) need the other key, and the number is
-        #: still the one the action declared (#527).
+        #: still the one the action declared.
         self._max_completion_tokens_key = max_completion_tokens_key
         self._thinking = thinking
         self._top_p = top_p
         self._stream = stream
         self._response_format = response_format
-        #: The conversation this client's requests belong to (#520), or ``None``
+        #: The conversation this client's requests belong to, or ``None``
         #: when the caller is not in one. Which endpoint needs a session header and
         #: which value wins is ``provider_headers``' judgement, never re-decided
         #: here -- this client only hands the conversation over.
@@ -347,7 +346,7 @@ class DeepSeekClient:
         """基于上下文调用 DeepSeek API 回答问题。
 
         ``budget`` is the action's row from :mod:`app.services.model_budget`: the
-        only place this call's completion budget and timeout come from (#527).
+        only place this call's completion budget and timeout come from.
 
         One failed attempt leaves one structured record
         (:func:`app.services.model_call_record.record_failure`) carrying the
@@ -370,7 +369,7 @@ class DeepSeekClient:
             model_call_record.record_failure(
                 entry=budget.action,
                 model_id=self._model,
-                # The configured model is the only ID this client may log (#524 F2).
+                # The configured model is the only ID this client may log.
                 known_model_ids=frozenset({self._model}),
                 started_at=started_at,
                 ended_at=datetime.now(UTC),
@@ -646,13 +645,13 @@ class DeepSeekClient:
         # Record what the provider said about its own reply before judging the
         # content: a reply that spent the whole budget on reasoning arrives as
         # empty content with ``finish_reason=length``, and the caller needs that
-        # fact to tell a cut-off reply from a broken one (#522).
+        # fact to tell a cut-off reply from a broken one.
         self.last_response_metadata = {
             "modelVersion": data.get("model_version") if isinstance(data.get("model_version"), str) else None,
             "responseModelId": data.get("model") if isinstance(data.get("model"), str) else None,
             # The adapter owns what the provider actually said about its own
             # reply. "length" is how a caller learns the reply was cut off by
-            # the completion budget instead of rejected (#522).
+            # the completion budget instead of rejected.
             "finishReason": choices[0].get("finish_reason")
             if isinstance(choices[0].get("finish_reason"), str) else None,
             "tokenUsage": _token_usage(data.get("usage")),

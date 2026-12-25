@@ -1,11 +1,11 @@
 /**
  * 上下文面板：`@分区` 选择 → 冻结信封 → 发送 → 按原目标校验响应。
  *
- * 关键规则（W0 契约 §1.2 / 计划 §6.3）：
+ * 关键规则：
  * 1. 发送前把 target 冻结，响应处理期间**不读当前焦点**；
  * 2. 响应返回后只在原目标仍成立时写回；原标签关闭或换内容时不写任何分区，
  *    只给出“可打开的结果”，由用户显式打开；
- * 3. 发送动作本身由外部注入（W2 的 `createRun` 或测试里的 FakeRuntime），
+ * 3. 发送动作本身由外部注入（`createRun` 或测试里的 FakeRuntime），
  *    本组件不 import agent client，也不产生第二套请求路径。
  */
 
@@ -38,7 +38,7 @@ export interface ContextComposerProps {
   adapterIndex?: AdapterIndex
   workspaceId?: string
   conversationId: string
-  /** 发送动作：由 W2 的真实客户端或测试替身提供；只接收已冻结的信封。 */
+  /** 发送动作：由真实客户端或测试替身提供；只接收已冻结的信封。 */
   dispatch: (envelope: ContextEnvelope) => Promise<unknown>
 }
 

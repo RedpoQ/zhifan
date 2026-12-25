@@ -443,7 +443,7 @@ def read_document_section(document_id: str, section_key: str, *, db_path: Path |
     :mod:`app.services.teaching_organization`; this reader only turns the anchor
     the outline already showed into the persisted text of the current revision.
     It never creates a learning unit, thread or question, and it never asks for a
-    model: reading is a deterministic capability (DEF-07 §1).
+    model: reading is a deterministic capability.
     """
 
     from .teaching_organization import document_sections

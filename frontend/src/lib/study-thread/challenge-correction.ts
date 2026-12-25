@@ -1,5 +1,5 @@
 /**
- * Read the learner-facing correction out of one stored model feedback body (#709).
+ * Read the learner-facing correction out of one stored model feedback body.
  *
  * The backend owns the correction and writes it once into the append-only feedback
  * row (`study_thread_coaching.render_correction_body`). The submit receipt and a

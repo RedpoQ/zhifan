@@ -1,7 +1,7 @@
 """Thin API for learning activities, observations and external records.
 
 This layer only validates the request, calls ``app/services/activity_service``
-and maps errors. It never imports ``app.storage`` (architecture gate G10), never
+and maps errors. It never imports ``app.storage``, never
 holds a transaction and never writes SQL.
 """
 from __future__ import annotations
@@ -70,7 +70,7 @@ class ExternalLearningRequest(BaseModel):
     reportedAt: str | None = Field(default=None, max_length=64)
     resourceRef: ResourceRef | None = None
     activityId: str | None = Field(default=None, max_length=200)
-    # Provenance (#118). Optional so a client written before them keeps working;
+    # Provenance. Optional so a client written before them keeps working;
     # blank means "not stated" and is stored as NULL. Length and scheme are
     # checked by ``activity_service`` rather than here, so an over-long or
     # non-http value answers with the frozen INVALID_EXTERNAL_RECORD code instead

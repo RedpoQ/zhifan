@@ -1,14 +1,13 @@
 """Read-only seam onto the study-thread owner (Study Thread V1).
 
-Ownership (``docs/ARCHITECTURE_CONTRACT.md`` §5): the study-thread schema, its
+Ownership: the study-thread schema, its
 commands, its transactions and every checkpoint write belong to
 ``app.services.study_thread_service``. The Agent needs exactly **one read** from
 it — the bundle a context preview and a run both project from — so this module
 is a thin adapter, not a second thread service:
 
 * ``get_thread_bundle(thread_id, *, db_path, now=None)`` is the agreed read
-  interface (agreed with the thread-service owner; see
-  ``docs/architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md``). It is pure: no
+  interface (agreed with the thread-service owner). It is pure: no
   model call, no write, no run.
 * The owner's typed error (``StudyThreadError(code, status)``, the same shape as
   ``NoteError``/``ReviewSessionError``) is normalised here into the Agent's own

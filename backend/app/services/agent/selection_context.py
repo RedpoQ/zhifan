@@ -1,4 +1,4 @@
-"""Verified reading selection context for one Agent run (V4 A02-1).
+"""Verified reading selection context for one Agent run.
 
 The client may say *which* passage of a learning unit it selected; it cannot
 make up the text or the location. This module owns the one check that turns a

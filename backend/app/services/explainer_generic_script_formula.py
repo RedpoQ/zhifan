@@ -1,4 +1,4 @@
-"""Frozen-runtime formula, intersection and vector readout blocks (#132, #886)."""
+"""Frozen-runtime formula, intersection and vector readout blocks."""
 
 from __future__ import annotations
 

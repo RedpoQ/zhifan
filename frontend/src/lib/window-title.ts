@@ -3,7 +3,7 @@
  *
  * The title is cosmetic: it must never affect navigation, and it must be a
  * silent no-op in a browser build (vite dev, jsdom tests). The actual host
- * call lives in `desktop-api.ts`, the single allowed shell exit (gate G9).
+ * call lives in `desktop-api.ts`, the single allowed shell exit.
  */
 
 import { useEffect } from 'react'

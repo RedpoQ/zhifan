@@ -2,7 +2,7 @@
  * OpenUI 视图的 ViewAdapter。
  *
  * 边界：
- * - artifact 由宿主注入的 `resolveArtifact` 提供（W2/W1 接后端；测试用 Fake）。
+ * - artifact 由宿主注入的 `resolveArtifact` 提供（接后端；测试用 Fake）。
  *   本模块**不** import `lib/api.ts`，也不发任何请求，所以“打开页面零模型请求”
  *   是结构上的保证，而不是靠约定；
  * - 交互分为本地与提交：本地动作只改 `OpenUIInteractiveState`；只有首次

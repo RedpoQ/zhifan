@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { studyThreadPath } from '@/lib/routes'
 
 /**
- * 阅读视图的常驻主动作「在此处学习」（Issue #1185）。
+ * 阅读视图的常驻主动作「在此处学习」。
  *
  * 只负责按钮状态机与跳转：点一次 = 一次显式动作，成功后落到 `/threads/:id`；
  * 失败时留在阅读视图，给出可读原因、重试入口和继续阅读的路径，并且**不**跳转。

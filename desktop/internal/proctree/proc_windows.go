@@ -21,7 +21,7 @@ const createSuspended = 0x00000004
 const stillActive = 259
 
 // The two job calls whose failure means "this machine cannot contain a tree".
-// They are variables so the fail-closed branch of A9 can be exercised on a machine
+// They are variables so the fail-closed branch can be exercised on a machine
 // where they always succeed.
 var (
 	createJobObject = windows.CreateJobObject
@@ -34,7 +34,7 @@ var (
 // outlives this process's attention: whoever closes the last handle — a normal
 // Close, a crash of the host, or the kernel tidying up a dead process — terminates
 // every process still inside. That is the guarantee the Tauri shell got from
-// `winapi` and the reason A9 cannot be met with os/exec alone.
+// `winapi` and the reason containment cannot be met with os/exec alone.
 type windowsGuardian struct {
 	job windows.Handle
 }
@@ -62,7 +62,7 @@ func (g *windowsGuardian) prepare(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	// CREATE_SUSPENDED closes the window A9 is about: a child that is already
+	// CREATE_SUSPENDED closes the race window: a child that is already
 	// running can start its own child while the host is still assigning it to the
 	// job, and that grandchild would be outside the containment forever.
 	//

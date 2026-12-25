@@ -14,8 +14,8 @@ EVIDENCE_TRACING: Final = "evidence_tracing"
 #: A prompt the learner answers in their own words and nothing compares.
 #:
 #: It is a real Question row (its stem is the one copy of the text a card shows),
-#: but it has no criterion, so it is never judged and never scheduled for review
-#: (#518). It is a type of its own rather than "a question with no
+#: but it has no criterion, so it is never judged and never scheduled for review.
+#: It is a type of its own rather than "a question with no
 #: ``practiceQuestionId``": a prompt that cannot be judged must say so, instead of
 #: looking exactly like a practice question whose card was never bound.
 OPEN_DISCUSSION: Final = "open_discussion"

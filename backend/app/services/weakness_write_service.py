@@ -1,7 +1,7 @@
 """Answer-time WeaknessItem writes and the one Question scope they need.
 
 A ``weakness_items`` row belongs to a LearningUnit. A material-free Instrument
-(#286) names no LearningUnit at all, so it can own no unit-scoped WeaknessItem:
+names no LearningUnit at all, so it can own no unit-scoped WeaknessItem:
 the failed criterion or the hint dependency stays a fact of the Attempt and its
 Evidence, and no row is inserted with no owner. Callers branch on
 :func:`weakness_scope` instead of letting a NULL identity become the string

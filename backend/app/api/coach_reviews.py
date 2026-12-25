@@ -1,4 +1,4 @@
-"""Coach review and recommendation acceptance routes (#351).
+"""Coach review and recommendation acceptance routes.
 
 Two commands, both thin: the client's request is validated here, the study-thread
 owner reads the saved answer and decides the next step, the Agent owner starts the
@@ -13,8 +13,8 @@ the saved answer exactly as it was.
 is idempotent: the second call returns ``already_applied`` with the same target and
 the thread's current revision, because the receipt is checked before the version.
 
-``POST .../explain-run`` is the second half of an ``explain_step`` acceptance
-(#390): the acceptance commits the prompt, this command sends it. It replays the
+``POST .../explain-run`` is the second half of an ``explain_step`` acceptance:
+the acceptance commits the prompt, this command sends it. It replays the
 run a previous call started instead of sending again, so a failed delivery is
 retried by pressing the same button.
 
@@ -176,7 +176,7 @@ def request_coach_review(body: CoachReviewRequest) -> CoachReviewResponse:
         # travels with the review, exactly as it does for an ordinary thread run -
         # except its generic saved-answer block: this run sends the *precise*
         # submission block it is reviewing (``coachReview.submissionText``), and two
-        # answer blocks would compete for the same "点评依据" role (#355).
+        # answer blocks would compete for the same "点评依据" role.
         learning = learning_context.resolve_learning_context(
             db_path=db_path,
             study_thread_id=plan.thread_id,

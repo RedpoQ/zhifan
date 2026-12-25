@@ -25,8 +25,7 @@ const (
 	// defaultDistDir is relative to the repository root and to the binary.
 	defaultDistDir = "frontend/dist"
 	windowTitle    = "知返"
-	// Window geometry and the colour the window shows until the page paints,
-	// both as `docs/MYGO_HOST_CONTRACT.md` §W4 records them.
+	// Window geometry and the colour the window shows until the page paints.
 	windowWidth      = 1200
 	windowHeight     = 800
 	windowMinWidth   = 760

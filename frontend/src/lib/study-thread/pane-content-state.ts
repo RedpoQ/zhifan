@@ -1,5 +1,5 @@
 /**
- * 学习线程三个 pane 的**内容状态**唯一所有者（#189）。
+ * 学习线程三个 pane 的**内容状态**唯一所有者。
  *
  * 为什么需要它：讲解与练习的内容相位（未生成 / 读取中 / 生成中 / 已就绪 /
  * 失败）以前各自由 `ThreadExplainPane` / `ThreadPracticePackPane` 的局部
@@ -8,7 +8,7 @@
  * 第二份内容状态。这里把相位、内容、失败原因收到一个按 `threadId` 索引的
  * store，pane 与顶部标签都只订阅它。
  *
- * 边界（`docs/ARCHITECTURE_CONTRACT.md` §2.2、§5）：
+ * 边界：
  * - **只拥有前端展示相位**。正文归笔记域（`studyThreadDraftStore` +
  *   `bundle.artifactNoteState`），讲解与练习的持久事实归后端
  *   （`artifacts` / `study_threads`）。本模块不写库、不发请求。
@@ -75,7 +75,7 @@ export type ExplainerPaneState = {
   explainer: UnitExplainerResponse | null
   failure: PaneContentFailure | null
   /**
-   * 生成中已经可读的第一段正文（#1230）。
+   * 生成中已经可读的第一段正文。
    *
    * 它与 `explainer` 是两件事：`explainer` 是一次已经**发布**的讲解，`preview` 是
    * 这次生成还在路上时能先读到的开头。所以它只在 `phase === 'generating'` 时有值，
@@ -113,7 +113,7 @@ export type PracticePaneState = {
   hintExposedPackKey: string | null
   /**
    * 最近一次已落地读取的 token（或使其失效的生成 token）。组件据此区分
-   * 「内存旧缓存先渲染」与「本轮服务端读取完成」，避免深链定位提前消费（#971）。
+   * 「内存旧缓存先渲染」与「本轮服务端读取完成」，避免深链定位提前消费。
    */
   practiceReadSettledToken: number
   draftPicks: Record<string, string[]>

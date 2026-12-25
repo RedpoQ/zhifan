@@ -1,17 +1,17 @@
 // Package worker spawns, feeds and stops the Python IPC worker process
 // (`app.ipc_worker`) that hosts the FastAPI app behind the desktop shell.
 //
-// Scope: M2 owns the minimal spawn and stop — build the command the protocol
-// fixes (`<python> -u -m app.ipc_worker`, cwd = the backend directory, with
+// Scope: the minimal spawn and stop — build the command the protocol fixes
+// (`<python> -u -m app.ipc_worker`, cwd = the backend directory, with
 // ZHIFAN_DESKTOP_MODE=1), hand its pipes to one ipc.Bridge, and stop it with the
 // shutdown frame before the kill.
 //
-// M3 owns the process tree. It replaces Spawner with one that puts the child in a
-// Windows Job Object (`CREATE_SUSPENDED` -> assign -> resume,
-// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) or its own POSIX process group, and adds
-// status, the log ring and restart around Session. Nothing below has to change
-// for that: Spawner is the seam, and Session.Stop already allows a StopTimeout
-// that is strictly longer than the worker's own convergence budget.
+// A tree-owning spawner puts the child in a Windows Job Object
+// (`CREATE_SUSPENDED` -> assign -> resume, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)
+// or its own POSIX process group, and status, the log ring and restart sit around
+// Session. Nothing below has to change for that: Spawner is the seam, and
+// Session.Stop already allows a StopTimeout that is strictly longer than the
+// worker's own convergence budget.
 package worker
 
 import (
@@ -26,18 +26,18 @@ import (
 
 // Environment variables the worker's launch reads.
 const (
-	// envDesktopMode marks a hosted worker. A18: the worker must receive it, or
+	// envDesktopMode marks a hosted worker. The worker must receive it, or
 	// the empty-database guard it protects is off. It is not the host's own mode
 	// variable (`ZHIFAN_HOST_MODE`), which is why the two never collide.
 	envDesktopMode = "ZHIFAN_DESKTOP_MODE"
 	// envDataDir redirects the data root, for tests and probes only.
 	envDataDir = "ZHIFAN_IPC_DATA_DIR"
-	// envPython overrides the interpreter (contract P3).
+	// envPython overrides the interpreter.
 	envPython = "ZHIFAN_PYTHON_PATH"
-	// envRepoRoot names the repository root instead of finding it (contract P2).
+	// envRepoRoot names the repository root instead of finding it.
 	envRepoRoot = "ZHIFAN_REPO_ROOT"
 	// envHostMode is the host's launch mode. Only an explicit "dev" host may
-	// resolve the development interpreter fallbacks (contract P3).
+	// resolve the development interpreter fallbacks.
 	envHostMode = "ZHIFAN_HOST_MODE"
 )
 
@@ -71,7 +71,7 @@ type Spec struct {
 // plus the variables the launch rules require.
 //
 // It is exported so a replacement Spawner uses the same rule; two spawners that
-// disagreed about A18 would be a silent regression.
+// disagreed about the desktop mode would be a silent regression.
 func (s Spec) Environment() []string {
 	extra := make([]string, 0, len(s.Env)+2)
 	extra = append(extra, s.Env...)
@@ -133,7 +133,7 @@ const InstalledPythonDir = "portable-python"
 
 // Resolve fills in the interpreter and the backend directory.
 //
-// TODO(M3): this is the development path. The release matrix (a bundled portable
+// TODO: this is the development path. The release matrix (a bundled portable
 // runtime, the exe-ancestor search of the Tauri host, and the "portable python
 // missing" failure a shipped build reports) belongs to the lifecycle owner, which
 // replaces this candidate order.
@@ -198,8 +198,8 @@ func workerModuleExists(backend string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// findPython locates the interpreter in the order the host contract fixes
-// (`docs/MYGO_HOST_CONTRACT.md` P3): the environment's choice, then the portable
+// findPython locates the interpreter in the order the host contract fixes: the
+// environment's choice, then the portable
 // runtime a packaged build ships (`backend/.portable-python` /
 // `backend/portable-python`), then — only on an explicit development host — the
 // backend's own virtual environment and finally the one on PATH.
@@ -244,7 +244,7 @@ func findPython(backend string, allowDev bool) (string, error) {
 
 // Process is one spawned worker, as the process's owner sees it.
 //
-// M3's tree-owning spawner returns this same shape, which is why the bridge and
+// A tree-owning spawner returns this same shape, which is why the bridge and
 // the session do not care which spawner started the worker: they hold the pipes,
 // the pid, one Wait and one Kill.
 type Process struct {
@@ -274,9 +274,9 @@ func (p *Process) Kill() error { return p.kill() }
 
 // Spawner starts one worker.
 //
-// TODO(M3): the process-tree owner replaces ExecSpawner here. It sets
+// TODO: the process-tree owner replaces ExecSpawner here. It sets
 // SysProcAttr/creation flags before Start, adopts the child immediately after it
-// (the "spawn to assign" window E4 says must not produce an orphan), and makes
+// (the "spawn to assign" window must not produce an orphan), and makes
 // Kill end the whole tree rather than the direct child.
 type Spawner interface {
 	Spawn(Spec) (*Process, error)
@@ -284,10 +284,10 @@ type Spawner interface {
 
 // ExecSpawner starts the worker with os/exec and can stop only the direct child.
 //
-// It is the M2 implementation: enough to run a real worker on both platforms, and
-// deliberately without the Job Object and process group that A9 requires for a
-// shipped build. Until M3 lands it, a worker that spawned its own children could
-// leave them behind.
+// It is the minimal implementation: enough to run a real worker on both
+// platforms, and deliberately without the Job Object and process group a shipped
+// build requires. Until the tree-owning spawner replaces it, a worker that
+// spawned its own children could leave them behind.
 type ExecSpawner struct{}
 
 // Spawn starts one worker process.

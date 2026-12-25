@@ -1,4 +1,4 @@
-"""Lightweight timed self-tests over existing practice Questions (Issue #872).
+"""Lightweight timed self-tests over existing practice Questions.
 
 Owns only self-test session state; Question/Answer/judgment/Weakness/FSRS/Evidence
 stay with existing owners. Pre-submit delivery hides answers/criteria; timer values
@@ -80,7 +80,7 @@ class SelfTestError(ValueError):
 
 
 def default_db_path() -> Path:
-    """Resolve the active database path for the API layer (gate G10)."""
+    """Resolve the active database path for the API layer."""
     return storage_database.get_default_database_path()
 
 

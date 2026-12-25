@@ -3,10 +3,10 @@
  *
  * 为什么单独一个模块：面板（`AgentDock`）、设置页（`AgentProviderSettings`）、
  * 学习线程页（`StudyThreadPage`）此前各自从 `AgentCapability` 的布尔字段里重算
- * 一遍「能不能发」，三处会在同一条服务端事实上给出不同结论（D-30）。判据复制
+ * 一遍「能不能发」，三处会在同一条服务端事实上给出不同结论。判据复制
  * 一次就多一处会分叉的地方，所以顺序只在这里写一遍。
  *
- * 事实顺序由服务端定：`reason` 来自 `settings_service.resolve_reason`（#571），
+ * 事实顺序由服务端定：`reason` 来自 `settings_service.resolve_reason`，
  * 它就是「一次运行能不能开始」的答案，比客户端拿三个布尔再推一遍更权威。只有
  * 服务端还没报 `reason`（旧后端）或报了本客户端不认识的值时，才按**同一顺序**
  * 用布尔事实回落。
@@ -28,7 +28,7 @@ export type AgentBlockerStatus =
 
 /**
  * 就绪判定的**唯一结果**：要么可发送，要么一个具体 blocker。
- * 不返回布尔：布尔无法携带原因，调用方只能各自再推一遍（这正是 D-30 的由来）。
+ * 不返回布尔：布尔无法携带原因，调用方只能各自再推一遍。
  */
 export type AgentReadiness = { status: 'ready' } | { status: AgentBlockerStatus }
 
@@ -47,7 +47,7 @@ export type AgentReadinessRule = {
 /**
  * 「这次能不能跑」的**唯一顺序**。
  *
- * 服务端 `resolve_reason`（#571）就是按这个顺序判的。旧后端不带 `reason`、或报了一个
+ * 服务端 `resolve_reason`就是按这个顺序判的。旧后端不带 `reason`、或报了一个
  * 本客户端还不认识的码时，客户端按同一张表回落——**顺序只在这张表里写一次**。
  * 想加一条 blocker 或改顺序：只改这里；两张映射表由它派生。
  */

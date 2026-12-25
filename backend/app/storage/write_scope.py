@@ -6,7 +6,7 @@ write route is ``sync def``, so Starlette runs it in a worker thread the event
 loop cannot interrupt: cancelling the awaiting task says nothing to the thread
 that is still inside its own transaction. Answering alone would therefore let a
 write commit after the caller was already told the request was cancelled, which
-``docs/ARCHITECTURE_CONTRACT.md`` §9.3 forbids ("不能用超时或仅丢弃结果声称完整业务取消").
+is forbidden ("不能用超时或仅丢弃结果声称完整业务取消").
 
 This module is the one place that signal lives:
 

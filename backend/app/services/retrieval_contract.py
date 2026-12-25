@@ -120,7 +120,7 @@ def source_ref_parts(
 
 
 def locates_material(content: str, excerpt: str) -> bool:
-    """The one rule for "this excerpt really is this material" (#497).
+    """The one rule for "this excerpt really is this material".
 
     Three written forms locate a chunk: its text verbatim (whatever whitespace
     the uploaded file carried), a snippet the source contains exactly once, or

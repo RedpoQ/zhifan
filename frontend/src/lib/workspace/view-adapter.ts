@@ -1,8 +1,8 @@
 /**
  * ViewAdapter：一种内容的加载 / 上下文 / 序列化 / 释放接口。
  *
- * 形状由 W0 冻结的 `docs/architecture/DESKTOP_V1_CONTRACTS.md` §1.6 规定。
- * 实现者（W3、W4、W6）负责内容本身；宿主（`components/workspace-host`）负责
+ * 形状由契约规定。
+ * 实现者负责内容本身；宿主（`components/workspace-host`）负责
  * 生命周期：**tab 关闭或换内容时必须确定性调用 `release()`**。
  *
  * 硬约束：

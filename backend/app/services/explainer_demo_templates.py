@@ -1,4 +1,4 @@
-"""Frozen trusted templates for the interactive explainer demo (#435).
+"""Frozen trusted templates for the interactive explainer demo.
 
 This module owns every byte of the explainer iframe **except its JavaScript**:
 the HTML shells, the one style block and the SVG geometry of the ``mechanism``
@@ -10,7 +10,7 @@ it returns declarative JSON (``title``/``summaryMarkdown``/``steps``/``demo``) a
 a template turns that JSON into HTML/CSS/JS. ``interactive_explainer_service``
 keeps the contract, the parse, the cache and the second-gate validator; the
 templates live in their own modules because that service is already registered
-against the file-size gate (G11) and must not grow further.
+against the file-size gate and must not grow further.
 
 Three demo shapes, one renderer set:
 
@@ -22,7 +22,7 @@ Three demo shapes, one renderer set:
   ``0..N`` and reveals messages one at a time while the per-participant state
   follows ``states[].after``; ``verdicts`` render as the current judgement. The
   user who drags the slider sees the *mechanism* move, not a page turn.
-* ``param`` — one slider per coefficient (#456): the curve, the vertex, the axis
+* ``param`` — one slider per coefficient: the curve, the vertex, the axis
   of symmetry, the discriminant and the roots are all recomputed from the
   sliders in the same frame. The arithmetic lives in
   :mod:`app.services.explainer_param_demo` on the Python side and in the frozen
@@ -184,7 +184,7 @@ TRUSTED_STYLE_PREVIOUS_SHA256 = (
 )
 
 
-#: The paging shell. Byte-stable since #391: every explainer stored before #435
+#: The paging shell. Byte-stable: every explainer stored before shape versioning
 #: renders through it, and an old data node (no ``shape``) still drives it.
 STEPS_SHELL = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -281,7 +281,7 @@ def render_steps_html(
     )
 
 
-#: The param shell (#456). One ``.controls`` row per parameter, one readout row
+#: The param shell. One ``.controls`` row per parameter, one readout row
 #: per chosen quantity, and the same single frozen script and style block. The
 #: sliders, the readout rows and the initial curve are all built here so the page
 #: already tells the truth before the script's first ``input`` event.

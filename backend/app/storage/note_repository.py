@@ -1,10 +1,10 @@
 """Storage primitives for notes and their append-only revisions.
 
-Ownership (docs/architecture/DESKTOP_V1_CONTRACTS.md §4): this module owns the
+Ownership: this module owns the
 row-level reads and writes for ``notes`` and ``note_revisions``. Like every
 other module in ``app/storage`` it receives an open connection and never
-commits, rolls back, or opens one of its own (G8), and it never imports
-``app.services`` (G1).
+commits, rolls back, or opens one of its own, and it never imports
+``app.services``.
 
 Two deliberate boundaries:
 
@@ -244,7 +244,7 @@ def count_notes_per_folder(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 
 
 def list_note_revisions(conn: sqlite3.Connection, note_id: str) -> list[sqlite3.Row]:
-    """Revision history, newest first. Read-only helper for the C wave."""
+    """Revision history, newest first. Read-only helper."""
     return list(
         conn.execute(
             """
@@ -354,7 +354,7 @@ def clear_folder_for_notes(conn: sqlite3.Connection, folder_id: str) -> int:
     """Move every *live* note in a folder to "未整理" (``folder_id = NULL``).
 
     Not part of a note's content, so ``updated_at`` stays as it is. A soft-deleted
-    note keeps its link and is not counted, so the count is "live notes moved" (#576).
+    note keeps its link and is not counted, so the count is "live notes moved".
     """
     cursor = conn.execute(
         "UPDATE notes SET folder_id = NULL WHERE folder_id = ? AND deleted_at IS NULL;", (folder_id,)
@@ -731,7 +731,7 @@ def find_notes_by_title(
     """Notes whose current revision carries exactly this title.
 
     More than one *live* row means the title is ambiguous - the caller must not
-    pick the first one (A17). ``include_deleted`` lets the resolver recognise
+    pick the first one. ``include_deleted`` lets the resolver recognise
     "this link used to point at a note that was deleted", so a re-save keeps the
     broken-link hint instead of degrading it to "never existed".
     """

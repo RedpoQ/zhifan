@@ -15,8 +15,8 @@
 // credential cannot be serialized into the log even if a caller wants to.
 //
 // Human-readable detail (backend stdout/stderr, the spawn command, the working
-// directory) belongs to the in-memory ring that the backend owner keeps in
-// `docs/DIAGNOSTIC_LOGS.md` §1; it never reaches this package.
+// directory) belongs to the in-memory ring that the backend owner keeps; it
+// never reaches this package.
 //
 // ## Persisted levels
 //
@@ -25,9 +25,8 @@
 //
 // ## Contract
 //
-// `docs/MYGO_HOST_CONTRACT.md` §3.1 A13 (static codes only, one line ≤ 512
-// bytes) and A14 (clearing removes managed files only); `docs/DIAGNOSTIC_LOGS.md`
-// documents the user-facing lifecycle.
+// Persisted lines use static codes only and stay within 512 bytes, and clearing
+// removes managed files only.
 package diag
 
 import (
@@ -149,18 +148,18 @@ func flagged(ok bool) Level {
 // ---------------------------------------------------------------------------
 // The closed set of events
 //
-// Every constructor below is one code of `frontend/src-tauri/src/diagnostics.rs`,
-// kept whole rather than trimmed to what this milestone emits, because the
-// vocabulary is what a support reader and `docs/DIAGNOSTIC_LOGS.md` §4 quote. The
-// owner of each group:
+// Every constructor below is one code from `frontend/src-tauri/src/diagnostics.rs`,
+// kept whole rather than trimmed to what is emitted today, because the
+// vocabulary is what a support reader quotes. The owner of each group:
 //
-//   - window and setup (`setup.*`, `window.*`): the host (this milestone);
-//   - process and job (`process.*`, `init.*`): `main.go` and M3's worker job;
-//   - backend (`backend.*`): M3;
-//   - window geometry (`window_state.*`): reserved — MyGo keeps the geometry itself
-//     (`docs/MYGO_HOST_CONTRACT.md` §3.5 E1), so nothing emits these yet, and a
-//     host that stops using the framework's state has to report through them;
-//   - frontend and exit (`frontend.*`, `app.exit_requested`): `service.go` and M6.
+//   - window and setup (`setup.*`, `window.*`): the host;
+//   - process and job (`process.*`, `init.*`): `main.go` and the worker job;
+//   - backend (`backend.*`): the backend lifecycle;
+//   - window geometry (`window_state.*`): reserved — MyGo keeps the geometry itself,
+//     so nothing emits these yet, and a host that stops using the framework's state
+//     has to report through them;
+//   - frontend and exit (`frontend.*`, `app.exit_requested`): `service.go` and the
+//     frontend.
 //
 // A new event is a new constructor here and a row in `allEvents` (event_test.go),
 // which is what keeps the "every event renders a distinguishable line" check

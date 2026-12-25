@@ -1,9 +1,9 @@
-"""Adaptive Harness fact and permission contract (#1024).
+"""Adaptive Harness fact and permission contract.
 
 Pure vocabulary and fact envelopes over facts existing owners already decide.
 This module never parses learner language, re-resolves learning facts, reads or
-writes storage, calls a model, or grants a permission. The authoritative design
-is ``docs/architecture/ADAPTIVE_HARNESS_FACTS_AND_SAFETY_CONTRACT.md``.
+writes storage, calls a model, or grants a permission. This module is the
+authoritative definition of that contract.
 """
 
 from __future__ import annotations

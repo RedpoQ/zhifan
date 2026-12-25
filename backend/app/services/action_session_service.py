@@ -1,4 +1,4 @@
-"""Slice 4B1: one concrete execution per Policy DecisionTrace, no learner state."""
+"""One concrete execution per Policy DecisionTrace, no learner state."""
 from __future__ import annotations
 
 import json
@@ -148,7 +148,7 @@ def _finish(
                 provenance="action_session_execution", hint_used=False)
             if answer is None:
                 raise ActionSessionError("session Instrument not found")
-            # R1-005 phase 1: the weakness queue is retired, so new evidence
+            # The weakness queue is retired, so new evidence
             # no longer creates or advances a review task in this transaction.
             attempts = [answer.attempt_id]
         event = traces.append_action_event_in_connection(

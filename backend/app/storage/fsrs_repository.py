@@ -33,7 +33,7 @@ def create_card(
 
 
 def resolve_card_id(conn: sqlite3.Connection, card_id: str) -> str:
-    """The card that now carries ``card_id``; the one alias rule (#577).
+    """The card that now carries ``card_id``; the one alias rule.
 
     0577 merged each historical ``pack-card-*`` card into the release card of its
     own target and dropped the old row, so the old id is not a card any more. This
@@ -110,10 +110,10 @@ def list_due_cards(conn: sqlite3.Connection, now: str) -> list[sqlite3.Row]:
     """Every card due now, with its own target identity, read-only.
 
     Left joins: a card that names an Objective version and no LearningUnit
-    (#286's material-free Instrument) has no unit row to join. A card that names
-    a unit keeps the current-revision test the unit-scoped queue always applied;
-    whether an Objective version's material is still current is #286's answer,
-    not this query's.
+    (a material-free Instrument) has no unit row to join. A card that names a
+    unit keeps the current-revision test the unit-scoped queue always applied;
+    whether an Objective version's material is still current is the owning
+    service's answer, not this query's.
     """
     return list(conn.execute(
         """SELECT c.id, c.learning_unit_id, c.objective_version_id, c.due_at,

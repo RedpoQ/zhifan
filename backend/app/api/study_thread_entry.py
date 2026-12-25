@@ -1,4 +1,4 @@
-"""The two reads the workbench makes when it opens a thread (#1226).
+"""The two reads the workbench makes when it opens a thread.
 
 They live beside the study-thread routes rather than inside them because the
 route module is at its size ceiling, and because these two answer the opening

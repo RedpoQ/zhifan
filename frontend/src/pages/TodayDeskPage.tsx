@@ -93,7 +93,7 @@ function describeError(reason: unknown, fallback: string): string {
 }
 
 /**
- * #286 的覆盖结论在队列里的中性文案。
+ * 能力覆盖结论在队列里的中性文案。
  *
  * 三个标签都不说“通过”或“掌握”：`observed` 只表示该能力维度有一次有效观察，
  * `unknown` 表示当前没有结论（例如多来源资料的 revision 变了）。判定不在这里，
@@ -109,7 +109,7 @@ function importPhaseLabel(phase: ImportPhase, fileName: string): string {
   if (phase === 'uploading') return `正在上传 ${fileName}…`
   if (phase === 'processing') return `正在解析 ${fileName}…`
   // 导入的产物是「可读资料」，不是「第 1 个学习单元」：按需组织时这里落到学习
-  // 地图，不建单元也不建线程（DEF-07、#287）。所以进度句只说导入本身。
+  // 地图，不建单元也不建线程。所以进度句只说导入本身。
   return '正在完成导入并打开这份资料…'
 }
 
@@ -415,7 +415,7 @@ export function TodayDeskPage() {
   const isBusy = creatingThread || importState !== null
 
   /**
-   * 首页是复查的唯一入口（Issue #159：`/review` 已下线）：点一条复查就把这次会话
+   * 首页是复查的唯一入口（`/review` 已下线）：点一条复查就把这次会话
    * 开进中央工作区的标签里，与旧复习页的「在工作区打开这次复习」走同一条
    * `openContent` 路径，不再另开一套页面。
    */
@@ -425,7 +425,7 @@ export function TodayDeskPage() {
   }
 
   /**
-   * 手动排期的续接目的地由后端投影给出（#119）：线程上的排期回线程页继续下一次
+   * 手动排期的续接目的地由后端投影给出：线程上的排期回线程页继续下一次
    * 作答，独立会话的排期把那次会话开进工作区。前端不猜目的地，也不自行改写排期
    * 状态；没有可用来源的行不会被渲染成可点的入口。
    */

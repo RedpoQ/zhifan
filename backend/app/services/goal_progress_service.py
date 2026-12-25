@@ -1,4 +1,4 @@
-"""Read-only progress projection and weekly budget conflicts for goals (W5-07).
+"""Read-only progress projection and weekly budget conflicts for goals.
 
 The projection exists to prevent a specific lie: collapsing "did some activities",
 "finished some tasks", "told me a number" and "bounded evidence conclusion" into a

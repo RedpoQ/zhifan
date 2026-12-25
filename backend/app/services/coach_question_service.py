@@ -1,4 +1,4 @@
-"""The one entry point for a question the coach writes for a card (#518).
+"""The one entry point for a question the coach writes for a card.
 
 Why this module exists at all: a coach card used to be bindable only to a
 question that some *other* flow had already produced, so a card the coach wrote
@@ -49,7 +49,7 @@ def _question_owner():
     return GeneratedQuestion, save_questions_in_connection
 
 
-#: The question types a coach-authored card may create (#518).
+#: The question types a coach-authored card may create.
 #:
 #: Closed on purpose. The two choice types have a criterion built from their own
 #: declared option set, and an open discussion prompt is explicitly *not* a judged
@@ -71,7 +71,7 @@ class CoachQuestionRefused(ValueError):
     ``field`` is the *card argument* the caller has to change (``referencePoints``,
     ``options``, ...), so the tool layer can report the path the model sent
     (``practiceQuestion.referencePoints``) instead of leaving it to guess which
-    part of a nested object was wrong (#762). The message stays the domain's own.
+    part of a nested object was wrong. The message stays the domain's own.
     """
 
     def __init__(self, message: str, *, field: str) -> None:
@@ -152,7 +152,7 @@ def create_coach_question_in_connection(
         answer=answer,
         explanation=explanation,
         # A coach-authored question cites no passage: this layer cannot prove the
-        # card shows one, so claiming a source would be a false citation (§6.4).
+        # card shows one, so claiming a source would be a false citation.
         source_refs=[],
         interaction_mode="text" if open_discussion else normalized_type,
         options=[] if open_discussion else declared_options,

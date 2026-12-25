@@ -1,4 +1,4 @@
-"""Versioned input and trusted HTML template for a multi-branch DC circuit (#1174).
+"""Versioned input and trusted HTML template for a multi-branch DC circuit.
 
 The activity this module renders is the first *controlled complex visualization*:
 a learner steps one branch resistance through a declared list of values and reads

@@ -1,4 +1,4 @@
-"""Thin API for study threads (G10: validation → service → error mapping).
+"""Thin API for study threads (validation → service → error mapping).
 
 No route here imports ``app.storage``, holds a transaction or writes SQL. Reads
 are pure; every write carries an ``idempotencyKey``. Nested state shapes follow
@@ -189,7 +189,7 @@ class WrapUpThreadRequest(BaseModel):
 
 
 class SealThreadObjectiveRequest(CreateObjectiveRequest):
-    """One Objective definition sealed for one thread (#153).
+    """One Objective definition sealed for one thread.
 
     It reuses the Objective request contract instead of copying its fields, so a
     new required field there reaches this entry automatically. The only addition
@@ -441,7 +441,7 @@ def update_study_thread(thread_id: str, body: UpdateThreadRequest):
 def seal_study_thread_objective(
     thread_id: str, body: SealThreadObjectiveRequest, response: Response
 ):
-    """Seal one zero-material Objective for this thread and remember it (#153).
+    """Seal one zero-material Objective for this thread and remember it.
 
     This is the free-exploration entry: the thread list reopens the version
     sealed here, so the learner is not sent back to an empty seal form after a
@@ -689,7 +689,7 @@ def read_study_thread_practice_pack_session_preview(thread_id: str, session_id: 
     """The first question of a still-generating attempt; settled attempts read null.
 
     Read-only: it starts nothing, writes nothing, calls no model, and carries no
-    item identity or answer, so it cannot be submitted against (#1231).
+    item identity or answer, so it cannot be submitted against.
     """
     return _call(pack_sessions.read_preview, session_id, thread_id=thread_id)
 

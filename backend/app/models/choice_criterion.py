@@ -186,7 +186,7 @@ def _option_pairs(question_row: object) -> list[ChoiceOption] | None:
 def declares_option_set(question_row: object) -> bool:
     """Whether the row states an option list, readable as a criterion or not.
 
-    This separates two rows that both yield no criterion (#537):
+    This separates two rows that both yield no criterion:
 
     * a row that *declares* options and whose list no criterion can be built from
       - duplicate keys or texts, or a correct-key set that contradicts the

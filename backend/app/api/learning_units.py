@@ -1,11 +1,11 @@
 """Learning-unit resource endpoints: list, generate, hide, merge.
 
-Thin by contract (``docs/ARCHITECTURE_CONTRACT.md`` §3): validate the input, call
+Thin by contract: validate the input, call
 the owner in ``app.services.learning_unit_service``, map its typed error onto an
 HTTP status. The reads and writes - including "which chapters the navigation tree
 shows" - live in that service, not here.
 
-Two chapter operations exist (BA-4):
+Two chapter operations exist:
 
 * ``POST /learning-units/{unit_id}/hide`` soft-hides a chapter (status only, the
   row and its source refs stay), and

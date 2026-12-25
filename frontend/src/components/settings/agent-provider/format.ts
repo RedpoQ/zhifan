@@ -89,7 +89,7 @@ function probeDiagnosticContext(test: AgentProviderConnectionTest): string {
 
 /**
  * 密钥是否随请求发出。`missing` / `mismatch` 时服务端回 401 不代表密钥被拒：
- * 那次请求根本没带密钥（地址变了或没填），用户要做的动作是重填（#75/#153）。
+ * 那次请求根本没带密钥（地址变了或没填），用户要做的动作是重填。
  */
 export function describeAuthDelivery(test: AgentProviderConnectionTest): string | null {
   switch (test.authDelivery) {

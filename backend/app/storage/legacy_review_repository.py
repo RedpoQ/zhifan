@@ -1,6 +1,4 @@
-"""Read-only queries behind the legacy review projection (W6).
-
-Contract: plan §5.5 / A20 and ``docs/architecture/DESKTOP_V1_CONTRACTS.md`` §2.
+"""Read-only queries behind the legacy review projection.
 
 The legacy review domain has one table with two shapes:
 
@@ -13,7 +11,7 @@ This module only **reads** those rows. It never writes, never copies a status
 into a second table and never invents a shadow identity: the caller's identity
 stays ``review_tasks.id``. State transitions keep their single owner in
 ``review_task_service`` / ``recall_service`` (and their SQL lives in
-``app/storage/repositories.py``, gate G3).
+``app/storage/repositories.py``).
 """
 from __future__ import annotations
 

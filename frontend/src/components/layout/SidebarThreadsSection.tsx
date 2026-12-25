@@ -260,10 +260,10 @@ function ThreadsFanout({
     standaloneThreads.length > 0
 
   /**
-   * 点章节只打开阅读视图（Issue #287 P3）。
+   * 点章节只打开阅读视图。
    *
    * 阅读是确定性的只读能力：不生成教学单元、不创建学习线程。线程只由显式学习动作
-   * 创建（#288），所以这里没有任何写调用。
+   * 创建，所以这里没有任何写调用。
    */
   function handleOpenChapter(doc: DocumentNodeItem, unit: LearningUnitResponse) {
     openContent({ kind: 'reading', documentId: doc.id, unitId: unit.id })
@@ -275,7 +275,7 @@ function ThreadsFanout({
    * 未组织时打开大纲中的一段正文。
    *
    * 只是导航：不写库、不建单元或线程，也不触发模型——大纲节点本身的锚点已经是
-   * 够用的读取入口（#387）。
+   * 够用的读取入口。
    */
   function handleOpenSection(doc: DocumentNodeItem, section: TeachingCoverageSection) {
     navigate(documentSectionReadingPath(doc.id, section.key))
@@ -493,7 +493,7 @@ function ThreadsFanout({
                     {course.sections.map((section) => (
                       <li key={section.key} className="flex">
                         {/* 未组织时大纲已有锚点，所以它已经是可读入口：点它读这一段正文，
-                            不组织教学、不建线程、不调模型（#387）。 */}
+                            不组织教学、不建线程、不调模型。 */}
                         <button
                           type="button"
                           aria-label={section.title}

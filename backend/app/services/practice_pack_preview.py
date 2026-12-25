@@ -1,4 +1,4 @@
-"""The first answerable question of a practice pack, before the pack publishes (#1231).
+"""The first answerable question of a practice pack, before the pack publishes.
 
 What this module owns: the rule for "which part of a half-written pack reply may a
 learner already read", and the bounded per-attempt buffer that holds it. What it

@@ -1,7 +1,7 @@
 """Read-side projection and degradation facts for an explainer artifact.
 
 Kept out of ``interactive_explainer_service`` so that module stays inside its
-file-size budget (G11). Everything here is a pure function of a stored view:
+file-size budget. Everything here is a pure function of a stored view:
 which script bytes the trusted gate accepts, which fields the HTTP DTO fills,
 and whether a stored or candidate row is a usable interactive explanation or
 a degraded fallback. No function here writes a row, calls a model or imports the

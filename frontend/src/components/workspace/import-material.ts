@@ -104,8 +104,8 @@ export type WorkbenchEntryTarget = {
  * 资料解析就绪后进入下一步：教学组织打开时只落到学习地图（资料已可读，教学组织是
  * 显式动作）；关闭时保留旧行为——直达第 1 个学习单元的工作台。
  *
- * 「导入只产生可读资料」在这里落地：不预生成教学单元，也不创建学习线程（Issue #287
- * P1）。开关的关闭态只作为回退保留，不是第二条产品路径。
+ * 「导入只产生可读资料」在这里落地：不预生成教学单元，也不创建学习线程。
+ * 开关的关闭态只作为回退保留，不是第二条产品路径。
  */
 const importOperations = createOperationGate()
 
@@ -231,7 +231,7 @@ export type FolderImportOutcome = {
   /**
    * The switch this request was decided under. `true` means this import only
    * produced readable material and organizing chapters is still the reader's
-   * explicit action (#287 P4), so a zero unit count is the honest answer.
+   * explicit action, so a zero unit count is the honest answer.
    */
   onDemand: boolean
 }

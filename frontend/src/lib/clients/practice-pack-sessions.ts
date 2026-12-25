@@ -1,5 +1,5 @@
 /**
- * 巩固测验（题包）生成会话的客户端（#1229）。
+ * 巩固测验（题包）生成会话的客户端。
  *
  * 为什么单独一个模块而不是继续放在 `study-threads.ts` 里：这个模块回答的是
  * 「我发起/查看/取消一次出题」，每个调用都在毫秒级返回一个会话对象；而
@@ -9,9 +9,9 @@
  *
  * 边界：
  * - 只经 `lib/transport.ts` 的 `getTransport()`，本文件不 `fetch`、不 `invoke`
- *   （架构合同 §2.2 / G9）；
+ *
  * - 不合成「超时就当失败」的判定：能跑多久由后端预算表决定，这里只做轮询节奏
- *   （{@link PRACTICE_PACK_SESSION_POLL_MS}）。前端先判死正是 #149 R-02 要避免的
+ *   （{@link PRACTICE_PACK_SESSION_POLL_MS}）。前端先判死正是要避免的
  *   「报错但后台仍在生成」；
  * - 题包内容仍然从既有读接口拿（{@link PracticePackSessionResolution}），本层
  *   不造第二份题包投影。
@@ -41,7 +41,7 @@ export interface PracticePackSession {
   focusHint: string | null
   /** 这次尝试发布的题包身份；未发布（失败/取消/中断/仍在跑）时为空。 */
   packId: string | null
-  /** 冻结错误码（§1.5），不是自造字符串。 */
+  /** 冻结错误码，不是自造字符串。 */
   errorCode: string | null
   /** `MODEL_NOT_CONFIGURED` 的 `reason`，交给 `ModelGuidance` 出文案。 */
   errorReason: string | null
@@ -52,7 +52,7 @@ export interface PracticePackSession {
 }
 
 /**
- * 生成中可以先读到的一道题（#1231）。
+ * 生成中可以先读到的一道题。
  *
  * 只有题干、题型与选项标签：没有答案键、没有解析、没有小结，也没有题目身份
  * （`itemId`/`questionId`），所以它既不能当答案键用，也不能被提交成一次正式
@@ -201,7 +201,7 @@ export async function getPracticePackSession(
 }
 
 /**
- * 取消一次出题。取消不改旧题包：未提交的写入会在后端被拒绝（§9.3）。
+ * 取消一次出题。取消不改旧题包：未提交的写入会在后端被拒绝。
  */
 export async function cancelPracticePackSession(
   threadId: string,
@@ -263,7 +263,7 @@ async function readSessionWithPreview(
  *
  * 给了 `onPreview` 时**只读预览路由**：它已经带着完整会话（`state` 是其中的字段），
  * 所以一次请求既回答「结束了没有」又给出这一拍能先读到的题；不给就只读会话，恢复
- * 一条刷新后的观察不需要半截模型输出（#1231）。
+ * 一条刷新后的观察不需要半截模型输出。
  */
 export async function pollPracticePackSession(
   threadId: string,

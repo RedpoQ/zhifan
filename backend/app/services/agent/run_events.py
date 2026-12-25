@@ -1,6 +1,6 @@
 """Run event append, coalescing and paged reads.
 
-Constraints this module implements (implementation plan §7.3, contracts §1.4):
+Constraints this module implements:
 
 * one page is bounded (200 events / 1 MiB) because the transport has no
   streaming and a 32 MiB frame is the ceiling we must never approach;
@@ -38,7 +38,7 @@ TEXT_COALESCE_WINDOW_SECONDS = 0.12
 
 @dataclass(frozen=True, slots=True)
 class AgentEvent:
-    """Wire shape of one event (contracts §1.4)."""
+    """Wire shape of one event."""
 
     run_id: str
     seq: int

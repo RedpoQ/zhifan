@@ -1,10 +1,10 @@
-"""The on-demand Skill document for choosing a Learning UI expression (#1176).
+"""The on-demand Skill document for choosing a Learning UI expression.
 
 Why this module exists next to :mod:`app.services.learning_ui_selection`: the
 selection service owns the closed intent vocabulary, the capability negotiation
 and the auditable record, while this leaf owns one thing only — the prose a
 model loads on demand when it needs to decide *when* to draw and *when not to*.
-Splitting the document keeps the selection module under the G11 line ceiling
+Splitting the document keeps the selection module under the line ceiling
 without dropping a check, the same way ``learning_ui_renderer_text.py`` sits
 beside the renderer owner.
 

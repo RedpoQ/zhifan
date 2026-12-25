@@ -61,7 +61,7 @@ func (q *outbox) push(frame []byte) error {
 // A call frame must not be dropped, but a caller with a deadline must also not be
 // parked here for ever: `queueCall` used to wait on the condition variable before
 // its timeout was ever armed, so a wedged worker turned every later call into a
-// hang with no IPC_TIMEOUT (N4).
+// hang with no IPC_TIMEOUT.
 //
 // A condition variable cannot be selected on, so the deadline is enforced by
 // waking the waiters when it passes; the loop then re-checks the clock and leaves.

@@ -1,4 +1,4 @@
-"""One structured record per failed direct model call (#524 F2).
+"""One structured record per failed direct model call.
 
 Why this module exists: a direct call (question generation, commentary,
 explainer, probe, document Q&A) that failed used to leave nothing behind. Its
@@ -160,7 +160,7 @@ STATUSES = frozenset({"error"})
 #: ``unknown`` when it did not. Both are chosen here.
 USAGE_SOURCES = frozenset({"provider", "unknown"})
 
-#: ``http_status``' domain: RFC 9110 §15 statuses are three-digit codes, so
+#: ``http_status``' domain: RFC 9110 statuses are three-digit codes, so
 #: 100-599 is the whole of it. Anything else is a caller bug or an injection.
 HTTP_STATUS_CODES = frozenset(range(100, 600))
 
@@ -436,8 +436,8 @@ def failure_record(
     *caller's configuration* declares — ``config.models`` for a provider, the
     one model an environment-configured client was built with. A model id is a
     configuration value, so the set that decides it has to come from the
-    configuration; a universal "looks like a model id" test does not exist and,
-    as the review of this round showed, a shape test accepts credentials.
+    configuration; a universal "looks like a model id" test does not exist, and
+    a shape test accepts credentials.
     """
 
     tokens = usage or {}

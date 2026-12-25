@@ -1,6 +1,6 @@
 """Which fixed request headers a provider endpoint requires - decided once.
 
-#512: the ``opencode.ai`` gateway refuses a request that carries no
+The ``opencode.ai`` gateway refuses a request that carries no
 ``x-opencode-session`` header (HTTP 400 ``MissingSessionID``). The DSH run path
 sent it, so Agent runs worked, while every direct HTTP caller (``llm_client``,
 the provider probe) sent only ``Authorization`` and was refused. Two behaviours,
@@ -37,7 +37,7 @@ Rules this module keeps:
   only place that answers "what does the DSH run's request carry": a fixed,
   non-secret value on the one header the runtime's own request-auth assertion
   requires. The settings probe asks it too, so "test connection" cannot be green
-  while a run is refused with 401 (#695). It is *not* a credential and must never
+  while a run is refused with 401. It is *not* a credential and must never
   be folded into a bearer value.
   The direct model clients are deliberately **not** included: they send
   ``Bearer <placeholder>`` (``model_access`` + ``llm_client``), they were working
@@ -251,7 +251,7 @@ def request_headers(
     replaces it (see :func:`app.services.agent.run_credential_delivery.dsh_provider_patch`).
     ``keyless`` says this provider has no credential: the request carries
     :func:`keyless_auth_headers` instead of a bearer, and an ``api_key`` is
-    ignored rather than sent (#695 - a caller's mistake must not become a
+    ignored rather than sent (a caller's mistake must not become a
     credential on the wire). It is what the settings probe passes, because the
     probe has to send what the run sends; the direct model clients keep their own
     ``Bearer`` value (see the module rules above).

@@ -1,6 +1,6 @@
 """Notes: stable identity, integer revisions, Markdown body, soft delete.
 
-Boundary (plan §5.4, DESKTOP_V1_CONTRACTS §1.3):
+Boundary:
 
 * a note has one stable domain id. Renaming, moving (later: folders) and linking
   never change it, and nothing here derives identity from a path or a title;
@@ -29,8 +29,8 @@ Boundary (plan §5.4, DESKTOP_V1_CONTRACTS §1.3):
 
 What this module deliberately does **not** own: SQL
 (``app/storage/note_repository.py``), the shared action log that will supply
-``WriteResult.actionId`` (W1-03), Markdown export, and link parsing between notes
-(W4-04). Until that lands the write result carries ``status`` /
+``WriteResult.actionId``, Markdown export, and link parsing between notes.
+Until that lands the write result carries ``status`` /
 ``resourceIds`` / ``revisions`` and the note snapshot.
 """
 from __future__ import annotations
@@ -134,7 +134,7 @@ EXCERPT_RADIUS = 40
 def default_db_path() -> Path:
     """Resolve the active database path for callers that may not import storage.
 
-    The API layer is forbidden from importing ``app.storage`` (gate G10), so it
+    The API layer is forbidden from importing ``app.storage``, so it
     asks the application layer instead. The attribute is read at call time so
     tests can monkeypatch the storage module.
     """
@@ -297,7 +297,7 @@ def create_note_in_tx(
     """Create note revision 1 inside the caller's transaction (no commit)."""
     clean_title = _require_title(title)
     body = _require_body(body_markdown)
-    # No public wrapper in front: study threads call this directly (#576).
+    # No public wrapper in front: study threads call this directly.
     key = _optional_key(idempotency_key)
     identifier = _require_id(note_id) if note_id is not None else f"note-{uuid.uuid4().hex}"
     created_at = timestamp or _now()
@@ -947,7 +947,7 @@ def set_note_goals(
     """Replace a note's goal links.
 
     Several goals, one note: each link is a row in ``note_goal_relations``; the
-    body stays a single append-only revision chain (A16).
+    body stays a single append-only revision chain.
     """
     identifier = _require_id(note_id)
     wanted = _unique_ids(goal_ids, what="goalIds")
@@ -1061,7 +1061,7 @@ def search_notes(
 ) -> dict[str, Any]:
     """Full-text search over note titles and bodies.
 
-    Three outcomes are kept distinct on purpose (plan §10):
+    Three outcomes are kept distinct on purpose:
     empty query is a validation error, no match is an empty page with
     ``total = 0``, and a failing database raises instead of pretending the vault
     is empty. ``mode`` reports which path answered, so a short query is never
@@ -1317,7 +1317,7 @@ def list_note_backlinks(note_id: str, *, db_path: Path | str) -> dict[str, Any]:
 
 
 def link_candidates(label: str, *, db_path: Path | str) -> dict[str, Any]:
-    """Notes that share a title, for explicit disambiguation (A17).
+    """Notes that share a title, for explicit disambiguation.
 
     Returns every live match, not "the best one": choosing for the user is the
     bug this endpoint exists to avoid.

@@ -1,4 +1,4 @@
-"""Immediate task, deadline and time-budget direction rules (#993).
+"""Immediate task, deadline and time-budget direction rules.
 
 Extracted from the teaching-decision rules module to keep every focused owner
 inside the file-size budget. Pure rules over structured facts; never writes.

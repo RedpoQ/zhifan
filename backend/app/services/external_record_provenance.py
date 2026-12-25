@@ -1,8 +1,8 @@
-"""Provenance rules of one external learning record (#118).
+"""Provenance rules of one external learning record.
 
 Two optional fields — where the learner said it happened and the original page —
 plus the calendar-day shape of ``occurredOn``. The bounds here are the same
-numbers the column CHECKs in ``m0118_external_record_source_fields`` enforce: the
+numbers the column CHECKs enforce: the
 Service owns the rule, the column refuses a writer that bypasses it.
 
 Kept in its own module so the write path in ``activity_service`` stays inside its
@@ -43,9 +43,9 @@ def normalize_platform(value: object) -> str | None:
 def normalize_source_url(value: object) -> str | None:
     """The original page, or ``None`` when they did not say.
 
-    Coarse scheme check only (#118): the value must start with ``http://`` or
+    Coarse scheme check only: the value must start with ``http://`` or
     ``https://`` so a reader can open it. It is deliberately *not* validated as a
-    URL — no ``pattern``/``format`` claim (#479). The check is here, not in the
+    URL — no ``pattern``/``format`` claim. The check is here, not in the
     API layer, because every entry point (HTTP routes and the agent tool) writes
     through this function.
     """

@@ -1,4 +1,4 @@
-"""按需章节讲解 + 交互式 HTML 图解（BA-2）。
+"""按需章节讲解 + 交互式 HTML 图解。
 
 An explainer is an ``artifact_service`` row whose document holds restricted
 declarative data rendered by the frozen trusted templates. Material mode keys its
@@ -114,7 +114,7 @@ MAX_DRAFT_CHARS = 2000
 
 
 def default_db_path() -> Path:
-    """Resolve the active database path for the API layer (gate G10)."""
+    """Resolve the active database path for the API layer."""
     return storage_database.get_default_database_path()
 
 
@@ -456,12 +456,13 @@ def _document_complexity(view: Mapping[str, Any]) -> str | None:
 
 
 def _document_demo_fields(view: Mapping[str, Any]) -> dict[str, Any]:
-    """The demo facts a cached row recorded (``shape=None`` when it predates #435)."""
+    """The demo facts a cached row recorded (``shape=None`` when no shape was
+    recorded)."""
     document = view.get("document") if isinstance(view, Mapping) else None
     return read_demo_fields(document)
 
 
-#: The shape component of a row written before #435, which recorded none.
+#: The shape component of a row written before shapes were recorded.
 _DEMO_SHAPE_UNRECORDED = "-"
 
 
@@ -478,7 +479,7 @@ def _demo_cache_key(
     answered by a row that renders a different shape. The capability version
     counts for the same reason over time — a row rendered by a build that could
     only turn pages is not an answer to today's explicit "转为可交互演示", which is
-    the complaint #456 starts from. Row identity itself stays
+    the complaint this answers. Row identity itself stays
     ``_artifact_id_for``: a pure function of (learning unit, content revision).
     """
     tag = "|".join([shape, family or "-", "-" if version is None else str(version)])
@@ -856,7 +857,7 @@ def _generate(client: Any, prompt: str, context: str) -> dict[str, Any]:
 
 
 def _retry_with(client: Any, prompt: str, context: str) -> dict[str, Any]:
-    """Retry once with the appropriate prompt (#438)."""
+    """Retry once with the appropriate prompt."""
     try:
         return _generate(client, prompt, context)
     except explainer_model_call.ProviderFailure as exc:
@@ -946,7 +947,7 @@ def _store_explainer(
 ) -> tuple[dict[str, Any], str]:
     """Persist one cache record under its deterministic identity; regeneration
     advances the stored revision with the CAS token and a lost race re-reads or
-    refreshes the winner (#576).
+    refreshes the winner.
 
     ``settle`` is called with the same open write transaction that publishes the
     revision, and its ``False`` means "this publish may not land": the caller
@@ -1139,7 +1140,7 @@ def get_unit_explanation(
     if cached is None:
         if check_model:
             # A configuration check only: no provider request is made, so there is
-            # no upstream session to follow (#520).
+            # no upstream session to follow.
             model_access.require_client()
         raise ExplainerError("RESOURCE_NOT_FOUND", "该章节还没有生成讲解。", 404)
     return _response("cache_hit", cached)
@@ -1153,8 +1154,8 @@ def _needs_generation(
     regenerate: bool,
 ) -> bool:
     """Whether this request must call the model: regenerate, miss, legacy
-    fallback (#391), explicit interactive upgrade or demo-build retry (#435,
-    #456, #518); otherwise the cache is a 0-token hit."""
+    fallback, explicit interactive upgrade or demo-build retry; otherwise the
+    cache is a 0-token hit."""
     if regenerate or cached is None:
         return True
     if provenance_of(cached) == PROVENANCE_FALLBACK:
@@ -1171,9 +1172,10 @@ def _needs_generation(
         if _demo_cache_key(binding, shape, recorded["family"], recorded["version"]) != (
             _demo_cache_key(binding, shape, recorded["family"], DEMO_CAPABILITY_VERSION)
         ):
-            # Rendered by another demo build (a row from before #435 records no
-            # version at all): it cannot know about the shapes this build draws,
-            # so an explicit force request regenerates it once and is a hit after.
+            # Rendered by another demo build (a row written before versioning
+            # records no version at all): it cannot know about the shapes this
+            # build draws, so an explicit force request regenerates it once and
+            # is a hit after.
             return True
     return False
 
@@ -1208,7 +1210,7 @@ def get_or_generate_unit_explanation(
       (``MODEL_NOT_CONFIGURED`` with the settings entry when nothing is
       configured, ``PROVIDER_REQUEST_FAILED`` when the call failed) and **no row
       is written**: an explanation is a model capability, never a fabricated
-      placeholder (#391, DEF-07);
+      placeholder;
     * ``settle`` — a caller that owns a durable record of this attempt passes a
       hook that writes it with the publish; ``False`` refuses the publish.
     """

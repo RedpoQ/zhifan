@@ -1,12 +1,12 @@
 """Composition root for the agent services.
 
 Why a wiring module: ``app/api/agent.py`` must stay thin (validate → call →
-map errors) and must not import ``app.storage`` (gate G10). Building the object
+map errors) and must not import ``app.storage``. Building the object
 graph—store, run service, event writer, authorizations, catalog, dispatcher,
 conversations, usage—belongs here.
 
 Default behaviour is deliberately "not wired": nothing durable exists for agent
-tables until W1 lands ``agent_repository.py``. Until then
+tables until ``agent_repository.py`` lands. Until then
 :func:`get_services` raises :class:`AgentUnavailable` (``SOURCE_UNAVAILABLE``)
 so every endpoint fails visibly instead of accepting runs that would be lost
 with the process. Tests and the eventual product composition call
@@ -49,7 +49,7 @@ _SERVICES: AgentServices | None = None
 
 
 class AgentUnavailable(AgentError):
-    """The composition root has no durable store (agent tables land with W1)."""
+    """The composition root has no durable store."""
 
     code = "SOURCE_UNAVAILABLE"
 

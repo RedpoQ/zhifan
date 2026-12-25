@@ -1,7 +1,7 @@
-"""Locate a file-classification practice blocker from a real confirmed attempt (#1003).
+"""Locate a file-classification practice blocker from a real confirmed attempt.
 
 Pure rules over the user-confirmed submission facts already sent through the
-#1002 markers and the #1001 practice start. It distinguishes a destination path
+practice markers and the practice start. It distinguishes a destination path
 error, an extension-condition error, an operation error (old output or code not
 rerun) and insufficient evidence, points at the concrete step, compares a
 resubmission with the previous result, revises its hypothesis when still wrong,

@@ -71,7 +71,7 @@ def read_today_needs_review(
     """Unit-less pack items with a persisted non-mastery reveal, newest first.
 
     Reads only: no FSRS card, weakness item or learning unit identity is
-    created for these entries (#1077).
+    created for these entries.
     """
     entries: list[TodayNeedsReviewItem] = []
     for thread in list_live_threads(conn):

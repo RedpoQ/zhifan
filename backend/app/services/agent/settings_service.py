@@ -137,7 +137,7 @@ def resolve_selection(
 ) -> Selection:
     """Decide the provider of a run that names none — without guessing.
 
-    Order (ADR §4.2): the stored active provider when it is a candidate; the
+    Order: the stored active provider when it is a candidate; the
     only candidate when there is exactly one; otherwise nothing, with
     ``no_active_provider``. Two providers and no selection is a legitimate state
     the settings screen must resolve, not something to infer from id order.

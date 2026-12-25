@@ -1,6 +1,6 @@
 """Multi-granularity review sessions (application layer).
 
-Boundary (plan §5.5, DESKTOP_V1_CONTRACTS §2, §5.5):
+Boundary:
 
 * a **session** is an activity against an explicit scope. Its lifecycle is
   ``prepared`` → ``active`` → ``completed`` / ``abandoned``; every other
@@ -11,14 +11,14 @@ Boundary (plan §5.5, DESKTOP_V1_CONTRACTS §2, §5.5):
 * the **scope** is a discriminated union (``concept`` / ``note`` /
   ``resource_section`` / ``capability`` / ``phase``). Revision fields inside the
   scope are frozen pointers supplied by the caller. This round has no
-  server-side source for note/concept/capability revisions (W4/W5 own those
-  tables), so they are recorded verbatim and never invented. The deliberate
-  consequence: a scope revision is an assertion, not a verification, and it is
-  reported as such;
+  server-side source for note/concept/capability revisions (their domain owners
+  own those tables), so they are recorded verbatim and never invented. The
+  deliberate consequence: a scope revision is an assertion, not a verification,
+  and it is reported as such;
 * **prompts**, **hints** and **responses** are recorded separately. Hints never
   become part of the answer text; responses carry the learner's actual words,
   optionally a self-assessment and an observation reference, so the fact store
-  stays W1's ``learning_observations``;
+  stays in ``learning_observations``;
 * **teaching segments** belong to the same session and the same activity, so
   ``review → teaching → review`` returns to the same session. The answer draft
   lives on the client; nothing here duplicates it;
@@ -137,7 +137,7 @@ def _now() -> str:
 
 
 def default_db_path() -> Path:
-    """Resolve the active database path for the API layer (gate G10)."""
+    """Resolve the active database path for the API layer."""
     return storage_database.get_default_database_path()
 
 
@@ -220,9 +220,9 @@ def validate_scope(scope_kind: object, scope: object) -> dict[str, Any]:
 def _verified_scope(conn: sqlite3.Connection, scope_kind: str, scope: Mapping[str, Any]) -> dict[str, Any]:
     """Check the scope against the server's own rows and freeze its revision.
 
-    W6-03 requires stable ids *and* the revision that was reviewed. W4 (notes),
-    W1 (documents/units) and W5 (goals/capabilities/phases) own those rows, so
-    this function only reads them through their repositories:
+    This requires stable ids *and* the revision that was reviewed. Notes,
+    documents/units and goals/capabilities/phases each own their rows, so this
+    function only reads them through their repositories:
 
     * ``note``: the note must exist and not be soft-deleted; ``noteRevision`` is
       kept when the caller froze one (an older revision is legitimately
@@ -829,7 +829,7 @@ def list_sessions(
     states: Sequence[str] | None = None,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
-    """List the newest sessions; ``states`` is applied by storage before the window (#395)."""
+    """List the newest sessions; ``states`` is applied by storage before the window."""
     if scope_kind is not None and scope_kind not in SCOPE_KINDS:
         raise ReviewSessionError("INVALID_REVIEW_SCOPE", "不支持的复习范围类型。")
     selected = select_states(states)

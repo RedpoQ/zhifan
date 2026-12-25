@@ -1,5 +1,5 @@
 /**
- * 笔记编辑器的端口，以及笔记视图（W3 `ViewAdapter`）的实现。
+ * 笔记编辑器的端口，以及笔记视图（`ViewAdapter`）的实现。
  *
  * ## 为什么这里同时放两件事
  *
@@ -19,14 +19,14 @@
  *   `readContext()` / `serializeState()` / `isDirty()` 全部由这些字段回答，
  *   不依赖任何模块级登记表，因此同一资源开两个 pane 不会互相踩状态。
  *
- * 之前用「按 view key 的模块级 map」做桥接；W3 把 adapter 直接传给渲染器之后，
+ * 之前用「按 view key 的模块级 map」做桥接；把 adapter 直接传给渲染器之后，
  * 桥接变成 adapter 自己的字段，少一层隐式全局，也修掉了「子组件 cleanup 早于宿主
  * cleanup 时丢选区」的顺序依赖。
  *
  * ## 临时适配器
  *
  * `createTextareaEditorAdapter` 是**临时适配器**：CodeMirror 6 在
- * `docs/architecture/DESKTOP_V1_CONTRACTS.md` §5 里仍标记为「待 W0 依赖 ADR，
+ * 契约里仍标记为「待依赖确认，
  * 未安装」。本轮不安装依赖，也不假装已经换成正式编辑器。切换时只需要再实现一个
  * `EditorAdapter`，`NoteView` 与 ViewAdapter 不用改。
  *

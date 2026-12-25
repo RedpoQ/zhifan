@@ -1,15 +1,15 @@
-"""SQLite implementation of the W2 ``AgentStore`` port.
+"""SQLite implementation of the ``AgentStore`` port.
 
 Layering, and why this file is here instead of in ``app/storage``:
 
-* the SQL lives in ``app/storage/agent_repository.py`` (W1 owns it, gates G1/G8);
-* the records it must return (``RunRecord``, ``StoredEvent``, …) are W2's
-  contract in ``app/services/agent/agent_store.py``;
-* gate **G1 forbids ``app/storage`` from importing ``app.services``**, and the
-  baseline may only shrink, so the adapter that maps rows to those records
-  cannot live under ``app/storage`` without a governance change. It therefore
-  sits in the application layer, outside W2's ``services/agent/**`` directory,
-  and contains no business rule of its own.
+* the SQL lives in ``app/storage/agent_repository.py``;
+* the records it must return (``RunRecord``, ``StoredEvent``, …) are defined in
+  ``app/services/agent/agent_store.py``;
+* **``app/storage`` must not import ``app.services``**, and the baseline may
+  only shrink, so the adapter that maps rows to those records cannot live under
+  ``app/storage`` without a governance change. It therefore sits in the
+  application layer, outside the ``services/agent/**`` directory, and contains
+  no business rule of its own.
 
 What it does own: the transaction boundaries (one ``BEGIN IMMEDIATE`` per
 write, commit only after every row of that write is in place) and the

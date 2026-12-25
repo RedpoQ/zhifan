@@ -1,6 +1,6 @@
 """Goal tools: ``goal.create`` / ``plan.propose`` / ``plan.apply``.
 
-All three delegate to ``goal_intent_service`` (contracts §9). Nothing here
+All three delegate to ``goal_intent_service``. Nothing here
 owns goal, plan or capability state: the domain service validates, appends the
 immutable intent/plan versions and returns the stored rows.
 
@@ -8,7 +8,7 @@ immutable intent/plan versions and returns the stored rows.
 and changes nothing else until its ``plan.apply`` is confirmed. ``goal.create``
 and ``plan.apply`` are ordinary writes that need a one-shot grant; their
 repeated commands replay through the dispatcher receipt. No tool announces an
-event (contracts §9.5).
+event.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from app.services.agent.tools.spec import (
 
 
 def _goal_create(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
-    """Create a product goal from the user's stated intent (contracts §9.2)."""
+    """Create a product goal from the user's stated intent."""
     title = require_argument(arguments, "title")
     intent = string_argument(arguments, "intent")
     kind = arguments.get("kind")
@@ -59,7 +59,7 @@ def _current_goal_name(context: ToolContext, goal_id: str) -> str:
 
 
 def _plan_propose(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
-    """Persist a plan proposal without accepting it (contracts §9.3)."""
+    """Persist a plan proposal without accepting it."""
     goal_id = require_argument(arguments, "goalId").strip()
     title = arguments.get("title")
     if title is None:
@@ -80,7 +80,7 @@ def _plan_propose(context: ToolContext, arguments: Mapping[str, object]) -> Tool
 
 
 def _plan_apply(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
-    """Accept one proposal by its revision id (contracts §9.4)."""
+    """Accept one proposal by its revision id."""
     goal_id = require_argument(arguments, "goalId").strip()
     proposal_id = require_argument(arguments, "proposalId").strip()
     write = goal_intent_service.accept_plan(

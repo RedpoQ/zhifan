@@ -16,7 +16,7 @@ type ReadingNavProps = {
   documentId?: string
   unitId?: string
   reading: ReadingResponse | null
-  /** 阅读页自己的常驻主动作（「在此处学习」，#1185）；排在本行其他动作之前。 */
+  /** 阅读页自己的常驻主动作（「在此处学习」）；排在本行其他动作之前。 */
   primaryAction?: ReactNode
 }
 

@@ -24,7 +24,7 @@ from app.services.agent.tools.spec import (
     require_argument,
 )
 
-#: ``occurredAt`` is a calendar day, not an instant (contracts §7.5). Only the
+#: ``occurredAt`` is a calendar day, not an instant. Only the
 #: shape is checked here; whether that day exists is the domain's job.
 #:
 #: This stays in the handler because the gate cannot express it: ``SCHEMA_KEYWORDS``
@@ -37,7 +37,7 @@ _CALENDAR_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 def _activity_record_external(
     context: ToolContext, arguments: Mapping[str, object]
 ) -> ToolResult:
-    """Store one user-reported external learning record (contracts §7.5)."""
+    """Store one user-reported external learning record."""
     verbatim = require_argument(arguments, "verbatim")
     occurred_at = require_argument(arguments, "occurredAt")
     if not _CALENDAR_DAY.fullmatch(occurred_at):
@@ -48,7 +48,7 @@ def _activity_record_external(
         )
     duration = arguments.get("durationMinutes")
     # Declared as an integer with ``minimum: 1`` and enforced by the execution
-    # gate; re-deriving that rule here was a second statement of it (§5).
+    # gate; re-deriving that rule here was a second statement of it.
     parsed: dict[str, object] = {} if duration is None else {"durationMinutes": duration}
     write = activity_service.record_external_learning(
         raw_text=verbatim,
@@ -66,7 +66,7 @@ def _activity_record_external(
         resource_ids=(activity_id, record_id),
         # An activity carries no revision counter: the record is identified by
         # its id and dedupe key, so there is no number to report. Reporting one
-        # would be a fabricated revision (§7.1 rule 3).
+        # would be a fabricated revision.
         revisions={},
     )
 

@@ -1,4 +1,4 @@
-"""Keep a learner's own plan and verification choice for a table task (#1008).
+"""Keep a learner's own plan and verification choice for a table task.
 
 Pure rules over the current utterance, existing thread records, conversation
 history and structured comparable-task help records. The learner proposes one

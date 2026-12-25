@@ -111,7 +111,7 @@ export function getLearningUnitReading(documentId: string, unitId: string): Prom
 }
 
 /**
- * 资料结构区间的正文：不需要学习单元，导入后即可读（#387）。
+ * 资料结构区间的正文：不需要学习单元，导入后即可读。
  *
  * 键是按大纲已经显示的那个 `section.key`（标题路径的唯一所有者是 `chunks.section`），
  * 不在客户端重算章节。读取只读：不创建单元、线程或题目，也不调用模型；
@@ -335,7 +335,7 @@ export async function getLearningUnits(
 }
 
 /**
- * 显式的教学组织动作（Issue #287 P2）。
+ * 显式的教学组织动作。
  *
  * `ranges` 是调用方声明的组织计划（按文档顺序的 chunk id 区间）。省略它表示
  * 「按资料自身的结构组织」。只声明一部分是合法结果：没覆盖的区间会出现在
@@ -624,7 +624,7 @@ const REVIEW_TASK_ERROR_MESSAGES: Record<string, string> = {
   INVALID_REVIEW_TASK_VALIDATION_STATE: '当前任务状态已变化，请返回弱点刷新',
   REVIEW_TASK_ASSOCIATION_BROKEN: '关联的原始题目已损坏，请返回弱点重新处理',
   IDEMPOTENCY_KEY_REUSED: '本次验证请求与已提交内容不一致，请刷新后重试',
-  // R1-005 phase 1: the weakness queue is history. The backend answers 409 so
+  // The weakness queue is history. The backend answers 409 so
   // the row keeps its meaning; the client explains the freeze instead of
   // pretending the task vanished.
   LEGACY_WEAKNESS_READ_ONLY: '历史弱点任务已只读，请返回弱点',
@@ -838,7 +838,7 @@ export function testAgentProvider(
 }
 
 /**
- * Read the model list of a configuration that has not been saved (#413).
+ * Read the model list of a configuration that has not been saved.
  *
  * The settings screen uses this to answer "does this endpoint and key work"
  * before the first save, so a refused key never has to be stored first. It is a

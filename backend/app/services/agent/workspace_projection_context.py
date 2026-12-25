@@ -175,7 +175,7 @@ def _read_projection(thread_id: str, *, db_path: Path | str) -> Mapping[str, obj
 
     ``learning_workspace_projection`` reads the thread record summary, which
     imports this package's memory control, which imports ``learning_context``:
-    a module-level import would close a G6 cycle. The same deferral is why
+    a module-level import would close an import cycle. The same deferral is why
     ``learning_context`` imports its own recall projection locally.
     """
 
@@ -438,7 +438,7 @@ def _thread_revoked(thread_id: str, *, db_path: Path | str) -> bool:
     read path: the concept / overlay projection re-derives its labels from the
     thread's checkpoints and note, so consuming it for a revoked thread would
     put back exactly the text ``learning_context`` filters out. The import is
-    local for the same G6 reason as :func:`_read_projection`.
+    local for the same cycle reason as :func:`_read_projection`.
     """
 
     from app.services.agent.memory_control import read_global_revoked_refs

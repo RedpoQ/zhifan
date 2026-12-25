@@ -1,7 +1,7 @@
 """How one saved answer becomes the coach review's data section.
 
 Split out of :mod:`study_thread_coach_review` because it is a different job, and
-because the review module was already at 794 of G11's 800-line ceiling before
+because the review module was already at 794 of its 800-line ceiling before
 this change: the split created headroom, it did not fix a failing gate. The
 review module decides *which* saved answer is eligible and *what* next step to
 offer; this module only renders the facts that travel with it (thread, prompt,

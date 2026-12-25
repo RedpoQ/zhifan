@@ -3,7 +3,7 @@
  *
  * The backend owns the fixed Question snapshot and the persisted timer; this
  * client only transports drafts, doubt/skip flags and submissions through the
- * shared Transport (architecture gate G9). It never decides a verdict or a
+ * shared Transport. It never decides a verdict or a
  * remaining time on its own.
  */
 import { createApiError } from '@/lib/api-errors'

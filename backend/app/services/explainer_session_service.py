@@ -1,4 +1,4 @@
-"""The durable lifecycle of one explainer generation attempt (#1228).
+"""The durable lifecycle of one explainer generation attempt.
 
 What this module owns: the stored state of a generation attempt - the row that
 makes a duplicate request join the running one, the terminal states a learner can
@@ -12,7 +12,7 @@ how it ended.
 
 Why a durable row instead of only the process-local turn registry: a registry
 answers "is this chapter being generated in *this* process right now", which a
-restart, a second window and a reloaded page cannot see (#1228). The partial
+restart, a second window and a reloaded page cannot see. The partial
 unique index over ``request_key`` for running rows makes SQLite the arbiter, so a
 duplicate request joins instead of calling the model again, and a process that
 died leaves ``running`` rows the next startup settles as ``interrupted``.
@@ -314,7 +314,7 @@ def run_synchronously(
     finished explanation, and they get exactly that, from the same path as before:
     a cache hit writes nothing, and a generation calls the model at most once.
 
-    Deliberately *not* routed through a session row. The #1225 explainer baseline
+    Deliberately *not* routed through a session row. The explainer baseline
     records ``writeStatements == 0`` for its no-model and cache-hit scenarios, and
     this route is what it measures; opening a durable row here would make a
     free request pay a write and would make that evidence false. The durable
@@ -450,7 +450,7 @@ def _run(
     This module owns the attempt, so it owns the sink a poller reads: the live
     reply is bound for this session around the model call and closed when that
     block ends, whatever the ending. A model call on a thread nobody polls has no
-    binding and keeps the plain JSON protocol (#1230).
+    binding and keeps the plain JSON protocol.
     """
     session_id = str(session["id"])
     with _running_attempt(session_id):

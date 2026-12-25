@@ -41,7 +41,7 @@ export function toCurrentDocumentRecord(
  * A document the server can no longer parse (`failed`, or a status this client
  * cannot describe) invalidates the pointer instead of being skipped: skipping
  * left the stale `processing` record in place, so the overview kept offering
- * "继续学习" backed by a document that will never become readable (D-09).
+ * "继续学习" backed by a document that will never become readable.
  * Only the pointer that names this document is cleared; another document's
  * session is none of this read's business.
  */

@@ -1,4 +1,4 @@
-"""Today-desk projection of manual check schedules (#119).
+"""Today-desk projection of manual check schedules.
 
 Why this module exists: the today desk read only ReviewSession's open sessions
 and Release's FSRS cards, so a manual "check again tomorrow" wrote a
@@ -20,8 +20,7 @@ Boundaries:
 * a schedule with no usable date is reported as ``unknown``. It is never counted
   as zero due items, and a failed read never renders as "nothing due";
 * nothing is copied into FSRS, no second persistent queue is created, and no
-  schedule row is written, reopened or rewritten. Returns a fresh read only
-  (ARCHITECTURE_CONTRACT §6);
+  schedule row is written, reopened or rewritten. Returns a fresh read only;
 * the response carries an ``identity`` descriptor (``projection_identity``) next
   to the items; it covers the schedule rows read **and** the source sessions read
   for them, because ``sessionState`` / ``title`` / ``threadId`` come from those
@@ -46,7 +45,7 @@ PROJECTION_VERSION = "review_schedule_projection_v1"
 
 #: The only schedule state the desk may show. ``deferred`` / ``ignored`` /
 #: ``reviewed`` are explicit decisions recorded in the schedule itself; the desk
-#: does not overrule them (issue #119 forbids a second authority over state).
+#: does not overrule them (a second authority over state is not allowed).
 DESK_STATES = ("scheduled",)
 
 DUE = "due"

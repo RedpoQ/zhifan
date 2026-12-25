@@ -89,7 +89,7 @@ function capabilitySummary(
   ) => ({ label, detail, tone, failedProviderName })
 
   // 就绪判据只在 `lib/agent-status.ts`：本页与面板、线程页必须对同一条
-  // 服务端事实给出同一句结论（D-30）。这里只负责把它说成设置页的话。
+  // 服务端事实给出同一句结论。这里只负责把它说成设置页的话。
   const readiness = agentReadiness(capability)
   const credentials = agentCredentialFacts(capability)
 
@@ -134,7 +134,7 @@ function capabilitySummary(
   if (activeProbe?.reachable && activeProbe.chatVerified === true) {
     return summary('对话已验证', '已通过轻量对话验证，当前默认模型可正常对话。', 'ok')
   }
-  // 启动探测说的是「配置齐了，但这家答不答」——与「缺配置」是两件事（#413）。
+  // 启动探测说的是「配置齐了，但这家答不答」——与「缺配置」是两件事。
   // 只认当前默认服务商的那一份结论：用户切换后，上一个服务商的探测不得冒充新状态。
   const connectivity = capability.providerConnectivity
   const connectivityAboutActive =
@@ -152,7 +152,7 @@ function capabilitySummary(
   }
 
   // 失败归因：这次失败属于哪个服务商就说哪个。属于别人时不要把它挂在当前
-  // 默认服务商名下，否则用户会去修一个本来没问题的配置（#413）。
+  // 默认服务商名下，否则用户会去修一个本来没问题的配置。
   const runBelongsToActive =
     latestRun !== null &&
     (latestRun.providerId === null || latestRun.providerId === activeProviderId)
@@ -390,7 +390,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
    * 切到另一家服务商「看」，但不丢下没保存的改动。
    *
    * 先拦一次：表单已上报有未保存改动时只记下想去的目标，等用户明选
-   * 「丢弃」或「留下」；否则直接切（#413）。
+   * 「丢弃」或「留下」；否则直接切。
    */
   function requestSelection(key: string) {
     if (dirtyForm !== null && key !== selectedKey) {

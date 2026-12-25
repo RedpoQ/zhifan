@@ -294,9 +294,9 @@ def _get_schema_path() -> Path:
     return Path(__file__).resolve().with_name("schema.sql")
 
 
-#: Busy timeout for a competing writer: ``sqlite3.connect``'s ``timeout`` (§3.10 of
-#: `docs/architecture/DESKTOP_V1_CONTRACTS.md`), never a PRAGMA - the read path's
-#: authorizer refuses statements - and the bound on the WAL conversion's retries.
+#: Busy timeout for a competing writer: ``sqlite3.connect``'s ``timeout``, never a
+#: PRAGMA - the read path's authorizer refuses statements - and the bound on the
+#: WAL conversion's retries.
 BUSY_TIMEOUT_SECONDS = 5.0
 
 
@@ -324,7 +324,7 @@ def get_readonly_connection(db_path: Path | str | None = None, *, immutable: boo
     a ``mode=ro`` connection inherits the file's journal mode, and the read path's
     authorizer denies everything except reads.
 
-    ``immutable=True`` is for **artifacts only**: #421 made the live file WAL, so
+    ``immutable=True`` is for **artifacts only**: the live file is in WAL mode, so
     ``mode=ro`` needs ``-wal``/``-shm``; never pass it for the live root.
     """
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
@@ -542,7 +542,7 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
         column_name="objective_version_id",
         column_sql="objective_version_id TEXT REFERENCES objective_versions(id) ON DELETE RESTRICT ON UPDATE RESTRICT",
     )
-    # Create the Slice 1A composite parent key after legacy revision columns
+    # Create the composite parent key after legacy revision columns
     # exist, but before any parent-row updates can invoke the new foreign key.
     connection.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_learning_units_grounding
         ON learning_units(id, document_id, content_revision_id)""")

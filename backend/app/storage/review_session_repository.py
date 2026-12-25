@@ -1,10 +1,10 @@
 """Row-level storage for review sessions, their records and follow-up checks.
 
-Ownership (docs/architecture/DESKTOP_V1_CONTRACTS.md §4): this module owns the
+Ownership: this module owns the
 SQL for the six tables created by ``migrations/m0006_review_sessions.py``. Like
 every module in ``app/storage`` it receives an open connection and never
-commits, rolls back, begins a transaction, or opens its own (G8); it never
-imports ``app.services`` (G1).
+commits, rolls back, begins a transaction, or opens its own; it never imports
+``app.services``.
 
 Deliberate boundaries:
 
@@ -524,7 +524,7 @@ def list_schedules(
     """Explicit due dates first and ascending; unknown dates last, not worst.
 
     ``states`` narrows the rows **before** ``LIMIT`` runs, the same rule
-    ``list_sessions`` already follows (#395): a caller that only wants the still
+    ``list_sessions`` already follows: a caller that only wants the still
     ``scheduled`` checks never loses them to newer ``reviewed`` ones. When
     ``states`` is ``None`` the query is the legacy listing: every state, same
     order, same window.

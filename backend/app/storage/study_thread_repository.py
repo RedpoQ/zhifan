@@ -1,10 +1,10 @@
 """Row-level storage for study threads, their history, challenges and receipts.
 
-Ownership (docs/architecture/STUDY_THREAD_V1_HANDOFF.md): this module owns the
+Ownership: this module owns the
 SQL for the four tables created by ``migrations/m0020_study_threads.py``. Like
 every module in ``app/storage`` it receives an open connection and never
-commits, rolls back, begins a transaction, or opens its own (G8); it never
-imports ``app.services`` (G1).
+commits, rolls back, begins a transaction, or opens its own; it never imports
+``app.services``.
 
 Deliberate boundaries:
 
@@ -246,7 +246,7 @@ def revision_is_locatable(
 
     ``study_thread_locatable_revisions`` (m0580) is the one owner of that rule:
     it states, per material unit, the revision a pointer to it may still name —
-    the unit's own retained revision (#414 keeps it readable after reprocessing),
+    the unit's own retained revision (kept readable after reprocessing),
     or the document's own when the unit names none — plus whether that revision is
     also the document's, which is what lets a pointer stored before revisions
     existed be re-anchored. The same view backs ``study_thread_ready_bindings``,
@@ -630,7 +630,7 @@ def find_active_pack_receipt(
 
     * receipts written since ``regenerate`` store ``unitId`` + ``contentRevisionId``
       beside the pack and match on that metadata; a pack for a sealed Objective
-      version stores ``objectiveVersionId`` instead (#718), and the caller passes
+      version stores ``objectiveVersionId`` instead, and the caller passes
       the spelling its own target uses (``""`` for the other one, since a missing
       or null JSON field never equals a string);
     * legacy content-addressed receipts store only ``pack`` and match solely at

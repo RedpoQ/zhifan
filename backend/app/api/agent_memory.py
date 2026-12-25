@@ -1,6 +1,6 @@
-"""User controls for bounded long-term-memory recall (A14 / #865).
+"""User controls for bounded long-term-memory recall.
 
-Thin API (G10): validate identifiers, resolve the current learning context via
+Thin API: validate identifiers, resolve the current learning context via
 its owner, call ``memory_control`` and map its existing domain errors. No
 storage import, no SQL, no transaction, no new error code.
 

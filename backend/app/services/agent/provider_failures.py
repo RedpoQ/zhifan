@@ -3,8 +3,8 @@
 Both the settings probe (``provider_service``) and the DSH runtime need the same
 answer to that question, and they must not answer it differently: a probe that
 calls the same answer ``AUTH_INVALID`` while a run calls it
-``MODEL_NOT_ENTITLED`` tells a user to re-enter a key that is actually fine
-(ARCHITECTURE_CONTRACT §5). The exception kinds and their domain codes are
+``MODEL_NOT_ENTITLED`` tells a user to re-enter a key that is actually fine.
+The exception kinds and their domain codes are
 Provider semantics, so they live here rather than in the runtime that happens to
 report them first.
 
@@ -76,14 +76,14 @@ def call_failure(
 
     A direct call (grounded AI tasks, the explainer) used to answer every client
     failure with one 502 carrying one sentence, so a refused key read as an
-    outage and the user was sent to check the network (#712). The codes and the
+    outage and the user was sent to check the network. The codes and the
     copy live here, beside the classification every other surface reads, so a
     new caller cannot invent a fifth wording for the same cause.
 
     ``timed_out`` is passed by the caller, which is the only layer that knows the
     client's own exception hierarchy; everything else is decided by
     :func:`classify_provider_error`, so a 401 cannot read as an outage here while
-    the run path calls it ``AUTH_INVALID`` (ARCHITECTURE_CONTRACT §5).
+    the run path calls it ``AUTH_INVALID``.
     """
 
     if timed_out:
@@ -373,7 +373,7 @@ def chat_failure_message(
     * 401 **with** a key sent - the key was refused;
     * 401 **without** a key sent - the address moved (or no key is saved), so the
       provider refused an anonymous request. Re-entering the key is the fix, not
-      "checking" a key that was never sent (#75/#153);
+      "checking" a key that was never sent;
     * 403/404 naming the model - the model id is not available; name it, so the
       user does not go looking for a key problem.
     """

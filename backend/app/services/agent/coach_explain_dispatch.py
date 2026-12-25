@@ -1,4 +1,4 @@
-"""Deliver an accepted "explain one step" recommendation exactly once (#390).
+"""Deliver an accepted "explain one step" recommendation exactly once.
 
 Accepting an ``explain_step`` recommendation and *sending* it are two commands,
 because they fail differently. The acceptance is a committed receipt that must
@@ -25,7 +25,7 @@ Concurrency rests on two facts, both decided inside the store's write
 transaction: one conversation has at most one active run, and the send receipt is
 re-read there before a run is inserted. The active-run rule alone is not enough —
 the run that wrote the receipt can finish before the second send inserts, and then
-nothing blocks it (#399). The second send therefore gets ``already_applied`` with
+nothing blocks it. The second send therefore gets ``already_applied`` with
 the same run id: the receipt it missed is found by the transaction that would have
 written the duplicate.
 """

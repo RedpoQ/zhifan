@@ -158,7 +158,7 @@ function evidenceLines(
 }
 
 function evidenceCandidateLabel(candidate: EvidenceCandidate): string {
-  // 无资料的能力版本（#719）按版本身份关联，没有资料可列。
+  // 无资料的能力版本按版本身份关联，没有资料可列。
   const documents =
     candidate.documentTitles.length > 0
       ? candidate.documentTitles.join('、')
@@ -283,7 +283,7 @@ function criteriaDraftProblem(draft: string): string | null {
  *   “保留我的修改重试”。
  *
  * 相位互斥，所以 `pending && conflict`、`pending && error` 这两种非法组合
- * 在类型层写不出来（#578 R-11）。
+ * 在类型层写不出来。
  */
 type DetailWrite =
   | { goalId: string; phase: 'pending' }
@@ -357,7 +357,7 @@ export function GoalsPage() {
   // 重新确认：请求与状态所有权都在页面，卡片只负责展示与转交点击。
   const [reconfirmState, setReconfirmState] = useState<ReconfirmWrite | null>(null)
   const [reconfirmSuccess, setReconfirmSuccess] = useState('')
-  // 完成条件就地编辑（设计 B §8.2）：草稿、写入状态与公告都归页面所有，
+  // 完成条件就地编辑：草稿、写入状态与公告都归页面所有，
   // 按钮/输入框只是受控展示。`goalId` 跟着状态走，换目标时不会串台。
   const [criteriaEditor, setCriteriaEditor] = useState<{ goalId: string; draft: string } | null>(null)
   const [criteriaState, setCriteriaState] = useState<CriteriaWrite | null>(null)
@@ -367,7 +367,7 @@ export function GoalsPage() {
   const [lifecycleNotice, setLifecycleNotice] = useState('')
   // 单飞锁用 ref：按钮被点得比一次渲染还快时，state 仍是旧的。
   const reconfirmInFlight = useRef(false)
-  // 新建表单同理：同 tick 的第二次点击不得再发一份 createGoal（D-31）。
+  // 新建表单同理：同 tick 的第二次点击不得再发一份 createGoal。
   const createInFlight = useRef(false)
 
   // 新建表单的一次「提交意图」= 一组未被修改的输入，配一个 request id。
@@ -465,7 +465,7 @@ export function GoalsPage() {
     setBusy(true)
     // 一次新的写入开始 = 上一条结果不再代表「最新」：错误与生命周期公告都清掉。
     // 不能只清错误：先成功后失败时，旧的成功公告会挂在新的错误旁边，读者会把它
-    // 当成这次失败的结果（审查第 2 轮 I3，已用渲染测试证伪）。
+    // 当成这次失败的结果（已用渲染测试证伪）。
     setError('')
     setLifecycleNotice('')
     try {
@@ -721,7 +721,7 @@ export function GoalsPage() {
   }
 
   /**
-   * 完成条件就地编辑（设计 B §8.2 / `POST /api/goals/{id}/intent`）。
+   * 完成条件就地编辑（`POST /api/goals/{id}/intent`）。
    *
    * 写只发 `completionCriteria` + 刚读到的 `expectedVersionNo`：后端按版本追加新的
    * 意图版本（`goal_intent_service.update_goal`），完成确认因而派生为
@@ -1217,7 +1217,7 @@ export function GoalsPage() {
 
           {/*
            * 目标所有者在这一屏要的四件事：目标内容、可观察进度、下一步行动、
-           * 完成条件（B1）。数字只用投影里的真实计数，完成后状态变化由页面上方的
+           * 完成条件。数字只用投影里的真实计数，完成后状态变化由页面上方的
            * 公告与这里的生命周期说明同时表达。
            */}
           <div className="grid gap-3 md:grid-cols-2" data-testid="goal-detail-summary">

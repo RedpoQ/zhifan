@@ -1,8 +1,8 @@
-"""Authorization facts for personalized facts, computed from A14 controls.
+"""Authorization facts for personalized facts, computed from memory control facts.
 
-The basis of every projected fact is read from the A14 owners: the run scope
-comes from ``recall_sources.scope_from_context`` and the explicit grants for
-that exact scope come from ``memory_control.read_control_state``. A source
+The basis of every projected fact is read from the memory control owners:
+the run scope comes from ``recall_sources.scope_from_context`` and the
+explicit grants for that exact scope come from ``memory_control.read_control_state``. A source
 outside the run's own scope is never reported with the shared ``scope`` value:
 it stays ``unknown`` and is declared cross-scope. Checkpoint facts are revoked
 through their parent study thread, so their revocation follows ``study_threads``.
@@ -86,7 +86,7 @@ class FactAuthorizationPolicy:
 def build_policy(
     context: LearningContext, *, db_path: Path | str, read_controls: bool = True
 ) -> FactAuthorizationPolicy:
-    """Resolve this run's scope and control rows through their A14 owners."""
+    """Resolve this run's scope and control rows through their control owners."""
 
     recall_scope = recall_sources.scope_from_context(context, db_path=db_path)
     granted_refs: frozenset[str] = frozenset()

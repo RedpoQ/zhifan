@@ -639,8 +639,8 @@ async def fetch_models(llm: LLMProviderConfig) -> ModelFetchResult:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.get(
                 _models_endpoint(normalized.base_url),
-                # 哪些端点要哪个固定请求头、头上取哪个值，都归 provider_headers（#512、
-                # #520）。这里只交 base URL 与 key；没有对话，因此用进程内默认 session id。
+                # 哪些端点要哪个固定请求头、头上取哪个值，都归 provider_headers。这里只交 base URL 与 key；
+                # 没有对话，因此用进程内默认 session id。
                 headers=request_headers(normalized.base_url, api_key=normalized.api_key),
             )
     except httpx.HTTPError:

@@ -148,7 +148,7 @@ def _transition_error(exc: ReviewTaskTransitionError) -> HTTPException:
 
 
 def _legacy_read_only_error(exc: LegacyWeaknessReviewTaskReadOnlyError) -> HTTPException:
-    """R1-005 phase 1: the weakness queue is history, not a workflow.
+    """The weakness queue is history, not a workflow.
 
     409 (not 404) on purpose: the row still exists and its history is still
     readable, so the client should show "已停止推进" beside it rather than

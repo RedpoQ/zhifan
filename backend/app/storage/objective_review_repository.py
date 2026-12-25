@@ -1,11 +1,11 @@
 """Read-only question and Attempt primitives for an Objective review target.
 
 ``repositories.list_questions`` / ``attempt_outcome_repository`` are keyed by
-LearningUnit because every older review path named a Unit. Issue #289 adds a
-second, real scope: a card may schedule an Objective version that owns no
-LearningUnit (#286's material-free and material-set Instruments). These are the
-same two queries under that scope, kept here so ``repositories.py`` does not grow
-and so no second ranking rule appears beside ``due_review_submission``.
+LearningUnit because every older review path named a Unit. A second, real scope
+exists: a card may schedule an Objective version that owns no LearningUnit
+(a material-free or material-set Instrument). These are the same two queries
+under that scope, kept here so ``repositories.py`` does not grow and so no
+second ranking rule appears beside ``due_review_submission``.
 
 Nothing here writes; the caller owns the read transaction.
 """

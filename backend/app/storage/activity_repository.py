@@ -1,11 +1,11 @@
 """Storage primitives for learning activities and observations.
 
-Ownership (docs/architecture/DESKTOP_V1_CONTRACTS.md §4): this module owns the
+Ownership: this module owns the
 row-level writes and reads for ``learning_activities``, ``activity_resources``,
 ``activity_goals``, ``external_learning_records`` and ``learning_observations``.
 Like every other module in ``app/storage`` it receives an open connection and
-never commits, rolls back, or opens one of its own (G8), and it never imports
-``app.services`` (G1).
+never commits, rolls back, or opens one of its own, and it never imports
+``app.services``.
 
 Two deliberate boundaries:
 

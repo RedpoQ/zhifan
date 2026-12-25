@@ -37,9 +37,8 @@ import "strings"
 // tables below is therefore a deliberate two-sided change, and
 // `validate_test.go` pins each rule.
 //
-// Ported from `frontend/src-tauri/src/explainer_html.rs`
-// (`docs/MYGO_HOST_CONTRACT.md` §3.5 E3 allows a different implementation of the
-// same rule set; the assertions are the spec).
+// Ported from `frontend/src-tauri/src/explainer_html.rs`. A different
+// implementation of the same rule set is allowed; the assertions are the spec.
 
 // Violation names where a document left the allowed shape. It is carried for
 // tests and for a caller's own diagnostics; it is never shown to a user.

@@ -165,7 +165,7 @@ def _retire_ended_challenge(
 
     Two ways a stored challenge is dead before anyone answers: its review session
     ended (the workspace's "end activity" never tells this thread), or it is a
-    pre-#782 model challenge whose prompt is whatever string the model returned,
+    legacy model challenge whose prompt is whatever string the model returned,
     a refusal sentence included. Both used to hold the single formal slot forever.
     Retiring belongs to write paths; reads project a dead challenge as no
     challenge.

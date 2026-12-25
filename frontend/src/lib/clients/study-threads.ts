@@ -1,7 +1,7 @@
 /**
  * Study Threads HTTP/IPC client (`/api/study-threads`).
  *
- * All calls go through `getTransport()` (architecture gate G9).
+ * All calls go through `getTransport()`.
  * Wire shapes match `backend/app/api/study_threads.py`,
  * `backend/app/services/study_thread_service.py`, and the IPC fixture
  * `docs/architecture/study-thread-bundle.example.json`.
@@ -49,7 +49,7 @@ export type StudyThread = {
   conversationId: string | null
   reviewSessionId: string | null
   /**
-   * The Objective version this thread last sealed in its 能力目标 section (#153),
+   * The Objective version this thread last sealed in its 能力目标 section,
    * or `null` when it never sealed one. A pointer only: the definition, its
    * Attempts and its Evidence stay with `/api/objectives`. The URL's
    * `objective` parameter still wins when present.
@@ -222,7 +222,7 @@ export type StudyThreadChallenge = {
   state: 'active' | 'submitted' | string
   targetSource: StudyThreadSourceRef | null
   /**
-   * 这道题是否真的是一个可作答的题目（#782）。旧版本落库的模型题把「资料不足，
+   * 这道题是否真的是一个可作答的题目。旧版本落库的模型题把「资料不足，
    * 无法出题」这类句子当成了题面，`answerable: false` 表示它不是待作答题；
    * bundle 也不会把它放进 `activeChallenge`。旧后端没有这个字段，视为可作答。
    */
@@ -275,7 +275,7 @@ export type StudyThreadBundle = {
   artifactNoteState: ArtifactNoteState
   sourceState: SourceState
   /**
-   * 线程自己的讲解（#782）：有它就有普通练习入口，不需要资料单元或密封能力目标。
+   * 线程自己的讲解：有它就有普通练习入口，不需要资料单元或密封能力目标。
    * `status: 'ready'` 时 `artifactId`/`revision` 是题包目标身份的一部分，讲解重新
    * 生成后旧题包不会被复用。旧后端没有这个字段，读侧按「没有讲解」处理。
    */
@@ -286,12 +286,12 @@ export type StudyThreadBundle = {
     materialScope: 'material' | 'none' | string
   } | null
   /**
-   * 这个线程当前正在进行的讲解生成（#1228），没有则为 `null`/缺省。
+   * 这个线程当前正在进行的讲解生成，没有则为 `null`/缺省。
    *
    * 刷新会丢掉面板的本地记忆，但丢不掉后端那次尝试：会话行在结算之前一直是
    * `running`。把它随 bundle 一起读出来，重新挂载的面板才能**继续观察**一次
    * 不是自己发起的生成——不额外发请求，更不新开一次（读接口绝不造出用户没要的
-   * 工作，DEF-07）。
+   * 工作）。
    *
    * 只报在途。已经结束的属于正常讲解读接口的事，重复报会让每次挂载都重读一份
    * 没人改动过的正文。
@@ -304,7 +304,7 @@ export type StudyThreadBundle = {
     startedAt: string
   } | null
   /**
-   * 这个线程当前正在进行的出题（#1229），没有则为 `null`/缺省。
+   * 这个线程当前正在进行的出题，没有则为 `null`/缺省。
    *
    * 与 `explainerGeneration` 同一个理由：刷新丢掉面板的本地相位，但丢不掉后端
    * 那次尝试。发布在途出题让重新挂载的面板**继续观察**一次不是自己发起的生成，
@@ -351,7 +351,7 @@ export type StudyThreadBootstrap = {
 }
 
 /**
- * The facts the workbench fills in after its first screen is readable (#1226).
+ * The facts the workbench fills in after its first screen is readable.
  *
  * Opening a thread first paints from the lightweight bootstrap; everything here
  * is wanted but none of it is on the first screen, so it arrives in a second
@@ -381,7 +381,7 @@ export type StudyThreadBootstrapOptions = {
 export const DEFAULT_SHELL_THREAD_LIMIT = 20
 
 /**
- * 在途出题的投影（#1229）。字段由后端会话投影给出，前端不重算。
+ * 在途出题的投影。字段由后端会话投影给出，前端不重算。
  */
 export interface StudyThreadPracticePackGeneration {
   sessionId: string
@@ -939,7 +939,7 @@ export type OpenUnitThreadResult = {
 }
 
 /**
- * Open the learning thread a material unit already has, else start it (#389).
+ * Open the learning thread a material unit already has, else start it.
  *
  * Whether a thread exists is decided by the server inside the write transaction
  * that would create one. Listing threads and then creating from the client is
@@ -1239,7 +1239,7 @@ export function getStudyThreadBootstrap(
 }
 
 /**
- * The facts that are wanted but not needed for the first screen (#1226).
+ * The facts that are wanted but not needed for the first screen.
  *
  * Single-flight per `(thread, threadLimit)`: the thread page and every shell
  * reader that wants a slice share one request, and the request is not tied to any
@@ -1451,7 +1451,7 @@ export type PracticePackItemKind =
 /**
  * 客户端能读到的选项：只有身份与显示文本。
  *
- * 答案不在读侧（#524 F1）：后端提交前只下发 `key`/`label`，`isCorrect` 与
+ * 答案不在读侧：后端提交前只下发 `key`/`label`，`isCorrect` 与
  * 选项级 `explanation` 一律留在服务端。提交后的解析来自提交回执
  * （`SubmitPracticePackItemResult.correctKey` / `correctExplanation`），不要
  * 在这里恢复答案字段。
@@ -1464,12 +1464,12 @@ export interface PracticePackOption {
 /**
  * 客户端能读到的题包题目：身份、题型、题干与选项文本。
  *
- * 这里**没有** `noteTakeaway`（#524 F1 复审）：冻结题包里它是答案的散文版
+ * 这里**没有** `noteTakeaway`：冻结题包里它是答案的散文版
  * （如判断题「两个变量同时变化。」的 takeaway 写的是「两个变量是先后关系。」），
  * 提交前下发等于直接给答案。提交后小结走提交回执
  * `SubmitPracticePackItemResult.noteTakeaway`，不要在这里加回来。
  *
- * 这里也**没有** `cardId`（#577）：一个题项不是一张卡，提交前它没有卡片身份；
+ * 这里也**没有** `cardId`：一个题项不是一张卡，提交前它没有卡片身份；
  * 作答落在哪个复习目标上由提交回执的 `cardId` 给出，卡片 id 的唯一规则在后端
  * `release_projection_service.practice_card_id`。
  */
@@ -1480,7 +1480,7 @@ export interface PracticePackItem {
   prompt: string
   options: PracticePackOption[]
   /**
-   * 服务端派生的需回看状态（#1075）：读取时基于已落库的非独立暴露观测得出，
+   * 服务端派生的需回看状态：读取时基于已落库的非独立暴露观测得出，
    * 未暴露过的题为 `false`/`false`/`null`。旧响应或缓存可能不带这三个字段。
    */
   needsReview?: boolean
@@ -1529,7 +1529,7 @@ export interface SubmitPracticePackItemResult {
   unitId: string | null
   objectiveVersionId?: string | null
   /**
-   * 这次作答落在哪张复习卡上。#782 起**可以是 `null`**：无资料线程用自己的讲解做
+   * 这次作答落在哪张复习卡上。现在**可以是 `null`**：无资料线程用自己的讲解做
    * 普通练习时没有 release 目标，回执只说「没有排程」（`review.scheduled === false`），
    * 不发明一张卡。有资料单元或已密封能力目标的题包仍然给出真实卡 id。
    */
@@ -1595,7 +1595,7 @@ export function generatePracticePack(
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack`,
     json: input,
     // 一次请求后端最多做两次模型调用（每次 120 s），不能吃传输层默认上限：
-    // 否则前端先报超时、后端还在出题（#149 R-02）。
+    // 否则前端先报超时、后端还在出题。
     timeoutMs: PRACTICE_PACK_TIMEOUT_MS,
     signal,
   }))
@@ -1798,7 +1798,7 @@ export type StartCoachExplainResult = {
  * 它只负责请求发送：回执里的 `status` 说明服务端是否受理，「已发起」这一事实
  * 仍然只由回读投影里的 `explainRunId` 给出（不在这里写本地状态）。
  *
- * `options.context` 携带当前线程的中央工作台快照（#1073），不传则不发送请求体。
+ * `options.context` 携带当前线程的中央工作台快照，不传则不发送请求体。
  */
 export type StartCoachExplainOptions = {
   signal?: AbortSignal

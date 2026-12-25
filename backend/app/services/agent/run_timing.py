@@ -12,11 +12,11 @@ one tool call (per proposal)      ``tool_proposed`` → its ``tool_result``
 whole turn                        ``agent_runs.created_at`` → ``terminal``
 ================================  ==========================================
 
-The rows are ``agent_runs`` and ``run_events`` (``m0004_agent_tables``). Every
+The rows are ``agent_runs`` and ``run_events``. Every
 bound above is a column or an event ``timestamp`` that the run state machine
 already writes, which is why this projection needs **no migration, no new
-column, no new event type and no writer**. It is a pure read
-(``ARCHITECTURE_CONTRACT`` §6): there is no ``INSERT``/``UPDATE``/``DELETE`` in
+column, no new event type and no writer**. It is a pure read: there is no
+``INSERT``/``UPDATE``/``DELETE`` in
 this module and none may be added.
 
 The one segment that has no source

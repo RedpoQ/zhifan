@@ -15,8 +15,7 @@ import {
  *
  * This is the only module that talks to `/api/agent/*` and `/api/conversations/*`.
  * It goes through the shared `getTransport()` (HTTP in the browser, IPC on the
- * desktop), so pages and components still never touch `fetch` or `invoke`
- * (architecture gate G9 / contract §9.2).
+ * desktop), so pages and components still never touch `fetch` or `invoke`.
  *
  * Shape notes taken from the frozen contracts:
  * - the run is created with a fast `202` and read back with `GET`;
@@ -287,7 +286,7 @@ export type LearningContextSelection = {
   noteId?: string | null
   submissionObservationId?: string
   submissionArtifactId?: string
-  /** The one reading selection confirmed in the workspace preview (#831). */
+  /** The one reading selection confirmed in the workspace preview. */
   selection?: ReadingSelectionRequest | null
   /** Today's unbound global navigation: no goal, material or thread binding. */
   scope?: 'global'
@@ -507,7 +506,7 @@ export type LearningContextPreview = {
   learningState?: Record<string, unknown> | null
   /** The bounded prior-record projection actually sent to the model. */
   recall?: RecallProjectionView | null
-  /** B01 personalized facts projected from existing owners (read-only, not evidence). */
+  /** Personalized facts projected from existing owners (read-only, not evidence). */
   personalFacts?: PersonalFactsView | null
   /** Includes `snapshotAt`: required when sending (missing → 422, stale → 409). */
   stamp: Record<string, string | number | null>
@@ -635,7 +634,7 @@ export function createRun(input: CreateRunInput, signal?: AbortSignal): Promise<
     ...(input.teachingMode ? { teachingMode: input.teachingMode } : {}),
   }
   // 这条 POST 要等 launch 握手（后端 30 s），与传输层默认上限等宽就会必然超时，
-  // 而失败后 run 其实已经在跑（#149 R-02）。
+  // 而失败后 run 其实已经在跑。
   return request<RunView>('POST', '/api/agent/runs', {
     json: payload,
     signal,

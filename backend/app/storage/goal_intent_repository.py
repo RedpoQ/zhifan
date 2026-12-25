@@ -1,20 +1,20 @@
 """Storage primitives for product goals, intent versions, phases, plans and tasks.
 
-Ownership (DESKTOP_V1_CONTRACTS §4, plan §5.1/§5.2): this module owns the row-level
+Ownership: this module owns the row-level
 writes and reads for ``goal_intent_versions``, ``goal_lifecycle_events``,
 ``goal_completion_confirmations``, ``goal_capabilities``, ``goal_phases``,
 ``plan_revisions`` and ``plan_tasks``.
 
 Like every other module in ``app/storage`` it receives an open connection and
-never commits, rolls back, or opens one of its own (G8), and it never imports
-``app.services`` (G1).
+never commits, rolls back, or opens one of its own, and it never imports
+``app.services``.
 
 Two deliberate boundaries:
 
 * These primitives do not decide business rules (which intent field change needs
   a new version, which lifecycle transition is allowed, which task status may
   follow another). That is ``app/services/goal_intent_service.py``.
-* The strict Slice-1A model (``goals``/``goal_versions``/``objective_versions``)
+* The strict model (``goals``/``goal_versions``/``objective_versions``)
   is not written from here. ``insert_goal`` only creates the stable identity row;
   the strict service keeps owning every sealed snapshot.
 

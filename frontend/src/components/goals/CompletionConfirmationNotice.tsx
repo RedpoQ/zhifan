@@ -3,7 +3,7 @@ import type { CompletionConfirmation } from '@/lib/clients/goals'
 import { readClock } from '@/lib/local-date'
 
 /**
- * 完成确认的三态展示（`docs/architecture/DESKTOP_V1_CONTRACTS.md` §10.3）。
+ * 完成确认的三态展示。
  *
  * 展示组件：不请求、不写、不持状态。唯一可能的动作「重新确认」也不在这里执行，
  * 只把点击交回页面（`onReconfirm`），进行中与失败由页面通过 `pending` / `error`

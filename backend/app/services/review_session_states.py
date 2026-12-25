@@ -1,4 +1,4 @@
-"""Which review-session or schedule states a caller may select when listing (#395, #119).
+"""Which review-session or schedule states a caller may select when listing.
 
 The rule this module owns is one sentence long: a state selection is applied by
 the query **before** the window (``limit``), so 20 newer ``completed`` sessions

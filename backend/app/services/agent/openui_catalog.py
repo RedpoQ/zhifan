@@ -1,4 +1,4 @@
-"""The interactive-card catalog as a document the model loads on demand (#758).
+"""The interactive-card catalog as a document the model loads on demand.
 
 The card writers' full component spec used to be appended to the run's system
 prompt on every run, whether or not that run produced a card. That made the

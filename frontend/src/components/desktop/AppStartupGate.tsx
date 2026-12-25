@@ -70,7 +70,7 @@ type AttemptOutcome =
  * 一次启动尝试：结论 + 与结论正交的慢启动事实 + 它自己的 id。
  *
  * 为什么 `id` 在这里：所有「本次尝试」的在途事实（在途读、已经自动拉过后端）都以
- * 它为准。重试换一个新 id，上一次尝试留下的东西就自动作废——这正是 R-11 里
+ * 它为准。重试换一个新 id，上一次尝试留下的东西就自动作废——这正是
  * 「重试后卡住」的根因：那些事实原先记在不随重试变化的组件级 ref 上。
  *
  * `slow` 不进判别联合：慢启动是**已经等多久**，与结论正交（慢启动之后仍可能读失败）。
@@ -231,7 +231,7 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
   const startInFlightRef = useRef<number | null>(null)
   const splashVisibleRef = useRef(false)
   // 「首屏数据已就绪」诊断事件只记一次，重复渲染不重复记。
-  // `frontend.workspace_visible` 不在这里：它由工作区框架自己的首帧提交记录（#493）。
+  // `frontend.workspace_visible` 不在这里：它由工作区框架自己的首帧提交记录。
   const settledRecordedRef = useRef(false)
   const exitTimerRef = useRef<number | undefined>(undefined)
   const diagnosticsRef = useRef<HTMLDetailsElement>(null)
@@ -240,7 +240,7 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
     return subscribeStartupSettled(setSettled)
   }, [])
 
-  // #272 的只读诊断事件：首屏数据批次已经有结论，且这一次渲染提交已经发生。
+  // 只读诊断事件：首屏数据批次已经有结论，且这一次渲染提交已经发生。
   // 结论只可能是 ok=true/false 之一（失败也算 settled），不在这里重试或补发。
   useEffect(() => {
     if (!settled) return

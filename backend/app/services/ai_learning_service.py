@@ -40,7 +40,7 @@ def _configured_client():
     different sentence -- than question generation and document Q&A.
 
     No session id: these tasks belong to a learning unit, not to a conversation,
-    so the client keeps ``provider_headers``' process-wide id (#520).
+    so the client keeps ``provider_headers``' process-wide id.
     """
 
     return model_access.require_client()

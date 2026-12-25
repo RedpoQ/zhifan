@@ -1,9 +1,9 @@
 /**
  * 工作区宿主：一个 split tree + 内容注册表。
  *
- * 目前**未挂载**到 AppShell（挂载点归 W0，见 `DESKTOP_V1_CONTRACTS.md` §4）。
+ * 目前**未挂载**到 AppShell（挂载点归宿主）。
  * 本文件只负责：订阅 store、渲染 split tree、把注册表向下传递。
- * 视图可以卸载，布局与可恢复状态留在 store（计划 §6.2）。
+ * 视图可以卸载，布局与可恢复状态留在 store。
  */
 
 import { SplitContainer } from './SplitContainer'

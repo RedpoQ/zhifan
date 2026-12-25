@@ -16,7 +16,7 @@ class TextChunk:
     sourceSegments: list[dict] = field(default_factory=list)
 
 
-#: The reading size one chunk aims for (Issue #414). Adjacent sections of one
+#: The reading size one chunk aims for. Adjacent sections of one
 #: chapter keep merging while a chunk is shorter than ``MIN_CHUNK_CHARS``, and the
 #: next block starts a new chunk once ``MAX_CHUNK_CHARS`` would be passed. Neither
 #: bound cuts a single atomic block: an oversized paragraph stays whole.
@@ -30,7 +30,7 @@ def chapter_of(section: str | None) -> str | None:
     A document is organized by its top-level heading: every subsection of one H1
     belongs to that H1's chapter, and a note with no heading at all is one chapter
     (``None``) named after the material. This is also the boundary a chunk may not
-    cross, because a chapter is the unit a reader studies (#396, #414).
+    cross, because a chapter is the unit a reader studies.
     """
     if not section:
         return None
@@ -131,7 +131,7 @@ def _chapter_pieces(group: list[SourceBlock], budget: int) -> list[list[int]]:
 
 
 def _chunk_source_blocks(blocks: list[SourceBlock], budget: int, overlap: int) -> list[TextChunk]:
-    """Chapter-first atomic chunking, selectively adapted from frozen N1–N3.
+    """Chapter-first atomic chunking, selectively adapted from the earlier frozen implementation.
 
     One owner for two boundaries: the chapter (the outermost heading, never
     crossed) and the reading size (``MIN_CHUNK_CHARS``..``MAX_CHUNK_CHARS``, a
@@ -257,7 +257,7 @@ def chunk_pages(
 
     if blocks is not None:
         # ``chunk_overlap`` is a page-stream idea and does not apply here: a
-        # block-level cut is a section boundary and pieces stay disjoint (#414).
+        # block-level cut is a section boundary and pieces stay disjoint.
         return _chunk_source_blocks(blocks, chunk_size, chunk_overlap)
 
     # Legacy page-only callers (including PDF/PPTX) retain their behavior.

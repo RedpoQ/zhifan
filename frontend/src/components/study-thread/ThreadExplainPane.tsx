@@ -130,7 +130,7 @@ function optionsOfRetry(retry: PaneRetryAction | null): GenerateOptions {
 }
 
 /**
- * 生成中先读到的第一段正文（#1230）。
+ * 生成中先读到的第一段正文。
  *
  * 为什么是纯文本：它来自模型还没写完的 JSON，来源、步骤与图解都还没有经过
  * 正式校验，所以这里不画任何受信外壳、不挂 iframe、不写进笔记——只有一段
@@ -404,16 +404,16 @@ export function ThreadExplainPane({
   const effectiveSavingSource = savingSource || savingSourceLocal
   // 讲解**不依赖**资料：没有绑定学习单元时走后端「无资料模式」（一般知识讲解，
   // 返回里带 materialScope: 'none'）。资料是可选增强，不是前置条件
-  // （PRODUCT_DEFINITION DEF-03 / PRD P0-01）。
+  //
   const hasMaterial = sourceState.status !== 'none'
   // 内容相位、内容与失败原因只有一份，归 `paneContentStore`：线程页顶部标签、
-  // 本 pane、工作区里的同一线程标签读的是同一个快照（#189）。
+  // 本 pane、工作区里的同一线程标签读的是同一个快照。
   const pane = usePaneContent(thread.id).explain
   const explainer = pane.explainer
   const generating = pane.phase === 'generating'
   const loading = pane.phase === 'loading'
   const paneFailure = pane.failure
-  // 生成中已经可读的第一段正文（#1230）。它只在没有已发布讲解可显示时才画：
+  // 生成中已经可读的第一段正文。它只在没有已发布讲解可显示时才画：
   // 换新版本时旧的正文仍然是这一屏的主内容，预览是「第一次生成」时的填空，
   // 不是叠加在旧正文上的一段。
   const preview = pane.preview
@@ -845,7 +845,7 @@ export function ThreadExplainPane({
       // 新版本就是本节讲解：回到「本节讲解」，不要停在旧模型上。
       setSelectedArtifactId(null)
       paneContentStore.resolveExplainerGeneration(thread.id, res)
-      // 讲解同时是普通练习目标（#782）：生成后让宿主重读线程 bundle，
+      // 讲解同时是普通练习目标：生成后让宿主重读线程 bundle，
       // `explainerState` 才会从空变成 ready，「巩固测验」才挂题包窗格。
       // 刷新失败不抹掉已经生成的讲解，保持成功状态。
       try {
@@ -913,7 +913,7 @@ export function ThreadExplainPane({
    * 重新挂载时继续观察一次在途生成（刷新、切走再回来、第二个窗口）。
    *
    * 依据只有一个：bundle 说这个线程有在途尝试。没有就什么都不做——一次普通
-   * 挂载不该产生任何请求，更不该替用户开一次生成（DEF-07）。已经结束的生成也
+   * 挂载不该产生任何请求，更不该替用户开一次生成。已经结束的生成也
    * 不走这里：它的产物由正常的讲解读接口给出。
    */
   const inFlightSessionId = inFlightGeneration?.sessionId ?? null

@@ -322,7 +322,7 @@ def _judge_persisted_text_answer(
         return _judge_closed_choice_text(closed_choice, user_answer)
     if abstains_by_name(question_row):
         # A closed-choice row whose own options declare no answer space (they
-        # repeat a label, or contradict their correct keys, #537) is an abstention
+        # repeat a label, or contradict their correct keys) is an abstention
         # with a reason, not the silent empty-reason ``unknown`` that told the
         # learner nothing. A legacy open row (no options at all) is not this case
         # and keeps that silent path: it never claimed a closed answer space.
@@ -733,7 +733,7 @@ def submit_answer_in_connection(
     if judgment.result == "unknown":
         # Compatibility sentinel only; there is no performance result/failure.
         # A named abstention keeps the reason it states, so "answered but not
-        # judgeable" stays distinguishable from "nothing was judged" (#523).
+        # judgeable" stays distinguishable from "nothing was judged".
         judgment.missing_points = []
         if not judgment.error_reason:
             evaluation = {}
@@ -890,7 +890,7 @@ def record_hint_dependency_weakness_in_connection(
     )
     if existing is not None:
         weakness_item_id = str(existing["id"])
-        # The stored class (or, for a pre-0019 row, the historical sentence) decides
+        # The stored class (or, for a legacy row, the historical sentence) decides
         # whether this row already carries a failure statement.
         keeps_failure_evidence = _evidence_of(existing) != EVIDENCE_HINT_DEPENDENCY
         if not keeps_failure_evidence:

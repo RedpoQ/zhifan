@@ -1,7 +1,7 @@
 /**
  * 工作区布局同步状态：冲突与保存失败的**唯一**可见出口。
  *
- * 只做展示（`docs/ARCHITECTURE_CONTRACT.md` §2.2「组件」行）：状态词表归
+ * 只做展示：状态词表归
  * `lib/workspace/workspace-persistence.ts` 的 `WorkspacePersistenceStatus`，决策归
  * 控制器的 `keepLocal()` / `useRemote()` / `retry()`。本组件不判断版本、不重试、
  * 不读写 store，只把两种「需要用户出面」的状态画成一处可见、可键盘到达的控件。

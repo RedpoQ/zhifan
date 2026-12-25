@@ -1,4 +1,4 @@
-"""Shared primitives, bounds and regexes for generic explainer scenes (#132, #886)."""
+"""Shared primitives, bounds and regexes for generic explainer scenes."""
 
 from __future__ import annotations
 

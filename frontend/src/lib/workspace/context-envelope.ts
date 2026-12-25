@@ -1,7 +1,7 @@
 /**
  * ContextEnvelope：Agent 请求的目标与选区上下文。
  *
- * 规则（W0 冻结契约 §1.2）：
+ * 规则：
  * 1. **发送时冻结**：`createContextEnvelope` 深度冻结目标，响应处理期间不能再读
  *    “当前焦点”；
  * 2. **返回时按原值校验**：`validateContextTarget` 只做比较，不写新焦点；

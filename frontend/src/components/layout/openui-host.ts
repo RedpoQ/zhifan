@@ -16,7 +16,7 @@ import type { OpenUIHostOptions } from '@/components/workspace-host/openui'
 import { decodePracticeFeedback, type OpenUIPracticeFeedback } from '@/lib/workspace/openui/feedback'
 
 /**
- * 交互内容的真实来源：`GET /api/artifacts/{artifactId}`（契约 §6.2）。
+ * 交互内容的真实来源：`GET /api/artifacts/{artifactId}`。
  *
  * 这里只把后端响应原样交给 `OpenUIView`——解码、白名单与降级都在
  * `decodeOpenUIArtifact` 里，注册表不重复判定。读取失败（例如 404
@@ -39,7 +39,7 @@ export const resolveSubmissions: NonNullable<OpenUIHostOptions['resolveSubmissio
 /**
  * 提交作答：写入 `POST /api/artifacts/{artifactId}/submissions`（`app_observed`），
  * 把后端返回的本次反馈（判定 / 盲区 / 复习跟进）与已保存的 `observationId`
- * 交给视图展示，由用户在需要时手动触发教练点评（#351）。
+ * 交给视图展示，由用户在需要时手动触发教练点评。
  *
  * 反馈是不可信输入：解码失败就不展示，不让一个畸形回执弄崩视图；提交本身
  * 已经落盘，所以这里也不把解码失败当提交失败。

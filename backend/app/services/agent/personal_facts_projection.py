@@ -1,10 +1,10 @@
-"""Read-only personalized facts projected from existing owners (B01).
+"""Read-only personalized facts projected from existing owners.
 
 Projects background, confirmed learning records, superseded attempt judgments,
 opposite new evidence and user corrections with source/authorization. Every item
 is explicitly not formal Evidence or mastery. Revocation is filtered before
 projection: the state owners clean the bounded state this module deep-copies,
-the facts drop revoked source refs read through A14, and a revoked parent thread
+the facts drop revoked source refs, and a revoked parent thread
 drops its checkpoint facts. Dependency read failures leave as typed AgentErrors
 (``ContextSourceUnavailable`` 503), never a bare 500.
 """
@@ -700,7 +700,7 @@ def resolve_personal_facts(
     recall: object,
     db_path: Path | str,
 ) -> tuple[dict[str, object] | None, dict[str, object]]:
-    """Read revocations through A14 and project facts from the owner-cleaned state."""
+    """Read revocations and project facts from the owner-cleaned state."""
     revoked: frozenset[str] = frozenset()
     raw_state = getattr(context, "learning_state", None)
     if raw_state is not None:

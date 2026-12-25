@@ -1,9 +1,8 @@
 """Thin API for consistent backups: create, list, inspect, and reject restore.
 
-Contract: `docs/ARCHITECTURE_CONTRACT.md` §6. This layer only validates input,
-calls ``app/services/backup_service`` and maps error codes. It never imports
-``app.storage`` (gate G10), never holds a transaction and never writes SQL; the
-database path comes from ``service.default_db_path()``.
+This layer only validates input, calls ``app/services/backup_service`` and maps
+error codes. It never imports ``app.storage``, never holds a transaction and
+never writes SQL; the database path comes from ``service.default_db_path()``.
 
 Restore is explicitly refused at this user-visible boundary in 0.1. Backup
 creation, listing and inspection remain available and side-effect-free reads

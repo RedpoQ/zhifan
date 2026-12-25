@@ -477,7 +477,7 @@ export function AnalysisPage() {
   }, [document, documentId, retryCount, outlineRetryCount])
 
   /**
-   * 显式组织教学（P2 的入口）。用户点按钮才写库；完成后按返回的覆盖报告刷新列表。
+   * 显式组织教学。用户点按钮才写库；完成后按返回的覆盖报告刷新列表。
    */
   async function handleOrganizeTeaching() {
     if (generating) return
@@ -723,7 +723,7 @@ export function AnalysisPage() {
         </Alert>
       )}
       {document.status === 'ready' && <div className={`grid items-start gap-6 ${selectedDisplayUnit && !loading && !error && !isReprocessing ? 'xl:grid-cols-[minmax(0,1fr)_340px]' : ''}`}>
-        {/* 壳只留一个 `main` landmark（UX 审计 F6）：这里只是页面内的一块内容。 */}
+        {/* 壳只留一个 `main` landmark：这里只是页面内的一块内容。 */}
         <section aria-labelledby="units-heading" className="min-w-0">
           <div className="w-full min-w-0">
             <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -792,7 +792,7 @@ export function AnalysisPage() {
                     </Button>
                   </div>
 
-                  {/* 这句话必须可执行：大纲节点就是正文入口，组织教学不是阅读的前提（#387）。 */}
+                  {/* 这句话必须可执行：大纲节点就是正文入口，组织教学不是阅读的前提。 */}
                   <p className="mt-2 text-xs text-[var(--muted)]">
                     现在就能从资料大纲点开任意一段正文；阅读不创建章节、不建线程，也不调用模型。
                   </p>
@@ -1305,12 +1305,12 @@ function UnitActions({
 type UnitActionsPlace = 'row' | 'panel'
 
 /**
- * 「开始学习」：一个单元进入学习线程的唯一显式动作（Issue #288 P3）。
+ * 「开始学习」：一个单元进入学习线程的唯一显式动作。
  *
  * 资料陪学与自由探索共用同一个线程工作台，所以这里只负责把单元变成线程并跳转
  * `/threads/:id`，不新开页面、也不复制线程状态。同单元已有线程时重开那一个
  * （`findOrCreateUnitThread` 是唯一实现：它只发一次请求，复用裁决在服务端；
- * 知识导图也走它，见 Issue #389）。
+ * 知识导图也走它）。
  *
  * 阅读、切章节、打开学习地图都不经过这里，所以它们都不会创建线程。
  */
@@ -1410,7 +1410,7 @@ function OpenUnitInWorkspace({ unit }: { unit: LearningUnitResponse }) {
  * 幂等键由「资料 + 单元 + 本地日历日」派生，重复点击拿到同一个会话。
  *
  * 打开方式：把**这个会话**作为 `review` 内容引用开进中央工作区，然后离开列表页。
- * 旧 `/review` 只剩路由重定向，导向它的链接会把人送回首页（#120）。
+ * 旧 `/review` 只剩路由重定向，导向它的链接会把人送回首页。
  */
 function StartUnitReview({ unit }: { unit: LearningUnitResponse }) {
   const navigate = useNavigate()

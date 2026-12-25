@@ -3,7 +3,7 @@
  *
  * 卡片标题此前跨页两套：概览用 `text-base`、目标用 `text-lg`，复习与设置又是
  * 各自写的 `text-base font-semibold text-[var(--ink)]` —— 同一屏里同级的卡标题
- * 不一样大，改一处就多一处漂移（`.logs/AUDIT_UX_20261112.md` V5）。
+ * 不一样大，改一处就多一处漂移。
  *
  * 现在只有两档，样式写在这里，页面不再自己拼类名：
  * - `CARD_TITLE`：卡片与分区的标题（h2），16px / 600，字号来自 `--text-card-title`；

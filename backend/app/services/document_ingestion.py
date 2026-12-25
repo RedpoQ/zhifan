@@ -585,7 +585,7 @@ def replace_document_content(
                     ],
                 )
 
-                # Reprocess rebuilds readable material only (#414): the chapters the
+                # Reprocess rebuilds readable material only: the chapters the
                 # reader already has are not regenerated, rewritten or re-anchored,
                 # so an unorganized material stays unorganized. Their own revision is
                 # retained, so they stay readable from the retained sidecars.

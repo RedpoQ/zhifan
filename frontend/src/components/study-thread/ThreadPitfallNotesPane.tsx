@@ -1,13 +1,13 @@
 /**
- * 视图 3「坑点笔记」的呈现层（#216 P4）。
+ * 视图 3「坑点笔记」的呈现层。
  *
  * 组成（自上而下）：候选条 → 扁平笔记流 → 自由输入（Markdown）。
  *
- * 边界（`docs/ARCHITECTURE_CONTRACT.md` §2.2）：
+ * 边界：
  * - 笔记正文的唯一写入点是页面的草稿 store；本组件只回调 `onBodyChange` 等动作，
  *   不直接写 store、不发请求；
  * - 条目结构、锚点行格式、追加/删除算法归 `lib/study-thread/pitfall-notes.ts`；
- * - 候选来源标签归 `lib/study-thread/pitfall-candidates.ts`（`DEF-04`：不把用户
+ * - 候选来源标签归 `lib/study-thread/pitfall-candidates.ts`（不把用户
  *   自己划的句子说成 AI 提炼）；
  * - 「加入复查」与「按我的笔记考我」是页面动作（它们在页面里调用既有 client /
  *   教练会话），本组件只负责意图与文案。

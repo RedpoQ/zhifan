@@ -34,7 +34,7 @@ export type PaneMap = Record<string, Pane>
 
 export type WorkspaceLayout = { root: LayoutNode; panes: PaneMap }
 
-/** 可见 pane 上限的默认值。实现参数，不是永久产品约束（W0 2026-11-05 决策）。 */
+/** 可见 pane 上限的默认值。实现参数，不是永久产品约束。 */
 export const DEFAULT_MAX_PANES = 4
 
 export const DEFAULT_SPLIT_RATIO = 0.5

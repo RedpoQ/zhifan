@@ -1,15 +1,15 @@
-"""Teaching artifacts: create once, read after (contract §6).
+"""Teaching artifacts: create once, read after.
 
 What this module owns:
 
 * the artifact identity — ``art_<32 hex>``, a domain-stable id. A file path,
-  URL or paneId would not survive a restart and is not an id (§6.1);
+  URL or paneId would not survive a restart and is not an id;
 * the artifact *envelope* — ``kind``, ``title``, ``rendererKind``,
   ``schemaVersion``, ``catalogVersion``, ``sources``, ``ephemeral``, ``runId``
   and the timestamps. ``schemaVersion`` / ``catalogVersion`` are written once at
   creation and echoed unchanged afterwards; a read never rewrites them, because
   the frontend decoder decides from those two numbers whether it can render the
-  document at all (§6.2);
+  document at all;
 * the ``revision``. It starts at 1 and the only update is
   :func:`update_artifact`, which archives the previous envelope and advances the
   current revision atomically. Edits and append-only restores for every stored
@@ -18,13 +18,13 @@ What this module owns:
 What it does **not** own: the component tree. ``document`` is opaque here — it is
 stored verbatim and read back byte-identical; validity, whitelisting and
 degradation belong to the frontend ``decodeOpenUIArtifact`` /
-``validateOpenUIDocument`` (§6.1), and the interactive-html safety checks belong
+``validateOpenUIDocument``, and the interactive-html safety checks belong
 to ``interactive_explainer_service``. Also not owned: the tool that produces
-artifacts (W2) and the cleanup policy for ``ephemeral`` rows.
+artifacts and the cleanup policy for ``ephemeral`` rows.
 
 Artifact SQL lives in ``app/storage/artifact_repository.py``.
 The API layer only validates input and
-maps error codes, so it never imports ``app.storage`` (gate G10) and asks
+maps error codes, so it never imports ``app.storage`` and asks
 :func:`default_db_path` instead.
 """
 from __future__ import annotations
@@ -60,7 +60,7 @@ from app.storage.repositories import get_question
 
 #: The domain error class this module raises, reused rather than redefined: a
 #: teaching artifact is produced inside a learning activity, and the only frozen
-#: code this slice can report is ``RESOURCE_NOT_FOUND`` (§1.5). Adding an
+#: code this slice can report is ``RESOURCE_NOT_FOUND``. Adding an
 #: ``ArtifactError`` class here would be a second implementation of the same
 #: thing, so the alias only names what the API layer catches.
 ArtifactError = activity_service.ActivityError
@@ -97,7 +97,7 @@ MAX_IDENTIFIER_LENGTH = 200
 
 
 class ArtifactView(TypedDict):
-    """The wire shape of contract §6.2 (camelCase, everything the decoder reads)."""
+    """The wire shape of the contract (camelCase, everything the decoder reads)."""
 
     artifactId: str
     kind: str
@@ -112,7 +112,7 @@ class ArtifactView(TypedDict):
     revision: int
     runId: str | None
     practiceQuestionId: str | None
-    #: 0019: the verified option binding a submission may name, or ``None``.
+    #: The verified option binding a submission may name, or ``None``.
     #: Options + interaction mode only - never the correct key set.
     practiceChoice: dict[str, Any] | None
     createdAt: str
@@ -122,7 +122,7 @@ class ArtifactView(TypedDict):
 def default_db_path() -> Path:
     """Resolve the active database path for callers that may not import storage.
 
-    The API layer is forbidden from importing ``app.storage`` (gate G10), so it
+    The API layer is forbidden from importing ``app.storage``, so it
     asks the application layer instead. The attribute is read at call time so
     tests can monkeypatch the storage module.
     """

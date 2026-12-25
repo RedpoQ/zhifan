@@ -93,7 +93,7 @@ def init_app_state() -> None:
     # calls this directly. HTTP and IPC must observe the same initialized state.
     db_path = get_default_database_path()
     _initialize_startup_database(db_path)
-    # R1-005 phase 1: startup no longer reconciles review tasks. The weakness
+    # Startup no longer reconciles review tasks. The weakness
     # queue is retired, so there is nothing to repair into existence — and a
     # read path must not write tasks even as a side effect of booting.
     # Agent services use the durable tables from migration 0004. The runtime

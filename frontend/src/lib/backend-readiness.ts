@@ -26,7 +26,7 @@ export const BACKEND_NOT_READY_MESSAGE = '本地服务未能就绪，请重试�
  *
  * 结论本该在启动门自己判超时时就写下来（`desktop-startup.ts::START_TIMEOUT_MS`，
  * 15 s）。这道上限覆盖的是「启动门没写结论」：它被卸载、没再次挂载，或有人重新把
- * 状态推回 `pending`。没有它，排队请求会永远挂在等待里（#511）。取超时值加一个传输
+ * 状态推回 `pending`。没有它，排队请求会永远挂在等待里。取超时值加一个传输
  * 余量，正常路径永远走不到它。
  */
 export const BACKEND_READY_WAIT_MS = START_TIMEOUT_MS + REQUEST_BUDGET_MARGIN_MS

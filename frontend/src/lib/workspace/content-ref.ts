@@ -1,7 +1,7 @@
 /**
  * 工作区内容引用协议。
  *
- * 形状由 W0 冻结的 `docs/architecture/DESKTOP_V1_CONTRACTS.md` §1.1 规定：
+ * 形状由契约规定：
  * `ContentRef` 是**引用协议**，不是资源表；`id` 必须是领域稳定 ID，禁止把文件
  * 路径、URL 或 paneId 当资源 ID。
  *
@@ -13,7 +13,7 @@
  * 打开/关闭的中央标签。`id` 是 artifact 的领域 ID，`revision` 是那次讲解的版本。
  * 它也是唯一把版本放进**身份**的成员：讲解每次重新生成都是同一 id 的新内容
  * （`update_artifact` 原地刷新并递增 revision），两个版本要能并排看、互不覆盖；
- * 笔记/阅读则相反——版本前进仍是同一份正文（A06 共享编辑缓冲），身份不含版本。
+ * 笔记/阅读则相反——版本前进仍是同一份正文（共享编辑缓冲），身份不含版本。
  */
 
 export type NoteContentRef = { kind: 'note'; id: string; revision?: number }
@@ -170,7 +170,7 @@ export function parseContentRef(value: unknown): ContentRef | null {
 /**
  * 资源身份：`kind` + 领域 ID，**不含版本字段**（唯一的例外是 `explainer`）。
  *
- * 用途是“同一资源”：A06 要求同一 Note 在两个 pane 共用同一编辑缓冲，即使两个
+ * 用途是“同一资源”：同一 Note 在两个 pane 共用同一编辑缓冲，即使两个
  * 视图打开时记录的 revision 不同，它们仍是同一份正文。版本差异属于保存时的
  * `expectedRevision` 冲突判定，不属于身份。
  *

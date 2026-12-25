@@ -41,7 +41,7 @@ type ProbeState =
 
 /**
  * 填完地址与密钥后自动读一次模型列表的防抖窗口。够短到不用等，够长到连续
- * 输入不会每个字符都发一次请求（#413）。
+ * 输入不会每个字符都发一次请求。
  */
 export const AUTO_PROBE_DELAY_MS = 450
 
@@ -60,7 +60,7 @@ interface ProviderDetailFormProps {
   activeProviderName?: string | null
   /**
    * 把默认服务商改成这一个。返回是否成功：主按钮把「保存」和「启用」合成
-   * 一件事，所以失败不能默默吞掉（#413）。
+   * 一件事，所以失败不能默默吞掉。
    */
   onSetActive?: (providerId: string) => Promise<boolean>
   onProbeResult?: (providerId: string, result: AgentProviderConnectionTest) => void
@@ -74,7 +74,7 @@ interface ProviderDetailFormProps {
 function initialValues(provider: AgentProvider | null, preset?: VendorPreset | null): ProviderFormValues {
   if (provider) return formValuesFromProvider(provider)
   if (preset) {
-    // 预设只填连接参数：推荐模型不是「默认启用」的模型（#170）。
+    // 预设只填连接参数：推荐模型不是「默认启用」的模型。
     return {
       ...emptyProviderForm(),
       name: preset.name,
@@ -111,7 +111,7 @@ function formSignature(values: ProviderFormValues): string {
  * 自动探测的输入指纹；`null` = 现在没有值得探查的草稿。
  *
  * 只在「问的就是用户刚填的东西」时返回：已保存且未改动的服务商用下面那个
- * 「测试连接并获取模型」按钮，不在这里重复请求（#413）。
+ * 「测试连接并获取模型」按钮，不在这里重复请求。
  */
 function draftProbeSignature(
   values: ProviderFormValues,
@@ -235,7 +235,7 @@ export function ProviderDetailForm({
    * 探一份「还没保存的配置」：地址 + 刚填的密钥（或免密声明）。
    *
    * 读模型列表不花词元，所以自动探测是付得起的；但它探的不是已保存的那一份，
-   * 所以结论**不**回写给顶部状态卡（#413）。
+   * 所以结论**不**回写给顶部状态卡。
    */
   async function runDraftProbe(current: ProviderFormValues) {
     const endpoint = current.baseUrl.trim()
@@ -272,7 +272,7 @@ export function ProviderDetailForm({
     return 'stored'
   }
 
-  // 填好地址与密钥后自动试一次 `/models`（#413）。防抖 + 同一份输入只探一次：
+  // 填好地址与密钥后自动试一次 `/models`。防抖 + 同一份输入只探一次：
   // 连续输入不会变成请求轰炸，被拒之后也不会自己重试（重试是用户的事）。
   useEffect(() => {
     const signature = draftProbeSignature(values, provider)
@@ -302,7 +302,7 @@ export function ProviderDetailForm({
   }
 
   // 读数 = 保存后真正会落库的默认模型。三态（仍是它／空／已从清单删掉）的判定
-  // 只有 `settleDefaultModel` 一份，界面不显示一个既不是默认也不会被保存的 id（#212）。
+  // 只有 `settleDefaultModel` 一份，界面不显示一个既不是默认也不会被保存的 id。
   const { values: settledValues } = settleDefaultModel(values)
   const modelIds = parseModelIds(settledValues.modelsText)
   const activeModel = settledValues.currentModelId
@@ -350,7 +350,7 @@ export function ProviderDetailForm({
         : { background: 'var(--surface-soft)', color: 'var(--secondary)' }
 
   // 探测结果只对「探测时的那个地址」成立：表单里改过地址就不再算已验证，
-  // 否则界面会拿旧地址的模型列表给新地址作证（#75/#153）。草稿探测同样适用：
+  // 否则界面会拿旧地址的模型列表给新地址作证。草稿探测同样适用：
   // 探的是那一刻的地址，不是「当前服务商已保存的地址」。
   const modelsVerified =
     probe?.status === 'done' &&
@@ -373,7 +373,7 @@ export function ProviderDetailForm({
     values.apiKey.trim() === '' &&
     !values.clearCredential
   // The sentence and the colour must agree: a readable list whose chat was
-  // refused is not a success, or only the colour gets read (#173).
+  // refused is not a success, or only the colour gets read.
   const probeTone = probe?.status === 'done' ? connectionTone(probe.result) : null
 
   return (
@@ -502,7 +502,7 @@ export function ProviderDetailForm({
                 ? describeConnectionTest(probe.result)
                 : `连接测试失败：${probe.message}`}
           </p>
-          {/* 失败不是终点：地址或密钥改完想再试一次，不用刷新页面（#413）。 */}
+          {/* 失败不是终点：地址或密钥改完想再试一次，不用刷新页面。 */}
           {probe.status !== 'testing' &&
           (probe.status === 'error' || !probe.result.reachable) ? (
             <Button

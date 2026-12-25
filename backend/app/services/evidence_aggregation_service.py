@@ -1,4 +1,4 @@
-"""Read-only, exact-version Warranted Claim Profile from Slice 2A interpretations."""
+"""Read-only, exact-version Warranted Claim Profile from trusted interpretations."""
 from __future__ import annotations
 
 import json
@@ -73,7 +73,7 @@ def _stale_dimensions(conn: sqlite3.Connection, objective: dict, scope: dict | N
 def aggregate_evidence(
     *, objective: dict, interpretations: Iterable[dict], stale_dimensions: Iterable[str] = (),
 ) -> dict:
-    """Aggregate trusted Slice 2A results; ignore other exact-version targets.
+    """Aggregate trusted interpretation results; ignore other exact-version targets.
 
     Stable Attempt PKs deduplicate semantic projections, excluding scorer audit.
     Contradictory projections for one PK are invalid input, never ordered votes.

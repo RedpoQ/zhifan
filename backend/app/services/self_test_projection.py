@@ -1,4 +1,4 @@
-"""Read-side projection for timed self-tests (Issue #872).
+"""Read-side projection for timed self-tests.
 
 Owns how a persisted self-test row becomes a learner-visible shape: the
 pre-submit delivery item, the progress counts and the post-submit feedback

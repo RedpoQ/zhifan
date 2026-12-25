@@ -1,7 +1,7 @@
 /**
  * 单个分区的渲染与 ViewAdapter 生命周期。
  *
- * 生命周期契约（W0 `DESKTOP_V1_CONTRACTS.md` §1.6）：tab 关闭或内容变化时，
+ * 生命周期契约：tab 关闭或内容变化时，
  * `release()` 必须确定性调用；切回来时用同一 view state 恢复滚动/选区。
  *
  * 结构：PaneView 只做“分区外壳 + 标签条”，活动标签交给**按 viewKey keyed 的**

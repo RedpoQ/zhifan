@@ -2,24 +2,24 @@
  * UI 层的内容注册表（React 注册表属于 `components`，不属于 `lib`）。
  *
  * `lib/workspace/**` 只能有纯接口；这里把 `ContentKind` 映射到 React 渲染器与
- * ViewAdapter 工厂。W4（笔记）、W6（复习）、W3（阅读/OpenUI）在挂载前各自
+ * ViewAdapter 工厂。笔记、复习、阅读/OpenUI 在挂载前各自
  * `register`，未注册的类型渲染 {@link MissingResourceView} 占位而不是空白或崩溃。
  *
  * 八种内容类型（`ContentRef` 的成员）的唯一注册表：
  *
- * | kind | 渲染器 | 适配器 | owner |
- * | --- | --- | --- | --- |
- * | `note` | W4 `NoteView` | `createNoteViewAdapter`（共享 `noteDraftStore`） | W4 |
- * | `reading` | W3 阅读视图（复用 `ReadingBlocks`） | `createReadingAdapter` | W3 |
- * | `review` | W6 `ReviewView` | `ReviewSessionAdapter` | W6 |
- * | `openui` | W3 自研 catalog | `createOpenUIAdapter` | W3 |
- * | `explainer` | `ExplainerView`（`interactive_html` 讲解，沙箱 iframe） | — | W2 |
- * | `document` / `lesson` / `practice` | 占位（或线程级讲解/练习窗格） | — | W4/W2/W6 |
+ * | kind | 渲染器 | 适配器 |
+ * | --- | --- | --- |
+ * | `note` | `NoteView` | `createNoteViewAdapter`（共享 `noteDraftStore`） |
+ * | `reading` | 阅读视图（复用 `ReadingBlocks`） | `createReadingAdapter` |
+ * | `review` | `ReviewView` | `ReviewSessionAdapter` |
+ * | `openui` | 自研 catalog | `createOpenUIAdapter` |
+ * | `explainer` | `ExplainerView`（`interactive_html` 讲解，沙箱 iframe） | — |
+ * | `document` / `lesson` / `practice` | 占位（或线程级讲解/练习窗格） | — |
  *
  * `defaultViewRegistry` 仍然是空表：注册是挂载方的显式决定（谁提供数据、谁接收
  * 提交由宿主负责）。需要“所有类型都可用”的宿主直接调用
  * {@link createWorkspaceContentRegistry}，它只要求注入 OpenUI 的 artifact 解析
- * 与提交回调——那是唯一无法由 W3 单方面决定的数据来源。
+ * 与提交回调——那是唯一无法由内容层单方面决定的数据来源。
  */
 
 import type { ComponentType } from 'react'
@@ -98,7 +98,7 @@ export function createViewRegistry(
 }
 
 /**
- * 默认空注册表：任何内容类型在注册前都显示占位。挂载方（W0 的 Shell 或测试）
+ * 默认空注册表：任何内容类型在注册前都显示占位。挂载方（Shell 或测试）
  * 可以传入自己的注册表，不需要修改本模块。
  */
 export const defaultViewRegistry: ViewRegistry = createViewRegistry()
@@ -108,7 +108,7 @@ export const PENDING_CONTENT_KINDS: readonly ContentKind[] = ['document']
 
 export type WorkspaceContentRegistryOptions = {
   /**
-   * OpenUI 的数据来源与提交出口：artifact 解析（W2/W1 接后端）与
+   * OpenUI 的数据来源与提交出口：artifact 解析（接后端）与
    * `onSubmit`（写 Attempt 归领域服务）。其余内容类型不需要宿主注入。
    */
   openui: {

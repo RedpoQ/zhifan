@@ -55,7 +55,7 @@ class CreateObjectiveRequest(BaseModel):
     """Aligned with ``goal_objective_service.prepare_objective``.
 
     ``sources`` may be empty: a zero-material Objective is a definition, not a
-    degraded material scope (#285). Shape and rules stay in the service; this
+    degraded material scope. Shape and rules stay in the service; this
     model only refuses an obviously empty or oversized request before it gets
     there.
     """
@@ -101,7 +101,7 @@ class ObjectiveInstrumentResponse(BaseModel):
 
 
 class EvidenceLedgerResponse(BaseModel):
-    """#286 owns each record's fields; this only names the collection."""
+    """The owning service defines each record's fields; this only names the collection."""
 
     objectiveVersionId: str
     records: list[dict[str, Any]]

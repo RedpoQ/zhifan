@@ -11,16 +11,15 @@ import (
 // Desktop is the shell service the page calls.
 //
 // Every method mirrors one Tauri command of
-// `frontend/src/lib/desktop-api.ts` (names, arguments, results, failures); the
-// correspondence is the table in `desktop/README.md`. MyGo names the bound
-// service after this type and lower-camel-cases the methods, so
+// `frontend/src/lib/desktop-api.ts` (names, arguments, results, failures). MyGo
+// names the bound service after this type and lower-camel-cases the methods, so
 // `Desktop.IpcSend` reaches the page as `Desktop.ipcSend(...)`, and the
 // hand-written adapter in `frontend/src/lib/desktop-client/index.ts` exposes it
 // under the command name that file uses, `ipc_send`.
 //
-// Milestone 1 owns the host, not the features: the abilities a later milestone
-// owns return a `NOT_IMPLEMENTED` failure that names it (see errors.go), so a
-// caller learns what is missing rather than reading a silent success.
+// This service owns the host, not the features: the abilities not yet
+// implemented return a `NOT_IMPLEMENTED` failure that names them (see errors.go),
+// so a caller learns what is missing rather than reading a silent success.
 type DesktopService struct{}
 
 // SetWindowTitle sets the title of the calling window.
@@ -41,9 +40,9 @@ func (DesktopService) SetWindowTitle(ctx context.Context, title string) error {
 // `frontend.workspace_visible` diagnostic event.
 //
 // Fail-open like its Tauri counterpart: it carries no payload and never
-// rejects. Milestone 1 writes it to the process log; the persisted, bounded
-// diagnostic file belongs to the milestone that owns the log lifecycle
-// (M3), which replaces the sink without changing this signature.
+// rejects. It writes to the process log; the persisted, bounded diagnostic file
+// belongs to the log lifecycle owner, which replaces the sink without changing
+// this signature.
 func (s DesktopService) RecordFrontendWorkspaceVisible(ctx context.Context) error {
 	s.diag("frontend.workspace_visible")
 	diag.Log(diag.FrontendWorkspaceVisible())
@@ -66,7 +65,7 @@ func (s DesktopService) RecordFrontendSettled(ctx context.Context, ok bool, requ
 	return nil
 }
 
-// diag writes one diagnostic line. It is the milestone-1 sink of the two
+// diag writes one diagnostic line. It is the initial sink of the two
 // `record_*` events: no timing, no path, no user data leaves the process.
 func (DesktopService) diag(format string, args ...any) {
 	log.Printf("diag "+format, args...)

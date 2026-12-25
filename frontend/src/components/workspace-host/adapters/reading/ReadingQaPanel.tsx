@@ -190,7 +190,7 @@ export function ReadingQaPanel({ documentId, onLocate, locatableChunkIds }: Read
  * 引用列表：页号 + 原文片段，一条都不省略。
  *
  * 能点的那一条走阅读视图既有的引用跳转（同一个 `chunkId` 锚点）；当前正文里没有
- * 这个锚点时只写页号——不给一个点了没反应的动作（`P-19`）。
+ * 这个锚点时只写页号——不给一个点了没反应的动作。
  */
 function CitationList({
   citations,

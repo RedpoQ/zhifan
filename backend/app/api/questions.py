@@ -63,7 +63,7 @@ class LearnerQuestionItem(BaseModel):
     """Question data that is safe to read before the learner submits an answer.
 
     ``learningUnitId`` is null only for an Objective-target Question that names no
-    material (#286); every unit-scoped endpoint still returns a Unit ID.
+    material; every unit-scoped endpoint still returns a Unit ID.
     """
 
     id: str
@@ -164,7 +164,7 @@ def get_questions(learning_unit_id: str) -> QuestionListResponse:
 def _llm_failed_message(reason: str | None) -> str:
     """The 502 sentence, with the cause when the model path named one.
 
-    #522: a reply cut off by the completion budget and a provider that refused
+    A reply cut off by the completion budget and a provider that refused
     answer both used to arrive as the same sentence, so the only way to tell them
     apart was a log that did not exist. ``reason`` carries finish reason, reply
     length and parse position, and never the prompt.
@@ -269,7 +269,7 @@ def _latest_attempts_by_question(rows: list[object]) -> dict[str, object]:
 class DueReviewQuestionItem(BaseModel):
     """Snake_case wire shape shared with the release client's decoder.
 
-    ``learning_unit_id`` is null for an Objective-target Question: #286's
+    ``learning_unit_id`` is null for an Objective-target Question: a
     material-free Instrument names no Document, LearningUnit or chunk.
     """
 
@@ -287,7 +287,7 @@ class DueReviewPreparationItem(BaseModel):
 
     ``unavailable_reason`` is a closed set so the client can branch on it, and
     ``message`` is the sentence to show *before* any request is made. The two
-    travel together: a bare disabled button tells the learner nothing (#719).
+    travel together: a bare disabled button tells the learner nothing.
     """
 
     available: bool
@@ -299,7 +299,7 @@ class DueReviewPreparation(BaseModel):
     """The state bits of transfer generation and closed-book self-check.
 
     Both read the card's LearningUnit text. An Objective target that owns no
-    LearningUnit (#285) therefore has nothing to vary or to check against, and
+    LearningUnit therefore has nothing to vary or to check against, and
     that is a state of the card, not an error of one click: it is answered here,
     on the read the page already does, instead of as a refusal after the action.
     """

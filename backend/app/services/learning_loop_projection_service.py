@@ -1,4 +1,4 @@
-"""Slice 4A: read-only product projection of the existing deterministic Policy."""
+"""Read-only product projection of the existing deterministic Policy."""
 from __future__ import annotations
 
 from contextlib import closing

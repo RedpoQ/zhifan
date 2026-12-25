@@ -37,10 +37,8 @@
 //
 // ## Contract
 //
-// `docs/MYGO_HOST_CONTRACT.md` §3.1 A12 / §3.2 B9 / §3.3 C3, and
-// `docs/EXPLAINER_HTML_EXPORT.md`. The renderer-facing codes are the four
-// `GeneratedHtmlPreviewErrorCode` values `frontend/src/lib/desktop-api.ts`
-// already types; a code here is never invented.
+// The renderer-facing codes are the four `GeneratedHtmlPreviewErrorCode` values
+// `frontend/src/lib/desktop-api.ts` already types; a code here is never invented.
 package preview
 
 import (

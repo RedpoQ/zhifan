@@ -3,7 +3,7 @@
 A note's body is the learner's text. This module owns the *other* fact an excerpt
 carries: the frozen location in one learning unit it was taken from
 (``documentId`` / ``learningUnitId`` / ``contentRevisionId`` / ``blockId`` plus
-the character range and the quote), stored in ``note_source_anchors`` (m1186) and
+the character range and the quote), stored in ``note_source_anchors`` and
 owned here because it belongs to the note, not to the material.
 
 Three things are deliberately not duplicated:

@@ -1,4 +1,4 @@
-"""HTTP boundary for lightweight timed self-tests (Issue #872).
+"""HTTP boundary for lightweight timed self-tests.
 
 This module only validates request shapes, calls the Application service and
 maps ``SelfTestError`` to its status/code envelope. It never imports

@@ -13,13 +13,13 @@ Rules encoded here:
   model-facing tool list cannot drift from the executable one;
 * an unavailable tool stays visible with a stated reason, which is what lets the
   UI say "笔记功能尚未就绪" rather than "已完成";
-* a write that commits declares the event it announces (contracts §6.5), next to
-  its handler: one owner for the event name and its payload, and the dispatcher
+* a write that commits declares the event it announces, next to its handler:
+  one owner for the event name and its payload, and the dispatcher
   remains the only writer of events;
-* a domain refusal keeps its own meaning at the execution boundary (contracts
-  §7.1 rule 5): one table of domain error types maps to a named reason, so no
-  transport can turn "your argument is wrong" into "this tool is broken";
-* the declared ``input_schema`` is a gate, not a comment (#479): the execution
+* a domain refusal keeps its own meaning at the execution boundary: one table
+  of domain error types maps to a named reason, so no transport can turn
+  "your argument is wrong" into "this tool is broken";
+* the declared ``input_schema`` is a gate, not a comment: the execution
   boundary refuses an argument the schema does not allow, naming the field and
   the rule, before the handler runs and before a one-shot grant is spent.
 """
@@ -120,7 +120,7 @@ class ToolContext:
     #: outside a run (the MCP stdio path has no run), so it has to be optional.
     run_id: str | None = None
     #: The dispatch's ``command.idempotency_key``, which is the *only* source of
-    #: a write's dedupe key (contracts §7.1 rule 2). The handler passes this same
+    #: a write's dedupe key. The handler passes this same
     #: value to its domain service instead of minting a second key; ``None``
     #: outside a dispatch, where no write can happen anyway.
     idempotency_key: str | None = None
@@ -251,7 +251,7 @@ class ToolSpec:
 def refuse_argument(
     field: str, message: str, fix: str, *, rule: str | None = None
 ) -> ToolNotAllowed:
-    """The one body a refused argument carries, built in one place (#762).
+    """The one body a refused argument carries, built in one place.
 
     ``field`` is the argument path the model has to change, and ``fix`` is the
     edit that makes the next call legal. Both are stated here rather than at each
@@ -306,7 +306,7 @@ def require_argument(arguments: Mapping[str, object], key: str) -> str:
     """A required, non-blank string argument.
 
     ``required`` and ``type`` are the declared schema's business and the execution
-    gate enforces them (#484); this function stays for the one part no keyword can
+    gate enforces them; this function stays for the one part no keyword can
     state — *non-blank*. ``minLength: 1`` accepts a string of spaces, and the gate
     has no ``pattern``, so ``" "`` would reach the domain as a real id. Refusing it
     here is not a second copy of the schema rule; it is the part of "required" the
@@ -326,7 +326,7 @@ def string_argument(arguments: Mapping[str, object], key: str) -> str:
     """A required string argument whose emptiness the domain decides.
 
     ``note.create`` refuses a blank title but accepts an empty body, and that
-    split belongs to the note service (contracts §7.1 rule 6): repeating it here
+    split belongs to the note service: repeating it here
     would fork the rule.
     """
     value = arguments.get(key)
@@ -340,7 +340,7 @@ def string_argument(arguments: Mapping[str, object], key: str) -> str:
 
 
 def dispatch_key(context: ToolContext, tool: str) -> str:
-    """The dispatch's own key, never a second one (contracts §7.1 rule 2).
+    """The dispatch's own key, never a second one.
 
     A write reached through ``ActionDispatcher`` always has a key. Without one
     here the write would either create a duplicate on retry or need a locally
@@ -387,7 +387,7 @@ def unavailable_handler(name: str, depends_on: str, reason: str) -> ToolHandler:
 def unwired(name: str, depends_on: str) -> Mapping[str, object]:
     """The ``handler`` / ``depends_on`` / ``unavailable_reason`` of a stub.
 
-    Spread into the spec: ``ToolSpec(..., **unwired("note.link", "W4-04"))``.
+    Spread into the spec: ``ToolSpec(..., **unwired("note.link", "note_links"))``.
     Both fields describe the same missing slice, so a spec cannot end up naming
     one slice in ``dependsOn`` and another in the reason.
     """
@@ -400,7 +400,7 @@ def unwired(name: str, depends_on: str) -> Mapping[str, object]:
 
 
 # ---------------------------------------------------------------------------
-# The declared schema, enforced at execution time (#479)
+# The declared schema, enforced at execution time
 # ---------------------------------------------------------------------------
 
 #: The JSON Schema keywords this gate understands. A schema that declares
@@ -704,7 +704,7 @@ def validate_tool_arguments(spec: ToolSpec, arguments: Mapping[str, object]) -> 
 
 
 # ---------------------------------------------------------------------------
-# Domain refusals at the execution boundary (contracts §7.1 rule 5)
+# Domain refusals at the execution boundary
 # ---------------------------------------------------------------------------
 
 
@@ -713,7 +713,7 @@ class DomainRefusal:
     """One domain error class, the reason it keeps on the wire, and the fix.
 
     Stated once here because every transport reports the same refusal: the frozen
-    domain ``code`` and message travel untouched (§7.1 rule 5 — no new error code),
+    domain ``code`` and message travel untouched (no new error code),
     and only the *outer* reason changes from ``internal_error`` to the domain's
     own name. ``fix`` is what makes the refusal actionable for the model: a
     rejection it can correct, rather than a tool it believes is broken.

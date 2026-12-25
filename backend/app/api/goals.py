@@ -1,15 +1,15 @@
 """Thin API for product goals, intent versions, lifecycle, plans and progress.
 
 This layer only validates the request, calls the application services and maps
-errors. It never imports ``app.storage`` (architecture gate G10), never holds a
+errors. It never imports ``app.storage``, never holds a
 transaction and never writes SQL.
 
 Two routers' worth of behavior live here on purpose: goal planning and the
 goal-facing progress/report reads. External-learning *writes* still go through
-W1's ``activity_service.record_external_learning`` — the parser in front of it is
+``activity_service.record_external_learning`` — the parser in front of it is
 the only addition.
 
-Router registration is owned by W0 (``app/api/router.py``); until that lands the
+Router registration is owned by ``app/api/router.py``; until that lands the
 router is not reachable through ``app.main:app``. Tests mount it directly.
 
 Every write is ``POST`` on purpose: the frozen transport (``lib/transport.ts``)
@@ -101,7 +101,7 @@ class LinkEvidenceRequest(BaseModel):
     the goal covers. Nothing is inferred from activity, and a blank identifier is
     a 422 before any write reaches the strict model.
 
-    ``documentIds`` may be empty (#719): a material-free ObjectiveVersion names
+    ``documentIds`` may be empty: a material-free ObjectiveVersion names
     no document, so its link identity is the version itself. An empty scope
     claims no document and can never cover a material-bearing version.
     """
@@ -198,7 +198,7 @@ class RecordExternalReportRequest(BaseModel):
     durationMinutes: int | None = Field(default=None, ge=1)
     topics: list[str] | None = None
     referenceDate: str | None = Field(default=None, max_length=10)
-    # Provenance (#118), optional for the same reason as on
+    # Provenance, optional for the same reason as on
     # ``ExternalLearningRequest``: the rule lives in ``activity_service``.
     platform: str | None = None
     sourceUrl: str | None = None
@@ -295,7 +295,7 @@ def parse_external_report(body: ParseExternalReportRequest):
 
 @router.post("/external-learning-reports")
 def record_external_report(body: RecordExternalReportRequest):
-    """Parse the learner's words, then write once through W1's activity service."""
+    """Parse the learner's words, then write once through the activity service."""
     resource = None if body.resourceRef is None else body.resourceRef.model_dump()
     write = _call(
         learning_service.record_external_learning_report,
@@ -354,7 +354,7 @@ def change_lifecycle(goal_id: str, body: LifecycleRequest):
 
 @router.post("/goals/{goal_id}/completion-confirmation")
 def confirm_completion(goal_id: str, body: CompletionConfirmationRequest):
-    """Append a confirmation of the current intent version (ADR 2026-11-08).
+    """Append a confirmation of the current intent version.
 
     Additive: ``change_lifecycle`` keeps owning the transition, and its
     ``completed → completed = UNCHANGED`` answer is unchanged.
@@ -369,7 +369,7 @@ def confirm_completion(goal_id: str, body: CompletionConfirmationRequest):
 
 @router.post("/goals/{goal_id}/evidence-links")
 def link_evidence(goal_id: str, body: LinkEvidenceRequest):
-    """Explicitly bind already sealed capability versions to this goal (#392).
+    """Explicitly bind already sealed capability versions to this goal.
 
     The write, its scope check and the evidence read-back are owned by
     ``goal_objective_service.link_goal_objective_versions``; this handler only

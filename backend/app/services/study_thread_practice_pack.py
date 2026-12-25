@@ -92,15 +92,15 @@ def pack_content_fingerprint(
 ) -> str:
     """Cache identity: target identity + its revision, never the note.
 
-    An ordinary note edit must not invalidate a committed pack (coordinator's
-    cache contract); only a document reprocess (new ``contentRevisionId``) or a
+    An ordinary note edit must not invalidate a committed pack (the cache
+    contract); only a document reprocess (new ``contentRevisionId``) or a
     different chapter changes this key. An Objective pack is keyed by the sealed
     version instead, so sealing a new version makes a new identity.
 
     The Objective key joins the payload only when there is one: a Unit pack's
-    payload therefore stays byte-identical to the pre-#718 one, so a receipt that
+    payload therefore stays byte-identical to the earlier one, so a receipt that
     was committed before this change keeps its exact identity and a replay is
-    ``ALREADY_APPLIED``, never ``IDEMPOTENCY_CONFLICT`` (#724 review).
+    ``ALREADY_APPLIED``, never ``IDEMPOTENCY_CONFLICT``.
     """
     payload: dict[str, Any] = {
         "op": "structured_practice_pack",
@@ -128,7 +128,7 @@ def _pack_regenerate_fingerprint(
 
     Like :func:`pack_content_fingerprint`, the Objective key joins the payload
     only for an Objective target, so a ``regenerate=true`` receipt committed
-    before #718 keeps its identity and replays instead of conflicting.
+    earlier keeps its identity and replays instead of conflicting.
     """
     payload: dict[str, Any] = {
         "op": "regenerate_structured_practice_pack",
@@ -172,7 +172,7 @@ def _pack_response(
 
     The pack goes through :func:`pack_learner_delivery`, the same projection
     ``GET`` uses, so a generate response cannot leak the answer key a read of the
-    same pack withholds (#524 F1). ``unitId``/``objectiveVersionId`` state which
+    same pack withholds. ``unitId``/``objectiveVersionId`` state which
     of the two targets this pack belongs to; exactly one of them is set.
     """
     return {
@@ -233,7 +233,7 @@ def _find_active_pack(
 def _find_active_explainer_pack(
     conn: sqlite3.Connection, thread_id: str, target: PackTarget
 ) -> dict[str, Any] | None:
-    """The active pack of the *current* explanation revision (#782).
+    """The active pack of the *current* explanation revision.
 
     An explainer pack names no chapter and no sealed version, so its receipt
     records neither identity field and the scope query above can never match it.
@@ -286,7 +286,7 @@ def generate_structured_practice_pack(
 
     * legacy ``regenerate=false`` (an empty ``{}`` POST included) is
       content-addressed by ``(thread, target)`` — a Unit plus its document
-      revision, or a sealed Objective version (#718): the active pack replays
+      revision, or a sealed Objective version: the active pack replays
       without a model call, and an ordinary note edit never invalidates it. Only
       when no pack is active does it generate the first one.
     * ``regenerate=true`` requires a client ``idempotencyKey`` and appends a new
@@ -307,7 +307,7 @@ def generate_structured_practice_pack(
     ``RESOURCE_CHANGED`` (409), and the model inputs snapshotted above are not
     read again for that check.
 
-    ``settle`` is the generation session's record hook (#1229): it runs inside the
+    ``settle`` is the generation session's record hook: it runs inside the
     transaction that publishes the pack and raises to refuse it. ``None`` keeps the
     pre-session behaviour exactly.
     """
@@ -377,12 +377,12 @@ def generate_structured_practice_pack(
             "explainer": None if explainer is None else explainer.prompt_payload(),
         }
         # The pack belongs to this thread, so its model calls follow the thread's
-        # conversation (#520). Read from the same row snapshot as the inputs; a
+        # conversation. Read from the same row snapshot as the inputs; a
         # thread without one keeps the process-wide id.
         conversation_id = thread["conversation_id"]
 
-    # One model call, plus one feedback retry when the reply breaks a pack rule
-    # (#449); both attempts go through ``generate``, so both are accounted the
+    # One model call, plus one feedback retry when the reply breaks a pack rule;
+    # both attempts go through ``generate``, so both are accounted the
     # same way. A reply that breaks a rule twice raises its own reason here.
     normalized = generate_compliant_pack(
         snapshot,

@@ -1,4 +1,4 @@
-"""Multi-branch DC circuit static contract and deterministic solver (#1090).
+"""Multi-branch DC circuit static contract and deterministic solver.
 
 This module is a pure offline service with no persisted state and no product
 route. It owns the closed-set declarative network payload for ideal voltage

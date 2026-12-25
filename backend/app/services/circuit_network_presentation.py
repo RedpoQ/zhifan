@@ -1,4 +1,4 @@
-"""Multi-branch DC circuit static readings, SVG schematic and text fallback (#1090).
+"""Multi-branch DC circuit static readings, SVG schematic and text fallback.
 
 This module is the presentation half of the pure offline multi-branch prototype.
 It builds readings, a static self-contained SVG schematic and a plain-text

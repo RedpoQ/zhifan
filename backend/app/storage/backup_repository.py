@@ -1,12 +1,10 @@
 """Storage primitives for consistent backups: database copy and the ledger.
 
-Contract: `docs/ARCHITECTURE_CONTRACT.md` §6 (cross-resource writes) and the
-plan §5.6 (a backup must contain the SQLite file and the referenced files
-together).
+A backup must contain the SQLite file and the referenced files together.
 
-Why the copy lives here: gate **G8** allows ``sqlite3.connect`` only inside
-``app/storage``, and a backup must not be a naive file copy. ``Connection.backup``
-is SQLite's own online-backup API: it reads a consistent snapshot of the source
+Why the copy lives here: only ``app/storage`` may call ``sqlite3.connect``, and a
+backup must not be a naive file copy. ``Connection.backup`` is SQLite's own
+online-backup API: it reads a consistent snapshot of the source
 database (no half-written pages, no "copied a file while a writer was active")
 and writes it into a fresh target file. WAL is not enabled, but the same API is
 what keeps the copy valid regardless.
@@ -115,7 +113,7 @@ def inspect_sqlite_snapshot(
     """Inspect a SQLite database read-only for integrity, FKs, versions, and tables.
 
     ``immutable=True`` is for artifacts (a finished backup or a staged copy),
-    which have no writer by definition: since #421 the live file is in WAL mode
+    which have no writer by definition: the live file is in WAL mode
     and a plain ``mode=ro`` read needs to create or recover ``-wal``/``-shm``
     beside it, so inspecting an artifact that sits on read-only media fails. See
     ``database.get_readonly_connection``.

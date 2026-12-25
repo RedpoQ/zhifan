@@ -17,11 +17,11 @@ import { useDocument } from '@/lib/use-document'
 import { formatSourceRefs } from '@/lib/utils'
 
 /**
- * R1-005 phase 1: this page lists WeaknessItems, not executable review tasks.
+ * This page lists WeaknessItems, not executable review tasks.
  *
  * The weakness queue is retired, so nothing here starts, completes, or validates
  * a task. `weakness_items.review_status` is not progress any more: it was frozen
- * at `pending` when the queue retired (#579), so the page no longer prints it.
+ * at `pending` when the queue retired, so the page no longer prints it.
  * The progress a learner can act on is the unit's release projection, which is
  * derived from the answer attempts themselves — `lib/study-thread/release-badge`
  * owns that read and its wording, and this page only places it.
@@ -97,7 +97,7 @@ export function WeaknessPage() {
 
   // Progress is the unit's release projection, derived from the answer attempts
   // themselves; `weakness_items.review_status` froze at `pending` and is not
-  // progress any more (#579). One batch read for the whole list.
+  // progress any more. One batch read for the whole list.
   const unitIds = useMemo(() => items.map((item) => item.learningUnitId), [items])
   const releases = useUnitReleases(unitIds)
 

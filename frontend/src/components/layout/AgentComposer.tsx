@@ -51,7 +51,7 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
 
   // 轮询只在当前 run 未到终态时进行；一条 run 结束前不允许再发一条，
   // 否则前一条就再也看不见、也无法从 UI 取消。
-  // 用户点过“停止”就不再拦发送：输入不等取消请求的网络往返（D-05）。
+  // 用户点过“停止”就不再拦发送：输入不等取消请求的网络往返。
   // 「能不能发」与「run 是否真的结束」是两件事，判据在 `agent-runs`。
   const runNotFinished = runHasNotFinished(snapshot)
   const runBlocking = runBlocksSending(snapshot)

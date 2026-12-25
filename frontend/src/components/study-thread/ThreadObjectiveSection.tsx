@@ -23,12 +23,12 @@ import { useOperationGate } from '@/lib/single-flight'
 import { useStudyThreadEntryExtras } from '@/lib/study-thread/entry-extras-context'
 
 /**
- * 「能力目标」区（#288 P2 自由探索旅程的前端接线）。
+ * 「能力目标」区（自由探索旅程的前端接线）。
  *
  * 一条无来源线程（`sourceRef: null`）里的完整回合：写下能力目标 → 密封成不可变版本
  * → 用一件真实仪器作答 → 读回证据账本与 claim profile。它不新建页面、不复制线程
- * 状态，也不判断「支持 / 反对」：判据能否执行归 #286 的 `retrieval_task`，贡献与
- * 覆盖结论归 #286 的 ledger / profile，这里只呈现后端给出的结论与拒绝理由。
+ * 状态，也不判断「支持 / 反对」：判据能否执行归 `retrieval_task`，贡献与
+ * 覆盖结论归 ledger / profile，这里只呈现后端给出的结论与拒绝理由。
  *
  * 直接操作工作台以外的模型能力一律不碰：密封、出仪器、作答、读账本都不调用模型
  * （无 Provider 时这条路径照常可用）。
@@ -272,7 +272,7 @@ export function ThreadObjectiveSection({
       const seq = ++versionSeqRef.current
       try {
         // 判据形状、可执行性与条件都由后端判定；界面只把用户写的原样送上去。
-        // 密封与「这条线程的目标是哪个版本」由后端一个事务写入（#153）。
+        // 密封与「这条线程的目标是哪个版本」由后端一个事务写入。
         const sealed = await sealThreadObjective(
           threadId,
           {
@@ -329,7 +329,7 @@ export function ThreadObjectiveSection({
       } catch (reason: unknown) {
         if (seq !== versionSeqRef.current) return
         if (reason instanceof ObjectiveApiError && reason.code === NO_EXECUTABLE_INSTRUMENT) {
-          // #286 owns the reason; show it verbatim instead of a generic failure.
+          // The server owns the reason; show it verbatim instead of a generic failure.
           setInstrument({
             status: 'refused',
             code: NO_EXECUTABLE_INSTRUMENT,

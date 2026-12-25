@@ -3,15 +3,14 @@ import type { HintStateView } from '@/lib/hint-state'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 /**
- * Review domain client (W6).
+ * Review domain client.
  *
  * This is the only module that talks to `/api/review-sessions`,
  * `/api/review-schedules` and `/api/review/today-checks`. It goes through the
  * shared `getTransport()` (HTTP in the browser, IPC on the desktop), so pages and
- * components never touch `fetch` or `invoke` (architecture gate G9 / contract
- * §4).
+ * components never touch `fetch` or `invoke`.
  *
- * Truthfulness notes taken from the frozen contracts (plan §5.5):
+ * Truthfulness notes taken from the frozen contracts:
  * - prompts, hints and responses are separate resources; there is no "submit
  *   grade" call and no field that turns an answer into a score;
  * - a session's `mastery` and each response's `verification` are explicit
@@ -181,7 +180,7 @@ export type ReviewSchedule = {
 }
 
 /**
- * How the today desk must present one manual check (#119).
+ * How the today desk must present one manual check.
  *
  * The value comes from the backend projection, never from a client-side date
  * comparison: `unknown` means the schedule has no usable date, which is not

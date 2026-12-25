@@ -1,11 +1,11 @@
-"""Model-explicit visualization plan contract for the JSON explainer (#1017).
+"""Model-explicit visualization plan contract for the JSON explainer.
 
 The model decides whether a visual is needed, which medium/type fits, what
 genre of expression it is, why it chose it and what the learner should gain.
 This module owns that plan's closed shape, its bounds and the prompt text the
 JSON explainer generation seams carry. The Markdown teaching conversation never
 asks for this JSON field; conversational visuals use existing artifact and
-Activity carriers (#1136). It is a pure contract: no database and no runtime
+Activity carriers. It is a pure contract: no database and no runtime
 service access; it only reuses the pure demo-shape contract to check whether a
 demo is actually renderable.
 """

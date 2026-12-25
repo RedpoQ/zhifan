@@ -1,5 +1,5 @@
 /**
- * Reading selection capture for the workspace reading view (V4 A02-1).
+ * Reading selection capture for the workspace reading view.
  *
  * Reads what the user selected inside one rendered reading block, with exact
  * character offsets into that block's server text. It does not send anything:

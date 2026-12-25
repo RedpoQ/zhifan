@@ -15,14 +15,14 @@ import (
 //
 // A generation is isolated structurally, not by timing: a replaced worker's
 // stdout reaching EOF fails the requests registered on *its* bridge, and a new
-// worker is served by a new bridge (N5/A11). Nothing a previous generation still
+// worker is served by a new bridge. Nothing a previous generation still
 // owns can be inherited, cleared or released by this one.
 //
-// Every request reaches exactly one terminal state (N9): a result, a protocol
+// Every request reaches exactly one terminal state: a result, a protocol
 // error, a timeout, a cancel, or the generation ending. Whichever of the reader,
 // a cancel, the deadline, the caller's context or a write failure gets there
 // first owns it; every later attempt is ignored, and a frame for an id nobody
-// waits for is dropped and counted (N6/A4).
+// waits for is dropped and counted.
 type Bridge struct {
 	generation uint64
 
@@ -97,10 +97,10 @@ func New(generation uint64, stdin io.WriteCloser, stdout io.Reader) *Bridge {
 }
 
 // Generation is the ordinal of the worker this bridge belongs to. It only ever
-// increases, and M3's diagnostics label frames and failures with it.
+// increases, and diagnostics label frames and failures with it.
 func (b *Bridge) Generation() uint64 { return b.generation }
 
-// Stats is a snapshot for the host's diagnostics (M3 consumes it).
+// Stats is a snapshot for the host's diagnostics.
 type Stats struct {
 	// Generation is the worker this bridge belongs to.
 	Generation uint64
@@ -110,7 +110,7 @@ type Stats struct {
 	Exited bool
 	// DroppedFrames counts frames the bridge refused to deliver: the id was
 	// unknown, or the call it names had already reached its terminal state. A
-	// late answer is dropped, never reassigned (N6).
+	// late answer is dropped, never reassigned.
 	DroppedFrames uint64
 	// MalformedFrames counts lines the bridge could not decode, plus frames
 	// above MaxFrameBytes. One bad frame does not end the generation.
@@ -169,7 +169,7 @@ func (b *Bridge) settleReady(err error) {
 
 // Send sends one business request and waits for its terminal state.
 //
-// The path is validated here, on the host side, before it reaches the worker (A1):
+// The path is validated here, on the host side, before it reaches the worker:
 // the page must not be able to reach anything outside `/api/`.
 func (b *Bridge) Send(ctx context.Context, id string, req Request) (Result, error) {
 	if err := ValidatePath(req.Path); err != nil {
@@ -181,8 +181,8 @@ func (b *Bridge) Send(ctx context.Context, id string, req Request) (Result, erro
 // SendHealth performs the internal `/health` probe.
 //
 // It is a lifecycle signal, not a business call, which is why it is the one way
-// to reach a path outside `/api/`. M3's `check_backend_health` uses it and then
-// checks the response identity itself (A10).
+// to reach a path outside `/api/`. The health check uses it and then checks the
+// response identity itself.
 func (b *Bridge) SendHealth(ctx context.Context, id string, budget time.Duration) (Result, error) {
 	if budget <= 0 {
 		budget = HealthTimeout
@@ -211,7 +211,7 @@ func (b *Bridge) send(ctx context.Context, id string, req Request) (Result, erro
 
 	// The handshake comes first: a frame written before the worker reports ready
 	// is answered by nobody. One budget covers both, so a call cannot spend 30 s
-	// on the handshake and then its own timeout on top (A6/A7).
+	// on the handshake and then its own timeout on top.
 	readyBudget := time.Until(deadline)
 	if readyBudget > ReadyTimeout {
 		readyBudget = ReadyTimeout
@@ -232,7 +232,7 @@ func (b *Bridge) send(ctx context.Context, id string, req Request) (Result, erro
 		return Result{}, Errorf(CodeBackendStartFailed, "%s", err.Error())
 	}
 
-	// A cancel may arrive before the call it belongs to (A5).
+	// A cancel may arrive before the call it belongs to.
 	if b.takeTombstone(id) {
 		return Result{}, errCancelled
 	}
@@ -264,7 +264,7 @@ func (b *Bridge) send(ctx context.Context, id string, req Request) (Result, erro
 	case <-waiter.done:
 	case <-timer.C:
 		// Answer this side first, then tell the worker, so the page never waits
-		// for a worker that is still running the request (N4).
+		// for a worker that is still running the request.
 		if b.settle(id, waiter, Result{}, Errorf(CodeTimeout,
 			"request timed out after %d ms", timeout.Milliseconds())) {
 			b.queueControl(opCancel, id)
@@ -296,7 +296,7 @@ func (b *Bridge) queueCall(id string, req Request, timeout time.Duration, waiter
 		return
 	}
 	// Refused locally so the worker never sees it: its own answer to an oversized
-	// frame is to exit with code 3, which would end every request in flight (A2).
+	// frame is to exit with code 3, which would end every request in flight.
 	if len(frame) > MaxFrameBytes {
 		b.settle(id, waiter, Result{}, Errorf(CodeTooLarge,
 			"request frame exceeds %d MiB", MaxFrameBytes>>20))
@@ -307,11 +307,11 @@ func (b *Bridge) queueCall(id string, req Request, timeout time.Duration, waiter
 	}
 }
 
-// Cancel withdraws one request (A4/A5).
+// Cancel withdraws one request.
 //
 // The order is the contract's: this side answers first and the worker is told
 // afterwards, so a caller is never left waiting for a worker that may not read
-// the cancel frame for milliseconds (protocol §4.5).
+// the cancel frame for milliseconds.
 func (b *Bridge) Cancel(id string) {
 	if id == "" {
 		return
@@ -355,7 +355,7 @@ func (b *Bridge) settle(id string, waiter *call, res Result, err error) bool {
 }
 
 // deliver hands an answered call its result. An id nobody waits for is dropped
-// and counted: it is either unknown, or its call already finished (N6).
+// and counted: it is either unknown, or its call already finished.
 func (b *Bridge) deliver(id string, res Result, err error) {
 	b.mu.Lock()
 	waiter, ok := b.pending[id]
@@ -375,7 +375,7 @@ func (b *Bridge) deliver(id string, res Result, err error) {
 // The set is bounded because a cancel for an id that never becomes a call must
 // not grow this record for the life of the worker. Eviction is oldest-first, the
 // same rule the worker uses, and 256 is far above the number of requests in
-// flight at once, so a real pairing is never evicted (A5).
+// flight at once, so a real pairing is never evicted.
 func (b *Bridge) rememberTombstone(id string) {
 	if _, recorded := b.tombstones[id]; recorded {
 		return
@@ -548,7 +548,7 @@ func (b *Bridge) writeLoop() {
 
 // allowedMethods is the set a call frame may name. The protocol lists them and the
 // worker refuses any other, by exiting with code 4 — it does not skip a frame or
-// guess a boundary (§3). A shape the host can see is therefore the host's to
+// guess a boundary. A shape the host can see is therefore the host's to
 // refuse: otherwise one page request with a method it invented would end the
 // worker and every request in flight with it.
 var allowedMethods = map[string]bool{
@@ -556,8 +556,8 @@ var allowedMethods = map[string]bool{
 }
 
 // checkRequestShape enforces, before a frame is built, everything the worker would
-// answer by leaving: the method it accepts, the mutually exclusive body shapes
-// (A3), and a file's *decoded* size, which is what the limit bounds.
+// answer by leaving: the method it accepts, the mutually exclusive body shapes,
+// and a file's *decoded* size, which is what the limit bounds.
 func checkRequestShape(req Request) error {
 	if !allowedMethods[req.Method] {
 		return Errorf(CodeInternal, "method must be one of GET, POST, PUT, PATCH, DELETE")

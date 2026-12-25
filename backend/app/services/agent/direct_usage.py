@@ -5,7 +5,7 @@ Every call that no Agent run made is still one row in the same ledger, and its
 :mod:`app.services.model_budget` so an action declared there cannot silently go
 unaccounted, and the storage CHECK constraint holds the same closed set.
 
-``document_ask`` keeps the value it was published with (#825) while the budget
+``document_ask`` keeps the value it was published with while the budget
 row it spends is ``document_answer``; a rename would orphan rows already
 written. The probe is the one source that is not a learner-facing action, so a
 report can keep it apart from their totals.

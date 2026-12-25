@@ -5,17 +5,17 @@ the user's decision. That wait used to have exactly two exits — a decision row
 appeared, or the caller's run stopped — so a proposal nobody answered left its
 run in ``awaiting_confirmation`` for as long as the process lived. The run budget
 could not help: it is only asserted when an event arrives, and a waiting run
-produces none (``#149`` R-04).
+produces none.
 
 The window now has one exit more: :data:`DECISION_EXPIRED`. Its length is *not* a
 new tuning number — the caller passes the grant TTL of the service that will honour
 the confirmation (``AuthorizationService.ttl_seconds``), so "how long may a person
 think" has one owner and the panel can never promise a longer decision than the
 grant it produces honours. A caller that queues behind such a wait uses the same
-window for its own bound (``#149`` R-03).
+window for its own bound.
 
-Split out of ``action_dispatcher`` (which is at its registered size ceiling, gate
-G11) along the seam it already had: the dispatcher owns the validation order and
+Split out of ``action_dispatcher`` (which is at its registered size ceiling)
+along the seam it already had: the dispatcher owns the validation order and
 the executable edge, this module owns "wait until decided". The decision stays a
 persisted row; the in-process event only shortens a poll.
 """

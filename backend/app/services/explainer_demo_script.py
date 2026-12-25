@@ -1,4 +1,4 @@
-"""The one executable script the trusted explainer iframe runs (#435, #456).
+"""The one executable script the trusted explainer iframe runs.
 
 This module owns **every byte** of the iframe's JavaScript. It is a frozen
 constant: the service full-matches it against the generated document, so a
@@ -7,7 +7,7 @@ answer can make the page do. Model text never reaches it — the script reads th
 declarative ``explainer-data`` JSON node and draws whichever demo shape that node
 declares:
 
-* no ``shape`` (any row stored before #435) or ``steps`` — the paging panel;
+* no ``shape`` (any legacy row) or ``steps`` — the paging panel;
 * ``mechanism`` — reveal messages one at a time, per-participant state follows;
 * ``param`` — one slider per coefficient; the curve, the vertex, the axis of
   symmetry, the discriminant and the roots are recomputed in the same frame.
@@ -19,8 +19,8 @@ with the ``param math`` sentinels because
 under Node against the Python implementation: two implementations of one formula
 are allowed only while a test holds them equal.
 
-Why it moved out of ``explainer_demo_templates``: that module hit the G11
-file-size cap when the param branch landed. The split follows the invariant
+Why it moved out of ``explainer_demo_templates``: that module hit the file-size
+cap when the param branch landed. The split follows the invariant
 rather than the cap — one module owns the executable bytes, the other owns the
 shells and the style block — and the bytes themselves are unchanged by the move.
 A desktop build still needs exactly one ``script-src`` and one ``style-src``
@@ -32,7 +32,7 @@ import hashlib
 
 #: The executable script is frozen: no data is ever interpolated into it. It
 #: reads the declarative data from the ``explainer-data`` JSON node and draws
-#: whichever shape that node declares (a pre-#435 node has no ``shape`` and is
+#: whichever shape that node declares (a legacy node has no ``shape`` and is
 #: therefore the steps panel, which keeps old cache rows working).
 EXECUTABLE_SCRIPT = """(function () {
   "use strict";

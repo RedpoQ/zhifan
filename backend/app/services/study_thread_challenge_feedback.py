@@ -5,7 +5,7 @@ it owns nothing the challenge row owns: it never rewrites the answer, the verdic
 or the thread. It is deduped by response id, so one saved answer carries at most
 one model commentary.
 
-When the saved answer was judged *wrong*, the commentary is the #709 correction:
+When the saved answer was judged *wrong*, the commentary is a correction:
 the model's structured cause + correction + approach + transfer question is
 rendered into the same append-only feedback row, and the transfer question is
 written once as a judgeable Question through the pack and Question owners (its
@@ -14,7 +14,7 @@ Nothing about the earlier answer, verdict or feedback is rewritten, and the
 response also names the stored transfer question id.
 
 The commentary is this thread's answer, so its model call follows the thread's
-conversation (#520): the thread id the command already holds is resolved to that
+conversation: the thread id the command already holds is resolved to that
 conversation here, rather than an API parameter restating an identity the caller
 already gave. Which value the wire carries stays
 ``provider_headers.session_id_for``'s judgement.
@@ -126,7 +126,7 @@ def _recorded_feedback(submission: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def _thread_conversation_id(thread_id: str, db_path: Path | str) -> str | None:
-    """The conversation the thread belongs to, or ``None`` if it has none (#520).
+    """The conversation the thread belongs to, or ``None`` if it has none.
 
     The commentary is *this thread's* answer, so its model call follows the
     thread's conversation -- the same id the DSH run path pins for that
@@ -190,9 +190,9 @@ def model_comment(
     conversation_id: str | None = None,
     correction: Mapping[str, object] | None = None,
 ) -> tuple[str, str]:
-    """One commentary generation, in the answer's own conversation (#520).
+    """One commentary generation, in the answer's own conversation.
 
-    ``correction`` is passed only for a judged-wrong answer (#709): the model
+    ``correction`` is passed only for a judged-wrong answer: the model
     then returns the structured cause/correction/approach/transfer payload
     instead of the brief prose commentary.
     """
@@ -329,7 +329,7 @@ def _persist_transfer_question(
     db_path: Path | str,
     call: object = None,
 ) -> str:
-    """Write the transfer question through the pack + Question owners (#709).
+    """Write the transfer question through the pack + Question owners.
 
     Not a second question path: the normalized transfer item goes through
     ``pack_to_questions`` and ``question_service.save_questions_in_connection``,

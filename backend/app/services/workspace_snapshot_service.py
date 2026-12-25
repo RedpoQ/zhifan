@@ -1,12 +1,11 @@
 """The single workspace snapshot: load, save with ``expectedRevision``, degrade.
 
-Contract: `DESKTOP_V1_CONTRACTS.md` §2.1, client decoder
-`frontend/src/lib/workspace/workspace-snapshot.ts` (W3).
+Contract: client decoder `frontend/src/lib/workspace/workspace-snapshot.ts`.
 
 What this module owns:
 
 * the ``workspaceId``. The client may not invent one, so the reserved alias
-  ``workspace_local`` (W3's ``WORKSPACE_DEFAULT_ID``) means "the current
+  ``workspace_local`` (the client's ``WORKSPACE_DEFAULT_ID``) means "the current
   workspace": the first save generates a real id and returns it, later saves
   through the alias update the same row. Any *other* unknown id is
   ``RESOURCE_NOT_FOUND`` - a stale id must never silently create a second
@@ -22,8 +21,9 @@ What this module owns:
   with ``resetRequired = true`` and a reason, and the row is **left untouched**.
   Resetting the layout never touches domain data, and reads never write.
 
-What it does not own: the layout itself (W3), and any domain text. The payload
-holds layout, tabs, sizes, focus and each view's ``serializeState()``; note
+What it does not own: the layout itself (owned by the client), and any domain
+text. The payload holds layout, tabs, sizes, focus and each view's
+``serializeState()``; note
 bodies and documents live in their own tables.
 
 The only fields this module rewrites inside the payload are ``workspaceId`` and
@@ -51,11 +51,11 @@ from app.storage.workspace_repository import (
     get_snapshot as _get_snapshot_row,
 )
 
-#: Mirrors W3's ``WORKSPACE_SCHEMA_VERSION``. A stored row above this is not
-#: decoded; bump both together.
+#: Mirrors the client's ``WORKSPACE_SCHEMA_VERSION``. A stored row above this is
+#: not decoded; bump both together.
 SUPPORTED_SCHEMA_VERSION = 1
 
-#: Mirrors W3's ``WORKSPACE_DEFAULT_ID``: the client's placeholder for "the
+#: Mirrors the client's ``WORKSPACE_DEFAULT_ID``: its placeholder for "the
 #: workspace I do not have an id for yet".
 CURRENT_WORKSPACE_ALIAS = "workspace_local"
 
@@ -63,7 +63,7 @@ CURRENT_WORKSPACE_ALIAS = "workspace_local"
 #: parameter, not a product rule; it is far above any real split/tab tree.
 MAX_PAYLOAD_BYTES = 1024 * 1024
 
-#: Degrade reasons; the first three mirror W3's ``SnapshotRejectReason``.
+#: Degrade reasons; the first three mirror the client's ``SnapshotRejectReason``.
 MALFORMED_JSON = "malformed-json"
 NOT_AN_OBJECT = "not-an-object"
 UNSUPPORTED_SCHEMA = "unsupported-schema"
@@ -89,8 +89,8 @@ class WorkspaceError(ValueError):
 def default_db_path() -> Path:
     """Resolve the active database path for callers that may not import storage.
 
-    The API layer is forbidden from importing ``app.storage`` (gate G10), so it
-    asks the application layer instead. The attribute is read at call time so
+    The API layer is forbidden from importing ``app.storage``, so it asks the
+    application layer instead. The attribute is read at call time so
     tests can monkeypatch the storage module.
     """
     return storage_database.get_default_database_path()
@@ -197,7 +197,7 @@ def save_snapshot(
                 # An empty store plus a real id is a stale client: the workspace
                 # was reset, or the id belongs to another install. Creating a row
                 # under it would silently fork the single workspace, so this is
-                # the same 404 the non-empty branch answers (#576).
+                # the same 404 the non-empty branch answers.
                 raise WorkspaceError("RESOURCE_NOT_FOUND", "工作区不存在。", 404)
             if expected != 0:
                 # The caller believes a snapshot exists, but none does.

@@ -1,7 +1,7 @@
 /**
- * 复习会话在共享工作区里的视图（W6-02 / #120）。
+ * 复习会话在共享工作区里的视图。
  *
- * 形状来自 W3 的 `lib/workspace/view-adapter.ts`（契约 §1.6）与 W0 的内容注册表。
+ * 形状来自 `lib/workspace/view-adapter.ts` 与内容注册表。
  * 本文件只导出渲染器；adapter 在 `review-session-adapter.ts`，注册表条目内联在
  * `components/workspace-host/registry.ts`（`renderer: ReviewTabContent` +
  * `new ReviewSessionAdapter`），不挂路由。
@@ -447,7 +447,7 @@ export function ReviewTabRenderer({ content, paneId, tabId }: TabRendererProps) 
   )
 
   // Loading is keyed on the ContentRef identity the host passes (the same value
-  // W3's own adapter mount depends on). Releasing stays on unmount only: a
+  // this view's adapter mount depends on). Releasing stays on unmount only: a
   // content change must reuse the adapter instead of poisoning it.
   useEffect(() => {
     void adapter.load(content)

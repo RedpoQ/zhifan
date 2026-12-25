@@ -20,12 +20,12 @@ import (
 
 // The backend process lifecycle: start, stop, status and health.
 //
-// The host owns one worker generation at a time (A11). Starting publishes the
+// The host owns one worker generation at a time. Starting publishes the
 // new generation through `installWorkerSession`, which is the only seam the
 // transport sees; stopping clears it, so a call after a stop answers
 // `BACKEND_EXITED` rather than waiting on a process that is gone.
 //
-// The worker runs inside a platform process tree (A9): a build whose platform
+// The worker runs inside a platform process tree: a build whose platform
 // cannot contain it refuses to start rather than leaking a Python process whose
 // own children — DSH, Node — would outlive the app.
 const (
@@ -262,10 +262,9 @@ func (m *backendManager) Stop(ctx context.Context) (string, error) {
 
 // Snapshot answers the status the startup gate and the settings page read.
 //
-// The D-class keys (`port`, `port_in_use`, `command`, `cwd`, `last_health_error`)
-// keep their keys with fixed values, because the page reads them
-// (`docs/MYGO_HOST_CONTRACT.md` §3.4 D1). `healthy` is the identity probe, not
-// "a process exists".
+// The legacy keys (`port`, `port_in_use`, `command`, `cwd`, `last_health_error`)
+// keep their keys with fixed values, because the page reads them. `healthy` is
+// the identity probe, not "a process exists".
 func (m *backendManager) Snapshot(ctx context.Context) BackendStatus {
 	m.mu.Lock()
 	session := m.session
@@ -320,7 +319,7 @@ func (m *backendManager) Snapshot(ctx context.Context) BackendStatus {
 
 // Health answers whether the worker is a Zhifan backend, not merely a process.
 //
-// A10: the reply must say `status=ok` and `service=zhifan-backend`; anything
+// The reply must say `status=ok` and `service=zhifan-backend`; anything
 // else listening on the same pipe is not this backend.
 func (m *backendManager) Health(ctx context.Context) bool { return m.health(ctx) }
 
@@ -334,7 +333,7 @@ func (m *backendManager) health(ctx context.Context) bool {
 			return false
 		}
 		// The identity probe is the one call outside `/api/`; the bridge owns it, so
-		// the path rule stays single-valued (A1) instead of growing an exception in
+		// the path rule stays single-valued instead of growing an exception in
 		// every caller.
 		send = func(ctx context.Context, id string, budget time.Duration) (ipc.Result, error) {
 			return session.Bridge().SendHealth(ctx, id, budget)

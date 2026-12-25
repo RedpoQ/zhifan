@@ -27,7 +27,7 @@ COACH_RECOMMENDATION_COMMAND = "accept_coach_recommendation"
 #: Key namespaces the services own. A receipt wearing one of these prefixes is
 #: internal by construction: a practice pack version, a coach acceptance.
 #: ``require_key`` keeps a client from choosing one, so a client key can never
-#: collide with, or masquerade as, an internal receipt (#553 T12a).
+#: collide with, or masquerade as, an internal receipt.
 PRACTICE_PACK_RECEIPT_PREFIX = "practice-pack:"
 COACH_RECOMMENDATION_RECEIPT_PREFIX = "coach-recommendation:"
 RESERVED_RECEIPT_PREFIXES = (

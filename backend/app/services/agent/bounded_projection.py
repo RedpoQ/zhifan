@@ -2,7 +2,7 @@
 
 Kept dependency-free so both the scoped ``learning_state_projection`` and its
 attempt projection can use the same honest omission counting without importing
-each other (G11 / G6). ``SNAPSHOT_READ_WINDOW`` is the single read window for
+each other. ``SNAPSHOT_READ_WINDOW`` is the single read window for
 owner queries with no scope parameter: a read that fills it is a lower bound,
 never "complete" (that is what ``countComplete``/``windowFull`` report).
 """

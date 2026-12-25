@@ -43,7 +43,7 @@ class ReviewTaskTransitionError(ValueError):
 
 
 class LegacyWeaknessReviewTaskReadOnlyError(ValueError):
-    """R1-005 phase 1: WeaknessItem-backed review tasks are frozen.
+    """WeaknessItem-backed review tasks are frozen.
 
     Historical rows and their validation columns stay readable forever, but no
     new write may move them: the weakness queue is retired, so a client still
@@ -147,7 +147,7 @@ def sync_review_task_evidence_in_connection(
 ) -> ReopenOutcome:
     """Report that new evidence arrived, without touching the retired shape.
 
-    R1-005 phase 1 retired the WeaknessItem-backed review task: a failure
+    The WeaknessItem-backed review task is retired: a failure
     observation still creates the Attempt and the WeaknessItem (the caller's
     transaction owns those), but it no longer creates, advances, or reopens a
     review task. Historical rows keep every column they already had.
@@ -289,7 +289,7 @@ def ensure_review_task_for_weakness_in_connection(
 ) -> sqlite3.Row | None:
     """Return the existing task for a WeaknessItem. Never creates one.
 
-    R1-005 phase 1 retired the weakness queue, so the name is kept only for its
+    The weakness queue is retired, so the name is kept only for its
     remaining read semantics: callers that used to rely on "ensure" now get
     ``None`` when the weakness never had a task (the normal case for new data)
     and the untouched historical row when it did.
@@ -344,7 +344,7 @@ def reconcile_review_tasks_for_document(
 ) -> ReconcileResult:
     """Report which WeaknessItems lack a task, without ever creating one.
 
-    R1-005 phase 1 froze task creation, so this repair scan is now a read-only
+    Task creation is frozen, so this repair scan is now a read-only
     report: both the dry run and the normal run return ``created=0`` and only
     list missing candidates. Kept as a stable entry point so startup and
     operators get an explicit "nothing was created" answer instead of an

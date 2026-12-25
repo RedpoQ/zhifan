@@ -1,4 +1,4 @@
-"""Trusted relation shell and plot geometry for the generic explainer (#132, #886).
+"""Trusted relation shell and plot geometry for the generic explainer.
 
 A relation declares one primary y=f(x) curve plus optional labelled series and
 keypoints; intersections are computed by

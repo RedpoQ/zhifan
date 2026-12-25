@@ -36,7 +36,7 @@ const NEXT_STATUSES: LifecycleStatus[] = ['paused', 'completed', 'archived']
 
 /**
  * One goal, one card: a plan-less, material-less goal gets exactly the same
- * weight as a goal with sealed versions (plan §5.1, W5-02).
+ * weight as a goal with sealed versions.
  */
 export function GoalCard({
   goal,

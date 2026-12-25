@@ -2,18 +2,17 @@
 //
 // Two things live here that the rest of the host must not reinvent:
 //
-//   - **The window contract** (`docs/MYGO_HOST_CONTRACT.md` §3.2 B4/B5): the
-//     geometry and pre-paint colour a user gets, the framework-owned window state,
-//     and one reveal that retries once and records what happened. §3.5 E1 decides
-//     the Tauri shell's 1226-line geometry subsystem is not ported: MyGo keeps the
-//     position, size and maximized state under [MainWindowStateKey], so the effect
-//     survives without monitor enumeration, work-area arithmetic or a v1 file
-//     reader.
+//   - **The window contract**: the geometry and pre-paint colour a user gets, the
+//     framework-owned window state, and one reveal that retries once and records
+//     what happened. The Tauri shell's 1226-line geometry subsystem is not ported:
+//     MyGo keeps the position, size and maximized state under
+//     [MainWindowStateKey], so the effect survives without monitor enumeration,
+//     work-area arithmetic or a v1 file reader.
 //
-//   - **The preview page's trust level** (`docs/MYGO_HOST_CONTRACT.md` §4 N12):
-//     a page showing a generated document is someone else's page, whatever its
-//     URL, so it is loaded with [mygo.PageOptions].Untrusted and can call no Go
-//     method — bound or MyGo's own.
+//   - **The preview page's trust level**: a page showing a generated document is
+//     someone else's page, whatever its URL, so it is loaded with
+//     [mygo.PageOptions].Untrusted and can call no Go method — bound or MyGo's
+//     own.
 //
 // Diagnostic events are the ones `desktop/internal/diag` defines; this package
 // never invents a code.
@@ -27,9 +26,9 @@ import (
 	"github.com/RedpoQ/zhifan/desktop/internal/diag"
 )
 
-// The release window, as `docs/MYGO_HOST_CONTRACT.md` §2.3 W4 records it for the
-// Tauri window: 1200×800, minimum 760×560, and the app's own colour until the page
-// paints. A user must not get a different window from the new shell.
+// The release window, as the Tauri window recorded it: 1200×800, minimum
+// 760×560, and the app's own colour until the page paints. A user must not get a
+// different window from the new shell.
 const (
 	// WindowWidth and WindowHeight are the created size in DIPs.
 	WindowWidth  = 1200
@@ -44,10 +43,10 @@ const (
 
 // MainWindowStateKey is the key MyGo remembers the window under.
 //
-// It is the replacement for the Tauri shell's `~/.zhifan/window-state.json`
-// (`docs/MYGO_HOST_CONTRACT.md` §3.5 E1 — keep the effect, not the 1226 lines):
-// the framework stores position, size and maximized state in its own file and
-// restores them when the display it was on is still there.
+// It is the replacement for the Tauri shell's `~/.zhifan/window-state.json`,
+// keeping the effect rather than the 1226 lines: the framework stores position,
+// size and maximized state in its own file and restores them when the display it
+// was on is still there.
 const MainWindowStateKey = "main"
 
 // ErrNoWindow reports that the platform created no window.
@@ -64,7 +63,7 @@ type MainWindow struct {
 	TrustedOrigins []string
 }
 
-// Options is the window configuration (B4).
+// Options is the window configuration.
 //
 // The window is created Hidden and shown from [MainWindow.ShowWhenReady], so no
 // frame of an empty page is ever painted: that is what "首帧前不闪" asks for, and
@@ -80,7 +79,7 @@ func (m MainWindow) Options() mygo.WindowOptions {
 		MinWidth:        WindowMinWidth,
 		MinHeight:       WindowMinHeight,
 		BackgroundColor: WindowBackground,
-		// #1276: the page draws the whole top bar (TopNav / workspace frame /
+		// The page draws the whole top bar (TopNav / workspace frame /
 		// sidebar header) and the native caption is removed; MyGo keeps the
 		// Windows 11 caption buttons floating over the page and reports their
 		// room through the --mygo-titlebar-* variables.
@@ -117,7 +116,7 @@ func (m MainWindow) ShowWhenReady(window *mygo.Window, events *diag.Sink) {
 }
 
 // Reveal shows and focuses the window, retrying each step once, and records every
-// attempt as a static event (B5).
+// attempt as a static event.
 //
 // A window that silently stays hidden leaves the app running with no UI at all, so
 // that failure is returned; a window the OS declines to focus is a normal outcome

@@ -1,12 +1,12 @@
 /**
- * 坑点候选（待确认）的**唯一所有者**（#216 P3 产生、P4 消费）。
+ * 坑点候选（待确认）的**唯一所有者**。
  *
  * 「候选」不是学习事实、也不是笔记正文：它只在本次会话里排队，被采纳时才写进
  * 笔记（写入仍走既有 `studyThreadDraftStore` / notes client）。因此这里不落
  * localStorage、不落库，刷新就没了——这是诚实的状态：没确认的东西不该留下来
  * 冒充笔记。
  *
- * `DEF-04`（AI 产出必须标明并等待确认）落在 {@link candidateOriginLabel}：来源不同
+ * 「AI 产出必须标明并等待确认」落在 {@link candidateOriginLabel}：来源不同
  * 的候选标不同的话，**不把用户自己划的句子说成 AI 提炼**。
  */
 import { useSyncExternalStore } from 'react'

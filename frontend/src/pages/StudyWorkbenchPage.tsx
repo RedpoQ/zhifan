@@ -393,7 +393,7 @@ function StudyWorkbenchContent() {
   }
 
   if (activeReviewTask) {
-    // R1-005 phase 1: a `reviewTaskId` deep link points at a historical task.
+    // A `reviewTaskId` deep link points at a historical task.
     // The retired workflow (start / complete / validate) is not offered here and
     // nothing is written on render or on click: the learner can read the unit,
     // open its source, or go back to the weakness list.
@@ -457,7 +457,7 @@ function StudyWorkbenchContent() {
         </div>
       </header>
 
-      {/* 外壳的 `main#main-content` 是唯一的 main landmark（UX 审计 F6）：
+      {/* 外壳的 `main#main-content` 是唯一的 main landmark：
           页面自己只能给 `section`，否则屏幕阅读器会看到两个“主内容”。 */}
       <section className="px-7 pb-24 pt-6">
         <nav className="mb-4 flex flex-wrap gap-4 text-sm text-[var(--primary)]">

@@ -1,4 +1,4 @@
-"""Boundary statuses and safe degradation for offline DC circuit prototypes (#1091).
+"""Boundary statuses and safe degradation for offline DC circuit prototypes.
 
 This module is a pure offline service with no persisted state and no product
 route. It evaluates an existing ``circuit-static/v1`` or ``circuit-static/v2``

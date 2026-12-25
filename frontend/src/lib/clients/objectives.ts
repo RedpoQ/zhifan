@@ -1,7 +1,7 @@
 /**
- * Objective / Instrument / Evidence client (`/api/objectives`, #285/#286).
+ * Objective / Instrument / Evidence client (`/api/objectives`).
  *
- * All calls go through `getTransport()` (architecture gate G9), so pages and
+ * All calls go through `getTransport()`, so pages and
  * components never touch `fetch` or `invoke`. Wire shapes match
  * `backend/app/api/objectives.py`; the version, ledger and claim-profile bodies
  * are passed through unchanged because `goal_objective_service`,
@@ -15,12 +15,12 @@
  *   `GET /api/objectives/{id}` returns the row plus derived `grounding` and
  *   `freshness`. The client parses the two JSON columns so callers never do.
  * - A material-free Objective's Instrument is generated only when the frozen
- *   contract is executable. #286 owns that judgement; a refusal therefore keeps
+ *   contract is executable. The server owns that judgement; a refusal therefore keeps
  *   its `reason` here instead of being folded into a generic message.
  */
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
 
-/** One required element of the frozen retrieval criterion (#286). */
+/** One required element of the frozen retrieval criterion. */
 export type RetrievalCriterionElement = {
   id: string
   acceptedTexts: string[]
@@ -86,7 +86,7 @@ export type CreateObjectiveInput = {
    */
   condition?: ObjectiveCondition
   criterion: RetrievalCriterion
-  /** Zero material is a definition, not a degraded scope (#285). */
+  /** Zero material is a definition, not a degraded scope. */
   sources?: []
 }
 
@@ -149,10 +149,10 @@ export type ObjectiveClaimProfile = {
   limitations: string[]
 }
 
-/** `no_executable_instrument` is the coverage reason #286 owns for this case. */
+/** `no_executable_instrument` is the coverage reason for this case. */
 export const NO_EXECUTABLE_INSTRUMENT = 'no_executable_instrument'
 export const INVALID_OBJECTIVE = 'INVALID_OBJECTIVE'
-/** A material-bound thread does not take the free-exploration seal (#153). */
+/** A material-bound thread does not take the free-exploration seal. */
 export const THREAD_HAS_SOURCE = 'THREAD_HAS_SOURCE'
 export const OBJECTIVE_VERSION_NOT_FOUND = 'OBJECTIVE_VERSION_NOT_FOUND'
 export const INSTRUMENT_ADMISSION_FAILED = 'instrument_admission_failed'
@@ -168,7 +168,7 @@ const KNOWN_CODES = new Set([
 export class ObjectiveApiError extends Error {
   readonly code: string | null
   readonly status: number
-  /** #286's own refusal reason, carried verbatim (e.g. for `no_executable_instrument`). */
+  /** The server's refusal reason, carried verbatim (e.g. for `no_executable_instrument`). */
   readonly reason: string | null
 
   constructor(message: string, code: string | null, status: number, reason: string | null = null) {
@@ -364,7 +364,7 @@ export type SealThreadObjectiveResult = {
 }
 
 /**
- * Seal one zero-material Objective *for this thread* and remember it (#153).
+ * Seal one zero-material Objective *for this thread* and remember it.
  *
  * The command belongs to the thread (`/api/study-threads/{id}/objectives`), so
  * the version and the thread's pointer commit together: a learner who loses the

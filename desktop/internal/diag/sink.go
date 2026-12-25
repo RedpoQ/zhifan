@@ -12,8 +12,7 @@ import (
 // and drops them, which is what lets a caller log before the platform has
 // resolved the application log directory without a queue. The Tauri shell needed
 // a pre-setup buffer for that (`diagnostics.rs` `PendingBuffer`); the Go host
-// resolves the directory before its first event, so
-// `docs/MYGO_HOST_CONTRACT.md` §3.4 D6 decides the buffer away.
+// resolves the directory before its first event, so no buffer is needed.
 type Sink struct {
 	mu  sync.Mutex
 	dir string

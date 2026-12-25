@@ -1,4 +1,4 @@
-"""Deterministic direction, personalisation and intervention rules (#805).
+"""Deterministic direction, personalisation and intervention rules.
 
 Pure rules over structured facts. They consume the signals owner for turn-local
 control, blockage, performance and revision and never apply the dedicated

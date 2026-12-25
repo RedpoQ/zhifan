@@ -113,7 +113,7 @@ function formatDueLabel(iso: string | null): string | null {
 }
 
 /**
- * #782：线程自己的讲解是否已成为普通练习目标。
+ * 线程自己的讲解是否已成为普通练习目标。
  *
  * `explainerState` 缺省（旧后端、旧 fixture）按「没有讲解」处理：那时仍然只有
  * 资料单元或已密封能力目标这两条练习路径。
@@ -175,7 +175,7 @@ function pitfallReviewAvailabilityOf(bundle: StudyThreadBundle): PitfallReviewAv
 }
 
 /**
- * 能不能替用户把这句话发出去。判据只在 `lib/agent-status.ts`（D-30）：
+ * 能不能替用户把这句话发出去。判据只在 `lib/agent-status.ts`：
  * 本页不重新组合 `runtime_ready` / `profile_ready` / `credential_configured`，
  * 否则服务端已判定发不出去时，这里会替用户发一条注定被拒的请求。
  * 读不到能力事实时不挡路：面板会重读并把真实原因说给人听。
@@ -218,7 +218,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const explicitTab = searchParams.get('tab')
   /**
    * 能力目标版本的身份：URL 的 `objective` 参数优先（刷新、分享、显式旧版本回读都靠它），
-   * URL 没写时用线程服务端保存的指针（#153）。不存 localStorage 副本，也不猜
+   * URL 没写时用线程服务端保存的指针。不存 localStorage 副本，也不猜
    * 「最后一个全局版本」或按标题匹配。
    */
   const urlObjectiveVersionId = searchParams.get('objective')
@@ -306,7 +306,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   }, [activeNoteId])
 
   const draft = useStudyThreadDraft(activeNoteId)
-  // 讲解/练习的内容相位来自唯一 store；笔记相位由既有 owner 派生（#189）。
+  // 讲解/练习的内容相位来自唯一 store；笔记相位由既有 owner 派生。
   const paneContent = usePaneContent(threadId)
   // 从设置返回时，即使当前在测验或笔记，也要刷新右栏依赖的上一次模型失败。
   const explainerBlocked = explainerReadFailureReason(paneContent.explain) !== null
@@ -458,7 +458,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   )
 
   /**
-   * Read this navigation's auxiliary projection (#1226).
+   * Read this navigation's auxiliary projection.
    *
    * The scope itself is bound by the shell, which renders on every navigation:
    * the sidebar's thread list and the workspace snapshot are read there, before
@@ -556,13 +556,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       active = false
       if (opened && threadId) invalidateStudyThreadBootstrap(threadId)
     }
-    // 只依赖线程身份：`?tab=` 是纯视图状态，换 tab 不得重读整份 bundle（R-11）。
+    // 只依赖线程身份：`?tab=` 是纯视图状态，换 tab 不得重读整份 bundle。
   }, [threadId, applyLoadedBundle])
 
   /**
    * 深链只改视图，不碰数据。
    *
-   * `?tab=` 是纯视图状态（R-11）：它映射到哪个中央视图由
+   * `?tab=` 是纯视图状态：它映射到哪个中央视图由
    * `viewForCentralTab` 唯一决定，不认识的取值按没写处理；这条 effect 不发起
    * 任何读取，所以换 tab 不会让 `getStudyThreadBundle` 整页重载。刷新后回到上次
    * 视图仍然靠 `workbenchViewStore` 自己的 localStorage 记忆。
@@ -574,8 +574,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   }, [threadId, explicitTab, selectView])
 
   /**
-   * 首页续学深链的初始定位（#949）：`item=` 指向真正的未答 itemId，`summary=1`
-   * 指向已完成小结。它只改变视图内的初始定位与焦点，不参与数据读取依赖（R-11）；
+   * 首页续学深链的初始定位：`item=` 指向真正的未答 itemId，`summary=1`
+   * 指向已完成小结。它只改变视图内的初始定位与焦点，不参与数据读取依赖；
    * 明确的 `?tab=` 指向其它视图时不去抢占焦点。
    */
   const practiceItemParam = searchParams.get('item')
@@ -595,7 +595,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   }, [threadId, explicitTab, practiceItemParam, practiceSummaryParam])
 
   /**
-   * 用户离开巩固测验视图即放弃尚未执行的深链自动定位（#971）：
+   * 用户离开巩固测验视图即放弃尚未执行的深链自动定位：
    * 读取完成前切到其它标签后，新数据到达或再切回来都不抢回焦点。
    */
   const previousViewRef = useRef(view)
@@ -935,8 +935,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const showEmptyDraftCoachHint = emptyDraftCoachHint && !draft.body.trim()
   const learningUnitId = sourceState.source?.learningUnitId ?? null
   /**
-   * 题包练什么：#718 之后是有资料线程的单元，或无资料线程里已密封的能力目标版本。
-   * #782 补上第三个：线程自己的讲解。讲解在就有普通练习入口——不需要用户先上传
+   * 题包练什么：有资料线程的单元，或无资料线程里已密封的能力目标版本，或线程自己的讲解。
+   * 讲解在就有普通练习入口——不需要用户先上传
    * 资料，也不需要填写或密封能力目标。
    */
   const hasPracticePackTarget =
@@ -968,7 +968,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           },
         }
       : {}),
-    // #303: without a source unit *or* a sealed objective the pack is not
+    // Without a source unit *or* a sealed objective the pack is not
     // rendered, so a practice phase would describe a pane nobody mounted. Say
     // nothing instead of "未生成".
     ...(hasPracticePackTarget && phaseKnown(view === 'quiz', paneContent.practice.phase)
@@ -1260,7 +1260,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 首屏优先聚焦当前巩固题包与挑战；无来源且尚未生成讲解时，才在下方折叠条提供自定义自测标准入口。
               */}
               {hasPracticePackTarget ? (
-                // #718: a thread without material still practises — against the
+                // A thread without material still practises — against the
                 // Objective version it sealed below, whose card is
                 // `release:objective:<version>`.
                 <ThreadPracticePackPane
@@ -1312,7 +1312,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   }}
                 />
               ) : (
-                // #303: a thread with neither a source unit nor a sealed
+                // A thread with neither a source unit nor a sealed
                 // objective has one practice entry, the custom criterion below.
                 // Showing the pack offered a second entry that always explained
                 // itself away with `thread_has_no_source_unit`.

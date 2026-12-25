@@ -9,7 +9,7 @@ It has its own file because it is the second gate in front of persistence and it
 depends on nothing in the service: the allowlist, the parser, the frozen-script
 full match and the two closed sets (``complexity``, ``materialScope``) are read
 by the template module's output and by the service's write path, and the service
-is registered against the file-size gate (G11). Splitting here keeps that gate
+is registered against the file-size gate. Splitting here keeps that gate
 honest instead of raising a ceiling to fit a validator.
 
 What it is **not**: an obfuscation-proof sandbox. The generator is the only

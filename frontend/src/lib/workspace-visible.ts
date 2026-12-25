@@ -1,7 +1,7 @@
 import { recordWorkspaceVisible } from '@/lib/desktop-api'
 
 /**
- * `frontend.workspace_visible` 的记录点与「一次启动只记一次」判据（#493）。
+ * `frontend.workspace_visible` 的记录点与「一次启动只记一次」判据。
  *
  * 事件的含义是**工作区框架的首帧已经提交**，不是「后端已经就绪」。记录点因此挂在
  * `DesktopWorkspaceFrame` 的首次 commit effect 上：框架挂上 DOM 的那一刻就记，

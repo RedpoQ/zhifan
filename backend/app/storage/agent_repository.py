@@ -1,10 +1,10 @@
 """Storage primitives for the agent tables (conversations → runs → events).
 
-Ownership: W1 owns the SQL (DESKTOP_V1_CONTRACTS §4); W2 owns the domain
-services that call it. Every function here takes an open connection and never
-commits, rolls back or opens its own (gate G8), and nothing here imports
-``app.services`` (gate G1) — the ``AgentStore`` adapter that maps these rows to
-the W2 records lives in ``app/services/agent/sqlite_store.py``.
+Ownership: this module owns the SQL; the domain services that call it live
+elsewhere. Every function here takes an open connection and never commits,
+rolls back or opens its own, and nothing here imports ``app.services`` — the
+``AgentStore`` adapter that maps these rows to those records lives in
+``app/services/agent/sqlite_store.py``.
 
 Two properties are deliberately expressed as single statements instead of
 read-then-write, because they are the ones two writers can race on:

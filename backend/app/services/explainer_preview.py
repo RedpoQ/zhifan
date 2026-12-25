@@ -1,4 +1,4 @@
-"""The first presentable block of an explainer, before the model has finished (#1230).
+"""The first presentable block of an explainer, before the model has finished.
 
 What this module owns: the rule for "which part of a half-written reply may a
 learner already read", and the bounded per-attempt buffer that holds it. What it

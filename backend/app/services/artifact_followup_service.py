@@ -135,7 +135,7 @@ def record_practice_followup(
 
 #: Whether an answer on this card is counted in review. A field rather than a
 #: convention: the client says "不计入复习" only when the server said so here,
-#: never because the response happens to be missing a review row (#518).
+#: never because the response happens to be missing a review row.
 REVIEW_POLICY_SCHEDULED = "scheduled"
 REVIEW_POLICY_NOT_COUNTED = "not_counted"
 

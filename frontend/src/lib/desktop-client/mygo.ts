@@ -95,7 +95,7 @@ export interface IpcResult {
  *
  * Every method mirrors one Tauri command of
  * `frontend/src/lib/desktop-api.ts` (names, arguments, results, failures); the
- * correspondence is the table in `desktop/README.md`. MyGo names the bound
+ * correspondence is documented alongside the desktop host. MyGo names the bound
  * service after this type and lower-camel-cases the methods, so
  * `Desktop.IpcSend` reaches the page as `Desktop.ipcSend(...)`, and the
  * hand-written adapter in `frontend/src/lib/desktop-client/index.ts` exposes it
@@ -107,9 +107,9 @@ export interface IpcResult {
  */
 export const Desktop = {
   /**
-   * CheckBackendHealth reports whether the worker is this app's backend (A10).
+   * CheckBackendHealth reports whether the worker is this app's backend.
    * The page passes a port it read from `get_backend_status`; the desktop path
-   * speaks IPC, not TCP, so the argument is accepted and ignored (D2).
+   * speaks IPC, not TCP, so the argument is accepted and ignored.
    */
   checkBackendHealth: bind<[number], boolean>("Desktop.CheckBackendHealth", (arg0: number) => [arg0]),
   /**
@@ -117,7 +117,7 @@ export const Desktop = {
    * went.
    *
    * Only names `diag` writes are candidates, so a file the user dropped in the
-   * directory survives (A14). Its failure is a message, as `desktop-api.ts` reads it.
+   * directory survives. Its failure is a message, as `desktop-api.ts` reads it.
    */
   clearDiagnosticLogs: bind<[], number>("Desktop.ClearDiagnosticLogs", () => []),
   /** GetBackendStatus reports the backend process snapshot. */
@@ -136,18 +136,18 @@ export const Desktop = {
    *
    * It never fails, as the Tauri command never did (`lib.rs:2698-2701`): an id
    * nobody is waiting for is remembered against a call that has not arrived yet, not
-   * reported (`docs/MYGO_HOST_CONTRACT.md` A5). The page's abort path calls this
+   * reported. The page's abort path calls this
    * with no way to handle a failure.
    */
   ipcCancel: bind<[string], void>("Desktop.IpcCancel", (id: string) => [id]),
   /**
    * IpcSend sends one business request through the shell.
    *
-   * The failure codes are the closed set `docs/MYGO_HOST_CONTRACT.md` §5.4 names:
+   * The failure codes are the closed set the host contract names:
    * the six protocol codes plus `BACKEND_EXITED` and `BACKEND_START_FAILED`. A
    * business failure is not one of them — a 4xx or 5xx from the worker arrives as
    * an `IpcResult` carrying that status and body, so the page keeps mapping errors
-   * the HTTP way (N7).
+   * the HTTP way.
    */
   ipcSend: bind<[string, IpcRequestPayload], IpcResult>("Desktop.IpcSend", (id: string, request: IpcRequestPayload) => [id, request]),
   /**
@@ -176,8 +176,8 @@ export const Desktop = {
    *
    * Fail-open like its Tauri counterpart: it carries no payload and never
    * rejects. Milestone 1 writes it to the process log; the persisted, bounded
-   * diagnostic file belongs to the milestone that owns the log lifecycle
-   * (M3), which replaces the sink without changing this signature.
+   * diagnostic file belongs to the milestone that owns the log lifecycle,
+   * which replaces the sink without changing this signature.
    */
   recordFrontendWorkspaceVisible: bind<[], void>("Desktop.RecordFrontendWorkspaceVisible", () => []),
   /**

@@ -7,7 +7,7 @@ whether it is still readable - belongs to
 :mod:`app.services.note_source_anchor`; this module only moves rows.
 
 Kept in its own file because ``note_repository`` is at its registered size
-ceiling (gate G11): the table is a new relation, and a new relation is where the
+ceiling: the table is a new relation, and a new relation is where the
 line budget is available.
 """
 from __future__ import annotations

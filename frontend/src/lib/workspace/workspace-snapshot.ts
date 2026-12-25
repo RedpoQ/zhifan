@@ -1,8 +1,8 @@
 /**
  * 工作区快照：序列化、反序列化、版本迁移与“坏快照只重置布局”。
  *
- * 契约（W0 2026-11-05 决策）：
- * - 持久化实现归 W1 的 SQLite 表，`workspaceId` 由后端生成；
+ * 契约：
+ * - 持久化实现归后端的 SQLite 表，`workspaceId` 由后端生成；
  * - 前端只用 {@link SnapshotPort} 隔离实现，**不写 localStorage**（该所有权仍属
  *   `lib/document-session.ts`）；
  * - 布局/标签 schema 不认识或损坏时，单个工作区降级为空布局并给出原因，
@@ -55,14 +55,14 @@ export type SnapshotDecodeResult =
 /**
  * 持久化端口：远端快照的唯一出口。
  *
- * 语义按 W0 冻结的 `docs/architecture/DESKTOP_V1_CONTRACTS.md` §2.1：
+ * 语义按契约：
  * - `load()` 区分「还没有快照」「有快照」「后端要求重置」「连不上」四种事实；
  * - `save()` 必须带 `expectedRevision`；版本不一致返回 `conflict`，
  *   调用方保留本地布局并让用户选择，不静默覆盖；
  * - 端口自己不决定 UI：重置布局、冲突决策都在上层（`workspace-persistence.ts`）。
  *
  * 具体实现：
- * - `createServerSnapshotPort`（`server-snapshot-port.ts`）→ W1 的 SQLite 表；
+ * - `createServerSnapshotPort`（`server-snapshot-port.ts`）→ 后端 SQLite 表；
  * - `createMemorySnapshotPort` → 测试与本地骨架。
  */
 export type SnapshotLoad =

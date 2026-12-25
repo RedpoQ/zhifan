@@ -3,14 +3,14 @@
 Three prompt contracts live here and each one says what it accepts:
 
 * the **pack** (`generate_structured_pack`) renders the composition bounds from
-  `study_thread_pack_items`, states the option-quality rules (#782: every
+  `study_thread_pack_items`, states the option-quality rules (every
   distractor is a real misconception, the correct option may not stand out by
   length or wording, options never hint the answer) and states the boundary of
   `context.explainer`;
 * the **challenge** (`generate_challenge_prompt`) is a structured reply: either
   a declared question or a declared refusal, so a refusal sentence can never be
   stored as a question;
-* the **wrong-answer correction** (`comment_on_response(correction=...)`, #709)
+* the **wrong-answer correction** (`comment_on_response(correction=...)`)
   is a structured reply too: a declared cause (which step, which cause type), a
   correction, the explanation approach this turn requires (direct on a first
   wrong answer, a switched surface on a repeat) and one judgeable transfer
@@ -297,21 +297,20 @@ def generate_structured_pack(
     validation. A malformed or blank reply is a hard failure - the service maps
     it to ``MODEL_GENERATION_FAILED`` and never persists a partial pack.
 
-    ``retry_feedback`` is the violated-rule sentence of a rejected reply (#449).
+    ``retry_feedback`` is the violated-rule sentence of a rejected reply.
     It is appended to the requirements rather than to the context, because the
     context is declared to the model as study material, not as an instruction.
 
     ``conversation_id`` is the thread's conversation, handed over by the pack
-    pipeline that already holds it (#520). It is a keyword beside the snapshot,
+    pipeline that already holds it. It is a keyword beside the snapshot,
     never a field inside it: the snapshot is the model's study material. Which
     value reaches the wire, and whether this endpoint carries one at all, stays
     ``provider_headers.session_id_for``; ``None`` -- a caller with no thread
-    context -- keeps the process-wide id, as every caller had before #520.
+    context -- keeps the process-wide id, as every caller had before.
 
     Whether this reply may arrive as fragments is not decided here either: the
     pack generation session binds an attempt sink (``live_reply``) around the whole
-    call, and a synchronous route that binds nothing keeps the plain JSON protocol
-    (#1230/#1231).
+    call, and a synchronous route that binds nothing keeps the plain JSON protocol.
     """
     retry_note = "" if not retry_feedback else f"{str(retry_feedback)[:600]}\n"
 
@@ -324,7 +323,7 @@ def generate_structured_pack(
     }
     client, _ = client_for_attempt(conversation_id=conversation_id)
     # A pack is one structured answer for 3 questions with an explanation on
-    # every option, so it needs room of its own (#449 CLI run: 503
+    # every option, so it needs room of its own (a CLI run returned 503
     # MODEL_GENERATION_FAILED, details.reason=LLMRequestError, because the old
     # client default was a 30 s timeout with a small completion budget). The
     # numbers now live in the ``PRACTICE_PACK`` row, together with the retry it
@@ -434,7 +433,7 @@ def generate_challenge_prompt(
 ) -> str:
     """Produce one new-condition question from a bounded thread snapshot.
 
-    The reply is structured (#782): the model either states it produced a usable
+    The reply is structured: the model either states it produced a usable
     question (``status=question`` plus its prompt) or states it cannot ground one
     (``status=insufficient_basis`` plus why). Only the first is a question; a
     refusal used to be stored as the question and shown as a pending challenge.
@@ -457,7 +456,7 @@ def generate_challenge_prompt(
     # A thread carries the conversation it belongs to, so this call follows it;
     # ``provider_headers.session_id_for`` decides the value (the same rule the DSH
     # run path follows for that conversation), and a thread without one keeps the
-    # process-wide id (#520).
+    # process-wide id.
     client, _ = require_client(conversation_id=thread.get("conversationId"))
     reply = _nonempty_output(
         client.answer_with_context(
@@ -505,7 +504,7 @@ def comment_on_response(
     * without ``correction`` the learner gets the brief commentary a correct or
       unjudged answer always had:
       ``(body, provider)``;
-    * with ``correction`` (the saved answer was judged wrong, #709) the call
+    * with ``correction`` (the saved answer was judged wrong) the call
       returns the validated structured correction payload as JSON text, so the
       feedback owner can persist the migration question through the Question
       owner and render the learner-facing body itself. ``correction`` carries
@@ -516,7 +515,7 @@ def comment_on_response(
       a hard failure, never a downgraded prose guess.
 
     ``conversation_id`` is the thread's conversation, resolved by the feedback
-    service from the ``thread_id`` it already holds (#520): commentary on one
+    service from the ``thread_id`` it already holds: commentary on one
     thread's answer belongs to that thread's dialogue, so this call follows it
     instead of opening a second gateway session beside the run. ``None`` keeps
     the process-wide id; the value rule is ``provider_headers.session_id_for``.

@@ -42,13 +42,13 @@ def prompt_items(values: Sequence[object]) -> list[str]:
     extractor kept, and that includes the source's own Markdown bullets
     (``- 区别在于…``) and blank lines. Joined by ``; `` into one label the model
     reads as prose, a bullet marker reads as formatting to imitate on one line,
-    and a newline splits the prompt line instead of joining the item (#524 O3).
+    and a newline splits the prompt line instead of joining the item.
 
     The same rule has two prompt consumers — the question-generation prompt
     (:mod:`app.services.question_llm_service`) and the explainer prompt's
     ``## 要点`` list (:mod:`app.services.interactive_explainer_service`) — and it
     lives here once, because a second implementation is how the two prompts drift
-    apart (#524 review O3).
+    apart.
 
     Why read-only: the prompt is the only consumer that needs this shape, and it
     covers rows written before this change, so the stored value is not rewritten —
@@ -295,7 +295,7 @@ def generate_question_candidates_with_llm(
     except LLMClientError as exc:
         # The adapter may still have a reply to describe: an empty reply that
         # spent its whole budget on reasoning arrives as an invalid response
-        # with ``finish_reason=length``, not as a provider failure (#522).
+        # with ``finish_reason=length``, not as a provider failure.
         cause_finish_reason = _finish_reason(client)
         cut_off = cause_finish_reason == "length"
         response_chars = exc.response_chars if isinstance(exc, LLMTruncatedError) else 0
@@ -330,7 +330,7 @@ def generate_question_candidates_with_llm(
     response_chars = len(raw_content) if isinstance(raw_content, str) else 0
     # A reply that stops at the budget is a different failure from a reply that
     # parsed and was rejected: name the first one, so the log and the response
-    # say "truncated" instead of the generic "model failed" (#522).
+    # say "truncated" instead of the generic "model failed".
     cut_off = finish_reason == "length"
 
     if not isinstance(raw_content, str) or not raw_content.strip():

@@ -1,7 +1,7 @@
 """What a run command can refuse with.
 
 Split out of ``run_service`` so that file stays inside its registered size
-ceiling (gate G11). Nothing here has behaviour beyond the frozen ``code`` a
+ceiling. Nothing here has behaviour beyond the frozen ``code`` a
 caller maps to an HTTP status: the runs that raise these errors, and the order
 they are judged in, stay with their owners (``run_service`` for the run state
 machine, ``run_command`` for a send, ``agent_store`` for the write itself).

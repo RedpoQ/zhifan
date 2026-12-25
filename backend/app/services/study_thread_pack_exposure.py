@@ -1,11 +1,11 @@
 """Derive a pack item's persisted exposure state for the read path.
 
-The coach-direct-reveal observation (#1072) is the durable fact that a learner
+The coach-direct-reveal observation is the durable fact that a learner
 asked to be told the answer. The practice-pack read is a pure read, so this
 module only queries observations the write path already committed and projects
 each item's state: whether the item still needs review, whether the coach
 revealed it, and when that happened last. A read never writes, backfills or
-mutates any stored row (#1075).
+mutates any stored row.
 """
 from __future__ import annotations
 

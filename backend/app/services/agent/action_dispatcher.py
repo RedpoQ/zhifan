@@ -803,9 +803,9 @@ class ActionDispatcher:
             if verdict == APPLY_CONFIRMED and recorded is not None:
                 confirmed_id = recorded.id
             # The handler gets a context that knows which run it is writing for
-            # (contracts §6.4: the artifact row carries its ``run_id``), which
-            # dispatch it belongs to (contracts §7.1 rule 2: a domain service's
-            # dedupe key is always this command's key, never one minted
+            # (the artifact row carries its ``run_id``), which
+            # dispatch it belongs to (a domain service's dedupe key is always
+            # this command's key, never one minted
             # downstream) and the transaction its row must join.
             context = replace(
                 self._context,

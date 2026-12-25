@@ -1,6 +1,6 @@
-"""The one stable system prefix shared by the direct model paths (#763).
+"""The one stable system prefix shared by the direct model paths.
 
-The coach prefix is already run-independent (#758): :func:`build_system_prompt`
+The coach prefix is already run-independent: :func:`build_system_prompt`
 depends on nothing a turn carries. The explainer, practice-pack and commentary
 direct calls send those same bytes as their system message and keep every
 per-turn instruction and datum in the user tail, so a provider cache can reuse

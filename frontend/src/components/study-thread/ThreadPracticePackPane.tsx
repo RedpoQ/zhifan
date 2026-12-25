@@ -92,7 +92,7 @@ interface ThreadPracticePackPaneProps {
   focusRequest?: { id: number; itemId: string | null; summary: boolean } | null
   onFocusRequestHandled?: (requestId: number) => void
   /**
-   * 这个线程当前正在进行的出题（#1229），没有则为 `null`/缺省。
+   * 这个线程当前正在进行的出题，没有则为 `null`/缺省。
    *
    * 刷新会丢掉面板的本地相位，但丢不掉后端那次尝试：会话行在结算之前一直是
    * `running`。随 bundle 一起读出来，重新挂载的面板才能**继续观察**一次不是自己
@@ -102,7 +102,7 @@ interface ThreadPracticePackPaneProps {
 }
 
 /**
- * #782：选择题的显示顺序按题目稳定打乱，正确性只跟选项内容绑定。
+ * 选择题的显示顺序按题目稳定打乱，正确性只跟选项内容绑定。
  *
  * 打乱的目的不是随机感，而是让「正确答案总在第几项」这个位置线索失效。种子是
  * `itemId` + 选项 `key`，所以同一题包重渲染、重新读取都不会跳位；显示字母是打乱
@@ -148,7 +148,7 @@ function findNextUnansweredItem(
 }
 
 /**
- * 题目是否已暴露为需回看（#1075）：服务端派生的 `coachRevealed` 是事实源，
+ * 题目是否已暴露为需回看：服务端派生的 `coachRevealed` 是事实源，
  * sessionStorage 的本地记录只是同页点击后的即时反馈；切换题组时按当前题包的
  * 服务端状态重新判定。
  */
@@ -399,7 +399,7 @@ export function ThreadPracticePackPane({
         : null
   const effectiveRefresh =
     onRefreshThread ?? (bridge.threadId === threadId ? bridge.onRefreshBundle ?? undefined : undefined)
-  // 题包内容、作答判定与内容相位只有一份，归 `paneContentStore`（#189）。
+  // 题包内容、作答判定与内容相位只有一份，归 `paneContentStore`。
   // 本组件只剩纯 UI 状态（提示是否展开、哪道题在看）。
   const { extras, pending: extrasPending } = useStudyThreadEntryExtras()
   const seededPack =
@@ -452,7 +452,7 @@ export function ThreadPracticePackPane({
   const summarySectionRef = useRef<HTMLElement | null>(null)
   const handledFocusRequestRef = useRef<number | null>(null)
   // 本轮读取的 token：内存旧缓存先渲染出题包时，服务端最新数据还没回来，
-  // 定位请求必须等这一轮读取落地再判定，否则会按旧缓存提前消费（#971）。
+  // 定位请求必须等这一轮读取落地再判定，否则会按旧缓存提前消费。
   const ownPracticeReadTokenRef = useRef<number | null>(null)
   // 正在跑的那次出题的 AbortController：只在卸载时中止本地等待，会话本身不因此
   // 被后端取消（用户没有取消，只是离开了这个面板）。
@@ -464,7 +464,7 @@ export function ThreadPracticePackPane({
   const attemptSeqRef = useRef(0)
   const [cancelRequested, setCancelRequested] = useState(false)
   const [cancelFailure, setCancelFailure] = useState<string | null>(null)
-  // 这次出题已经完整的第一道题（#1231）。只活在这一次挂载里：会话收敛、失败、
+  // 这次出题已经完整的第一道题。只活在这一次挂载里：会话收敛、失败、
   // 取消和刷新都会清掉它——它从来不是一个可以恢复的事实，也不是正式题组。
   const [firstQuestion, setFirstQuestion] = useState<PracticePackPreview | null>(null)
 
@@ -927,7 +927,7 @@ export function ThreadPracticePackPane({
    * 重新挂载时继续观察一次在途出题（刷新、切走再回来、第二个窗口）。
    *
    * 依据只有一个：bundle 说这个线程有在途尝试。没有就什么都不做——一次普通挂载
-   * 不该产生任何请求，更不该替用户开一次出题（DEF-07）。已经结束的尝试也不走
+   * 不该产生任何请求，更不该替用户开一次出题。已经结束的尝试也不走
    * 这里：它的题包由正常的题包读接口给出。
    */
   const inFlightSessionId = inFlightGeneration?.sessionId ?? null
@@ -1003,7 +1003,7 @@ export function ThreadPracticePackPane({
       // `regenerate=true` + 幂等键当作追加一个新版本（失败不覆盖旧题包）。
       // 首次出题仍走内容寻址，已有同内容题包时免费回放。
       //
-      // 走会话链（#1229）：后端用一个持久会话行裁决「这次出题由谁跑」，所以
+      // 走会话链：后端用一个持久会话行裁决「这次出题由谁跑」，所以
       // 重复点击、刷新、第二个窗口都汇到同一次模型调用；完成后题包仍然从既有
       // 读接口拿（`resolvePracticePackSession` 调用注入的读函数）。
       const resolution = await runPracticePackGeneration(

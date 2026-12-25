@@ -1,4 +1,4 @@
-"""The frozen runtime of the generic interactive explainer (#132, #886).
+"""The frozen runtime of the generic interactive explainer.
 
 Every byte of browser JavaScript the generic iframe runs is this constant: it
 reads the declarative ``explainer-data`` JSON node and draws the declared

@@ -1,20 +1,20 @@
 """Thin API for the free-exploration journey: Objective -> Instrument -> Evidence.
 
 The journey reaches Evidence without creating a Document or a LearningUnit: a
-zero-material Objective is a definition (#285), and its Instrument names no
-material identity (#286). Nothing here invents a second learning engine — each
+zero-material Objective is a definition, and its Instrument names no
+material identity. Nothing here invents a second learning engine — each
 handler validates the request, calls the owning application service and maps its
 refusal to the frozen ``{code, message}`` shape.
 
-No route imports ``app.storage`` (gate G10), opens a connection, holds a
+No route imports ``app.storage``, opens a connection, holds a
 transaction or writes SQL. Reads go through the same service entry points as the
 writes, and every ``GET`` is read-only: it creates no Attempt and no provider
 call.
 
 Response shapes for the Objective version, the Evidence Ledger and the Claim
-Profile are owned by ``goal_objective_service`` / ``evidence_*_service`` (#285,
-#286). They are passed through unchanged on purpose; re-declaring them here would
-be a second copy of a frozen contract.
+Profile are owned by ``goal_objective_service`` / ``evidence_*_service``. They
+are passed through unchanged on purpose; re-declaring them here would be a
+second copy of a frozen contract.
 """
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def _objective_version(objective_version_id: str) -> dict[str, Any]:
 
 
 def _not_executable(reason: str) -> HTTPException:
-    """#286 owns the reason; this only carries it to the caller."""
+    """The service owns the reason; this only carries it to the caller."""
     return HTTPException(
         status_code=422,
         detail={
@@ -122,7 +122,7 @@ def create_objective_instrument(
 ) -> ObjectiveInstrumentResponse:
     """Generate and save one Instrument for this exact version.
 
-    Executability is compiled by #286's own ``retrieval_task`` before any
+    Executability is compiled by the owning service's ``retrieval_task`` before any
     generation, so a non-representable contract answers with its reason instead
     of an empty success. A material-free Objective takes no LearningUnit.
     """
@@ -196,7 +196,7 @@ def read_objective_evidence(objective_version_id: str) -> EvidenceLedgerResponse
 
 @router.get("/objectives/{objective_version_id}/claim-profile")
 def read_objective_claim_profile(objective_version_id: str) -> dict[str, Any]:
-    """Exact-version Warranted Claim Profile (#286); an absent Instrument is a
+    """Exact-version Warranted Claim Profile; an absent Instrument is a
     ``no_executable_instrument`` coverage reason, not an empty success."""
     _objective_version(objective_version_id)
     return aggregation.read_claim_profile(

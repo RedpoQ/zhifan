@@ -144,9 +144,9 @@ function reprocessFailureCopy(reason: unknown): ReprocessFailure {
 }
 
 /**
- * 非 `ready` 资料唯一的真实动作（#581）。
+ * 非 `ready` 资料唯一的真实动作。
  *
- * 写请求单飞用共用的 `single-flight` gate（T10）：双击只发一次请求。同一份资料的重试是
+ * 写请求单飞用共用的 `single-flight` gate：双击只发一次请求。同一份资料的重试是
  * 同一个意图，所以不 `retire`，重试复用同一把幂等键。
  */
 function MaterialReprocessAction({

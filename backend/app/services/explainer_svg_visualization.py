@@ -1,4 +1,4 @@
-"""Static inline SVG explainer validation, trusted shell and frozen bridge (#1017).
+"""Static inline SVG explainer validation, trusted shell and frozen bridge.
 
 The model may return one self-contained inline SVG for structural topics. This
 module refuses anything outside a static presentation-only allowlist, then wraps

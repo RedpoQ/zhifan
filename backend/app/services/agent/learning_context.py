@@ -33,7 +33,7 @@ What this module owns:
   the thread owner's bundle is read **once**, read-only, through
   ``app.services.agent.study_thread_source``; the projection carries the
   thread's own task fields, the currently bound artifact note (one revision),
-  the most recent saved answer (``latestSubmission``, #355 - its own module owns
+  the most recent saved answer (``latestSubmission`` - its own module owns
   the acceptance rule and the budget) and the most recent bounded
   learning-history entries. The thread's binding is also the run's
   scope: a stamped selection that names a different document, unit or note is
@@ -149,9 +149,10 @@ MAX_THREAD_NOTE_CHARS = 2_400
 THREAD_NOTE_HEAD_CHARS = 800
 THREAD_NOTE_TAIL_CHARS = 1_600
 MAX_THREAD_CHECKPOINTS = 4
-#: Long-term-memory recall budgets (``docs/architecture/LONGTERM_MEMORY_CONTRACT.md``
-#: §4.2). Deliberately their own constants: recall spans several owners where the
-#: checkpoint window is one thread, so reusing `MAX_THREAD_CHECKPOINTS` would give
+#: Long-term-memory recall budgets (see ``recall_sources`` and
+#: ``recall_projection``). Deliberately their own constants: recall spans several
+#: owners where the checkpoint window is one thread, so reusing
+#: `MAX_THREAD_CHECKPOINTS` would give
 #: one number two meanings. The per-candidate summary reuses the quote bound for
 #: the same reason it exists: it is text quoted into the prompt.
 MAX_RECALL_ITEMS = 3
@@ -307,8 +308,8 @@ class ThreadContext:
     verbatim so a missing or deleted object is visible as such instead of looking
     like "nothing was recorded".
 
-    ``active_challenge`` and ``due_review`` are the two facts #743 needed, both
-    read from that same bundle: the thread owner's pre-answer challenge card
+    ``active_challenge`` and ``due_review`` are the two facts this projection
+    needs from that same bundle: the thread owner's pre-answer challenge card
     (already answer-free) and its ``due_review_for_thread`` answer (count, items
     in the owner's order, next due). ``None`` means the bundle carried none -
     "this thread has no open challenge" or "no due answer" - and neither is ever
@@ -336,7 +337,7 @@ class ThreadContext:
     objective_version_id: str | None = None
     explainer_revision_id: str | None = None
     #: The thread's most recent saved answer, projected from the bundle's
-    #: ``latestSubmission`` (#355). ``None`` is "this thread has no saved answer";
+    #: ``latestSubmission``. ``None`` is "this thread has no saved answer";
     #: a row that cannot be sent safely is carried as ``unavailable`` instead, so
     #: the two never look alike. Omitted for a coach review, which sends its own
     #: precise submission block (``include_thread_submission=False``).
@@ -388,7 +389,7 @@ class LearningContext:
     thread: ThreadContext | None = None
     learning_state: dict[str, object] | None = None
     snapshot_at: str | None = None
-    #: The long-term-memory recall projection (LONGTERM_MEMORY_CONTRACT §4).
+    #: The long-term-memory recall projection.
     #: ``None`` only for a context that was never resolved (a hand-built literal
     #: in a test); every resolved context carries a projection, including the
     #: ``none``/``unavailable`` states - "no candidates" must not be confused
@@ -538,7 +539,7 @@ def resolve_learning_context(
     read read-only, a stamped ``documentId``/``learningUnitId``/``noteId`` that
     contradicts it is a :class:`ContextScopeMismatch` (409, before any write), and
     the bound note + recent checkpoints are projected into the context. The
-    thread's most recent saved answer travels with it (#355) unless the caller is
+    thread's most recent saved answer travels with it unless the caller is
     a coach review (``include_thread_submission=False``) that sends its own
     precise submission block and must not have a second one compete with it.
 
@@ -635,13 +636,13 @@ def resolve_learning_context(
     )
     if verified is not None and goal is None and material is None and thread is None:
         return resolved
-    # The recall projection is the read-side selector of
-    # `docs/architecture/LONGTERM_MEMORY_CONTRACT.md` §4: it runs **after** the
-    # context is resolved and **before** anything is rendered, so a preview and a
-    # run render the same bytes. The import is local because that module is built
-    # on this one's public vocabulary: keeping it at module level would close an
-    # import cycle (G6), and duplicating the budget constants or the scope check
-    # there is exactly the second source of truth #148 forbids.
+    # The recall projection is the read-side selector of the recall contract: it
+    # runs **after** the context is resolved and **before** anything is rendered,
+    # so a preview and a run render the same bytes. The import is local because
+    # that module is built on this one's public vocabulary: keeping it at module
+    # level would close an import cycle, and duplicating the budget constants or
+    # the scope check there is exactly the second source of truth that is
+    # forbidden.
     from app.services.agent import personal_facts_projection, recall_projection
     recall = recall_projection.recall_prior_records(resolved, db_path=db_path)
     state, facts = personal_facts_projection.resolve_personal_facts(
@@ -702,10 +703,9 @@ def _resolve_thread(
     * checkpoints are ordered here (newest first, stable by id) and cut to
       ``MAX_THREAD_CHECKPOINTS``, with the omitted count reported honestly - the
       bundle's own order is the owner's business, the window is ours;
-    * the open challenge and the due answer travel with the thread (#743) as the
+    * the open challenge and the due answer travel with the thread as the
       owner returned them, because the learning-state snapshot projects them and
-      a second read from the Agent layer would be a second thread read path
-      (``docs/architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md``).
+      a second read from the Agent layer would be a second thread read path.
     """
 
     bundle = study_thread_source.read_bundle(thread_id, db_path=db_path, now=now)
@@ -850,7 +850,7 @@ def require_thread_scope(
     Not a second comparator: it calls :func:`_thread_scope` and nothing else. It
     exists because the recall projection (``recall_projection``) must refuse a
     context whose material is not the thread's binding *before* it reads
-    anything, and importing the private name across modules is forbidden (G7).
+    anything, and importing the private name across modules is forbidden.
     The rule, its error and its code stay in one place.
     """
 
@@ -1017,7 +1017,7 @@ _STRICT_STAMP_FIELDS = (
     "materialSegmentIndex",
     "materialSegmentCount",
     "materialReadingFingerprint",
-    # The recall set a preview showed (LONGTERM_MEMORY_CONTRACT §5.1). Same table,
+    # The recall set a preview showed. Same table,
     # no second comparison function: what was recalled is part of what the user
     # agreed to send.
     "recalledIds",

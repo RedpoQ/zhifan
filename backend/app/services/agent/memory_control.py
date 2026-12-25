@@ -1,7 +1,6 @@
 """Explicit per-scope grants and revocations for long-term-memory recall.
 
-Owner of the user-control rules in ``docs/architecture/LONGTERM_MEMORY_CONTRACT.md``
-§5.2 / §5.3 and the A14 owner ruling (#865):
+Owner of the user-control rules:
 
 * **scope comes from this run only** — a grant is bound to the canonical scope
   of one resolved ``LearningContext`` (goal, document/unit/revision, objective
@@ -17,7 +16,7 @@ Owner of the user-control rules in ``docs/architecture/LONGTERM_MEMORY_CONTRACT.
   or index row exists that a rebuild could restore.
 
 Nothing here writes a learning fact. The only persistence is the append-only
-control log in ``memory_recall_controls`` (m0865).
+control log in ``memory_recall_controls``.
 """
 
 from __future__ import annotations

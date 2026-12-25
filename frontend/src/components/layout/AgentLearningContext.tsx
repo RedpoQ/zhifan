@@ -20,7 +20,7 @@ import { PersonalFactsPreview } from './PersonalFactsPreview'
 /**
  * 学习状态快照（`learningState`）的预览：逐字段渲染发送给模型的**全部**内容。
  *
- * 三种状态互不混用（ADR agent-learning-loop-continuity §1.3.8）：
+ * 三种状态互不混用：
  * - `prepared` 准备发送：预览接口返回、尚未创建 run；
  * - `sent` 实际发送：该 run 自己存下的 `learningContext`（注明 run 编号），不是重新解析；
  * - 未提供：`null`、`{state: 'not_provided'}`、`omitted > 0` 的截断——显示「未提供」「已截断 N 条」，

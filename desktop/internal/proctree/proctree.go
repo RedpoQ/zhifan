@@ -7,10 +7,9 @@
 // `os/exec` starts a process and knows nothing about its children. A worker that
 // spawns helpers (the Python backend starts DSH and Node) leaves those helpers
 // running when the worker itself is killed, and no amount of waiting finds them:
-// they are not children of the host any more. `docs/MYGO_HOST_CONTRACT.md` §3.1
-// A9 requires the Go host to own that containment itself, because deleting the
-// Tauri shell deletes the Job Object and `process_group(0)` calls that provided
-// it. TestKillingOnlyTheParentLeavesTheGrandchild is the executable statement of
+// they are not children of the host any more. The Go host has to own that
+// containment itself, because deleting the Tauri shell deletes the Job Object and
+// `process_group(0)` calls that provided it. TestKillingOnlyTheParentLeavesTheGrandchild is the executable statement of
 // the problem.
 //
 // # The guarantee
@@ -19,14 +18,14 @@
 // a Windows Job Object, or a POSIX process group the child leads. When it did
 // not, Start destroys the child it created and returns an error wrapping
 // ErrUnmanaged: a process this package cannot terminate later must never be
-// allowed to run (fail closed, A9).
+// allowed to run (fail closed).
 //
 // # What it does not do
 //
 // It carries no protocol and no policy. It does not know about workers, IPC
 // frames or health checks; it does not decide when a process should stop. The
 // caller decides and calls Kill with the grace it wants, and Root wires the
-// numbers of A8 into the exit chain.
+// exit budgets into the exit chain.
 package proctree
 
 import (
@@ -37,14 +36,14 @@ import (
 	"time"
 )
 
-// The exit budgets of `docs/MYGO_HOST_CONTRACT.md` §3.1 A8, kept here because
-// the library is what makes the relation testable.
+// The exit budgets, kept here because the library is what makes the relation
+// testable.
 //
 // The host closes its window and asks the worker to converge; the worker writes
 // each run's terminal state and closes every runtime, clamped to its own budget.
 // If the host's window were not strictly longer, a legitimate quit would be
-// hard-killed mid-convergence and leave the very isolated child A9 exists to
-// collect. The two numbers may change with the worker's real cost; the relation
+// hard-killed mid-convergence and leave the very isolated child this package
+// exists to collect. The two numbers may change with the worker's real cost; the relation
 // may not, and TestExitWindowExceedsTheWorkerBudget fails if it breaks.
 const (
 	// WorkerConvergeBudget is the total time the worker gets to converge on its
@@ -56,7 +55,7 @@ const (
 	HostExitWindow = 10 * time.Second
 
 	// HardKillWait bounds how long Kill waits for the platform to report an
-	// already-terminated tree as gone. It is not part of the A8 budget: the
+	// already-terminated tree as gone. It is not part of the exit budget: the
 	// processes are dead when it starts, and it only covers handle/report latency.
 	HardKillWait = 2 * time.Second
 
@@ -68,15 +67,15 @@ const (
 
 // ErrUnmanaged reports that the platform refused to contain the process tree, so
 // the process was not allowed to run. Callers must treat it as fatal: a tree this
-// package cannot terminate is worse than no tree at all (A9).
+// package cannot terminate is worse than no tree at all.
 var ErrUnmanaged = errors.New("proctree: no process-tree containment available")
 
 // ErrClosed reports a method call on a Tree whose handles have been released.
 var ErrClosed = errors.New("proctree: tree is closed")
 
 // ErrSnapshotUnsupported reports that this platform cannot enumerate the tree.
-// Only macOS reaches it: it is a build-verified target, not a release target
-// (`docs/MYGO_HOST_CONTRACT.md` §3.4 F2), and it has no /proc to read.
+// Only macOS reaches it: it is a build-verified target, not a release target,
+// and it has no /proc to read.
 var ErrSnapshotUnsupported = errors.New("proctree: snapshot is unsupported on this platform")
 
 // Process is one live process inside the tree.

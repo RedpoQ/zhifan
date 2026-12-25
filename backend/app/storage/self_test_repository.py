@@ -2,8 +2,8 @@
 
 This module owns the SQL for ``self_tests`` and ``self_test_items``. Like every
 module in ``app/storage`` it receives an open connection and never begins,
-commits, rolls back or opens its own connection (G8); it never imports
-``app.services`` (G1).
+commits, rolls back or opens its own connection; it never imports
+``app.services``.
 
 The state decisions (which scope may start a test, what counts as answered,
 whether a submission replays) live in ``app/services/self_test_service.py``.

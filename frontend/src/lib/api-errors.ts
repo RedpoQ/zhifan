@@ -19,7 +19,7 @@ export const AGENT_ERROR_CODES: ReadonlySet<string> = new Set([
   'AUTH_INVALID',
   // The credential was accepted but this model is not available to it (gateway
   // 403/404 naming the model). The action is to pick another model or check the
-  // plan, not to re-enter the key (#173).
+  // plan, not to re-enter the key.
   'MODEL_NOT_ENTITLED',
   'MODEL_NOT_CONFIGURED',
   'PROVIDER_UNAVAILABLE',
@@ -41,7 +41,7 @@ export const AGENT_ERROR_CODES: ReadonlySet<string> = new Set([
   // This process is already running its maximum number of model tasks. Distinct
   // from CONVERSATION_BUSY (one conversation, one active run) and from
   // PROVIDER_UNAVAILABLE (the provider is down): retrying the same request
-  // succeeds once one of them finishes (#1228).
+  // succeeds once one of them finishes.
   'MODEL_CONCURRENCY_LIMIT',
 ])
 
@@ -90,7 +90,7 @@ export function isDocumentNotFoundError(
 }
 
 /**
- * 重新解析的两种「文件本身的结论」（#581）。
+ * 重新解析的两种「文件本身的结论」。
  *
  * 这两种结局的下一步与「稍后再试」完全不同：一个要换文件，一个要找回原始文件。
  * 所以码值要跟着错误走，页面才能选对文案，而不是去读服务端英文 message 或

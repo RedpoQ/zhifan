@@ -1,6 +1,6 @@
 """Recent-attempt projection for the bounded learning-state snapshot.
 
-Split out of ``learning_state_projection`` so that module keeps its G11 file-size
+Split out of ``learning_state_projection`` so that module keeps its file-size
 budget. This module **projects** Attempt facts through the existing owner readers
 and decides none of them; every list is bounded and reports its honest state.
 

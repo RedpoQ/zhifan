@@ -2,8 +2,8 @@
 
 Split out of ``study_thread_practice_pack`` because these are different jobs, and
 because the pack service had no room left for them: it was already at 763 lines
-against G11's 800-line ceiling *before* this change, so the split is what created
-the headroom. G11 never failed here and did not force this split.
+against the 800-line ceiling *before* this change, so the split is what created
+the headroom. The limit never failed here and did not force this split.
 
 * the **item-level facts** — which options the learner selected, which ones the
   frozen pack calls correct, and what text the attempt recorded — exist for every
@@ -206,8 +206,8 @@ def _practice_card_id(
 ) -> str | None:
     """The release card this target owns, or ``None`` for ordinary practice.
 
-    A Unit and a sealed Objective version each own a card (#577, #718). The
-    explainer target (#782) owns none: it is ordinary practice over the thread's
+    A Unit and a sealed Objective version each own a card. The
+    explainer target owns none: it is ordinary practice over the thread's
     own explanation, so it is not mastery evidence and must not invent a release
     identity an evidence ledger would have to answer for.
     """
@@ -228,15 +228,15 @@ def schedule_answer_in_tx(
     hint_used: bool,
     replayed: bool,
 ) -> dict[str, Any]:
-    """Schedule this submission on the card its review target owns (#577).
+    """Schedule this submission on the card its review target owns.
 
     The pack answers through the release owner, exactly like the standard answer
     path and the study-thread challenge: the same Question therefore writes the
-    same card wherever it is answered, and the result/hint -> rating rule (#393)
+    same card wherever it is answered, and the result/hint -> rating rule
     is that owner's ``practice_rating``, not a second copy. The card id comes from
     ``release_projection_service.practice_card_id``; this module spells none.
 
-    Two targets, one owner (#718). A Unit pack answers a Question that names that
+    Two targets, one owner. A Unit pack answers a Question that names that
     Unit, so the release owner resolves the card from the Question itself. An
     Objective pack answers a Question that names no Unit *and no version* — it is a
     practice instrument for the thread's target, not that version's sealed

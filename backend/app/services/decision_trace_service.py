@@ -1,4 +1,4 @@
-"""Slice 3A: record caller decisions and activity, without choosing actions."""
+"""Record caller decisions and activity, without choosing actions."""
 from __future__ import annotations
 
 import hashlib

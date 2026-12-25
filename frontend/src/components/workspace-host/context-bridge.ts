@@ -2,13 +2,13 @@
  * 宿主侧的上下文桥：把「当前挂载的 adapter」变成冻结的 `ContextEnvelope`，
  * 并在响应返回时按原目标校验。
  *
- * 方向（计划 §6.3 / 契约 §1.2）：
+ * 方向：
  * 1. adapter 报告自己的上下文（`readContext()`）——宿主不猜资源与 revision；
  * 2. 宿主冻结目标构造信封（`createContextEnvelopeForView`），发送期间不再读焦点；
  * 3. 响应返回后按**原值**校验：仍然成立才 `applied`；原标签关闭/换内容时返回
  *    `stale` + `STALE_CONTEXT` + 可打开的资源，**不写任何分区**（只读降级）。
  *
- * 本模块不发请求：`dispatch` 由宿主注入（W2 的真实客户端或测试替身）。
+ * 本模块不发请求：`dispatch` 由宿主注入（真实客户端或测试替身）。
  */
 
 import type { ContentRef } from '@/lib/workspace/content-ref'

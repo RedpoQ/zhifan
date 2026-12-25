@@ -11,9 +11,9 @@ import (
 	"sync"
 )
 
-// The on-disk lifecycle, as `docs/DIAGNOSTIC_LOGS.md` §2/§4 records it for the
-// Tauri shell: same file name, same caps, same rotation, so a support
-// instruction written for the old shell still describes the new one.
+// The on-disk lifecycle, as the Tauri shell recorded it: same file name, same
+// caps, same rotation, so a support instruction written for the old shell still
+// describes the new one.
 const (
 	// LogFileName is the active file inside the application log directory.
 	LogFileName = "zhifan-desktop.log"
@@ -237,7 +237,7 @@ type Inventory struct {
 // ReadInventory reports the managed files of dir, oldest first.
 //
 // The Files slice is never nil, so a binding that maps it onto a TypeScript
-// array answers `[]` rather than `null` (`docs/MYGO_HOST_CONTRACT.md` §5.1 B5).
+// array answers `[]` rather than `null`.
 func ReadInventory(dir string) Inventory {
 	fileMu.Lock()
 	defer fileMu.Unlock()

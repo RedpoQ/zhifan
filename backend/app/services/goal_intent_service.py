@@ -1,6 +1,6 @@
 """Product goals, intent versions, lifecycle and plans (application layer).
 
-Why this exists next to ``goal_objective_service`` (plan §5.1, §5.2):
+Why this exists next to ``goal_objective_service``:
 
 * the strict Slice-1A model keeps its semantics: a ``goal_version`` still needs a
   document scope and sealed ``ObjectiveVersion`` rows, and nothing here writes,
@@ -149,8 +149,8 @@ def _now() -> str:
 def default_db_path() -> Path:
     """Resolve the active database path for callers that may not import storage.
 
-    The API layer is forbidden from importing ``app.storage`` (architecture gate
-    G10), so it asks the application layer instead. The attribute is read at call
+    The API layer is forbidden from importing ``app.storage``, so it asks the
+    application layer instead. The attribute is read at call
     time so tests can monkeypatch the storage module.
     """
     return storage_database.get_default_database_path()
@@ -244,7 +244,7 @@ def _sort_order(value: object) -> int:
 
 
 def _expected_intent_version_no(value: object) -> int:
-    """The version the user actually looked at (ADR 2026-11-08 §5).
+    """The version the user actually looked at.
 
     Required on purpose: allowing it to be omitted would let the server pick a
     version the user may never have seen and persist that as the user's own
@@ -458,8 +458,8 @@ def _completion_confirmation(
     """Which intent version the user confirmed at completion, derived per read.
 
     Read-only: the missing confirmation of a legacy goal is reported as
-    ``unknown`` instead of being invented here (`ARCHITECTURE_CONTRACT` §6: read
-    paths do not write). Ordering comes from ``confirmation_no``, so the answer
+    ``unknown`` instead of being invented here (read paths do not write).
+    Ordering comes from ``confirmation_no``, so the answer
     does not depend on timestamp precision.
     """
     latest = latest_completion_confirmation(conn, goal_id)
@@ -658,7 +658,7 @@ def create_goal(
 
     No document, Objective, deadline, budget or task is required: a goal can be
     created before any material exists, and the open-learning kind never has to
-    invent a deadline (plan §5.1, acceptance A13).
+    invent a deadline.
 
     ``goal_id`` is the caller's *request identifier*: the same identifier with
     the same normalized intent is a replay and returns the goal that already
@@ -948,7 +948,7 @@ def confirm_completion(
     expected_intent_version_no: object,
     expected_confirmation_no: object = None,
 ) -> dict[str, Any]:
-    """Append the assertion "this intent version is my completion criteria" (ADR 2026-11-08).
+    """Append the assertion "this intent version is my completion criteria".
 
     The second (and only other) write point of
     ``goal_completion_confirmations``: ``change_lifecycle`` writes the first
@@ -957,15 +957,15 @@ def confirm_completion(
     ``reconfirm_required`` is not a dead end. It writes no lifecycle event and
     never changes ``lifecycleStatus``.
 
-    Decisions, in this exact order and inside one ``BEGIN IMMEDIATE`` transaction
-    (ADR §4): existence (404) → ``completed`` (422) → has exactly this requested
+    Decisions, in this exact order and inside one ``BEGIN IMMEDIATE`` transaction:
+    existence (404) → ``completed`` (422) → has exactly this requested
     version already been confirmed? (200 ``already_confirmed``, and then the
     version/number preconditions are deliberately *not* checked, so a retried
     request whose ``expectedConfirmationNo`` has already advanced stays a legal
     replay) → requested version == current version (409) → ``expectedConfirmationNo``
     == ``MAX(confirmation_no)`` (409) → append ``MAX + 1``.
 
-    A historical goal with zero confirmations (pre-0013, or simply never
+    A historical goal with zero confirmations (simply never
     confirmed) may be confirmed here for the first time: ``confirmation_no = 1``,
     ``confirmed_at`` = now. That is a new assertion made now, not a backfilled
     one, and the old completion timestamp is left where it is.
@@ -973,7 +973,7 @@ def confirm_completion(
     timestamp = _now()
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        # ADR §4 step 1 wins over parameter shape: a goal that does not exist is a
+        # Existence wins over parameter shape: a goal that does not exist is a
         # 404 even when the request body is also malformed, so the caller cannot
         # use 422-vs-404 to probe which goal ids exist.
         _require_goal(conn, goal_id)
@@ -1343,7 +1343,7 @@ def update_plan_task(
 
     A ``done`` task changes nothing else: the goal keeps its lifecycle, the
     capability stays unresolved and no observation/evidence row is written. Task
-    completion is not goal completion (plan §5.1, §5.2, acceptance A14).
+    completion is not goal completion.
     """
     timestamp = _now()
     with connection(Path(db_path)) as conn:

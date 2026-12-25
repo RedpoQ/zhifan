@@ -6,7 +6,7 @@
  * 所以这个按钮随 `TabStrip` 出现（单分区时在中央顶栏，分屏时在每个分区里），
  * 打开的内容进**这个标签条所属的分区**，不是「碰巧的焦点分区」。
  *
- * 边界（`docs/ARCHITECTURE_CONTRACT.md` §2.2、§5）：
+ * 边界：
  * - 读取只走既有 client：`lib/api.getDocuments` / `lib/clients/notes.listNotes` /
  *   `lib/api.getLearningUnits`。不 `fetch`、不新增后端参数、不发明第二个资料/笔记列表；
  * - 打开只走 `lib/workspace/open-content.openContent`（同一资源只切焦点、不复制标签），

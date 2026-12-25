@@ -1,11 +1,11 @@
-"""The practice pack's model call: one attempt, plus one feedback retry (#449).
+"""The practice pack's model call: one attempt, plus one feedback retry.
 
 Why this is its own module: ``study_thread_practice_pack`` writes the pack and
-sits near its G11 ceiling, while a call policy is a different responsibility
-from the persisted shape -- the same split the #438 explainer took for its call
+sits near its file-size ceiling, while a call policy is a different responsibility
+from the persisted shape -- the same split the explainer took for its call
 budget (:mod:`app.services.explainer_model_call`).
 
-Why a retry exists: the #438 soak (138 real-model rounds) measured 20 of 116
+Why a retry exists: a soak run (138 real-model rounds) measured 20 of 116
 practice-pack generations (17%) rejected by the pack's own prompt rule. The
 reply parsed, the composition was right, and a stem still carried choice
 wording ("请选择/下列/选项/哪一项") -- which makes the persisted question
@@ -28,7 +28,7 @@ Rules this module keeps:
   accounted exactly like the first call. Nothing here caches or bypasses a call.
 * **one conversation per pack.** ``conversation_id`` is a keyword beside the
   snapshot, never a field inside it, and it reaches both attempts: a retry is the
-  same pack in the same conversation, not a second session (#520). Which value
+  same pack in the same conversation, not a second session. Which value
   the wire carries stays ``provider_headers.session_id_for``'s judgement.
 """
 
@@ -117,7 +117,7 @@ def generate_pack_from_model(
     or ``None`` on a first attempt; it only extends the prompt, never replaces
     the snapshot. ``conversation_id`` is the thread's conversation, passed on
     unchanged to the model owner -- this module carries identity, it never
-    decides the wire value (#520).
+    decides the wire value.
     """
 
     def call() -> Any:
@@ -198,7 +198,7 @@ def generate_compliant_pack(
     the retry, so it keeps its own vocabulary.
 
     ``conversation_id`` reaches both attempts, so the second one is the same
-    pack in the same conversation rather than a fresh gateway session (#520).
+    pack in the same conversation rather than a fresh gateway session.
     """
     try:
         raw = generate(
@@ -227,7 +227,7 @@ def generate_compliant_pack(
         return validate(raw)
     except StudyThreadError as second:
         # The attempt count is the PRACTICE_PACK row's, not a local constant: it
-        # decides the wait as much as the timeout does (#527).
+        # decides the wait as much as the timeout does.
         raise _rule_violation_error(
             second, model_budget.PRACTICE_PACK.attempts
         ) from second

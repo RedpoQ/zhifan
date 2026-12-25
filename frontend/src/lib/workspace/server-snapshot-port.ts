@@ -1,7 +1,7 @@
 /**
  * 服务端快照端口：把 `SnapshotPort` 接到 `lib/clients/workspaces.ts`。
  *
- * 契约（DESKTOP_V1_CONTRACTS §2.1）：
+ * 契约：
  * - `workspaceId` 由后端生成，客户端不猜：`workspaceId === null` 时**不发请求**，
  *   直接返回 `unavailable`，由上层显示“工作区尚未初始化”；
  * - GET 404 → `absent`（首次使用，不是错误）；

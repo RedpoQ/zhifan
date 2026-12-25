@@ -1,6 +1,6 @@
-"""Read-only joins between goal tables and W1's activity/report tables.
+"""Read-only joins between goal tables and the activity/report tables.
 
-Ownership note (DESKTOP_V1_CONTRACTS §4): the *writes* for
+Ownership note: the *writes* for
 ``learning_activities`` / ``activity_goals`` / ``external_learning_records`` stay
 in ``app/storage/activity_repository.py`` and its service. This module only
 contains ``SELECT`` statements that a goal progress projection needs; it must
@@ -8,7 +8,7 @@ never insert, update or delete, and it never opens a connection or a transaction
 of its own (the caller owns both).
 
 Keeping these reads here (instead of copying them into ``activity_repository``)
-follows the same shape as W2's read-only document query module: one domain reads
+follows the same shape as the read-only document query module: one domain reads
 another domain's rows without becoming a second write owner.
 """
 from __future__ import annotations

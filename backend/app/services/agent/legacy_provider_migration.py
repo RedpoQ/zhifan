@@ -16,7 +16,7 @@ Why the mark and not "the provider table is empty":
 * a completed skip also writes the mark. An existing provider, disabled legacy
   configuration, or an untouched default closes the import decision.
 
-Cross-resource order follows ``ProviderConfigService.create`` (contract §6):
+Cross-resource order follows ``ProviderConfigService.create``:
 
 1. read the old secret (read-only — the old files are never modified);
 2. write the new credential file through ``secret_store`` (staging + atomic
@@ -401,19 +401,19 @@ def _write_provider_row(
                 credential_ref=credential_ref,
                 # Only the model the old card actually selected: the built-in
                 # catalog lists models this endpoint may not serve, and inventing
-                # entries would be fabricating data (ADR §5.2).
+                # entries would be fabricating data.
                 models_json=_models_json(model),
                 current_model_id=model,
                 created_at=stamp,
                 updated_at=stamp,
                 # The old section was always a key-based provider (its card asked
                 # for an API key). Writing the declaration here keeps the row out
-                # of the "pre-0023, let the inference guess" bucket, so the
-                # settings screen can say what it is (#413). A legacy config
+                # of the "no declaration, let the inference guess" bucket, so the
+                # settings screen can say what it is. A legacy config
                 # without a key still declares ``api_key``: that is the fail-closed
                 # reading (`missing_credential`), not a silent keyless opt-in.
                 auth_mode=AUTH_MODE_API_KEY,
-                # The one writer that produces an import-sourced row (0026).
+                # The one writer that produces an import-sourced row.
                 source=PROVIDER_SOURCE_LEGACY_MIGRATION,
             )
             repo.set_active_provider_if_unset(

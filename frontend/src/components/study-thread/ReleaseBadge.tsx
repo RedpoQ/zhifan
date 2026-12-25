@@ -1,8 +1,8 @@
 /**
- * 顶栏的释放状态徽标（#216 S4）：可点击，展开只读的释放进度明细。
+ * 顶栏的释放状态徽标：可点击，展开只读的释放进度明细。
  *
  * 边界：
- * - 数据只来自 B0 只读投影（`lib/clients/release.ts` + `lib/study-thread/release-badge.ts`），
+ * - 数据只来自只读投影（`lib/clients/release.ts` + `lib/study-thread/release-badge.ts`），
  *   组件不 fetch、不重算连续通过次数、不改后端释放状态机；
  * - 「状态词」与「条件行」的唯一所有者是 `release-badge.ts`，这里只决定排版与开合；
  * - 开合是纯展示状态：点外面或按 Esc 关闭，不写任何持久化。
@@ -33,7 +33,7 @@ export function ReleaseBadge({ learningUnitId }: { learningUnitId: string | null
       ? extras.release
       : null
   // The release is carried by the auxiliary read, which starts once the first
-  // screen exists (#1226). Waiting for it is what keeps the badge from reading
+  // screen exists. Waiting for it is what keeps the badge from reading
   // the same chapter a second time.
   const read = useUnitRelease(pending && !extras ? null : learningUnitId, seededRelease)
   const [open, setOpen] = useState(false)

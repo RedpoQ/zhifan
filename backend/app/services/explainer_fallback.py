@@ -1,4 +1,4 @@
-"""Text-alternative contract, fallback block projection and completeness gate (#1066).
+"""Text-alternative contract, fallback block projection and completeness gate.
 
 The model supplies a short plain-text alternative with every new explanation so
 a degraded or non-rendered visual still carries its key concepts. Legacy

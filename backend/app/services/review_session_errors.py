@@ -1,7 +1,7 @@
 """The review-session domain error.
 
 It lives on its own so the smaller owners of review-session rules - state
-selection (#395), and any future one - can raise the same error type without
+selection, and any future one - can raise the same error type without
 importing the whole application service (and without an import cycle back into
 it). ``app.services.review_session_service`` re-exports it, so callers keep
 importing it from there.

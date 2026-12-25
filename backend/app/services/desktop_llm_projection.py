@@ -1,7 +1,7 @@
 """Projection of the unified Agent provider configuration onto the old shape.
 
 ``/api/desktop/config*`` is kept as a **compatibility** read surface (one release
-window, ADR §2.1/§8.5): the desktop shell and older clients still ask it what
+window): the desktop shell and older clients still ask it what
 "the model configuration" is. It is no longer a second store — the ``llm``
 section it answers with is a projection of the same facts the Agent reads:
 

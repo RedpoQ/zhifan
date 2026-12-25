@@ -1,10 +1,10 @@
 """Read-only document queries for non-HTTP callers (agent tools).
 
 Why this module exists: the document list read currently lives in
-``app/api/documents.py`` as a registered storage exception (architecture
-contract §4.1). Agent tools may not call the API layer (G2 forbids
-``services -> api``), and they must not copy the SQL into a second place, so the
-read is lifted into one Application function that both callers can use.
+``app/api/documents.py`` as a registered storage exception. Agent tools may not
+call the API layer (the layering rule forbids ``services -> api``), and they
+must not copy the SQL into a second place, so the read is lifted into one
+Application function that both callers can use.
 
 This module only reads:
 
@@ -35,7 +35,7 @@ def display_title(title: str | None, file_name: str | None = None) -> str:
     """Human-readable title; legacy hex-hash titles fall back to the file stem.
 
     Same rule as the HTTP list endpoint. It is repeated here rather than
-    imported because ``services`` may not import ``api`` (G2); if the rule
+    imported because ``services`` may not import ``api``; if the rule
     changes, both call sites change together and the document list test covers
     the pair.
     """
@@ -53,7 +53,7 @@ def list_documents(*, db_path: Path | str) -> list[dict[str, object]]:
     """List documents newest-first with their chunk count.
 
     A missing database raises instead of returning an empty library: an empty
-    list must never hide a storage failure (plan §10.2).
+    list must never hide a storage failure.
     """
 
     with closing(get_readonly_connection(db_path)) as connection:
@@ -97,7 +97,7 @@ def read_unit(
     char_budget: int,
     segment: int = 1,
 ) -> dict:
-    """Read one learning unit as an outline plus one bounded segment (#745).
+    """Read one learning unit as an outline plus one bounded segment.
 
     The unit's readable body stays owned by :func:`read_learning_unit`; this
     function only decides **how much** of it one answer carries. ``char_budget``

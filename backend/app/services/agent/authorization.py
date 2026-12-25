@@ -76,8 +76,8 @@ class AuthorizationService:
 
         The owner of that number is this service, because it is what the issued
         grant honours. A caller that has to bound *waiting for* a decision reads
-        it here instead of declaring a second window of its own (``#149`` R-03/
-        R-04: the panel may not wait longer than the confirmation it produces).
+        it here instead of declaring a second window of its own (the panel may
+        not wait longer than the confirmation it produces).
         """
 
         return self._ttl.total_seconds()

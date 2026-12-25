@@ -1,4 +1,4 @@
-"""Read back one saved answer and plan the coach review that follows it (#351).
+"""Read back one saved answer and plan the coach review that follows it.
 
 The command's whole job before any write is *evidence*: prove that the answer the
 client points at is this thread's own, read the facts that were saved with it, and

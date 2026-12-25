@@ -63,7 +63,7 @@ def challenge_is_answerable(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
 
     Three shapes say yes: a bound question (a stored Question row is its standard),
     a manual prompt the learner wrote, and a model prompt whose row states the
-    structured contract it was generated under (#782). A model challenge written
+    structured contract it was generated under. A model challenge written
     by the build that stored whatever non-empty string the model returned has no
     such marker, so it is not a question: its text is as likely a refusal
     sentence as a prompt, and showing it as pending is the invented state this

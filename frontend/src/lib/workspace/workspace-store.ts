@@ -4,9 +4,9 @@
  * 职责边界：
  * - **只拥有布局与视图身份**（split tree、pane、tab、焦点、每视图的序列化状态）；
  * - 不读后端、不写 localStorage、不做 `fetch`/`invoke`；
- * - 内容本身由 ViewAdapter 负责（`view-adapter.ts`），笔记正文持久化归 W4。
+ * - 内容本身由 ViewAdapter 负责（`view-adapter.ts`），笔记正文持久化归笔记领域。
  *
- * 快照持久化实现见 `workspace-snapshot.ts` 的 {@link SnapshotPort}（W1 提供 SQLite 实现）。
+ * 快照持久化实现见 `workspace-snapshot.ts` 的 {@link SnapshotPort}（由后端提供 SQLite 实现）。
  */
 
 import { useSyncExternalStore } from 'react'
@@ -324,7 +324,7 @@ function sameViewState(a: unknown, b: unknown): boolean {
 }
 
 /**
- * 把 tab 的视图状态从源 pane 搬到目标 pane（D-33）。
+ * 把 tab 的视图状态从源 pane 搬到目标 pane。
  *
  * `viewStates` 的键是 `paneId::tabId`，布局移动只改 tab 的归属，状态必须跟着
  * 一起走：否则同一份内容换到另一个 pane 就丢掉滚动位置、未保存草稿和 OpenUI

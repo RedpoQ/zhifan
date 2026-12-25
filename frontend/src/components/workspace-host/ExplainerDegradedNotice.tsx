@@ -81,7 +81,7 @@ export function ExplainerDegradedNotice({
 
 /**
  * 摘要上方降级提示：当后端降级为分步/静态内容，但摘要正文可能仍提及滑块或参数图时，
- * 立即在正文前说清控件以当前界面实际可见为准，避免承诺与控件不一致（#884）。
+ * 立即在正文前说清控件以当前界面实际可见为准，避免承诺与控件不一致。
  */
 export function ExplainerSummaryDegradedHint({
   reason,

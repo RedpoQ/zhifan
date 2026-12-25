@@ -48,8 +48,8 @@ func run() int {
 	mygo.App.SetVersion(appVersion)
 	// The persisted diagnostic log is the support trail: a static event codes
 	// file under the app's log directory. It never carries a path, a URL, a
-	// header value or a raw error (contract A13/A14), so binding it first is
-	// what makes every later failure shareable.
+	// header value or a raw error, so binding it first is what makes every later
+	// failure shareable.
 	// One owner for the directory: `GetDiagnosticLogInfo`/`ClearDiagnosticLogs`
 	// report and clear exactly what Init binds here.
 	if dir, pathErr := diagnosticLogDir(); pathErr == nil {
@@ -78,7 +78,7 @@ func run() int {
 
 	mygo.BindAs("Desktop", &DesktopService{})
 
-	// B6/B7: the exit chain has to be both real and observable. `OnWillQuit` runs
+	// The exit chain has to be both real and observable. `OnWillQuit` runs
 	// after the last window closed and before the loop stops, which is the last
 	// moment the worker can be converged deliberately instead of left to the Job
 	// Object the process dies under; the two events it and `OnQuit` emit are the
@@ -159,9 +159,9 @@ func openWindow(cfg config, started time.Time) *session {
 	}
 
 	// The geometry, the pre-paint background and the remembered placement are
-	// `desktop/internal/host`'s: W4 of `docs/MYGO_HOST_CONTRACT.md` keeps the
-	// Tauri window's launch shape, and A? of windows.md lets MyGo restore the
-	// state a `StateKey` saved, so none of the Rust monitor arithmetic returns.
+	// `desktop/internal/host`'s: that keeps the Tauri window's launch shape, and
+	// MyGo restores the state a `StateKey` saved, so none of the Rust monitor
+	// arithmetic returns.
 	shape := host.MainWindow{
 		Title:          windowTitle,
 		URL:            cfg.target(),
@@ -177,10 +177,10 @@ func openWindow(cfg config, started time.Time) *session {
 
 	sess := &session{window: win}
 	page := win.Page()
-	// #1276: the page's theme background decides the hidden title bar's
+	// The page's theme background decides the hidden title bar's
 	// button glyphs, so 深色 pages do not have dark glyphs on a dark bar.
 	shape.FollowPageTheme(win)
-	// B6: the close request is the first step of the exit chain, so it is on
+	// The close request is the first step of the exit chain, so it is on
 	// record before anything gets to refuse or delay it.
 	win.OnClose(func(*mygo.CloseEvent) { diag.Log(diag.WindowCloseRequested()) })
 	page.OnDidFailLoad(func(err *mygo.LoadError) {
@@ -194,7 +194,7 @@ func openWindow(cfg config, started time.Time) *session {
 	})
 	page.OnDidFinishLoad(func() {
 		log.Printf("ready mode=%s after %s", cfg.mode, time.Since(started).Round(time.Millisecond))
-	// B1: a packaged app pulls its backend up itself. The development build
+	// A packaged app pulls its backend up itself. The development build
 		// does not: `scripts/dev.ps1` hosts uvicorn, and a second backend would
 		// be a second database owner.
 		if cfg.mode == modeRelease {

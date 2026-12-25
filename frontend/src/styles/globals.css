@@ -23,7 +23,7 @@
 }
 
 @theme {
-  /* Legacy aliases (neutralized to match UI_DESIGN_SPEC.md §2) */
+  /* Legacy aliases (neutralized) */
   --color-paper: #FAFAFA;
   --color-surface-soft: #EDEFF3;
   --color-primary-dark: #16396E;
@@ -128,7 +128,7 @@
 
     /* Paper desktop palette */
     --app-bg: #F8F8F7;
-    /* 隐藏系统标题栏（#1276）：MyGo 桥接会把真实值写进 --mygo-titlebar-*；
+    /* 隐藏系统标题栏：MyGo 桥接会把真实值写进 --mygo-titlebar-*；
        浏览器里没有原生标题栏，默认 0 不占空间。 */
     --mygo-titlebar-height: 0px;
     --mygo-titlebar-inset-left: 0px;
@@ -257,7 +257,7 @@
   user-select: none;
 }
 
-/* 隐藏系统标题栏（#1276）：MyGo 只读 --app-region 决定拖拽区；它会被子元素
+/* 隐藏系统标题栏：MyGo 只读 --app-region 决定拖拽区；它会被子元素
    继承，所以拖拽区内所有可交互控件统一改回 no-drag，点击/输入/切换标签不被吞。 */
 .shell-drag {
   --app-region: drag;
@@ -636,7 +636,7 @@ textarea {
   transform: translateY(0);
 }
 
-/* 设置布局（S1）：窄屏是一条顶部分类带 + 下方内容，宽屏才是左导航 + 内容。
+/* 设置布局：窄屏是一条顶部分类带 + 下方内容，宽屏才是左导航 + 内容。
    这个方向只属于设置模式——工作台永远是横向三栏，所以用 data-settings 收窄影响面。 */
 .app-shell[data-settings="true"] {
   flex-direction: column;

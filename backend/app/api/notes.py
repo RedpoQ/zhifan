@@ -1,6 +1,6 @@
 """Thin API for notes, their organization and full-text search.
 
-This layer never imports ``app.storage`` (architecture gate G10), never holds a
+This layer never imports ``app.storage``, never holds a
 transaction and never writes SQL. It resolves the database path through
 ``note_service.default_db_path()`` for the same reason.
 

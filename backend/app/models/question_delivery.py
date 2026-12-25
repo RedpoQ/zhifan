@@ -54,7 +54,7 @@ class LearnerTextContractError(ValueError):
 
     ``field`` names the *part* of the row that broke the contract (``stem`` or
     ``answer``), so a caller that speaks to a model can turn it into the argument
-    path at fault (#762). The vocabulary stays contract-level on purpose: this
+    path at fault. The vocabulary stays contract-level on purpose: this
     module does not know whether the row came from a tool call, the review queue
     or an imported pack.
     """

@@ -1,4 +1,4 @@
-"""Turn-local control, blockage, performance and revision signals (#805).
+"""Turn-local control, blockage, performance and revision signals.
 
 Split from ``teaching_decision_rules.py`` to keep ownership focused and inside
 the file-size budget. Every function is pure and never writes.

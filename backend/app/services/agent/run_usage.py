@@ -1,6 +1,6 @@
 """Account for a settled run exactly once, without breaking the state machine.
 
-Split out of ``run_service`` (which is at its registered size ceiling, gate G11)
+Split out of ``run_service`` (which is at its registered size ceiling)
 along the seam it already had: the service owns *when* accounting runs (after the
 terminal commit, and never for a lost race), this module owns *how* a settled run
 becomes one recorded provider call.

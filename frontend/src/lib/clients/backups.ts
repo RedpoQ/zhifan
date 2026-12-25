@@ -5,13 +5,13 @@
  * - `POST /api/backups` → `create_backup` 的响应
  * - `GET /api/backups` → `list_backups` 的响应
  * - `GET /api/backups/{snapshotId}` → `inspect_backup` 的响应
- * - `POST /api/backups/{snapshotId}/restore` → `restore_backup` 的响应（#713 打开）
+ * - `POST /api/backups/{snapshotId}/restore` → `restore_backup` 的响应
  *
  * 恢复会覆盖当前数据：请求体必须带 `confirm: true`，组件只在用户点击「确认恢复」后
  * 才调用 `restoreBackup`，不做后台静默恢复。后端缺确认返回 400 `BACKUP_CONFIRM_REQUIRED`；
  * 有写入进程时返回 409 `BACKUP_WRITER_ACTIVE`；数据根被别的维护操作占用时 409 `BACKUP_BUSY`。
  *
- * 边界（`docs/ARCHITECTURE_CONTRACT.md` §2.2）：只经 `lib/transport.ts` 的
+ * 边界：只经 `lib/transport.ts` 的
  * `getTransport()`；页面与组件不 `fetch`，也不 import `lib/api.ts`。
  *
  * 错误码：`BackupError` 的码表（`BACKUP_NOT_FOUND` / `INVALID_BACKUP_ID` /

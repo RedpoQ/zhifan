@@ -1,4 +1,4 @@
-"""Pure Slice 3B action selection; bounded engineering heuristics, no learner truth."""
+"""Pure action selection; bounded engineering heuristics, no learner truth."""
 from __future__ import annotations
 
 from app.services.decision_trace_service import DECISION_BASIS_VERSION, canonical_json

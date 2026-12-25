@@ -26,7 +26,7 @@ export function ProviderSwitchHint({
    *
    * **共享读取（`lib/use-model-readiness.ts`）的调用方不要传**：`setAgentActiveProvider`
    * 自己已经发过配置变更通知，共享状态会跟着重读一次；再传一个刷新回调就是让同一份
-   * 事实连读两轮（#1227）。只在调用方持有自己的局部状态、不订阅那个通知时才需要。
+   * 事实连读两轮。只在调用方持有自己的局部状态、不订阅那个通知时才需要。
    */
   onSwitched?: () => void
   className?: string

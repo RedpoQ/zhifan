@@ -1,4 +1,4 @@
-"""Trusted HTML shells for the generic interactive explainer (#132, #886).
+"""Trusted HTML shells for the generic interactive explainer.
 
 The process and trace shells, their SVG geometry and the escaping rules live
 here; relation shells live in

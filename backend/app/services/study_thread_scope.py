@@ -17,7 +17,7 @@ Whether that conversation still exists is the Agent owner's read, not a
 material state.
 
 Whether a material pointer is still locatable is decided in one place:
-``study_thread_locatable_revisions`` (m0580), read through
+``study_thread_locatable_revisions``, read through
 ``study_thread_repository.revision_is_locatable``. That view states the one rule
 both entry points here share — opening a new pointer (``freeze_source``) and
 displaying a stored one (``source_status``) — so a thread cannot be openable by

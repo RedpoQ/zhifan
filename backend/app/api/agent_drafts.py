@@ -1,11 +1,11 @@
 """Provider request → draft mapping for the Agent API.
 
 Extracted from ``app.api.agent`` so that module stays under its file-size
-ceiling (G11). Pure translation: no store, no service call, no error mapping.
+ceiling. Pure translation: no store, no service call, no error mapping.
 
 ``request`` is annotated ``Any`` on purpose. Its real type is ``ProviderRequest``,
 a wire model owned by ``app.api.agent``; importing it here would make this module
-depend back on the one it was split out of, and the architecture gate (G7) treats
+depend back on the one it was split out of, and the architecture gate treats
 that direction as the wrong shape. The caller passes a ``ProviderRequest``.
 """
 

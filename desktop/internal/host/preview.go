@@ -11,9 +11,9 @@ import (
 // ## Why the preview page is a preview, not a tab
 //
 // A generated explainer document is written by the app from user content, so it is
-// someone else's page whatever URL it loads from. `docs/MYGO_HOST_CONTRACT.md` §4
-// N12 says the migration must not end up with a renderer-to-target execution
-// surface, and the way a web engine offers one is a page that can call the shell.
+// someone else's page whatever URL it loads from. The migration must not end up
+// with a renderer-to-target execution surface, and the way a web engine offers one
+// is a page that can call the shell.
 // So an in-app preview is created with [mygo.PageOptions].Untrusted, which MyGo
 // documents as making a page "someone else's, whatever its URL": it calls no Go
 // method, bound or MyGo's own, hears no broadcast, opens no window, downloads
@@ -117,8 +117,8 @@ func LoadPreviewDocument(window *mygo.Window, document string) error {
 // its first frame.
 //
 // It is the in-app half of the preview capability: the browser hand-off in
-// `internal/preview` is the product path (`docs/MYGO_HOST_CONTRACT.md` §3.2 B9),
-// this is how the same validated bytes are shown when the app itself is the viewer.
+// `internal/preview` is the product path, and this is how the same validated bytes
+// are shown when the app itself is the viewer.
 // Whichever a caller picks, the bytes come from `preview.Write`, so the CSP and the
 // allow-list apply in both.
 func OpenPreview(p PreviewWindow, document string) (*mygo.Window, error) {

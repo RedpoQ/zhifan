@@ -24,12 +24,12 @@ import { cn } from '@/lib/utils'
 /**
  * 右侧全局 Agent 面板。
  *
- * 边界（`DESKTOP_V1_CONTRACTS.md` §4：`components/agent/**` 归 W2）：
+ * 边界（`components/agent/**` 归 agent 面板）：
  * - 这里是**壳层的抽屉与就绪判定**，不是第二套 Agent 领域 UI；
  * - 就绪判定读两份只读事实：`/api/desktop/config/status`（有没有 Key）与
  *   `/api/agent/capability`（runtime / profile / 凭证三元状态）。这两份事实的读取
- *   归 `lib/use-model-readiness.ts`：面板与线程页、工作区标签**共享同一次读取**
- *   （#1227），面板只保留自己的展示语义——任何一份读不到就说「无法读取模型配置」，
+ *   归 `lib/use-model-readiness.ts`：面板与线程页、工作区标签**共享同一次读取**，
+ *   面板只保留自己的展示语义——任何一份读不到就说「无法读取模型配置」，
  *   装配中的退避重读也由那个模块统一负责。就绪不等于“有 Key”：运行时未装配时只
  *   显示空状态与原因，不渲染可发送的输入框；
  * - 就绪时复用既有 client（`lib/clients/agent`）与 `AgentRunTracker` 轮询，
@@ -37,7 +37,7 @@ import { cn } from '@/lib/utils'
  * - 一次只跟踪一个 run：运行中不给第二次发送留出"静默丢 run"的路径；
  *   用户关闭面板时停轮询、丢弃在途 `createRun` 结果；导航或渲染崩溃卸载时保留跟踪。
  *
- * 布局（C1 外壳切片）：
+ * 布局：
  * - 开合与宽度是**外壳布局偏好**（`lib/chrome/layout-preferences.ts`），跨模块、
  *   刷新后一致；关闭后中央内容顶栏右端保留同一入口（`AgentToggle`）；
  * - 面板宽度由壳层的 px 模型决定（`lib/chrome/shell-layout.ts`）：本组件只拿
@@ -49,7 +49,7 @@ import { cn } from '@/lib/utils'
 
 /**
  * 就绪判定的**所有者不在本文件**：`lib/agent-status.ts`。面板、设置页与线程页
- * 都是它的订阅者，三处各自重算就会在同一条服务端事实上给出不同结论（D-30）。
+ * 都是它的订阅者，三处各自重算就会在同一条服务端事实上给出不同结论。
  * 这里只保留本组件自己的两个本地态（还在读 / 读不到）。
  */
 type AgentPanelReadiness = { status: 'loading' } | { status: 'error'; message: string } | AgentReadiness
@@ -57,7 +57,7 @@ type Readiness = AgentPanelReadiness | { status: 'explainer-model-unavailable'; 
 
 /**
  * 未就绪/错误状态共用的容器：面板高度由外壳决定，内容超出时只在这里滚，
- * 不会把标题行挤出可视区或顶到 `h-dvh` 之外（F8）。
+ * 不会把标题行挤出可视区或顶到 `h-dvh` 之外。
  * `stateLabel` 省略时，标题本身就是状态句（`no-runtime` 用一个状态 + 一句原因）。
  */
 function AgentStateArea({
@@ -275,7 +275,7 @@ function AgentPanel({
         {/* 点名「是谁缺凭据」：用户刚给另一个服务商填完密钥时，泛指的文案会被
             读成「刚填的那条没生效」。有可切换目标时就地给出那一步。
             不传 `onSwitched`：`setAgentActiveProvider` 自己已经发了配置变更通知，
-            共享状态会跟着重读；再给一个刷新回调就是同一份事实连读两轮（#1227）。 */}
+            共享状态会跟着重读；再给一个刷新回调就是同一份事实连读两轮。 */}
         <ProviderSwitchHint capability={facts.capability} />
       </AgentStateArea>
     )
@@ -321,7 +321,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
     prevFocusSeqRef.current = focusSeq
   }, [agentOpen, focusSeq])
 
-  // 线程绑定跟随路由（D-32）：离开或切到别的线程时立刻解绑，否则面板会把上一页
+  // 线程绑定跟随路由：离开或切到别的线程时立刻解绑，否则面板会把上一页
   // 的线程当成发送上下文，`remember()` 也会把旧线程写回会话记忆。解绑是幂等的，
   // 所以重复渲染与 StrictMode 都不会把正在用的绑定清掉。
   //
@@ -410,7 +410,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
             <CoachPanelHeader threadId={threadId} promptsAvailable={composerReady} />
             {/*
               图解入口不放在消息流里：已保存的工件不依赖模型可用，运行时缺失时
-              也要能从右栏定位到中央（DEF-07：不需要模型的能力不应随模型不可用而消失）。
+              也要能从右栏定位到中央（不需要模型的能力不应随模型不可用而消失）。
             */}
             <AgentArtifactAnchors />
             <AgentPanel focusToken={focusToken} threadId={threadId} onReadinessChange={handleReadinessChange} />

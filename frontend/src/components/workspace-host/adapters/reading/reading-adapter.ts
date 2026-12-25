@@ -1,7 +1,7 @@
 /**
  * 阅读视图的 ViewAdapter。
  *
- * 职责（W3-05）：
+ * 职责：
  * - 经 `lib/api.ts` 的 `getLearningUnitReading` 取数（不新增 fetch/invoke 站点）；
  * - 持有可恢复状态：定位到的 chunk（引用跳转）与滚动位置；
  * - 通过 `readContext()` 报告真实 revision，供 ContextEnvelope 冻结目标。

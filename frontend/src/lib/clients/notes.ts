@@ -1,11 +1,11 @@
 /**
  * 笔记 HTTP client（正文、组织、搜索）。
  *
- * 边界（`docs/ARCHITECTURE_CONTRACT.md` §2.2）：页面与组件不直接 `fetch`/`invoke`，
+ * 边界：页面与组件不直接 `fetch`/`invoke`，
  * 只经 `lib/transport.ts` 的 `getTransport()` 发请求。本文件是 notes 领域的 client，
- * 不改 `lib/api.ts`（W0 持有）——集成时由 W0 决定是否在 facade 上转出。
+ * 不改 `lib/api.ts`——集成时由宿主决定是否在 facade 上转出。
  *
- * 契约（DESKTOP_V1_CONTRACTS §1.3，plan §5.4）：
+ * 契约：
  * - 写入正文必须带 `idempotencyKey`：重放同一请求得到 `already_applied`，不会新增
  *   revision；`expectedRevision` 不匹配时后端返回 409 `REVISION_CONFLICT`，这里把它
  *   转成带 `code` 与 `details.currentRevision` 的错误，**不**自动重试、不静默覆盖；
@@ -33,7 +33,7 @@ export type NoteExternalSourceWriteResult = {
 }
 
 /**
- * 「这一条笔记的原文在哪」的派生状态（#1186）。
+ * 「这一条笔记的原文在哪」的派生状态。
  *
  * 只有 `ready` 能回跳；其余都是「锚点还在，但那个位置读不到了」，各自给出原因，
  * 不用当前版本顶替。判定归后端（`note_source_anchor`），这里只带类型。
@@ -90,7 +90,7 @@ export type NoteRecord = {
   studyThread?: NoteStudyThreadRef | null
 }
 
-/** `WriteResult` 的笔记切片（actionId 属 W1 的 action log，尚未提供）。 */
+/** `WriteResult` 的笔记切片（actionId 属 action log，尚未提供）。 */
 export type NoteWriteResult = {
   status: 'applied' | 'already_applied'
   resourceIds: string[]
@@ -243,7 +243,7 @@ export type UpdateNoteInput = {
 }
 
 /**
- * 「把这一段原文摘录成笔记」的请求（#1186）。
+ * 「把这一段原文摘录成笔记」的请求。
  *
  * `selection` 只带定位字段：服务端用既有的选段核对把文本与修订重验一遍，客户端
  * 说什么不算。`bodyMarkdown` 省略时正文就是选中的原文；标题由笔记域派生。
@@ -263,7 +263,7 @@ export type CreateNoteExcerptInput = {
 }
 
 /**
- * 「保存为笔记」单条命令的请求体（#1184）。
+ * 「保存为笔记」单条命令的请求体。
  *
  * 后端在同一个事务内写外部学习记录、写用户确认的笔记并建立来源关联；
  * 同一个 `idempotencyKey` 重放返回同一组事实，任一步失败整体回滚。
@@ -390,7 +390,7 @@ export async function createNote(input: CreateNoteInput): Promise<NoteWriteResul
   })
 }
 
-/** 「摘录到笔记」：一段已核对的原文变成一条带来源锚点的笔记（#1186）。 */
+/** 「摘录到笔记」：一段已核对的原文变成一条带来源锚点的笔记。 */
 export async function createNoteExcerpt(
   input: CreateNoteExcerptInput,
 ): Promise<NoteWriteResult> {
@@ -405,7 +405,7 @@ export async function createNoteExcerpt(
   })
 }
 
-/** 「保存为笔记」：一条命令同时写原文记录、写笔记并关联（#1184）。 */
+/** 「保存为笔记」：一条命令同时写原文记录、写笔记并关联。 */
 export async function saveNoteWithExternalRecord(
   input: SaveNoteWithExternalRecordInput,
 ): Promise<SaveNoteWithExternalRecordResult> {
@@ -519,7 +519,7 @@ export async function setNoteTags(noteId: string, tagIds: string[]): Promise<Not
 // Goal links
 // ---------------------------------------------------------------------------
 
-/** 覆盖式设置目标关联；多个目标共享同一份正文（A16）。 */
+/** 覆盖式设置目标关联；多个目标共享同一份正文。 */
 export async function setNoteGoals(noteId: string, goalIds: string[]): Promise<NoteRecord> {
   return request<NoteRecord>({
     method: 'PUT',

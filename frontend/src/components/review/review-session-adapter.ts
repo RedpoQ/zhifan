@@ -1,8 +1,8 @@
 /**
- * `review` 内容的 ViewAdapter（W6-02/W6-04）。
+ * `review` 内容的 ViewAdapter。
  *
  * 单独成文件：`ReviewView.tsx` 只导出 React 组件，避免 Fast Refresh 把 adapter
- * 工厂当成组件边界。宿主注册在 `components/workspace-host/registry.ts`（W0/W3），
+ * 工厂当成组件边界。宿主注册在 `components/workspace-host/registry.ts`，
  * 本文件不注册任何东西。
  *
  * 生命周期细则：
@@ -10,10 +10,10 @@
  *   的响应**不会**写入快照；
  * - `serializeState()` 只序列化可 JSON 化的本地状态（会话 ID、选中题目、草稿），
  *   不把服务端会话复制一份进工作区快照；
- * - `readContext()` 在有会话时带上当前 `revision`，供 W3 组装
+ * - `readContext()` 在有会话时带上当前 `revision`，供宿主组装
  *   `ContextEnvelope.target.expectedRevision`。
  *
- * 写路径（#120）：状态转换与写入仍只由 `review_session_service` 决定，这里只把
+ * 写路径：状态转换与写入仍只由 `review_session_service` 决定，这里只把
  * 已有端点接到工作区，并按服务端返回的会话更新视图。写入状态与读取状态分开：
  * 一次失败的写入不该把已经读到的会话替换成整页错误。
  */

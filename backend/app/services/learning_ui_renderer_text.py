@@ -2,7 +2,7 @@
 
 Why this module is separate from :mod:`app.services.learning_ui_renderer`: the
 renderer module owns the four-renderer identity, selection and restore model and
-sits at the G11 ceiling, while the text fallback is a leaf that only talks to
+sits at the file-size ceiling, while the text fallback is a leaf that only talks to
 :mod:`app.services.explainer_fallback`. Splitting it keeps both modules under
 the ceiling without dropping a check.
 

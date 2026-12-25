@@ -11,8 +11,8 @@ from app.storage import connection as storage_connection
 
 #: The largest number of chunks one query may ask for. The tool schema
 #: (``document.search``) declares this as its ``maximum`` and the agent gate
-#: refuses a larger ``topK`` instead of answering with a quietly clamped set
-#: (#479); the clamp below stays for callers that do not come through the gate.
+#: refuses a larger ``topK`` instead of answering with a quietly clamped set;
+#: the clamp below stays for callers that do not come through the gate.
 MAX_TOP_K = 20
 
 
@@ -50,7 +50,7 @@ FUZZY_LIKE_CHARS = 2
 A query that is one CJK run of at most ``FUZZY_WINDOW_CHARS`` characters has no
 window shorter than itself, so its MATCH expression carries the whole phrase and
 nothing else: ``怎么复习`` missed every chunk that merely said ``复习``, while the
-two-character ``复习`` found them (#768). Such a query falls back to the substring
+two-character ``复习`` found them. Such a query falls back to the substring
 path the way a query below ``MIN_MATCH_CHARS`` already does, and that path scans
 the run plus its two-character windows — FTS5's trigram tokenizer indexes nothing
 below three characters, so a shorter term can only be scanned literally.
@@ -220,7 +220,7 @@ def search_chunks(
     窗口」的 OR 表达式：整句短语保证复现原句的 chunk 排在最前，四字窗口让一个词能在
     连续汉字串里命中，也让一句自然语言问题不必原样出现。
 
-    chunks_fts 用 FTS5 的 trigram 分词器（m0759），三个字符以下它索引不到任何东西，
+    chunks_fts 用 FTS5 的 trigram 分词器，三个字符以下它索引不到任何东西，
     所以短查询（「复习」「AI」这类最常见的词）走 `content LIKE` 全表扫描，与
     `note_service.search_notes` 的 `mode` 分流同一个约定。三个或四个汉字的查询没有
     比自己更短的四字窗口可退化，也走这条路（见 `FUZZY_LIKE_CHARS`）。扫描路径没有 bm25，

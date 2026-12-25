@@ -5,7 +5,7 @@ import type {
 } from '@/lib/clients/study-threads'
 
 /**
- * Upper bound of a 1-hop view (#1191): 8–12 nodes, and the focus node counts
+ * Upper bound of a 1-hop view: 8–12 nodes, and the focus node counts
  * towards it. Expanding raises the budget by one limit instead of drawing the
  * whole graph again.
  */

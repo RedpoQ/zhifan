@@ -35,7 +35,7 @@ class FsrsCardError(ValueError):
 class ReviewTarget:
     """What one card schedules: an Objective version first, a LearningUnit second.
 
-    This is the single identity rule of Issue #289. Callers compare targets with
+    This is the single identity rule. Callers compare targets with
     :meth:`matches` instead of re-deriving ``learning_unit_id`` precedence, so the
     queue, the due read and the write guard cannot disagree about a card.
     """
@@ -218,8 +218,9 @@ def record_rating_in_connection(
         raise FsrsCardError("rating must be an integer from 1 (Again) through 4 (Easy)")
     reviewed = _utc(now)
     reviewed_text = _text(reviewed)
-    # An id merged away by 0577 names the card that inherited it: the write belongs
-    # to that card, not to a history row under a retired name.
+    # An id merged away by an earlier migration names the card that inherited
+    # it: the write belongs to that card, not to a history row under a retired
+    # name.
     card_id = fsrs_repository.resolve_card_id(conn, card_id)
     card = fsrs_repository.get_card(conn, card_id)
     if card is None:

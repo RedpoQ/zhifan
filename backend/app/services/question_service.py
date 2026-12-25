@@ -92,8 +92,8 @@ def _has_dangling_pronoun(text: str) -> bool:
 class GeneratedQuestion:
     """One Question the caller may persist; nothing here writes a row.
 
-    ``learning_unit_id`` is NULL for a material-free Objective instrument (#286)
-    and for a practice pack that practises an Objective version (#718). Both
+    ``learning_unit_id`` is NULL for a material-free Objective instrument
+    and for a practice pack that practises an Objective version. Both
     cases are legal in storage, so the annotation follows the column.
     """
 
@@ -175,7 +175,7 @@ class QuestionGenerationResult:
     llm_status: str | None = None
     #: The model path's own reason, when it produced one: it names the failure
     #: (truncated reply, unparseable reply, provider error) without prompt text,
-    #: so the API can say more than "it failed" (#522).
+    #: so the API can say more than "it failed".
     llm_failure: str | None = None
 
 
@@ -650,7 +650,7 @@ def _try_generate_questions_with_llm(
     # No session id: these questions belong to a learning unit, not to a
     # conversation -- one unit can be practised from several threads, so tying the
     # upstream session to it would merge them. The client keeps
-    # ``provider_headers``' process-wide id (#520).
+    # ``provider_headers``' process-wide id.
     client = llm_client if llm_client is not None else model_access.require_client()[0]
     result = generate_question_candidates_with_llm(
         learning_unit_id=learning_unit_id,

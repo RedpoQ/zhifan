@@ -1,6 +1,6 @@
 """Bounded, read-only learning-state projection for the global coach scope.
 
-Extracted from ``learning_state_projection`` so that module keeps its G11 file-size
+Extracted from ``learning_state_projection`` so that module keeps its file-size
 budget. It **projects** facts owned by existing readers and never decides any of
 them, never writes a row, and reuses the same budgets/bounding helpers as the
 scoped snapshot.

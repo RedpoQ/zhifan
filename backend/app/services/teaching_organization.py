@@ -3,7 +3,7 @@
 Import only produces readable material. A TeachingGroup (an existing
 ``learning_units`` row) is produced by an **explicit** action, and it must be
 explainable: which part of the document it covers, and which part is still
-unorganized (Issue #287).
+unorganized.
 
 Ownership:
 

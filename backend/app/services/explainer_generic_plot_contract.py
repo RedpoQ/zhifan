@@ -1,4 +1,4 @@
-"""Relation and vector scene contracts for the generic explainer (#132, #886)."""
+"""Relation and vector scene contracts for the generic explainer."""
 
 from __future__ import annotations
 

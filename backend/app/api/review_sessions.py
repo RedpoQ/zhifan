@@ -1,11 +1,11 @@
 """Thin API for review sessions, follow-up checks and the legacy projection.
 
 This layer only validates the request shape, calls the application layer and
-maps errors. It never imports ``app.storage`` (gate G10), never holds a
+maps errors. It never imports ``app.storage``, never holds a
 transaction and never writes SQL. The database path comes from
 ``review_session_service.default_db_path()``.
 
-Router registration in ``app/api/router.py`` belongs to W0, so this module is not
+Router registration in ``app/api/router.py`` comes later, so this module is not
 reachable through ``app.main:app`` yet; tests mount it on a local app.
 
 Shape notes:
@@ -320,7 +320,7 @@ def list_schedules(
 def today_checks(
     limit: int = Query(default=schedule_projection.DEFAULT_LIMIT, ge=1, le=200)
 ):
-    """The manual check schedules the today desk shows (#119).
+    """The manual check schedules the today desk shows.
 
     A projection, not a second queue: the rows, their state and their dates stay
     ``review_schedules``. The desk asks here instead of deciding due / not-yet /

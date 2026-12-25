@@ -3,7 +3,7 @@ import { createContext, useContext } from 'react'
 import type { StudyThreadEntryExtras } from '@/lib/clients/study-threads'
 
 /**
- * The facts a workbench fills in after its first screen is readable (#1226).
+ * The facts a workbench fills in after its first screen is readable.
  *
  * `pending` means the auxiliary read is still in flight. A pane that reads one of
  * these facts must wait for it rather than issuing its own request: the answer is

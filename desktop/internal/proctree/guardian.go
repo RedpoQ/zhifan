@@ -9,8 +9,8 @@ import (
 // guardian is the platform's containment for one tree: a Windows Job Object or a
 // POSIX process group the root leads.
 //
-// It is an interface rather than a build-tagged struct so the fail-closed rule of
-// A9 ("a tree that cannot be contained must not run") is one code path in
+// It is an interface rather than a build-tagged struct so the fail-closed rule
+// ("a tree that cannot be contained must not run") is one code path in
 // proctree.go that both platforms exercise, and so a test can make the platform
 // refuse on any machine. The implementation is never chosen at run time: exactly
 // one guardian type is compiled per platform.
@@ -45,7 +45,7 @@ type guardian interface {
 //
 // It is a variable, not a direct call, so a test can make the platform refuse on
 // a machine where it never refuses: the rule that a tree which cannot be
-// contained must not run (A9) is enforced once, in Start, and that one branch has
+// contained must not run is enforced once, in Start, and that one branch has
 // to be reachable by a test on the machine that runs the suite.
 var newGuardian = platformGuardian
 

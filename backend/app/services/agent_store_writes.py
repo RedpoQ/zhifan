@@ -1,14 +1,14 @@
 """Row values and the run rows of the SQLite agent store.
 
 Split out of ``app/services/agent_store_sqlite.py`` so that file stays inside its
-registered size ceiling (gate G11). The split follows the same ownership the
+registered size ceiling. The split follows the same ownership the
 store states for itself: the store keeps the **transaction boundaries** (one
 ``BEGIN IMMEDIATE`` per write, commit only after every row of that write is in
 place) and the translation of a failure into the port's error types; these
 functions keep *how* a row is written and how a stored value converts back.
 
 Why the run write lives here at all: a run is inserted together with the check
-that refuses a repeated delivery (#399). Keeping the check next to the row it
+that refuses a repeated delivery. Keeping the check next to the row it
 guards is what makes "read the receipt and insert" one expression the store can
 hold in one transaction instead of two reads taken at different moments.
 """

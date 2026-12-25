@@ -1,4 +1,4 @@
-"""Slice 0A boundaries: historical facts are readable, execution is current-only.
+"""Historical facts are readable, execution is current-only.
 
 Snapshots are bounded instrument context, not document version retention.
 No learner-state interpretation belongs in this module.
@@ -7,7 +7,7 @@ The one status rule that does live here is ownership of *operational
 projections*: which rows a current view may see. Those queries filter on the
 shared ``learning_units.status`` constant — they do not invent a vocabulary and
 do not decide anything the domain services have not already decided. They sit
-here because ``repositories.py`` is at its file-size ceiling (G11), and the
+here because ``repositories.py`` is at its file-size ceiling, and the
 import direction (repositories → history) is the permitted one within storage.
 """
 from __future__ import annotations

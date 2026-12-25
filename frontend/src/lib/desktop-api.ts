@@ -1,9 +1,9 @@
 /**
  * The desktop shell adapter: the only seam between the page and the host.
  *
- * This is the only module allowed to reach the desktop shell (architecture gate
- * G9). It owns desktop-mode detection, the command wrappers that keep their
- * historical names, and the browser fallbacks (contract B11). The transport below
+ * This is the only module allowed to reach the desktop shell.
+ * It owns desktop-mode detection, the command wrappers that keep their
+ * historical names, and the browser fallbacks. The transport below
  * them is `./desktop-client`, the client generated from the Go host's bindings: it
  * maps each command name to its `Desktop.<Method>` binding and normalizes a
  * failure into a coded or messaged error. Swapping the host changes that module,
@@ -102,7 +102,7 @@ export function cancelIpc(id: string): Promise<void> {
 /**
  * Set the native window title (desktop only).
  *
- * The shell call lives in `desktop-client` (gate G9); a browser build returns
+ * The shell call lives in `desktop-client`; a browser build returns
  * without touching anything.
  */
 export async function setWindowTitle(title: string): Promise<void> {
@@ -174,13 +174,12 @@ export async function clearDiagnosticLogs(): Promise<number> {
  * Record the static `frontend.workspace_visible` diagnostic event.
  *
  * Callers use `lib/workspace-visible` (`recordWorkspaceVisibleOnce`), which fires it
- * from the desktop workspace frame's first commit (#493): the event means "the shell
+ * from the desktop workspace frame's first commit: the event means "the shell
  * frame rendered its first frame", not "the data is settled" and not "the backend is
  * ready" — a warm start can have the backend ready before that first frame.
  *
  * Read-only and fail-open: it carries no payload (no timing, no path, no user
- * data), and a missing shell in a browser build is not an error. See
- * `docs/DIAGNOSTIC_LOGS.md` §7.
+ * data), and a missing shell in a browser build is not an error.
  */
 export async function recordWorkspaceVisible(): Promise<void> {
   if (!isDesktopMode()) return
@@ -189,7 +188,7 @@ export async function recordWorkspaceVisible(): Promise<void> {
 
 /**
  * Record the static `frontend.settled` diagnostic event once the first screen's
- * data batch has settled (#272).
+ * data batch has settled.
  *
  * `frontend.workspace_visible` marks the shell; this marks the first screen's
  * data actually being on screen. Read-only and fail-open: the payload is a
@@ -197,7 +196,7 @@ export async function recordWorkspaceVisible(): Promise<void> {
  *
  * `ok=false` is still a settled state (`requests=0` means the desktop shell
  * never reported ready), so a failed start lands in the metric instead of
- * silently missing from it. See `docs/DIAGNOSTIC_LOGS.md` §7.
+ * silently missing from it.
  */
 export async function recordFrontendSettled(outcome: {
   ok: boolean
@@ -312,7 +311,7 @@ export async function openGeneratedHtmlPreview(html: string): Promise<GeneratedH
  * Process-health probe. It is not a business request: `/health` is outside the
  * `/api/` namespace owned by Transport, so the browser fallback keeps its direct
  * fetch. In desktop mode the shell command handles it; the `port` argument is
- * accepted and ignored there (the desktop path speaks IPC, not TCP — contract D2).
+ * accepted and ignored there (the desktop path speaks IPC, not TCP).
  */
 export async function checkBackendHealth(port: number = 8010): Promise<boolean> {
   if (isDesktopMode() && !usesDevBackend) {

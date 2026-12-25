@@ -18,7 +18,7 @@ type RecallRequest = { answer: string; action: 'answer' | 'skip' }
 
 /**
  * 本页「原始回答」的提交状态。四个相位互斥，所以「已提交」不可能还在存，
- * 「保存失败」也不可能同时带着成功记录（#578 R-11）。
+ * 「保存失败」也不可能同时带着成功记录。
  */
 type RecallSubmission =
   | { phase: 'idle' }
@@ -101,7 +101,7 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai, dueRe
    * 提交（或重试）本次原始回答。
    *
    * 同一次意图只有一个幂等键、一个在飞请求：双击 / 重试按钮连点都 Join 同一个
-   * promise，不会在后端记出第二条 Attempt（D-31）。
+   * promise，不会在后端记出第二条 Attempt。
    */
   function submit(action: 'answer' | 'skip'): Promise<void> {
     const running = submitInFlight.current

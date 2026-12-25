@@ -51,7 +51,7 @@ ReviewMaterialState = Literal["current", "retained_same_content"]
 REQUIRED_CROSS_DAY_PASSES = 1
 MIN_RELEASE_DELAY = timedelta(days=1)
 DAILY_REVIEW_LIMIT = 5
-# Issue #218 defines a three-minute context-switch review window per unit.
+# Three-minute context-switch review window per unit.
 REVIEW_WINDOW = timedelta(minutes=3)
 
 
@@ -93,7 +93,7 @@ class DueReview:
     """One queued card and the review target it schedules.
 
     ``unit_title`` is the display title of the target: the LearningUnit title, or
-    the exact Objective version's ``action_text``. ``coverage`` is #286's Warranted
+    the exact Objective version's ``action_text``. ``coverage`` is the Warranted
     Claim Profile for an Objective target, passed through verbatim, and ``None`` for
     a Unit target (that family makes no coverage claim to present).
     """
@@ -325,7 +325,7 @@ def record_answer_for_release_in_connection(
     unit_id = question["learning_unit_id"]
     if unit_id is None:
         # Release stays unit-derived, so a Question that names no Unit schedules
-        # the Objective version's own practice card and nothing else (#288).
+        # the Objective version's own practice card and nothing else.
         if question["objective_version_id"] is not None:
             _schedule_practice(
                 conn, str(question["objective_version_id"]), attempt_id, result,
@@ -344,7 +344,7 @@ def record_objective_practice_in_connection(
     hint_used: bool,
     replayed: bool,
 ) -> None:
-    """Schedule one practice Attempt on an Objective version's own card (#718).
+    """Schedule one practice Attempt on an Objective version's own card.
 
     Why this entry exists: :func:`record_answer_for_release_in_connection`
     resolves the card from the Question (a Unit, else the version the Question
@@ -352,7 +352,7 @@ def record_objective_practice_in_connection(
     Question that names neither — it practises the thread's target without
     claiming to be that version's sealed Instrument — so the submission states
     the version instead, and this function schedules it under the same identity
-    and rating rules as every other practice path (#577, #393).
+    and rating rules as every other practice path.
 
     An Attempt that no Question binds to the scope is not in the scope's timeline,
     so :func:`_starts_scope_window` treats it as opening its own window; the
@@ -384,12 +384,12 @@ def _rate_answered_card(
     hint_used: bool,
     occurred_at: datetime,
 ) -> None:
-    """Rate the card this Attempt answered, under #289's one identity rule.
+    """Rate the card this Attempt answered, under the one identity rule.
 
     The card's :class:`~fsrs_card_service.ReviewTarget` decides whether the Question
     belongs to it, so this write guard and :func:`review_card_eligible_in_connection`
     cannot disagree about a pair. A Unit target also has to be visible; an Objective
-    target makes no visibility claim, because release stays unit-derived (#286).
+    target makes no visibility claim, because release stays unit-derived.
     """
     card = fsrs_repository.get_card(conn, card_id)
     if card is None:
@@ -444,7 +444,7 @@ def _starts_scope_window(
     """Whether this Attempt opens a new review window for its scope.
 
     An Attempt whose Question names neither a Unit nor a version for this scope
-    (the Objective practice pack, #718) is not on this timeline at all, so it has
+    (the Objective practice pack) is not on this timeline at all, so it has
     no neighbours to share a window with: it opens one of its own rather than
     borrowing another Attempt's.
     """
@@ -461,7 +461,7 @@ def practice_rating(result: str, hint_used: bool) -> int:
     A used hint raises the cost of the same result but never turns a correct
     answer into a failure: wrong is Again, hinted or partial is Hard, an
     independent correct answer is Good. Every practice path calls this rule
-    instead of restating the mapping (#393).
+    instead of restating the mapping.
     """
     if result == "wrong":
         return 1  # Again
@@ -473,7 +473,7 @@ def practice_rating(result: str, hint_used: bool) -> int:
 def practice_card_id(
     *, learning_unit_id: str | None = None, objective_version_id: str | None = None
 ) -> str:
-    """The stable card id of one practice target; the one identity rule (#577).
+    """The stable card id of one practice target; the one identity rule.
 
     A Unit target keeps its historical ``release:{unit}`` form and an Objective
     target names the exact sealed version, so the two never collide, an old card
@@ -500,7 +500,7 @@ def _schedule_practice(
 
     The card id comes from :func:`practice_card_id`, so this module is the only
     place that spells one: a practice pack answering the same Question writes the
-    same card the standard answer path does (#577).
+    same card the standard answer path does.
     """
     objective = scope == "objective"
     card_id = practice_card_id(
@@ -529,7 +529,7 @@ def _schedule_practice(
 def _review_priority(projection: _UnitProjection) -> int:
     """Rank a Unit target inside the daily queue; every returned rank stays queued.
 
-    A released Unit is no longer dropped for good (#760): it is reviewed last and
+    A released Unit is no longer dropped for good: it is reviewed last and
     keeps returning on the due date FSRS schedules, so the memory curve can run
     past the first cross-day pass instead of stopping there.
     """
@@ -550,7 +550,7 @@ def _review_priority(projection: _UnitProjection) -> int:
 def _target_coverage(
     conn: sqlite3.Connection, target: fsrs_card_service.ReviewTarget
 ) -> dict[str, Any] | None:
-    """#286's conclusion for an Objective target, read-only and verbatim.
+    """The coverage conclusion for an Objective target, read-only and verbatim.
 
     This module never derives coverageStatus, staleness or a pass claim: it asks
     ``evidence_aggregation_service`` and hands the result on unchanged, so a
@@ -582,7 +582,7 @@ def _target_priority(
 
     Unit targets keep the release-derived ranking. Objective targets have no
     release state of their own (release stays unit-derived), so they rank on
-    #286's conclusion only: anything not currently ``observed`` is presented
+    the coverage conclusion only: anything not currently ``observed`` is presented
     before targets that already have a current observation. ``unknown`` — which is
     how a stale material set reports itself — is never treated as satisfied.
     """

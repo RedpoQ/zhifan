@@ -2,14 +2,14 @@
  * Agent 会话（草稿 / 对话 / 当前 run / 在途 createRun / 保存笔记）的唯一所有者。
  *
  * 为什么它不在组件里：`AgentDock` 只在工作台布局里挂载，进入设置页会被**卸载**
- * （S1 R2 的硬要求：不是 CSS 隐藏）。若草稿与 run 跟踪仍留在组件内，卸载就等于
+ * （硬要求：不是 CSS 隐藏）。若草稿与 run 跟踪仍留在组件内，卸载就等于
  * 用户失去这次调用。所以所有权上提到这里，`AgentDock` 只是订阅者 + 渲染者。
  *
  * | 状态 | 所有者 | 面板卸载时 | 刷新后 |
  * | --- | --- | --- | --- |
  * | 输入草稿 | 本 store 的草稿单元 | 保留 | **不保留**（既有契约：仅本次工作台会话） |
- * | 当前 run 的轮询 | `AgentRunTracker` | 导航卸载继续，关闭面板停止（W-1） | 恢复：活动 run 继续跟踪，终态 run 显示真实终态 |
- * | 在途 `POST /agent/runs` | AbortController | 导航不中止，关闭面板中止（W-1） | 无从恢复，显示实际终态 |
+ * | 当前 run 的轮询 | `AgentRunTracker` | 导航卸载继续，关闭面板停止 | 恢复：活动 run 继续跟踪，终态 run 显示真实终态 |
+ * | 在途 `POST /agent/runs` | AbortController | 导航不中止，关闭面板中止 | 无从恢复，显示实际终态 |
  * | 对话（conversationId + 消息） | **SQLite `messages` 表** | 不变 | 经 `GET /conversations/{id}/messages` 恢复 |
  *
  * 会话记忆（`localStorage['zhifan.agent-session']`）只存「上次在看哪个对话/哪个
@@ -165,7 +165,7 @@ export type AgentContextSelection = {
   documentId: string | null
   learningUnitId: string | null
   studyThreadId?: string | null
-  /** The one reading selection confirmed in the workspace preview (#831). */
+  /** The one reading selection confirmed in the workspace preview. */
   selection?: ReadingSelectionRequest | null
   /** 今天默认的全局学习导航范围：不绑定线程、目标或资料。 */
   scope?: 'global'
@@ -193,7 +193,7 @@ export type AskDraftStepInput = {
 }
 
 /**
- * 草稿局部提示的隔离运行快照（V4 A12）。
+ * 草稿局部提示的隔离运行快照。
  *
  * 它与面板当前对话/run **分开**：不写 `conversationId` / `messages` / `sending` /
  * `error` / `activeReviewBasis`，也不进恢复记忆。服务端为提示新建一条干净对话，
@@ -349,7 +349,7 @@ export type AgentContextState = {
  *
  * 旧形状是 `savedNoteId` + `linkPending` + `error` 三个散字段：笔记一写入就把
  * `savedNoteId` 写上，于是「关联失败」与「已保存」共用一个状态，按钮文案说
- * 「重试关联目标」却被同一条 id 禁用了（D-04）。现在只有「笔记已建且目标已关联」
+ * 「重试关联目标」却被同一条 id 禁用了。现在只有「笔记已建且目标已关联」
  * 才叫 `saved`；`link_pending` / `conflict` / `failed` 各自带着自己的说明，
  * 并且都可以再点一次。
  */
@@ -375,7 +375,7 @@ export type AgentNoteDraft = {
 export type AgentSessionSnapshot = {
   /** 在途 `POST /agent/runs`。 */
   sending: boolean
-  /** 当前 run 的最近一次快照；没有 run（或已按 W-1 丢弃）时为 `null`。 */
+  /** 当前 run 的最近一次快照；没有 run（或已丢弃）时为 `null`。 */
   run: RunTrackerSnapshot | null
   /** 用户可见的运行错误（已翻译成中文）；中止引起的错误不显示。 */
   error: string | null
@@ -426,7 +426,7 @@ export type ToolActionFeedback = {
 }
 
 /**
- * 面板为什么被卸载。只有 `'panel-closed'` 走 W-1（停止跟踪 + 丢弃在途结果）；
+ * 面板为什么被卸载。只有 `'panel-closed'` 停止跟踪并丢弃在途结果；
  * `'navigation'` 是外层切到设置页，`'crash'` 是面板仍打开时渲染失败，二者都保留跟踪。
  */
 export type AgentDetachReason = 'panel-closed' | 'navigation' | 'crash'
@@ -467,7 +467,7 @@ export type AgentSessionStore = {
   /** 基于已保存作答记录手动请求教练点评，并返回带结构化错误分类的启动回执。 */
   startCoachReview(input: RequestCoachReviewInput): Promise<CoachReviewStartResult>
   /**
-   * 真正发起「解释这一步」（#390）：忙碌前置 → 请求 → 接管新 run → 回读。
+   * 真正发起「解释这一步」：忙碌前置 → 请求 → 接管新 run → 回读。
    * 是否「已发起」只由回读投影的 `explainRunId` 给出，这里不写本地事实。
    */
   startCoachExplain(threadId: string, recommendationId: string): Promise<CoachExplainStartResult>
@@ -478,7 +478,7 @@ export type AgentSessionStore = {
   /** 用户改变学习上下文选择：重新预览（同一份解析函数，所见即所发）。 */
   setContext(selection: AgentContextSelection): Promise<void>
   /**
-   * Send one question with a confirmed reading selection (#831).
+   * Send one question with a confirmed reading selection.
    *
    * Previews the same selection through the server first (so the verified
    * fragment and stamp are what the run echoes), then sends the question once.
@@ -487,7 +487,7 @@ export type AgentSessionStore = {
    */
   askSelection(selection: ReadingSelectionRequest, input: string): Promise<AskSelectionResult>
   /**
-   * 对草稿里选中的一步请求局部提示（V4 A12）。
+   * 对草稿里选中的一步请求局部提示。
    *
    * 只把 `stepText` 和用户问题写进消息正文，**不携带**当前目标/资料/线程/
    * 笔记上下文；整份私有草稿不会自动发出。请求走一个干净对话（不带既有
@@ -514,7 +514,7 @@ export type AgentSessionStore = {
    */
   stopDraftHint(): Promise<DraftHintStopResult>
   /**
-   * Drop the pending reading selection preview (#832) without sending.
+   * Drop the pending reading selection preview without sending.
    * Called when the displayed reading, its revision, the selected position or
    * the bound Agent scope changes, so a late preview can neither restore the
    * old selection nor ride the next message. With `expected`, only that
@@ -561,7 +561,7 @@ export type AgentSessionStore = {
    *
    * 与 `releaseStudyThread` 的差别在判据方向：卸载时路由上已经没有这条线程了，
    * 所以不能拿“当前路由”当保留项；但也只能在绑定仍然属于自己时解绑——切线程时
-   * 新线程的后挂绑定不能被上一任的清理误清（D-32）。
+   * 新线程的后挂绑定不能被上一任的清理误清。
    *
    * 例外：这个线程的 run 还在跑（`sending` / 未终态）时保留绑定。绑定是它在面板
    * 重新挂回时的唯一身份——被撤掉后 `bindStudyThread` 会走「换线程」的全重置路径，
@@ -971,14 +971,14 @@ export function createAgentSessionStore(): AgentSessionStore {
   let selectionPreviewBase: AgentContextSelection | null = null
   /**
    * 丢弃代次：`detach('panel-closed')` 与 `reset()` 会 +1，之后任何在途
-   * `createRun` 的结果都不得生效（W-1：关闭面板不留下没有 owner 的 tracker）。
+   * `createRun` 的结果都不得生效（关闭面板不留下没有 owner 的 tracker）。
    */
   let generation = 0
   /** 恢复只能发生一次（StrictMode 双执行不会产生两条 tracker / 两次列表）。 */
   let recovery: Promise<void> | null = null
 
   /**
-   * 隔离提示的独立状态（V4 A12）：不进 `state`，所以换对话/切线程/关面板的
+   * 隔离提示的独立状态：不进 `state`，所以换对话/切线程/关面板的
    * `emptySnapshot()` 都不会把它抹掉；回复仍能在面板重挂载后看到。
    */
   const hintListeners = new Set<() => void>()
@@ -1144,7 +1144,7 @@ export function createAgentSessionStore(): AgentSessionStore {
   }
 
   function discard(): void {
-    // W-1：停轮询、中止在途 createRun、丢弃结果，并且不留下"看起来还在跑"的快照。
+    // 关闭面板：停轮询、中止在途 createRun、丢弃结果，并且不留下"看起来还在跑"的快照。
     generation += 1
     inFlight?.abort()
     inFlight = null
@@ -1753,7 +1753,7 @@ export function createAgentSessionStore(): AgentSessionStore {
     }
 
     // 先占位，再等钩子：钩子要做一次异步的草稿落盘 + 上下文重读，那段时间里
-    // `sending` 仍是 false 的话，第二次点击就能走进同一条发送路径（D-32）。
+    // `sending` 仍是 false 的话，第二次点击就能走进同一条发送路径。
     patch({ sending: true, error: null, activeReviewBasis: null })
     let confirmedSelection: AgentContextSelection = state.context.selection
 
@@ -1783,7 +1783,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         },
         next.signal,
       )
-      // 面板已关闭（或整仓重置）：结果一律丢弃，不创建 tracker（W-1）。
+      // 面板已关闭（或整仓重置）：结果一律丢弃，不创建 tracker。
       if (ticket !== generation) return false
       patch({ conversationId: run.conversationId, blockedRunId: null })
       const ownsSettleSelection =
@@ -2031,7 +2031,7 @@ export function createAgentSessionStore(): AgentSessionStore {
     },
 
     /**
-     * 真正发起「解释这一步」（#390）。
+     * 真正发起「解释这一步」。
      *
      * 与 `startCoachReview` 同构：忙碌前置 → `sending` → 客户端 → `adoptRun` → `refreshTranscript`。
      * 不需要 `beforeSendHook`：提示词由服务端从这条建议组装，本端没有草稿要同步。
@@ -2785,7 +2785,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       const runId = state.blockedRunId
       if (!runId) return false
       // 代次 + 同名双重守卫：取消的响应属于发出它的那个作用域。旧会话（或已换了
-      // 阻塞对象）返回得晚，不得把**新**会话的阻塞状态清掉（D-32）。
+      // 阻塞对象）返回得晚，不得把**新**会话的阻塞状态清掉。
       const ticket = generation
       const stillMine = (): boolean => ticket === generation && state.blockedRunId === runId
       try {
@@ -2844,7 +2844,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       const ticket = generation
       const draftRunId = note.runId
       /**
-       * 写回前的代次守卫（D-32）：保存跨越两次网络往返，期间可能换对话、换线程、
+       * 写回前的代次守卫：保存跨越两次网络往返，期间可能换对话、换线程、
        * 关掉草稿。迟到的结果属于上一个作用域，写回去会把已关掉的编辑器重新塞回快照。
        */
       const stillCurrent = (): boolean =>

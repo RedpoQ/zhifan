@@ -1,4 +1,4 @@
-"""One recent-answer fact per Attempt, complete enough for a coach (#800).
+"""One recent-answer fact per Attempt, complete enough for a coach.
 
 This module **projects** facts that existing owners already decide and decides
 none of them. Every field comes from a row an owner wrote:
@@ -8,9 +8,9 @@ none of them. Every field comes from a row an owner wrote:
 * the Question row (``questions``) owns the stem and the declared type. Its
   standard answer is never read here, so an open question's answer cannot leak;
 * ``choice_criterion.display_verdict_texts`` owns the read-time wording of the
-  stored verdict (#796) - quoted, never written back;
+  stored verdict - quoted, never written back;
 * ``hint_state_projection.answer_attempt_hint_state`` owns the three-way hint
-  state (#797); this module only passes that owner's own inputs;
+  state; this module only passes that owner's own inputs;
 * the study-thread rows own which thread an Attempt was submitted in.
 
 Deduplication is by the Attempt id, which is the answer owner's stable

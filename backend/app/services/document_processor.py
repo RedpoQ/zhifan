@@ -378,9 +378,9 @@ def import_materials(
 ) -> BatchImportResult:
     """Import many files as many materials, one material per file.
 
-    Shape (decided for #424): one file is one material, so the material list can
-    search, delete and re-import each note on its own; a note's chapters are the
-    units #414 already derives from its outermost headings, and a note without
+    Shape: one file is one material, so the material list can search, delete and
+    re-import each note on its own; a note's chapters are the units already
+    derived from its outermost headings, and a note without
     headings is exactly one unit named after the material.
 
     Two rules this function owns, and nothing else does:

@@ -1,9 +1,10 @@
-"""Agent runtime contract and helpers (Desktop V1, W2).
+"""Agent runtime contract and helpers (Desktop V1).
 
 Layering inside this package (no import cycles):
 
     runtime_adapter      pure contract: states, event types, DTOs, Protocol
-    agent_store          persistence port + records (W1 supplies the SQLite one)
+    agent_store          persistence port + records (the SQLite one lives in
+                         ``app.services.agent_store_sqlite``)
     run_events           event append/coalesce/paging
     run_service          the single owner of the run state machine
     authorization        authorizationRef issue/validate/consume

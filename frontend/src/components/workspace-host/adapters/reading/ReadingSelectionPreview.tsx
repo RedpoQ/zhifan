@@ -1,5 +1,5 @@
 /**
- * Preview of one reading selection before anything is sent (V4 A02-1).
+ * Preview of one reading selection before anything is sent.
  *
  * The user sees exactly the quote and provenance that will travel with the
  * question; cancel closes the preview without calling the Agent, and confirm
@@ -20,7 +20,7 @@ export type ReadingSelectionPreviewProps = {
   error: string | null
   onConfirm: () => void
   onCancel: () => void
-  /** 「摘录到笔记」：显式动作，不自动写库（#1186）。 */
+  /** 「摘录到笔记」：显式动作，不自动写库。 */
   onExcerpt: () => void
   excerpting: boolean
   excerptError: string | null

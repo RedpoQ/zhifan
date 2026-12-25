@@ -2,7 +2,7 @@
 
 This module only validates input, calls the Application layer and maps error
 codes to HTTP status. It contains no business rule, opens no connection and
-imports no storage module (gate G10). ``app/api/router.py`` mounts this
+imports no storage module. ``app/api/router.py`` mounts this
 router with a single ``include_router(agent_router)``; the routes read and write
 the durable store created by migration 0004.
 
@@ -70,7 +70,7 @@ _ERROR_STATUS: dict[str, int] = {
     # MODEL_NOT_CONFIGURED (nothing configured) and PROVIDER_UNAVAILABLE (down).
     "AUTH_INVALID": 401,
     # The credential was accepted but this model is not available to it
-    # (gateway 403/404 naming the model, #173). The user's action is to pick
+    # (gateway 403/404 naming the model). The user's action is to pick
     # another model or check the plan, not to re-enter the key; 403 is the
     # provider's own status for it.
     "MODEL_NOT_ENTITLED": 403,
@@ -96,7 +96,7 @@ _ERROR_STATUS: dict[str, int] = {
 
 
 # Machine-readable ``reason`` codes attached to an existing frozen error code.
-# They never add a new code: the code table (``DESKTOP_V1_CONTRACTS.md`` §1.5) is
+# They never add a new code: the code table is
 # frozen, but two 503s that mean different things must still be distinguishable.
 #
 # The whole vocabulary -- ``no_runtime`` / ``no_profile`` / ``no_active_provider`` /
@@ -378,7 +378,7 @@ class ProviderConnectivityPayload(BaseModel):
     Reported next to ``reason``, never merged into it: ``reason`` says a
     configuration fact is missing, this says a complete configuration was asked
     and refused (or has not been asked yet). One is fixed by filling a field, the
-    other by fixing the key or the endpoint (#413).
+    other by fixing the key or the endpoint.
     """
 
     status: Literal["unknown", "reachable", "unreachable"] = "unknown"
@@ -443,7 +443,7 @@ class AgentCapabilityResponse(BaseModel):
     #: (a run can authenticate, keyless included) and to ``authStatus in
     #: {ready, ready_keyless_local}``.
     authentication_ready: bool = False
-    #: The one startup ``GET /models`` against the selected provider (#413).
+    #: The one startup ``GET /models`` against the selected provider.
     providerConnectivity: ProviderConnectivityPayload = Field(
         default_factory=ProviderConnectivityPayload
     )
@@ -499,7 +499,7 @@ class ConnectionTestRequest(BaseModel):
 
 
 class ProviderDraftProbeRequest(BaseModel):
-    """A configuration the user typed but has not saved (#413).
+    """A configuration the user typed but has not saved.
 
     Only what a ``GET /models`` needs: no id (this is not a row), and the key as
     a value the caller just typed. The probe never stores it.
@@ -940,7 +940,7 @@ def probe_provider_draft(request: ProviderDraftProbeRequest) -> dict[str, object
     """Read the model list of a configuration that has not been saved yet.
 
     The settings screen needs this to answer "does this endpoint and key work"
-    before the first save (#413). It is a read: no row, no secret file, no
+    before the first save. It is a read: no row, no secret file, no
     registry entry, and the typed key only becomes an ``Authorization`` header
     for this one request. ``verifyChat`` is not offered: a probe on every draft
     edit must never send a chat request.

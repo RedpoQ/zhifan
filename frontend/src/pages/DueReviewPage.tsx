@@ -271,7 +271,7 @@ function ReviewContinuation({ cardId, current }: { cardId: string; current: numb
 }
 
 /**
- * 换境题与闭卷自查的状态区（#719）：能用的给按钮，不能用的先说明原因。
+ * 换境题与闭卷自查的状态区：能用的给按钮，不能用的先说明原因。
  *
  * 两者都读单元原文。把一个无资料的目标的卡读回来时，状态位已经说明它们不可用，
  * 所以读者不会先点一下才知道要收 409。
@@ -470,7 +470,7 @@ function DueReviewCard({ cardId }: { cardId: string }) {
         { cardId: target.cardId, dueAt: target.dueAt },
       )
       // A material-free Objective target owns no unit, so there is no unit badge
-      // to refresh (#289).
+      // to refresh.
       if (target.learningUnitId !== null) notifyUnitReleaseChanged(target.learningUnitId)
       if (!mountedRef.current) return
       idempotencyRef.current = null

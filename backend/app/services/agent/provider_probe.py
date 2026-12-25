@@ -1,13 +1,12 @@
 """What "test connection" observed, and what it actually sent.
 
-Split out of ``provider_service`` for the G11 file budget, not for a new
+Split out of ``provider_service`` for the file-size budget, not for a new
 responsibility: the configuration owner still decides *what* to probe (which
 credential resolves for which endpoint, and whether the configuration is
 ready). This module only turns those decisions into two HTTP requests and a
 report.
 
-Two facts the report has to carry, because the old one could not be acted on
-(#75/#153):
+Two facts the report has to carry, because the old one could not be acted on:
 
 * **which URLs were called** (``modelsEndpoint`` / ``chatEndpoint``) - a probe
   against a different address than the run uses answers a different question;
@@ -15,7 +14,7 @@ Two facts the report has to carry, because the old one could not be acted on
   ``sent`` / ``missing`` / ``mismatch``) - a 401 after ``missing``/``mismatch``
   never saw a key, so it is not "the key was refused". A keyless provider sends
   the fixed non-secret marker every path shares and still reports ``missing``:
-  a marker is not a key (``provider_headers.keyless_auth_headers``, #695).
+  a marker is not a key (``provider_headers.keyless_auth_headers``).
 
 Nothing here ever puts a credential value into the report: the secret is used
 only to build a request header, and every upstream sentence is redacted.
@@ -340,7 +339,7 @@ def _record_chat_failure(
     position: str,
     http_status: int | None,
 ) -> None:
-    """One structured record for a refused chat probe (#524 F2).
+    """One structured record for a refused chat probe.
 
     The probe never parses a reply body (it asks for one token and throws it
     away), so it has no ``finish_reason`` or usage to report; the shared owner
@@ -349,7 +348,7 @@ def _record_chat_failure(
     ``model_id`` prints only if it is one of the ids this provider's
     configuration declares: a model id is a configuration value, so the set
     that decides it comes from the configuration and not from a shape test that
-    a credential would also pass (#524 F2).
+    a credential would also pass.
     """
     model_call_record.record_failure(
         entry=CHAT_PROBE.action,
@@ -382,7 +381,7 @@ def _chat_probe(
     * :attr:`ProviderAuthReadiness.ready` is false - ``run`` refuses this
       configuration (``run_credential_delivery.resolve_snapshot_credential``)
       rather than send an unauthenticated request, so a 401 here would read as
-      "the key was refused" when in fact none was sent (#173).
+      "the key was refused" when in fact none was sent.
 
     ``delivery`` is passed through to the failure sentence, so a 401 that never
     carried a key does not get read as a rejected key.
@@ -475,7 +474,7 @@ def _chat_probe(
         model_id=config.current_model_id,
     )
     # A refused probe is a failed direct model call too: it leaves the same
-    # record the learner-facing paths do (#524 F2), so "test connection" and a
+    # record the learner-facing paths do, so "test connection" and a
     # 502 at question time can be read side by side.
     _record_chat_failure(
         config=config,

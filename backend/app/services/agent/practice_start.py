@@ -1,4 +1,4 @@
-"""Start a verifiable small practice step from the learner's real goal (#1001).
+"""Start a verifiable small practice step from the learner's real goal.
 
 Pure rules over the current utterance, existing study-thread records and
 conversation history. It never accesses the filesystem, runs a command, calls a

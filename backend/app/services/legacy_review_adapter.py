@@ -1,6 +1,4 @@
-"""Read-only union projection over the two legacy review shapes (W6).
-
-Contract: plan §5.5 / A20, ADR ``.logs/review-compat-adr.md`` §2.
+"""Read-only union projection over the two legacy review shapes.
 
 What this module does **not** do, on purpose:
 
@@ -77,7 +75,7 @@ def _verification(row: Any, attempts: int) -> dict[str, Any]:
         "validationCount": int(row["validation_count"] or 0),
         "verificationAttempts": attempts,
         "validatedAt": row["validated_at"],
-        # Plan §5.5: an old `validated` is this round's check result, never a
+        # An old `validated` is this round's check result, never a
         # permanent mastery upgrade.
         "scope": "this_round",
         "mastery": None,

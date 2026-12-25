@@ -1,4 +1,4 @@
-"""One-retry policy for explainer answers: safe degradations, retry once (#1067)."""
+"""One-retry policy for explainer answers: safe degradations, retry once."""
 from __future__ import annotations
 
 from collections.abc import Mapping

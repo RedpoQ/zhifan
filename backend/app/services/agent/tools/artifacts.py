@@ -1,6 +1,6 @@
 """``artifact.create``: the wired write that produces a view, and its event.
 
-This module owns both halves of contracts §6.4 / §6.5: the handler that stores
+This module owns both halves of the artifact contract: the handler that stores
 the artifact and returns the id the store assigned, and the ``artifact_ready``
 declaration that tells the client which artifact to open. They live together
 because the event payload is built from the stored view — one owner, no second
@@ -12,7 +12,7 @@ owners before a row is written. Unknown props, wrong types and invalid
 references are refused with the field to fix; the frontend
 ``decodeOpenUIArtifact`` still owns rendering and legacy-document degradation.
 
-The same boundary decides what a card may record as its **source** (#519, #531).
+The same boundary decides what a card may record as its **source**.
 It stores the identity this call was handed - the approved learning unit at its
 content revision, plus the run's study thread when the context carries one - and
 no per-passage citation.
@@ -21,7 +21,7 @@ props are drawn is a fact about the frontend catalog; the ``props`` here are
 untyped JSON, so any "is this prop displayed?" test would be a second owner that
 was wrong three reviews running (``bindSliderId``, then
 ``diagram.edges[].from``/``to``). Cards get their passages back when the catalog
-declares it (#531, split out of #519).
+declares it.
 """
 
 from __future__ import annotations
@@ -58,12 +58,12 @@ from app.services.agent.tools.spec import (
 )
 from app.services.artifact_revision_validation import validate_revision_document
 
-#: The artifact envelope versions this slice writes (contracts §6.2). Exactly one
+#: The artifact envelope versions this slice writes. Exactly one
 #: value of each exists today, and the frontend decoder decides from these two
 #: numbers whether it can render the document — so they are stated once here
 #: instead of being repeated at each call site.
 #:
-#: `ARTIFACT_CATALOG_VERSION` tracks the frontend component catalog (#131: v2 adds
+#: `ARTIFACT_CATALOG_VERSION` tracks the frontend component catalog (v2 adds
 #: `diagram` / `codeTrace` / `plot` and `bindSliderId`). New rows are written as v2;
 #: the frontend decodes v1 rows with the same whitelist because v1 is a strict
 #: subset. This layer still does **not** interpret components: it stores the
@@ -361,8 +361,7 @@ def _practice_question_refusal(
     the call legal once for both refusal sources - the write owner (naming the
     argument it refused) and the learner-text contract (naming the part of the row
     it refused) - because neither of them knows the path the model actually sent.
-    A refusal that names no argument is a call the model can only retry unchanged
-    (#762).
+    A refusal that names no argument is a call the model can only retry unchanged.
 
     The ``answer`` part is the one that needs resolving: it is the option text of
     a choice question and the reference answer of an open discussion prompt, so it
@@ -394,13 +393,13 @@ def _write_practice_question(
     :func:`coach_question_service.create_coach_question_in_connection`
     in the dispatch transaction, so the question and the card either both exist or
     neither does. Nothing about admission, freezing or the learner-visible text
-    contract is repeated here (§5); this handler only maps a refusal into the tool
+    contract is repeated here; this handler only maps a refusal into the tool
     code the model can act on.
 
     When the run has authorized material the question is bound to that unit: a
     question stored against a unit this run was not approved for would be usable
     outside its scope. A run with no material is the other case, and not a
-    refusal -- a thread can be started from a topic alone (#724), and a coach that
+    refusal -- a thread can be started from a topic alone, and a coach that
     cannot write one there hands the learner a thread it cannot practise in. That
     question is stored unbound (``learning_unit_id IS NULL``), the same shape an
     objective-backed pack item writes, so it points at no unit rather than at one
@@ -433,7 +432,7 @@ def _bind_practice_component(
 ) -> list[object]:
     """Point the card's submit component at the question's own text.
 
-    The question row is the single copy of the text (#518): the stored stem and
+    The question row is the single copy of the text: the stored stem and
     the stored option set are the ones that will be judged, so the card renders
     them instead of a second, hand-written copy the model could let drift. A card
     that does not contain exactly one submit component for its question shape is
@@ -496,19 +495,19 @@ def _artifact_create(
     """Persist one teaching artifact and return the id the store assigned.
 
     ``document`` is the model's ``blocks`` array untouched and ``raw`` is that
-    same array as JSON text (contracts §6.4). The shape of ``blocks`` / ``kind`` /
+    same array as JSON text. The shape of ``blocks`` / ``kind`` /
     ``sources`` / ``ephemeral`` is the declared ``input_schema``, enforced by the
-    execution gate before this handler runs (#479, #484); the rules are stated
-    there once, not here a second time (§5).
+    execution gate before this handler runs; the rules are stated
+    there once, not here a second time.
 
     ``sources`` is stored as the identity this card was made in, never as what the
     model says it quoted: this layer cannot tell a displayed prop from a prop that
     references another element, so a passage it recorded could name text the
-    reader will not find - a false citation (#519, #531). The model's claims stay
+    reader will not find - a false citation. The model's claims stay
     accepted and are not read; per-passage sources return when the frontend
     catalog exposes the display/reference distinction.
 
-    ``practiceQuestion`` is the one shape that writes a second row (#518): the
+    ``practiceQuestion`` is the one shape that writes a second row: the
     question the card asks. It goes through
     :func:`app.services.coach_question_service.create_coach_question_in_connection`,
     so
@@ -640,7 +639,7 @@ def committed_result(context: ToolContext, artifact_id: str) -> ToolResult:
 
 
 def _artifact_ready(result: ToolResult) -> tuple[CommittedEvent, ...]:
-    """The single event ``artifact.create`` announces (contracts §6.5).
+    """The single event ``artifact.create`` announces.
 
     Built from the stored view rather than from the arguments, so the id and the
     revision in the event are the ones the client can read back over HTTP.

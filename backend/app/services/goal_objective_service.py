@@ -1,4 +1,4 @@
-"""Slice 1A definition contracts and bounded historical material grounding.
+"""Definition contracts and bounded historical material grounding.
 
 Sealing means a complete immutable definition set, never a competence claim.
 No Question binding, Evidence interpretation or learner-state inference.
@@ -285,7 +285,7 @@ def insert_goal_version(
     standalone spelling for callers that own nothing yet.
 
     ``scope`` is a durable material contract, not today's Policy context. Its
-    ``documentIds`` may be empty (#719): that is the true scope of a Goal whose
+    ``documentIds`` may be empty: that is the true scope of a Goal whose
     linked versions are all material-free, and it claims no document. A version
     that does name material must still sit inside the scope, so an empty scope can
     never cover one; a material-free version has no scope to be checked against,
@@ -360,9 +360,8 @@ def link_goal_objective_versions(
     through ``insert_goal_version``.
 
     A material-bearing version must still be current and inside the named scope.
-    A material-free version (#285) has no document to be stale or outside, so its
-    edge identity is the Objective version itself and ``documents`` may be empty
-    (#719).
+    A material-free version has no document to be stale or outside, so its
+    edge identity is the Objective version itself and ``documents`` may be empty.
 
     Freshness, the unchanged-replay answer, the archived refusal and the write
     share one ``BEGIN IMMEDIATE`` transaction. A freshness answer read outside the
@@ -436,7 +435,7 @@ _SCOPE_MESSAGE = "关联能力版本时给出的资料范围不合法。"
 def _document_scope(values: tuple[str, ...]) -> tuple[str, ...]:
     """The Goal's document scope; empty is legal for material-free versions.
 
-    An empty scope claims no document (#719). It is not the same answer as "the
+    An empty scope claims no document. It is not the same answer as "the
     caller forgot the scope": a blank identifier and a duplicate are still
     refused with ``_SCOPE_MESSAGE``, and a material version can never fit an
     empty scope.
@@ -565,7 +564,7 @@ def read_evidence_candidates(*, db_path: Path | str) -> dict[str, Any]:
     before a goal exists too. A version whose material has been re-parsed is still
     listed but is not linkable: hiding it would leave the user wondering where it
     went, so the reason travels with it. A material-free version is listed and
-    linkable too (#719): it names no document, so its identity is the version.
+    linkable too: it names no document, so its identity is the version.
     """
     with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN")

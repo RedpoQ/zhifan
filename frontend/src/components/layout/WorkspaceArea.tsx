@@ -28,7 +28,7 @@ import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-sto
  *   隐藏工作区不产生第二个 `h1`）。说明行整句删除——它是装饰，不是信息。
  * - **布局同步状态也画在这里**：冲突/保存失败是工作区布局自己的事，所以控件就贴在
  *   工作区顶上，由 `WorkspaceSyncStatus` 唯一渲染。状态与决策都从挂载方（`AppShell`
- *   实例化的持久化控制器）传进来，本组件不订阅、不判断、不重试（§2.2「组件」行）。
+ *   实例化的持久化控制器）传进来，本组件不订阅、不判断、不重试。
  */
 export type WorkspaceAreaProps = {
   hoistTabs?: boolean

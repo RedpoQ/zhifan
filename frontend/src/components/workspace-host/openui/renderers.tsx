@@ -1,13 +1,13 @@
 /**
  * catalog 组件的渲染实现。
  *
- * 安全约定（A30）：
+ * 安全约定：
  * - 所有属性都作为 React 文本节点渲染：没有 `dangerouslySetInnerHTML`，不解析
  *   HTML/链接/数学，因此模型内容无法注入标记或触发导航；
  * - 没有 `eval`/`new Function`，没有任何“执行描述”的入口；
  * - 组件只能通过 `handlers` 发起宿主动作，也可以持有临时界面状态，不能发请求。
  *
- * 交互约定（A21）：只有 `shortAnswer` / `choice` 的“提交”按钮会走 `handlers.submit`；
+ * 交互约定：只有 `shortAnswer` / `choice` 的“提交”按钮会走 `handlers.submit`；
  * 展开提示、拖动参数、切换示例、输入草稿、选择选项都只走 `handlers.local`。
  */
 

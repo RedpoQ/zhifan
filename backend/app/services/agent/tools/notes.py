@@ -7,25 +7,25 @@ transaction. ``proposal_plan`` is the one place that turns raw arguments into
 the visible payload and target, so the preview and the execution cannot drift.
 
 Both wired handlers call ``note_service`` and report what the service read back —
-the stored id and revision, never the arguments (contracts §7.1 rule 3). When the
+the stored id and revision, never the arguments. When the
 dispatcher supplies its open transaction the handler uses
 ``create_note_in_tx`` / ``update_note_in_tx``, so the note row commits together
 with its receipt and event. The stop conditions live here because they are the
 tool layer's own judgement calls:
 
-* a ``goalIds`` key is refused rather than dropped (§7.2): ``create_note`` has no
+* a ``goalIds`` key is refused rather than dropped: ``create_note`` has no
   goal-link parameter, so creating the note anyway would let the caller believe
   the link exists. The schema does not declare the key, so the execution gate
   refuses it; a refusal only empty values survive would be a trap the model walks
   into;
-* ``patch`` is a whitelist, not a free-form object (§7.3): anything other than
+* ``patch`` is a whitelist, not a free-form object: anything other than
   ``title`` / ``body`` addresses fields owned by another write path. The whitelist
   is the declared ``patch`` schema — the one statement of it, enforced at the
   execution edge — so the handler reads the two keys and states the rule nowhere
   a second time. What stays here is the one thing no schema can express: the
   patch may only address the note and revision this run was previewed with.
 
-``note.link`` stays a declaration on purpose (§7.4): ``note_links`` are derived
+``note.link`` stays a declaration on purpose: ``note_links`` are derived
 from the body's ``[[wikilink]]`` by one writer, so registering a second one here
 would fork the rule.
 """
@@ -53,7 +53,7 @@ from app.services.agent.tools.spec import (
 
 
 def _note_result(write: Mapping[str, object]) -> ToolResult:
-    """Report the note the service read back, not the arguments (contracts §7.1 rule 3)."""
+    """Report the note the service read back, not the arguments."""
     note = write.get("note")
     if not isinstance(note, Mapping) or not note.get("id"):
         # Unreachable through the two handlers below; refusing loudly beats
@@ -93,7 +93,7 @@ def _note_patch_plan(
 ) -> ProposalPlan:
     """The one validated shape a patch proposal shows and later executes.
 
-    A whitelist, not a free-form object (§7.3): the accepted keys and their types
+    A whitelist, not a free-form object: the accepted keys and their types
     are the declared ``patch`` schema, enforced by the execution gate, so this
     function carries the two keys and does not restate the rule. The note id and
     the revision the user reviewed are both part of the plan, and the revision is
@@ -159,7 +159,7 @@ def _note_patch_plan(
 
 
 def _note_create(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
-    """Create one note at revision 1 (contracts §7.2).
+    """Create one note at revision 1.
 
     When the execution owner supplied its open transaction, the note row is
     written through it: the note, the dispatch receipt and its event then share
@@ -184,7 +184,7 @@ def _note_create(context: ToolContext, arguments: Mapping[str, object]) -> ToolR
 
 
 def _note_patch(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
-    """Append one note revision (contracts §7.3).
+    """Append one note revision.
 
     A revision conflict is the domain's ``REVISION_CONFLICT`` and is propagated
     untouched — this layer neither rewrites nor swallows it. The in-transaction
@@ -256,12 +256,12 @@ SPECS: tuple[ToolSpec, ...] = (
             "properties": {
                 "noteId": {"type": "string"},
                 "expectedRevision": {"type": "integer", "minimum": 1},
-                # The patch is a whitelist, not a free-form object (contracts
-                # §7.3): anything other than ``title`` / ``body`` addresses a
-                # field owned by another write path. This declaration is the
-                # only statement of the whitelist — the handler reads the two
-                # keys and the execution gate refuses the rest (#479, #484,
-                # #503), so the model sees the same rule the gate applies.
+                # The patch is a whitelist, not a free-form object: anything
+                # other than ``title`` / ``body`` addresses a field owned by
+                # another write path. This declaration is the only statement
+                # of the whitelist — the handler reads the two keys and the
+                # execution gate refuses the rest, so the model sees the same
+                # rule the gate applies.
                 "patch": {
                     "type": "object",
                     "additionalProperties": False,

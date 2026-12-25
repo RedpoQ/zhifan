@@ -1,11 +1,10 @@
 """The one bootstrap statement that cannot queue: converting the file to WAL.
 
-``PRAGMA journal_mode = WAL`` is a file property (#421), so every writable
+``PRAGMA journal_mode = WAL`` is a file property, so every writable
 connection sets it. Unlike the rest of the startup path it is not a lock wait:
 while any other connection owns the file SQLite answers ``SQLITE_BUSY`` at once
-and the connection's ``timeout`` never runs
-(`docs/architecture/DESKTOP_V1_CONTRACTS.md` §3.10), so starts that ran together
-with another thread or process lost the race (#500).
+and the connection's ``timeout`` never runs, so starts that ran together with
+another thread or process lost the race.
 
 This module owns that statement and its bound. Only a busy answer to *this*
 statement is retried, only within the caller's timeout budget, and every other

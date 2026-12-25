@@ -127,7 +127,7 @@ def classify_existing(
         # Deferred import: ``action_dispatcher`` imports this module at import
         # time, so a module-level import here would be a package-initialization
         # cycle. The error class stays in the dispatcher because callers import
-        # it from there (contracts §3, G6 scope).
+        # it from there.
         from app.services.agent.action_dispatcher import IdempotencyConflict
 
         raise IdempotencyConflict(
@@ -157,7 +157,7 @@ def announce(
     appender: AgentStore | WriteTransaction,
     clock: Callable[[], datetime],
 ) -> None:
-    """Append the events a committed write announces (contracts §6.5).
+    """Append the events a committed write announces.
 
     Only the newly-applied path calls this: a replay returns
     ``already_applied`` and must not announce the artifact a second time,

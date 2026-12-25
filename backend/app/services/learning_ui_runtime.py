@@ -6,7 +6,7 @@ comparisons a conditional display may use, the closed table of registered
 deterministic derivations, and the closed list of runtime fault reasons that may
 reach a trace. Keeping them here keeps "what a predicate is allowed to say"
 apart from "how a document is assembled", and keeps the contract module under
-the G11 ceiling.
+the file-size ceiling.
 
 The rule this module enforces: nothing here evaluates code a model wrote. A
 condition is one comparison drawn from :data:`CONDITION_COMPARISONS` applied to

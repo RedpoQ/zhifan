@@ -1,13 +1,13 @@
 /**
- * 笔记组织面板（W4-03）：文件夹、标签、目标关联。
+ * 笔记组织面板：文件夹、标签、目标关联。
  *
  * 边界：
  * - “未整理”是一个**查询视图**（`folderId = null`），不是隐藏文件夹：下拉里那一项
  *   的值就是空字符串，提交时发送 `folderId: null`，不会凭空创建一个“未整理”文件夹；
  * - 移动/打标签/关联目标都是组织操作：不改正文、不改 revision，因此**不**传
  *   `expectedRevision`。文本框由 `NoteView` 单独负责，两者互不覆盖；
- * - 多目标关联只是关系行的增减：一篇笔记两份关系，正文仍然只有一份（A16）；
- * - 数据只经 `lib/clients/notes.ts`（目标列表经 W5 的 `lib/clients/goals.ts`，仍走同一个
+ * - 多目标关联只是关系行的增减：一篇笔记两份关系，正文仍然只有一份；
+ * - 数据只经 `lib/clients/notes.ts`（目标列表经 `lib/clients/goals.ts`，仍走同一个
  *   transport）：组件不碰 `fetch`，也不改工作区/路由；
  * - 目标列表默认由本组件自己取；宿主已经有一份列表时可以用 `goals` prop 覆盖，
  *   避免重复请求（也可以用它固定测试数据）。
@@ -77,7 +77,7 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
           listNoteTags(),
         ])
         // 目标列表是可选区：它取不到时整个面板不报错，只是不显示目标行
-        // （组织笔记不必依赖 W5 的可用性）。
+        // （组织笔记不必依赖目标关联能力）。
         const goalList =
           goalsOverride ??
           (await listGoals()

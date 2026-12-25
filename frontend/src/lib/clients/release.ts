@@ -1,5 +1,5 @@
 /**
- * 释放状态只读投影的 client（B0 `backend/app/api/release.py`）。
+ * 释放状态只读投影的 client（`backend/app/api/release.py`）。
  *
  * 本文件只做**协议适配**：后端用 dataclass 直接当 `response_model`，线上字段是
  * snake_case（`learning_unit_id` / `conditions.cross_day_independent_passes`），
@@ -31,11 +31,11 @@ export type UnitRelease = {
   conditions: ReleaseConditions
 }
 
-/** 复习目标的两形态：Objective 版本优先，没有时才回退到学习单元（#289）。 */
+/** 复习目标的两形态：Objective 版本优先，没有时才回退到学习单元。 */
 export type ReviewTargetKind = 'objective' | 'unit'
 
 /**
- * #286 的能力覆盖结论，原样转发、不在前端重算。
+ * 能力覆盖结论原样转发，不在前端重算。
  *
  * 前端只读 `coverageStatus` 与原因码，且**不**把它显示成“通过”：`observed` 只表示
  * 该维度已被有效观察，`unknown` 表示当前没有结论（例如多来源资料的 revision 变了）。
@@ -58,7 +58,7 @@ export type TodayReviews = {
   items: {
     cardId: string
     targetKind: ReviewTargetKind
-    /** 无资料目标（#286）没有学习单元，此时为 null。 */
+    /** 无资料目标没有学习单元，此时为 null。 */
     learningUnitId: string | null
     objectiveVersionId: string | null
     unitTitle: string
@@ -98,7 +98,7 @@ export type StudySelectionItem = {
 }
 
 /**
- * #1183 的只读学习选择（`study_selection_service.read_study_selection`）。
+ * 只读学习选择（`study_selection_service.read_study_selection`）。
  *
  * 后端拥有全部判定：`mode` / `choice` / `reasonCodes` 是它给的解释，`items` 是它按
  * `choice` 重排过的既有每日队列。前端照抄顺序，不重算优先级，也不写任何学习记录。
@@ -151,7 +151,7 @@ export type DueReviewPreparationItem = {
   message: string | null
 }
 
-/** 换境题与闭卷自查的**读时**状态位（#719）：读到卡就知道能不能点，不用先点再收 409。 */
+/** 换境题与闭卷自查的**读时**状态位：读到卡就知道能不能点，不用先点再收 409。 */
 export type DueReviewPreparation = {
   variant: DueReviewPreparationItem
   recall: DueReviewPreparationItem

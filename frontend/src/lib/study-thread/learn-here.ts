@@ -3,9 +3,9 @@ import type { LearningUnitResponse } from '@/lib/api-types'
 import { findOrCreateUnitThread } from '@/lib/study-thread/open-unit-thread'
 
 /**
- * 阅读位置的显式学习动作（Issue #1185）。
+ * 阅读位置的显式学习动作。
  *
- * 阅读不以组织教学为前提（#387），所以未组织资料只能读资料自己的区间；「在此处学习」
+ * 阅读不以组织教学为前提，所以未组织资料只能读资料自己的区间；「在此处学习」
  * 是用户主动点的**一次**显式写入：先经既有 `generateLearningUnits` 组织当前资料
  * （确定性路径，不调用模型），再从组织结果里找回当前章节对应的单元，最后走既有的
  * `findOrCreateUnitThread`（复用裁决在服务端同一写事务内，这里不先列后建）。

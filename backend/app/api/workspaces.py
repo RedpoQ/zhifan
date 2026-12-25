@@ -1,18 +1,18 @@
 """Thin API for the single workspace snapshot.
 
-Contract: `DESKTOP_V1_CONTRACTS.md` §2.1 — `GET` / `PUT
+Contract: `GET` / `PUT
 /api/workspaces/{workspaceId}/snapshot`.
 
 This layer only validates the request, calls
 ``app/services/workspace_snapshot_service`` and maps error codes. It never
-imports ``app.storage`` (gate G10), never holds a transaction and never writes
+imports ``app.storage``, never holds a transaction and never writes
 SQL; the database path comes from ``service.default_db_path()``.
 
-Router registration is owned by W0 (``app/api/router.py``); until that lands the
+Router registration is owned by ``app/api/router.py``; until that lands the
 router is not reachable through ``app.main:app``. Tests mount it directly.
 
 `PUT` requires ``expectedRevision``. ``workspaceId`` is backend-owned: the client
-sends W3's placeholder ``workspace_local`` when it has no id yet, and the first
+sends the placeholder ``workspace_local`` when it has no id yet, and the first
 save returns the generated id.
 """
 from __future__ import annotations

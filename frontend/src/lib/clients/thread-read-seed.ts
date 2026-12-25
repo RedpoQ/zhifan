@@ -1,6 +1,6 @@
 /**
  * The read a thread entry already answered, made available to the shell readers
- * that want a slice of it (#1226).
+ * that want a slice of it.
  *
  * Opening a study thread issues two reads: a lightweight bootstrap for the first
  * screen, and one auxiliary projection for everything the workbench fills in

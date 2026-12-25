@@ -3,7 +3,7 @@
 Before this module a provider existed only in ``ProviderProfileRegistry``: an
 in-memory object the composition root rebuilt empty on every start, so "which
 model does the Agent use" could not survive a restart and prices had no home at
-all. This service owns the two SQLite tables from migration 0015
+all. This service owns the two SQLite tables
 (``agent_providers``, ``agent_model_prices``), the registry projection built from
 them, and the one conversion between the stored price unit and the accounting
 unit.
@@ -74,7 +74,7 @@ CREDENTIAL_MASK = "••••••••"
 
 #: Where a provider row came from. The legacy desktop import is a *source*, not a
 #: different kind of provider: the row behaves exactly like a hand-made one, but
-#: the settings screen has to be able to say where it came from (#413).
+#: the settings screen has to be able to say where it came from.
 PROVIDER_SOURCE_USER = "user"
 PROVIDER_SOURCE_LEGACY_MIGRATION = "legacy_migration"
 PROVIDER_SOURCES = frozenset({PROVIDER_SOURCE_USER, PROVIDER_SOURCE_LEGACY_MIGRATION})
@@ -121,12 +121,12 @@ TOKENS_PER_UNIT = 1_000
 #    ``auth_mode`` it is assumed to need a key, because a false "ready" is worse
 #    than asking for one).
 #
-# A stored ``auth_mode`` (migration 0023, nullable) is the user's explicit
+# A stored ``auth_mode`` (nullable) is the user's explicit
 # declaration and takes precedence over the inference above: ``api_key`` always
 # requires a credential, ``local_no_key`` is the keyless opt-in (a LAN Ollama or
 # an intranet gateway), ``custom`` keeps the fail-closed default. Rows written
-# before 0023 are NULL and keep the old inference, so no old install changes
-# meaning without an explicit edit.
+# written before that column existed are NULL and keep the old inference, so no
+# old install changes meaning without an explicit edit.
 #
 # A configured-but-unreadable secret is reported first: the user saved something
 # and it no longer works, which is a different action from never saving one.
@@ -223,7 +223,7 @@ class ProviderCredentialUnavailable(AgentError):
     """A provider credential has no directory to be removed from.
 
     The row and the credential file are two resources, and a delete removes the
-    file *after* the row commits (ARCHITECTURE_CONTRACT §6). When this process
+    file *after* the row commits. When this process
     cannot name the credential directory at all, that removal cannot even be
     attempted: committing the row would report a deletion while the file stays
     on disk. So the refusal happens before the state change, under the frozen
@@ -265,7 +265,7 @@ class ProviderAuthReadiness:
 
         This is the state a sender asks about before it builds its auth header
         (:func:`app.services.provider_headers.request_headers`), so the probe, the
-        DSH run patch and the direct clients cannot answer it differently (#695).
+        DSH run patch and the direct clients cannot answer it differently.
         """
 
         return self.auth_status == AUTH_STATUS_READY_KEYLESS_LOCAL
@@ -336,7 +336,7 @@ def is_local_endpoint(base_url: str) -> bool:
 def _auth_mode(config: ProviderConfig) -> str:
     """Explicit declaration, then hosted identity, then the endpoint.
 
-    A stored ``auth_mode`` is the user's decision (``0023``); a NULL value is an
+    A stored ``auth_mode`` is the user's decision; a NULL value is an
     old row and falls back to inference. A renameable id/name never *grants*
     keyless readiness on its own.
     """
@@ -353,7 +353,7 @@ def _auth_mode(config: ProviderConfig) -> str:
 def _readiness(
     config: ProviderConfig, resolution: CredentialResolution
 ) -> ProviderAuthReadiness:
-    """The one readiness answer, including "the file holds no key" (#712).
+    """The one readiness answer, including "the file holds no key".
 
     A stored value of nothing is not a stored credential: reporting it as
     ``credential_unreadable`` would tell the user their key is broken when in
@@ -396,7 +396,7 @@ def _auth_delivery(resolution: CredentialResolution) -> str:
 
     The probe used to answer only "the provider said 401", which is the same
     sentence whether the key was refused or never attached. Reporting the
-    delivery fact is what makes the two tellable apart (#75/#153).
+    delivery fact is what makes the two tellable apart.
     """
 
     if resolution.status == CREDENTIAL_OK:
@@ -429,7 +429,7 @@ class ProviderDraft:
     base_url: str
     models: tuple[ProviderModel, ...]
     current_model_id: str | None = None
-    #: The explicit declaration from migration 0023 (``None`` = not declared).
+    #: The explicit declaration (``None`` = not declared).
     auth_mode: str | None = None
     # ``credential`` is a *value* the caller just typed; it is written to the
     # secret store and never stored on the provider row. ``None`` keeps the
@@ -452,9 +452,9 @@ class ProviderConfig:
     current_model_id: str
     created_at: datetime
     updated_at: datetime
-    #: The stored declaration; ``None`` on rows written before migration 0023.
+    #: The stored declaration; ``None`` on rows written before that column existed.
     auth_mode: str | None = None
-    #: Where the row came from - ``user`` or ``legacy_migration`` (migration 0026).
+    #: Where the row came from - ``user`` or ``legacy_migration``.
     #: An unknown/NULL value reads as ``user``: labelling a hand-made provider as
     #: imported is the direction that misleads.
     source: str = PROVIDER_SOURCE_USER
@@ -679,7 +679,7 @@ def _config(row: Mapping[str, Any]) -> ProviderConfig:
         protocol=row["protocol"],
         base_url=row["base_url"],
         credential_ref=row["credential_ref"],
-        # Old databases (or a row written before 0023) simply have no value;
+        # Old databases (or a row written before that column) simply have no value;
         # an unknown value is treated as "not declared" instead of failing a read.
         auth_mode=(
             row.get("auth_mode") if row.get("auth_mode") in AUTH_MODES else None
@@ -864,7 +864,7 @@ class ProviderConfigService:
                     detail={"providerId": provider_id},
                 )
             now = self._clock()
-            # Cross-resource order (ARCHITECTURE_CONTRACT §6): the credential file
+            # Cross-resource order: the credential file
             # is the named artifact written first, the row commits after it, and a
             # failed commit undoes exactly this call's write.
             write = self._write_credential(provider_id, draft, profiles.base_url)
@@ -891,7 +891,7 @@ class ProviderConfigService:
                             updated_at=_text(now),  # type: ignore[arg-type]
                             auth_mode=draft.auth_mode,
                             # Only the one-time legacy import writes the other
-                            # value (0026); a request cannot choose its origin.
+                            # value; a request cannot choose its origin.
                             source=PROVIDER_SOURCE_USER,
                         )
                     except sqlite3.IntegrityError as exc:
@@ -1160,7 +1160,7 @@ class ProviderConfigService:
 
         A probe is a read, so it must not need a row first: the settings screen
         asks "does this endpoint and key work" before the user commits, and a
-        save the probe would have refused never has to happen (#413).
+        save the probe would have refused never has to happen.
 
         Nothing is written: no provider row, no secret file, no registry entry.
         The typed key is the credential for this one request and is never stored,
@@ -1212,7 +1212,7 @@ class ProviderConfigService:
         Without this the row keeps ``credential_ref`` while the secret file stays
         bound to the old target: ``resolve_credential`` then reports a mismatch
         and every request goes out **without** ``Authorization``, so the provider
-        answers 401 and the user reads "the key is wrong" (#75/#153). Refusing
+        answers 401 and the user reads "the key is wrong". Refusing
         the save is the only state the user can act on, and it leaves the stored
         key untouched for the address it was saved for.
         """
@@ -1348,7 +1348,7 @@ class ProviderConfigService:
             return None
 
     def _rollback_credential(self, provider_id: str, *, write: CredentialWrite) -> None:
-        """Undo **only** the artifact this call wrote (ARCHITECTURE_CONTRACT §6).
+        """Undo **only** the artifact this call wrote.
 
         Two guards, because deleting the wrong file loses a live credential:
 
@@ -1408,7 +1408,7 @@ class ProviderConfigService:
         """Where this process may remove ``provider_id``'s credential file.
 
         A row and its credential file are two resources, and both removals delete
-        the file *after* the row commits (ARCHITECTURE_CONTRACT §6). A row that
+        the file *after* the row commits. A row that
         references a credential therefore needs a directory this process can name
         right now: without one the write refuses by name, instead of reporting a
         deletion whose file stays on disk.

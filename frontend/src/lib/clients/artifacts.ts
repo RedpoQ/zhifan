@@ -1,16 +1,16 @@
 /**
- * 教学 artifact HTTP client（契约 `DESKTOP_V1_CONTRACTS.md` §6.2 / §6.6）。
+ * 教学 artifact HTTP client。
  *
  * 只有一个读接口：`GET /api/artifacts/{artifactId}`。
  *
  * 边界：
  * - 只经 `lib/transport.ts` 的 `getTransport()`（浏览器走 HTTP，桌面走 IPC），
- *   本文件不 `fetch`、不 `invoke`（gate G9 / 架构契约 §2.2）；
+ *   本文件不 `fetch`、不 `invoke`；
  * - 错误码到文案的映射留在 `lib/api-errors.ts`，这里只负责把后端的
  *   `{ detail: { code, message } }` 取出来，不另建一套错误分类；
  * - **不做** artifact 内容校验。`document` 是后端原样存回的组件树，
  *   合法性、白名单与降级由 `decodeOpenUIArtifact` / `validateOpenUIDocument`
- *   负责（§6.1）。这里若"顺便"校验一遍，就成了第二个解码器，前端会出现两套
+ *   负责。这里若"顺便"校验一遍，就成了第二个解码器，前端会出现两套
  *   互不相同的判定。
  *
  * 由使用方直接从 `@/lib/clients/artifacts` 引入；`lib/api.ts` 是旧域模块，
@@ -78,7 +78,7 @@ export interface ArtifactSubmissionResult {
 }
 
 /**
- * 契约 §6.2 的响应形状（camelCase）。
+ * 响应形状（camelCase）。
  *
  * 字段按契约声明，但读到之前没有校验：`decodeOpenUIArtifact` 才是唯一解码器，
  * 它面对不可信输入也不抛错。
@@ -234,7 +234,7 @@ export async function generateUnitExplanation(
       regenerate: Boolean(input.regenerate),
     },
     // 这一步要跑一次模型调用（后端 120 s），不能吃传输层默认上限：前端先判死会
-    // 变成「报错但后台仍在生成」（#149 R-02）。
+    // 变成「报错但后台仍在生成」。
     timeoutMs: EXPLAINER_GENERATION_TIMEOUT_MS,
     ...(signal ? { signal } : {}),
   })

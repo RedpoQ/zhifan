@@ -12,13 +12,13 @@ import (
 
 // The business IPC transport and the backend process lifecycle.
 //
-// M2 owns the transport: `ipc_send` and `ipc_cancel` are real here, and the
-// semantics behind them are in `internal/ipc` (framing, correlation, cancel,
-// timeout, one terminal state, 32 MiB frames, one bridge per worker generation)
-// and `internal/worker` (spawn, stop, one session per generation).
+// The transport makes `ipc_send` and `ipc_cancel` real here, and the semantics
+// behind them are in `internal/ipc` (framing, correlation, cancel, timeout, one
+// terminal state, 32 MiB frames, one bridge per worker generation) and
+// `internal/worker` (spawn, stop, one session per generation).
 //
-// M3 owns the lifecycle: `start_backend` starts a session and installs it with
-// `installWorkerSession`, `stop_backend` stops it, and the status and health
+// The lifecycle side makes `start_backend` start a session and install it with
+// `installWorkerSession`, `stop_backend` stop it, and the status and health
 // commands report on it. Until a session is installed every call answers
 // `BACKEND_EXITED`, which is the same answer the Tauri host gave with no child —
 // a missing worker, not a failed one.
@@ -29,20 +29,18 @@ var workerSession atomic.Pointer[worker.Session]
 // installWorkerSession publishes a started generation, and a nil session means
 // there is none now.
 //
-// Owner: M3's `start_backend` and `stop_backend`. It is the one seam the
-// transport needs from the lifecycle, so the two milestones meet here and
-// nowhere else.
+// Owner: `start_backend` and `stop_backend`. It is the one seam the transport
+// needs from the lifecycle, so the two sides meet here and nowhere else.
 func installWorkerSession(session *worker.Session) {
 	workerSession.Store(session)
 }
 
 // IpcSend sends one business request through the shell.
 //
-// The failure codes are the closed set `docs/MYGO_HOST_CONTRACT.md` §5.4 names:
-// the six protocol codes plus `BACKEND_EXITED` and `BACKEND_START_FAILED`. A
-// business failure is not one of them — a 4xx or 5xx from the worker arrives as
-// an `IpcResult` carrying that status and body, so the page keeps mapping errors
-// the HTTP way (N7).
+// The failure codes are the closed set: the six protocol codes plus
+// `BACKEND_EXITED` and `BACKEND_START_FAILED`. A business failure is not one of
+// them — a 4xx or 5xx from the worker arrives as an `IpcResult` carrying that
+// status and body, so the page keeps mapping errors the HTTP way.
 func (DesktopService) IpcSend(ctx context.Context, id string, request IpcRequestPayload) (IpcResult, error) {
 	session := workerSession.Load()
 	if session == nil {
@@ -63,8 +61,7 @@ func (DesktopService) IpcSend(ctx context.Context, id string, request IpcRequest
 //
 // It never fails, as the Tauri command never did (`lib.rs:2698-2701`): an id
 // nobody is waiting for is remembered against a call that has not arrived yet, not
-// reported (`docs/MYGO_HOST_CONTRACT.md` A5). The page's abort path calls this
-// with no way to handle a failure.
+// reported. The page's abort path calls this with no way to handle a failure.
 func (DesktopService) IpcCancel(ctx context.Context, id string) error {
 	if session := workerSession.Load(); session != nil {
 		session.Cancel(id)
@@ -162,9 +159,9 @@ func (DesktopService) GetBackendStatus(ctx context.Context) (BackendStatus, erro
 	return manager.Snapshot(ctx), nil
 }
 
-// CheckBackendHealth reports whether the worker is this app's backend (A10).
+// CheckBackendHealth reports whether the worker is this app's backend.
 // The page passes a port it read from `get_backend_status`; the desktop path
-// speaks IPC, not TCP, so the argument is accepted and ignored (D2).
+// speaks IPC, not TCP, so the argument is accepted and ignored.
 func (DesktopService) CheckBackendHealth(ctx context.Context, _ int) (bool, error) {
 	return manager.Health(ctx), nil
 }

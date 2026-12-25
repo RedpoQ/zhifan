@@ -5,7 +5,7 @@ import { useChromeLayout } from '@/lib/chrome/layout-preferences'
 import { recordWorkspaceVisibleOnce } from '@/lib/workspace-visible'
 
 /**
- * 后端就绪前的桌面工作区框架（#428）。
+ * 后端就绪前的桌面工作区框架。
  *
  * 启动门在本地服务起来之前渲染它，让用户看到「知返已经打开」：左侧导航、顶栏、
  * 内容区外框都按正常形态出现，内容区给出加载态。它的边界是刻意的：
@@ -22,7 +22,7 @@ import { recordWorkspaceVisibleOnce } from '@/lib/workspace-visible'
  * 框架里不应有任何可点却无反应的入口。这里只保留同高、同底色、同拖拽区的空栏，
  * 就绪后由真正的 `AppShell` 接管。
  *
- * 它同时是 `frontend.workspace_visible` 的记录点（#493）：事件含义就是「这个框架的
+ * 它同时是 `frontend.workspace_visible` 的记录点：事件含义就是「这个框架的
  * 首帧已经提交」，因此挂在框架自己的首次 commit 上，而不是启动门的 `initializing`
  * 阶段——热启动时后端可能在首帧之前就已就绪，那条事件仍然必须存在。
  * 判据（无载荷、一次启动只记一次）在 `lib/workspace-visible`。

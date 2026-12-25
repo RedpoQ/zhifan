@@ -1,4 +1,4 @@
-"""Deterministic dual-view teaching decision contract (P0-C1, #805).
+"""Deterministic dual-view teaching decision contract.
 
 Public owner of the structured decision and its trusted prompt block:
 ``decide_teaching`` turns structured facts into a machine-checkable decision,

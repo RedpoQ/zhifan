@@ -1,7 +1,7 @@
 """Desktop configuration API: a compatibility surface, not a second store.
 
 The `llm` section of ``~/.zhifan/config.json`` is a **migration source** since the
-provider-config unification (ADR §2.1, approved as A2 phase 1). That changes the
+provider-config unification. That changes the
 meaning of every endpoint here, and the changes are deliberate:
 
 * **reads project.** ``GET /config`` and ``GET /config/status`` answer their

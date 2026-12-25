@@ -1,4 +1,4 @@
-"""Progress feedback over comparable attempt evidence (#1000).
+"""Progress feedback over comparable attempt evidence.
 
 The deterministic owner for shrinking repeated failure to one step and reporting
 only evidence-backed progress across same-kind attempts. It reads the existing

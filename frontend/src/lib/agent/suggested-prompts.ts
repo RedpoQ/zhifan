@@ -4,7 +4,7 @@ import type { TeachingMode } from '@/lib/clients/agent'
  * 教练面板的**建议问法**（预设问题）：点了只是把这句话填进输入框。
  *
  * 文案只在这里一份。它回答「我可以怎么问」，不回答「教练该怎么教」——教法由
- * harness 按这句话与当前单元性质决定，不给用户当控件（#174 裁决、DEF-04）。
+ * harness 按这句话与当前单元性质决定，不给用户当控件。
  * 所以每一项都必须读起来是一句**能直接发出去的话**，不是模式名。
  */
 export type SuggestedPrompt = {

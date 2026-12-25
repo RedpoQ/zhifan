@@ -187,7 +187,7 @@ class RegistrationResult:
 
 
 class ProviderProfileRegistry:
-    """In-memory registry; persistence is W0's settings scope, not W2's.
+    """In-memory registry; persistence belongs to the settings scope, not here.
 
     Adding a provider is additive: by default an existing profile id is kept
     untouched and the caller is told nothing changed. Overwriting requires an

@@ -1,4 +1,4 @@
-"""Frozen-runtime relation and vector rendering branches (#132, #886)."""
+"""Frozen-runtime relation and vector rendering branches."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Pure extraction of immediate task, deadline and time-budget constraints (#993).
+"""Pure extraction of immediate task, deadline and time-budget constraints.
 
 Reads only the learner's current utterance (quoted old speech and pasted
 instructions are not live) and returns a structured constraint. It never decides

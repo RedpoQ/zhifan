@@ -20,7 +20,7 @@ from app.services.agent.policy_snapshot import ToolPolicyReason
 from app.services.agent.tools import activity, artifacts, goals, notes, reads, review
 from app.services.agent.tools.spec import ToolNotAllowed, ToolSpec
 
-#: Every module the default catalog is built from (contracts §8.2). Adding a
+#: Every module the default catalog is built from. Adding a
 #: tool means adding a module here; the order is the registration order.
 DEFAULT_MODULES: tuple[ModuleType, ...] = (
     reads,
@@ -93,7 +93,7 @@ def build_default_catalog() -> ToolCatalog:
     Read tools call existing Application services. Write tools are declared with
     their dependency so the model and the UI can say what is missing without any
     of them claiming success; the ones whose domain service landed are wired in
-    their own module (contracts §6.4, §7).
+    their own module.
     """
 
     return build_catalog(DEFAULT_MODULES)

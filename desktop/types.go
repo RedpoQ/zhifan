@@ -2,8 +2,8 @@ package main
 
 // The wire types of the desktop bindings. Every type here mirrors one exported
 // interface of `frontend/src/lib/desktop-api.ts`: same JSON field names, same
-// optionality, same nullability. `docs/DESKTOP_IPC_PROTOCOL.md` is the protocol
-// owner; this file only carries its shapes across the MyGo bridge.
+// optionality, same nullability. The protocol owns the shapes; this file only
+// carries them across the MyGo bridge.
 //
 // The generator (`mygo generate`, see scripts/generate-bindings.sh) turns these
 // into `frontend/src/lib/desktop-client/mygo.ts`.

@@ -1,12 +1,12 @@
 /**
  * 共享编辑缓冲：按**资源身份**保存未提交草稿，而不是按 pane/tab。
  *
- * A06 要求同一 Note 在两个 pane 可见时共用同一份正文与草稿，各自滚动/选区独立
+ * 同一 Note 在两个 pane 可见时共用同一份正文与草稿，各自滚动/选区独立
  * （滚动与选区属于 view state，见 `workspace-store.ts` 的 `viewStates`）。
  *
  * 边界：
  * - 只保存“未提交文本 + 保存状态”，**不写 localStorage**，也不落盘；
- *   正文持久化与 `expectedRevision` 冲突判定归 W4 的 NoteService；
+ *   正文持久化与 `expectedRevision` 冲突判定归 NoteService；
  * - 身份用 `contentRefIdentity`（不含 revision）：同一资源的两个视图打开时
  *   revision 可能不同，但草稿仍属于同一份正文；版本差异在保存时报冲突；
  * - 不可恢复占位（`unresolved`）不持有草稿。

@@ -1,7 +1,7 @@
 """Reuse practice blockage guidance for math derivations and spreadsheet formulas.
 
 Pure rules over the text derivation, anonymous table and pre-verified sample
-results already sent through the #1002 markers. Math locates the first invalid
+results already sent through the practice markers. Math locates the first invalid
 equality and separates a valid transformation from a lost condition. Spreadsheet
 formulas compare the expected and sample output and separate a reference offset
 from a data-type error. Both help only the selected step, report insufficient

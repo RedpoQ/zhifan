@@ -38,7 +38,7 @@ from app.storage.study_thread_repository import (
 
 
 def _explainer_state(explainer: Any) -> dict[str, Any] | None:
-    """The thread's explanation as a practice target, or ``None`` (#782).
+    """The thread's explanation as a practice target, or ``None``.
 
     Ordinary practice is entry-able from an explanation alone, so the bundle
     states its identity and its source boundary: the same facts the pack command
@@ -58,13 +58,13 @@ def _explainer_state(explainer: Any) -> dict[str, Any] | None:
 def _explainer_generation_state(
     conn: sqlite3.Connection, thread_id: str
 ) -> dict[str, Any] | None:
-    """The explainer generation running for this thread, or ``None`` (#1228).
+    """The explainer generation running for this thread, or ``None``.
 
     A refresh throws away the panel's local knowledge but not the attempt: the row
     keeps saying ``running`` until its thread settles it. Publishing that fact with
     the bundle is what lets a re-mounted panel resume the *observation* of a
     generation it did not start, without a second request and, crucially, without
-    starting one - a read never creates work a learner did not ask for (DEF-07).
+    starting one - a read never creates work a learner did not ask for.
 
     Only an in-flight attempt is reported. A finished one belongs to the normal
     explanation read, which already carries what published; repeating it here would
@@ -87,13 +87,13 @@ def _explainer_generation_state(
 def _pack_generation_state(
     conn: sqlite3.Connection, thread_id: str
 ) -> dict[str, Any] | None:
-    """The pack generation running for this thread, or ``None`` (#1229).
+    """The pack generation running for this thread, or ``None``.
 
     A refresh throws away the pane's local phase but not the attempt: the row keeps
     saying ``running`` until its own request settles it. Publishing that fact with
     the bundle is what lets a re-mounted pane resume the *observation* of a
     generation it did not start, without a second request and without starting one
-    - a read never creates work a learner did not ask for (DEF-07).
+    - a read never creates work a learner did not ask for.
 
     Only an in-flight attempt is reported. A finished one belongs to the normal
     pack read, which already carries what committed.
@@ -111,7 +111,7 @@ def _pack_generation_state(
 
 
 def _pending_challenge(conn: sqlite3.Connection, thread_id: str) -> sqlite3.Row | None:
-    """The thread's open challenge when it is a real question, else ``None`` (#782).
+    """The thread's open challenge when it is a real question, else ``None``.
 
     A challenge whose prompt is not a question is not a pending question: an old
     model challenge stored whatever string the model returned, a refusal included.

@@ -49,7 +49,7 @@ export type ProviderSwitchReason = 'no-credential' | 'unreachable'
  * 启动探测说「问了，被拒了」——并且这个结论确实是当前默认服务商的。
  *
  * `providerConnectivity.providerId` 是**被探测的那个**服务商，不是当前选中
- * 的那个：用户切换后，旧结论不得当成新服务商的状态（#413）。
+ * 的那个：用户切换后，旧结论不得当成新服务商的状态。
  */
 export function activeProviderUnreachable(
   capability: AgentCapability | null | undefined,

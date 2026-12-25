@@ -18,9 +18,9 @@ from app.storage import fsrs_repository
 
 
 def _is_missing_attempt_link(exc: sqlite3.OperationalError) -> bool:
-    """Only the pre-0577 snapshot shape: ``fsrs_review_history`` lacks ``attempt_id``.
+    """Only an older snapshot shape: ``fsrs_review_history`` lacks ``attempt_id``.
 
-    That one additive column arrived in 0577. Any other missing column is a real
+    That one additive column was added later. Any other missing column is a real
     error, not evidence that no Attempt rated the card.
     """
     text = str(exc).lower()
@@ -28,9 +28,9 @@ def _is_missing_attempt_link(exc: sqlite3.OperationalError) -> bool:
 
 
 def _pack_question_id_from_card(card_id: object) -> str | None:
-    """Read-only compatibility for card ids a pre-#577 build wrote.
+    """Read-only compatibility for card ids an older build wrote.
 
-    The pack no longer gives an item a card of its own, and the 0577 step merges
+    The pack no longer gives an item a card of its own, and a later step merges
     those historical ``pack-card-*`` cards into the release identity, so this
     projection never creates one. It only keeps an un-migrated row readable (a
     database opened before the step runs, e.g. a read-only backup).
@@ -119,7 +119,7 @@ def list_due_reviews_for_document(
 ) -> dict[str, dict[str, Any]]:
     """Read-only due-review projection for every unit of one document.
 
-    Public entry for the learning-unit list (BA-4): resolves the document's unit
+    Public entry for the learning-unit list: resolves the document's unit
     ids, then delegates to :func:`due_review_batch` for the batched projection.
     """
     identifier = require_id(document_id, what="资料标识")

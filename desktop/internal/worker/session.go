@@ -12,7 +12,7 @@ import (
 // StopTimeout is how long a worker gets to converge and leave after `shutdown`
 // before it is killed.
 //
-// A8: this window must stay strictly longer than the worker's own
+// This window must stay strictly longer than the worker's own
 // `SHUTDOWN_BUDGET_SECONDS` (8 s in `backend/app/ipc_worker.py`), or a
 // legitimate quit is force-killed mid-convergence and leaves an isolated runtime
 // child behind. TestStopTimeoutExceedsWorkerBudget reads that budget out of the
@@ -24,7 +24,7 @@ import (
 const StopTimeout = proctree.HostExitWindow
 
 // generations numbers the worker generations of this process. A generation number
-// only ever increases; M3 labels its diagnostics with it.
+// only ever increases; diagnostics label their output with it.
 var generations atomic.Uint64
 
 // Session is one worker generation: the process, the bridge that talks to it, and
@@ -32,7 +32,7 @@ var generations atomic.Uint64
 //
 // A session is the whole of one generation. Starting another gives a new bridge,
 // so nothing a previous worker still owns — its pending table, its ready slot, its
-// cancel tombstones — can be inherited or released by its successor (A11).
+// cancel tombstones — can be inherited or released by its successor.
 type Session struct {
 	generation uint64
 	proc       *Process
@@ -46,7 +46,7 @@ type Session struct {
 //
 // The handshake is part of starting, not of the first call: a frame written before
 // the worker reports ready is answered by nobody, and a worker that never reports
-// ready is a failed start rather than a series of timed-out calls (A6). A start
+// ready is a failed start rather than a series of timed-out calls. A start
 // that fails leaves no process behind.
 func Start(spawner Spawner, spec Spec) (*Session, error) {
 	resolved, err := Resolve(spec)

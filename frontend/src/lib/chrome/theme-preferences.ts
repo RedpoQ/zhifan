@@ -108,7 +108,7 @@ const THEME_BACKGROUND: Record<ResolvedTheme, string> = {
 
 /**
  * 把当前底色发布给 `<meta name="theme-color">`：MyGo 通过它告诉宿主页面的
- * 底色，宿主据此决定隐藏标题栏的窗口控制按钮用浅色还是深色字形（#1276）。
+ * 底色，宿主据此决定隐藏标题栏的窗口控制按钮用浅色还是深色字形。
  */
 function syncThemeColorMeta(resolved: ResolvedTheme): void {
   const head = document.head

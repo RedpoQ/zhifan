@@ -3,8 +3,8 @@
 This module also owns what a client may read *before* it submits: a pack item is
 frozen with ``isCorrect``, a per-option ``explanation`` (the correct option's
 explanation is the rationale for the answer) and a ``noteTakeaway`` that states
-the verdict in prose, and none of the three may leave the server on a read
-(#524 F1). :func:`pack_learner_delivery` is that one projection. It shares the
+the verdict in prose, and none of the three may leave the server on a read.
+:func:`pack_learner_delivery` is that one projection. It shares the
 policy of :func:`app.models.question_delivery.learner_delivery` — no verdict
 before the submission — but not its shape: a closed-option item has to deliver
 the option text the learner picks from, whereas ``learner_delivery`` delivers no
@@ -74,7 +74,7 @@ def _takeaway(raw_item: Mapping[str, Any]) -> str | None:
 def _label_lengths_are_balanced(options: list[dict[str, Any]]) -> bool:
     """Whether the correct option's wording is shaped like its distractors'.
 
-    The #782 option-quality rule says a correct option may not stand out by being
+    The option-quality rule says a correct option may not stand out by being
     far longer or shorter than the statements it competes with: that is a
     positional tell dressed as content, and the learner reads it instead of the
     material. The bound is deliberately loose (3x either way) so only an obvious
@@ -208,7 +208,7 @@ def _short_answer_reference(raw_item: Mapping[str, Any]) -> str:
 def normalize_transfer_item(
     raw: Mapping[str, Any], *, item_id: str, question_id: str
 ) -> dict[str, Any]:
-    """Freeze one transfer question through the pack's own admission rules (#709).
+    """Freeze one transfer question through the pack's own admission rules.
 
     A wrong-answer correction offers one new-situation transfer question. It must
     be judgeable and bindable, so it goes through the same owner as a pack item:
@@ -257,7 +257,7 @@ def normalize_pack_item(raw_item: Mapping[str, Any]) -> dict[str, Any]:
     The per-item admission rules - a supported kind, a self-contained stem, and
     either a judgeable option set (through :func:`_closed_options`) or a short
     answer's reference - live here and are applied by the pack itself and by its
-    first-question preview (#1231). One rule set means a preview can never show
+    first-question preview. One rule set means a preview can never show
     an item the pack would refuse, and a new rule cannot land in only one path.
 
     Identity is added by :func:`normalize_pack`: the preview reads this shape
@@ -325,8 +325,8 @@ def normalize_pack(
     deterministically from the cache fingerprint so a cache hit returns the same
     pack.
 
-    ``unit_id`` and ``objective_version_id`` are the target the pack practises
-    (#718): a chapter of a document, or a sealed Objective version that names no
+    ``unit_id`` and ``objective_version_id`` are the target the pack practises:
+    a chapter of a document, or a sealed Objective version that names no
     material. Exactly one of them is set, and both are carried on the frozen
     pack so a submission names the target it answered without re-resolving the
     thread.
@@ -375,8 +375,8 @@ def normalize_pack(
     }
 
 
-#: Every frozen key, judged once against "does this field answer its item?"
-#: (#524 F1 review). Delivered keys are listed by name in
+#: Every frozen key, judged once against "does this field answer its item?".
+#: Delivered keys are listed by name in
 #: :func:`pack_learner_delivery`; a field added to ``normalize_pack`` later is
 #: withheld until someone records the answer here, because the projection is an
 #: allow-list rather than ``**item`` minus a denylist.
@@ -424,7 +424,7 @@ def pack_learner_delivery(
     each option's ``key``/``label``. Nothing that answers the item leaves the
     server, including ``item``-level prose — ``noteTakeaway`` states the verdict
     in words just as ``isCorrect`` does in a boolean. ``objectiveVersionId``
-    belongs to the same identity group as ``unitId`` (#718): it says which target
+    belongs to the same identity group as ``unitId``: it says which target
     the pack practises and answers nothing. The frozen pack keeps all
     of it, because judging, regeneration and the attempt history read it; only
     the delivered copy loses it. After a submission the client reads the
@@ -432,8 +432,8 @@ def pack_learner_delivery(
     ``correctExplanation`` / ``noteTakeaway``), which is the path that already
     exists — this function adds no second one.
 
-    ``exposure`` is the persisted non-mastery exposure index of the read path
-    (#1075): ``needsReview`` and ``coachRevealed`` state whether a reveal was
+    ``exposure`` is the persisted non-mastery exposure index of the read path:
+    ``needsReview`` and ``coachRevealed`` state whether a reveal was
     already recorded for the item, and ``lastRevealedAt`` says when (ISO string
     or null). It states the learner's exposure, not the answer, so it is
     delivered by name like every other field here. An item without an entry is
@@ -558,7 +558,7 @@ def pack_to_questions(
 
     An Objective pack names no LearningUnit and no document revision: the
     Question is a practice instrument for the thread's target, not the Objective
-    version's own sealed Instrument (#718). Its Attempt is therefore deliberately
+    version's own sealed Instrument. Its Attempt is therefore deliberately
     *unbound* — the objective's Evidence ledger keeps reading the instruments that
     version actually declared.
     """

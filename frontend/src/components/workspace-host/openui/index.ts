@@ -1,7 +1,7 @@
 /**
  * OpenUI 内容类型的注册入口。
  *
- * 挂载方（W0 的 Shell / W2 的 Agent 集成）注入 artifact 解析与提交回调：
+ * 挂载方（Shell / Agent 集成）注入 artifact 解析与提交回调：
  *
  * ```ts
  * registry.register('openui', createOpenUIViewEntry({

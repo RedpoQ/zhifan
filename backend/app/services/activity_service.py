@@ -1,6 +1,6 @@
 """Learning activities and observations (application layer).
 
-Boundary (DESKTOP_V1_CONTRACTS §2, plan §5.3):
+Boundary:
 
 * an activity records *that something happened*, an observation records *one
   fact with a source*. Neither is a capability claim, a score, or "mastered";
@@ -98,9 +98,9 @@ def _now() -> str:
 def default_db_path() -> Path:
     """Resolve the active database path for callers that may not import storage.
 
-    The API layer is forbidden from importing ``app.storage`` (architecture gate
-    G10), so it asks the application layer instead. The attribute is read at
-    call time so tests can monkeypatch the storage module.
+    The API layer is forbidden from importing ``app.storage``, so it asks the
+    application layer instead. The attribute is read at call time so tests can
+    monkeypatch the storage module.
     """
     return storage_database.get_default_database_path()
 
@@ -232,7 +232,7 @@ def _external_record_dict(row: sqlite3.Row) -> dict[str, Any]:
         "occurredOn": row["occurred_on"],
         "timezone": row["timezone"],
         "reportedAt": row["reported_at"],
-        # Provenance (#118): NULL means "not recorded", never "unknown platform".
+        # Provenance: NULL means "not recorded", never "unknown platform".
         "platform": row["platform"],
         "sourceUrl": row["source_url"],
         "sourceType": "user_report",
@@ -250,7 +250,7 @@ def _require_activity(conn: sqlite3.Connection, activity_id: str) -> sqlite3.Row
 
 
 # ---------------------------------------------------------------------------
-# In-connection entry points (BA-3)
+# In-connection entry points
 #
 # The public write functions below keep owning connection + transaction and
 # delegate to these; a caller that already owns one SQLite transaction (a study
@@ -568,7 +568,7 @@ def record_external_learning(
 
     The report keeps the learner's own words (``rawText``) next to the parsed
     numbers, is labelled ``user_report`` and is never presented as verified.
-    ``platform`` and ``source_url`` (#118) are optional provenance for the same
+    ``platform`` and ``source_url`` are optional provenance for the same
     record: omitted or blank is stored as ``NULL``, and a stated value counts as
     content, so the same dedupe key with a different platform or link is refused
     as a conflict instead of silently replaying the old row.

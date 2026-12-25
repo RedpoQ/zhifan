@@ -488,7 +488,7 @@ export function isLearnerVisibleToolAction(view: ToolActionView): boolean {
  *
  * 这些结论都建立在**事件读全**的前提下（`eventsComplete`，缺省按已读全处理）：
  * 终态刚被观察到时事件流可能还缺最后一段，没读全就不能把「没看到 applied」说成
- * 「确认没有带来执行结果」（PR #860 W2）。
+ * 「确认没有带来执行结果」。
  */
 export function describeActionState(
   view: ToolActionView,

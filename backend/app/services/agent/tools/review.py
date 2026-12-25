@@ -29,7 +29,7 @@ def _suggest_thread_practice(
     The call takes no arguments, and the declared ``input_schema`` says so
     (``properties: {}`` with ``additionalProperties: false``): the execution gate
     refuses any key before this handler runs, so a second check here guarded an
-    unreachable branch (contracts §5, #503, G16).
+    unreachable branch.
     """
 
     thread_id = context.authorized_thread_id

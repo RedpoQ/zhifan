@@ -3,8 +3,7 @@
  *
  * 外壳三栏（`components/layout/PaneResizer`）与内容分屏
  * （`components/workspace-host/SplitContainer` 的 `SplitHandle`）以前各写了一遍
- * 这套换算，步长、钳制区间、起点比例的口径都不一样（`.logs/AUDIT_UX_20261112.md`
- * F11「同一交互规则复制两份」）。现在两边都渲染
+ * 这套换算，步长、钳制区间、起点比例的口径都不一样（同一交互规则复制两份）。现在两边都渲染
  * `components/ui/SeparatorHandle`，换算只经过这里：
  *
  * - {@link ratioDelta}：指针位移 → 比例位移（用**这条比例覆盖的跨度**，不是整屏宽度）；

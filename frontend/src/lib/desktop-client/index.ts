@@ -5,7 +5,7 @@
  * This module is the seam the migration replaces: `desktop-api.ts` calls
  * `invoke<T>('ipc_send', { id, request })` and this client calls the same command
  * name through a typed MyGo binding. Command names, argument objects, results and
- * the shape of a failure are the ones `docs/MYGO_HOST_CONTRACT.md` §5 records, so
+ * the shape of a failure are the ones the host contract records, so
  * swapping the transport changes one file.
  *
  * `./mygo.ts` is generated (`go tool mygo generate`, from `desktop/mygo.json`'s
@@ -16,12 +16,12 @@
  * per-command failure shape, and the fail-open behaviour of the diagnostic
  * markers.
  *
- * MyGo's own binding key is `Desktop.<PascalMethod>` (`Desktop.IpcSend`); §5.1 of
- * the contract fixes the key the *frontend* calls, and that is the name this
+ * MyGo's own binding key is `Desktop.<PascalMethod>` (`Desktop.IpcSend`); the
+ * contract fixes the key the *frontend* calls, and that is the name this
  * module exports. The mapping happens here, once.
  *
  * Nothing here imports the Tauri API: the desktop shell of this build is MyGo,
- * and `desktop-api.ts` stays the only module that may touch Tauri (gate G9).
+ * and `desktop-api.ts` stays the only module that may touch Tauri.
  */
 import { Desktop } from './mygo'
 import type {
@@ -57,7 +57,7 @@ export type {
  * shell at all — the same situation `desktop-api.ts` reports in a browser build.
  *
  * The `IPC_*` set and `BACKEND_EXITED`/`BACKEND_START_FAILED` are the closed
- * protocol set `docs/MYGO_HOST_CONTRACT.md` §5.4 names, and the Go side emits
+ * protocol set the host contract names, and the Go side emits
  * every one of them verbatim (`desktop/internal/ipc/ipc.go`,
  * `desktop/errors.go`). They are listed here because a code this module does not
  * know is folded into `DESKTOP_INTERNAL`, which would hide a cancellation or a
@@ -118,8 +118,8 @@ export class DesktopCommandError extends Error {
 /**
  * A failed command whose failure is a message: `start_backend`,
  * `stop_backend`, `get_backend_status`, `check_backend_health`,
- * `get_diagnostic_log_info`, `clear_diagnostic_logs`, `set_window_title`
- * (`docs/MYGO_HOST_CONTRACT.md` §5.4). The Tauri commands reject with a bare
+ * `get_diagnostic_log_info`, `clear_diagnostic_logs`, `set_window_title`.
+ * The Tauri commands reject with a bare
  * string, which `transport.ts` turns into an `Error`; this keeps that shape.
  */
 export class DesktopMessageError extends Error {
@@ -192,7 +192,7 @@ export function ipc_send(params: { id: string; request: IpcRequestPayload }): Pr
 }
 
 /**
- * Tauri `ipc_cancel({ id })`. M2 must make this command never fail.
+ * Tauri `ipc_cancel({ id })`. This command must never fail.
  *
  * A cancelled call does not fail here either: it resolves on the Go side, and the
  * `ipc_send` frame it withdrew rejects with `IPC_CANCELLED`, which keeps its code

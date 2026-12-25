@@ -7,10 +7,9 @@ import (
 
 // This file is the OS hand-off: the shell's own, not the renderer's.
 //
-// `docs/MYGO_HOST_CONTRACT.md` §3.3 C3 replaces `tauri_plugin_shell`'s Rust-side
-// `open` with `os/exec` plus a platform opener (Windows `rundll32`/ShellExecute,
-// macOS `open`, Linux `xdg-open`), and keeps the requirement that **only an
-// already-validated path** is passed. There is no URL, no argument string and no
+// `os/exec` plus a platform opener (Windows `rundll32`/ShellExecute, macOS
+// `open`, Linux `xdg-open`) replaces `tauri_plugin_shell`'s Rust-side `open`, and
+// keeps the requirement that **only an already-validated path** is passed. There is no URL, no argument string and no
 // shelf of generic openers: the caller's document is validated, written, and
 // re-validated ([EnsureOpenTarget]) before this runs.
 //

@@ -6,7 +6,7 @@
  * - `components/workspace-host/adapters/reading/ReadingContextRow.tsx`：阅读标签那行 32px
  *   的上下文（长句折进默认折叠的 `ⓘ`）。
  *
- * 三种真实情况（`DECISION_UX_DIRECTION.md` §8 D-4）：
+ * 三种真实情况：
  * - 有真实路由且宿主有 Router → 一个回看链接，旁边声明它只用于回看；
  * - 有路由但宿主没有 Router → 说「当前渲染宿主没有路由」，不说「没有路由可去」；
  * - 没有回看路由 → 由调用方给真实原因（例如「只有文档级定位，没有单元定位」），

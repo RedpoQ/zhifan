@@ -15,8 +15,7 @@ executable. When that import is unavailable the adapter raises
 ``RuntimeUnavailable`` (``MODEL_NOT_CONFIGURED``) instead of failing at module
 import time — so the run API keeps working and reports "runtime not configured".
 
-Protocol mapping (verified against the official SDK client and the W2 trial,
-`.logs/dsh-trial-report.md`):
+Protocol mapping (verified against the official SDK client):
 
     launch            <dsh> --profile sdk [--patch <abs>]      env DSH_HOME=<abs>
     initialize        {cwd, provider, model, reasoningEffort?, maxTokens?}

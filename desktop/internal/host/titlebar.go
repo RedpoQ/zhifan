@@ -8,7 +8,7 @@ import (
 )
 
 // WindowTitleBarHeight is the height of the top bar the page draws in place of
-// the native title bar (#1276), in DIPs. It matches the calm 48px top bar of the
+// the native title bar, in DIPs. It matches the calm 48px top bar of the
 // frontend, and the compact 36px bars grow to it through --mygo-titlebar-height.
 const WindowTitleBarHeight = 48
 

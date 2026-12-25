@@ -11,7 +11,7 @@ import type { ReviewTaskResponse, ReviewTaskStatus, WeaknessItemResponse } from 
 // Copy for the historical review-task panel. Kept page-local: it is prose
 // written for this detail view, not the queue's short status label.
 //
-// R1-005 phase 1 froze the weakness queue: these labels describe what the row
+// The weakness queue is frozen: these labels describe what the row
 // *was*, never an action a learner can still take.
 const TASK_STATUS_LABELS: Record<ReviewTaskStatus, string> = {
   pending: '历史记录：曾待回看',

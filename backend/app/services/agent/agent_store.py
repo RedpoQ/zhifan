@@ -1,11 +1,10 @@
 """Persistence port for agent runs.
 
-The tables live with W1 (``conversations``, ``messages``, ``agent_runs``,
-``run_events``, ``agent_actions``, ``agent_authorizations``,
-``provider_calls``); this module only declares the operations the W2 services
-need, so the SQLite repository can be implemented against a written contract
-instead of guessed call sites. Table shapes are requested in
-``.logs/agent-tables.md``.
+The tables live in the SQLite store (``conversations``, ``messages``,
+``agent_runs``, ``run_events``, ``agent_actions``, ``agent_authorizations``,
+``provider_calls``); this module only declares the operations the agent
+services need, so the SQLite repository can be implemented against a written
+contract instead of guessed call sites.
 
 Design rules the port encodes:
 
@@ -314,7 +313,7 @@ class WriteTransaction(Protocol):
 
 
 class AgentStore(Protocol):
-    """Persistence operations W2 needs. Implemented by W1 for SQLite."""
+    """Persistence operations the agent services need. Implemented for SQLite."""
 
     # -- conversations ---------------------------------------------------
     def create_conversation(self, record: ConversationRecord) -> ConversationRecord: ...

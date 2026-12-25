@@ -99,7 +99,7 @@ def _document_search(context: ToolContext, arguments: Mapping[str, object]) -> T
     query = require_argument(arguments, "query")
     document_id = arguments.get("documentId")
     # ``topK`` is declared as an integer in ``[1, MAX_TOP_K]`` and the execution
-    # gate enforces that bound (#484); the default is all this layer adds.
+    # gate enforces that bound; the default is all this layer adds.
     top_k = int(arguments.get("topK") or 5)
     hits = document_query_service.search(
         query,
@@ -382,8 +382,7 @@ SPECS: tuple[ToolSpec, ...] = (
                 "documentId": {"type": "string"},
                 # The same bound the retriever clamps to: a larger ``topK`` is
                 # refused as ``invalid_arguments`` instead of coming back as a
-                # smaller hit list the caller cannot tell from "no more hits"
-                # (#479).
+                # smaller hit list the caller cannot tell from "no more hits".
                 "topK": {"type": "integer", "minimum": 1, "maximum": MAX_TOP_K},
             },
         },

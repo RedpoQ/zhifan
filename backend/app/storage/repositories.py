@@ -738,7 +738,7 @@ def update_recall_review_task_completed(
 
     This is the recall path's own completion shape, and the only review-task
     status transition still written: the WeaknessItem-backed one retired with
-    the queue (R1-005 phase 1), together with its primitive.
+    the queue, together with its primitive.
     """
     _reserve_write(conn)
     conn.execute(

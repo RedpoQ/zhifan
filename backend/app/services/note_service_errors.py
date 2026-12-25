@@ -52,7 +52,7 @@ def _raise_storage_error(exc: sqlite3.Error) -> None:
     """A missing table or file means the database was never migrated.
 
     Only that one case is translated: reads and writes report
-    ``MIGRATION_REQUIRED`` instead of pretending the vault is empty (plan §10: an
+    ``MIGRATION_REQUIRED`` instead of pretending the vault is empty (an
     empty list must not hide a failed request). Anything else stays a real
     ``sqlite3`` error - the contract has no frozen code for "storage broke",
     and inventing one locally would fork the error vocabulary.

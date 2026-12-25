@@ -1,4 +1,4 @@
-"""The read-only auxiliary projection a workbench fills in after first paint (#1226).
+"""The read-only auxiliary projection a workbench fills in after first paint.
 
 Opening a study thread must first paint from the smallest read that can answer
 its first screen. Everything else - the practice pack, source recovery, the

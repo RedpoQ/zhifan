@@ -1,7 +1,7 @@
 /**
  * OpenUIState：按 artifact **revision** 保存的可恢复交互状态。
  *
- * 规则（计划 §6.4 / §8.1）：
+ * 规则：
  * - 状态永远绑定 `artifactId + revision`；revision 变化时旧状态整体失效，
  *   不会把旧草稿/旧提交带进新内容；
  * - 提交记录也在这里：同一组件在同一 revision 内只提交一次；

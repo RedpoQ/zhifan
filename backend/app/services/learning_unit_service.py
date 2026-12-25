@@ -389,7 +389,7 @@ def build_learning_units(
 
     ``fallback_title`` names the chapter when the material has no heading at all:
     the reader's own name for it (``documents.title``) is the honest title, and the
-    first line of the first paragraph is not (#396).
+    first line of the first paragraph is not.
     """
     occurrences: dict[str, int] = {}
     for title in existing_titles:
@@ -435,7 +435,7 @@ def _generate_learning_units_from_chunks(
 
     The chunker labels every chunk with the chapter it sits under, so grouping by
     that label **is** "one unit per chapter": no size heuristic, no folding of a
-    small sibling into its neighbour (#396, #414). ``chunks_per_unit`` stays for
+    small sibling into its neighbour. ``chunks_per_unit`` stays for
     callers that deliberately seed a finer split (tests and scripted seeds); it can
     never override a chapter boundary.
     """
@@ -448,7 +448,7 @@ def _generate_learning_units_from_chunks(
     if chunks_per_unit is not None and chunks_per_unit <= 0:
         raise ValueError("chunks_per_unit 必须大于 0")
 
-    # Selectively reuse N1–N3's section gate, not its text normalization.
+    # Selectively reuse the section gate, not the text normalization.
     groups: list[list[dict]] = []
     for chunk in chunks:
         if (not groups

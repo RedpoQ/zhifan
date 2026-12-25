@@ -3,10 +3,10 @@
  *
  * 与 `workspace-store.ts` / `workspace-snapshot.ts` 的分工：
  * - store 持有布局与视图身份；
- * - `SnapshotPort` 是远端唯一出口（本包 `server-snapshot-port.ts` 接 W1 的 SQLite）；
+ * - `SnapshotPort` 是远端唯一出口（由本包 `server-snapshot-port.ts` 接入 SQLite）；
  * - 本模块只做编排：什么时候读、什么时候写、失败/冲突时**不做什么**。
  *
- * 三条硬规则（DESKTOP_V1_CONTRACTS §2.1）：
+ * 三条硬规则：
  * 1. 坏快照/未知版本只重置**布局**（`store.reset()` 只清布局与视图状态，
  *    领域正文、草稿缓冲都不在这里）；
  * 2. 冲突时保留本地布局，不自动重试、不静默覆盖，把选择交给用户

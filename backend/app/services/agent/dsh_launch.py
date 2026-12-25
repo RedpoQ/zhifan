@@ -479,7 +479,7 @@ def _session_id(request: RuntimeStartRequest) -> str:
     # has its own DSH_HOME even when the ID follows the conversation.
     # The value rule is ``provider_headers.session_id_for`` -- the same one a
     # direct HTTP call follows -- with this run's own id as its fallback, so the
-    # run path and a direct call in one conversation cannot drift apart (#520).
+    # run path and a direct call in one conversation cannot drift apart.
     return session_id_for(
         request.config.base_url,
         request.conversation_id,

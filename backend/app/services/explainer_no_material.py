@@ -1,4 +1,4 @@
-"""No-material explanation anchor guard (#1017/#1026).
+"""No-material explanation anchor guard.
 
 The no-material prompt forbids ``[原文 p.N]`` anchors; this deterministic guard
 keeps a disobedient model from putting a fabricated page reference next to the

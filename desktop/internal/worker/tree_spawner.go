@@ -7,7 +7,7 @@ import (
 	"github.com/RedpoQ/zhifan/desktop/internal/proctree"
 )
 
-// TreeSpawner starts the worker inside a process tree the host owns (A9).
+// TreeSpawner starts the worker inside a process tree the host owns.
 //
 // It is `ExecSpawner` plus containment: the same pipes, the same environment
 // rule, the same one Wait and one Kill the session already holds — only the
@@ -44,7 +44,7 @@ func (TreeSpawner) Spawn(spec Spec) (*Process, error) {
 
 	tree, err := proctree.Start(cmd)
 	if err != nil {
-		// A9: no containment means no backend. Nothing was started, and the
+		// No containment means no backend. Nothing was started, and the
 		// pipes are closed so the failure leaves no half-open worker behind.
 		_ = stdin.Close()
 		_ = stdout.Close()

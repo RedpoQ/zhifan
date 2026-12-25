@@ -1,6 +1,6 @@
 """Seal an Objective inside one study thread and remember which version it is.
 
-Two owners, one command, one transaction (#153):
+Two owners, one command, one transaction:
 
 * the sealed version, its grounding snapshot, its Questions, its Attempts and
   its Evidence belong to the learning-semantics layer; this module never writes

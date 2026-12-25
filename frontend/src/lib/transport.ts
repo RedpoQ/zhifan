@@ -47,7 +47,7 @@ const UPLOAD_PATH = '/api/documents/upload'
  *
  * 与桌面 IPC 的兜底同值同义（`frontend/src-tauri/src/lib.rs::IPC_DEFAULT_TIMEOUT`、
  * `IPC_UPLOAD_TIMEOUT`）：浏览器构建里没有 Rust 那一层，直连 HTTP 的这批请求只有这里
- * 能兜底。没有它，一个永远不回话的响应会把调用方吊到进程结束（#511）。
+ * 能兜底。没有它，一个永远不回话的响应会把调用方吊到进程结束。
  *
  * 它同样**不是**任何一条慢路由的预算：预算在 `request-timeouts.ts`，由调用方声明。
  */
@@ -293,7 +293,7 @@ function gateOnBackendReadiness(base: Transport): Transport {
 }
 
 /**
- * 数首批读请求，供 `frontend.settled` 判定「首屏数据读完」(#272)。
+ * 数首批读请求，供 `frontend.settled` 判定「首屏数据读完」。
  *
  * 放在统一 transport 里是唯一能一处数全的位置：首屏读请求由各页面分别在 effect
  * 里发出。只数 GET——写请求由用户操作发起，不属于首屏数据，不该推迟 settled。
@@ -311,7 +311,7 @@ function trackFirstScreenReads(base: Transport): Transport {
 
 // 两种传输各自缓存一次。不缓存「这一次的判定结果」：壳的 bridge 可能晚于首帧
 // 注入，把第一次问到的 `false` 永久固定下来，会让页面在壳里一直发 HTTP
-// （#657 真机现象），而路由那边已经按注入后的答案切到了桌面启动门。
+// （真机现象），而路由那边已经按注入后的答案切到了桌面启动门。
 let cachedHttp: Transport | undefined
 let cachedIpc: Transport | undefined
 

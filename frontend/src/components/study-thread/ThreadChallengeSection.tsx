@@ -124,7 +124,7 @@ export function ThreadChallengeSection({
     key: string
     items: ThreadPracticeQuestion[]
   } | null>(null)
-  // 与上面四个请求一致：读取中不可能同时带着错误（#578 R-11）。
+  // 与上面四个请求一致：读取中不可能同时带着错误。
   const [practiceLoadState, setPracticeLoadState] = useState<{
     key: string
     phase: ActionPhase

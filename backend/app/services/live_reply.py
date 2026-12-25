@@ -3,14 +3,14 @@
 Why this module exists apart from the model client and apart from the explainer:
 a streamed reply is a transport fact ("text is arriving"), while "what a learner
 may read from it" is a per-action judgement. The client must not learn the
-explainer's content rules (#1230), and the explainer must not learn SSE. So the
+explainer's content rules, and the explainer must not learn SSE. So the
 client emits plain text fragments into a sink it is handed, and this module holds
 the one sink that is live right now for the attempt a caller is polling.
 
 The sink is not tied to any one action's shape: :class:`LiveReply` holds a
 *consumer* callable, and this module only records fragments and asks that callable
 what may be read. ``app.services.explainer_preview.PreviewBuffer`` is today's
-consumer (the explainer's first readable block); the practice pack (#1231) binds
+consumer (the explainer's first readable block); the practice pack binds
 its own, with its own partial-JSON reader, and nothing here changes. That is why
 this module knows no field names, no allow-list and no sentence rule.
 

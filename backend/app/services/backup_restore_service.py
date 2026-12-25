@@ -1,6 +1,6 @@
 """Online restore of a published backup artifact into the data root owning a database.
 
-Contract: `docs/ARCHITECTURE_CONTRACT.md` §6 and the #713 owner ruling. This module
+Contract: cross-resource write ordering and failure cleanup. This module
 owns the restore write path; `backup_service` owns creation, listing, inspection and
 the shared artifact/ledger rules, and `backup_offline_service` keeps its own offline
 CLI path.

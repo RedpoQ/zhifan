@@ -8,7 +8,7 @@ import (
 	"fmt"
 )
 
-// One frame is one line of JSON, UTF-8, terminated by LF (protocol §3). stdout
+// One frame is one line of JSON, UTF-8, terminated by LF. stdout
 // carries frames only; a library that prints there corrupts the stream, which is
 // why the worker points fd 1 at stderr before importing the app.
 
@@ -23,7 +23,7 @@ const (
 
 // callFrame is the wire form of a call. `timeoutMs` is never omitted: the
 // resolved budget goes over the wire so the worker gives up at the same moment
-// this side does (A7). A worker that kept running an un-timed request would keep
+// this side does. A worker that kept running an un-timed request would keep
 // writing after the caller gave up, which is exactly the write a cancel cannot
 // take back.
 type callFrame struct {
@@ -150,12 +150,12 @@ const readBufferBytes = 64 << 10
 // readFrame reads one LF-terminated frame from r.
 //
 // The returned line has its terminator removed and is capped at MaxFrameBytes:
-// the protocol fixes 32 MiB per frame in both directions (§3, A2), so a longer
+// the protocol fixes 32 MiB per frame in both directions, so a longer
 // line is a broken worker rather than a business answer. Such a line is consumed
 // and reported as oversize so the stream stays framed; the bridge counts it.
 //
 // A stream that ends in the middle of a frame is an error, not a short frame: the
-// host never guesses where a frame ends (protocol §3, "不跳过、不猜边界").
+// host never guesses where a frame ends.
 func readFrame(r *bufio.Reader) (line []byte, oversize bool, err error) {
 	var buf []byte
 	for {

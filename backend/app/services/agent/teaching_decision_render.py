@@ -1,6 +1,6 @@
-"""Render the deterministic teaching decision block for the prompt (#805).
+"""Render the deterministic teaching decision block for the prompt.
 
-Split from ``teaching_decision.py`` to keep both modules inside the G11
+Split from ``teaching_decision.py`` to keep both modules inside the
 file-size budget. This module owns only the prompt rendering of an already
 decided TeachingDecision; it never reads a domain owner or decides a rule.
 """

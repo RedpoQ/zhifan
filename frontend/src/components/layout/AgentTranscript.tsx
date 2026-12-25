@@ -167,7 +167,7 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
   const [body, setBody] = useState(note.body)
 
   // 保存态是唯一事实（`AgentNoteSaveState`）：文案与可点性都从它派生，
-  // 不再用「有没有笔记 id」兼任「已保存」与「待重试」两件事（D-04）。
+  // 不再用「有没有笔记 id」兼任「已保存」与「待重试」两件事。
   const save = note.save
   /** 服务端上确实存在的那篇笔记：已保存、只差关联、或内容已存在且不同。 */
   const storedNote =

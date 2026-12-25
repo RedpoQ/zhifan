@@ -3,14 +3,14 @@
  *
  * 边界：
  * - 只经 `lib/transport.ts` 的 `getTransport()`（浏览器走 HTTP，桌面走 IPC），本文件
- *   不 `fetch`、不 `invoke`（gate G9 / 架构契约 §2.2）；
+ *   不 `fetch`、不 `invoke`；
  * - 错误码到文案的映射留在 `lib/api-errors.ts`：这里只把后端的
  *   `{ detail: { code, message, reason } }` 取出来交给 `createApiError`，所以
  *   `503 MODEL_NOT_CONFIGURED` 在这里就变成 `ModelNotConfiguredError`（带 `reason`），
  *   调用方不需要自己比状态码，也不会把「没配模型」误读成「没检索到」；
  * - 形状按后端冻结模型手写（`backend/app/api/documents.py` 的 `AskRequest` /
  *   `CitationItem` / `AskResponse`）：引用是**后端检索结果**，不由前端拼装
- *   （`DESIGN.md` §5「原文依据展示必须来自真实 source_refs」）。
+ *   （「原文依据展示必须来自真实 source_refs」）。
  *
  * 不做流式、不做会话历史、不做多轮：一次一问，一问一答。
  */

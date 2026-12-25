@@ -13,7 +13,7 @@ import (
 // It is a variable so a test can make the platform report a child that is not the
 // leader of its own group — the state in which this package cannot signal the
 // descendants — on a machine where Setpgid never fails. That is the only way to
-// exercise the fail-closed branch of A9 on Linux.
+// exercise the fail-closed branch on Linux.
 var readPgid = syscall.Getpgid
 
 // posixGuardian contains a tree with a process group: the root leads the group and
@@ -32,7 +32,7 @@ func (posixGuardian) prepare(cmd *exec.Cmd) {
 	}
 	// Go calls setpgid in the child between fork and exec, so a failure surfaces
 	// as an error from cmd.Start() and no process is left behind: the ordering
-	// that A9 needs is a property of the spawn, not a second step here.
+	// that containment needs is a property of the spawn, not a second step here.
 	cmd.SysProcAttr.Setpgid = true
 }
 

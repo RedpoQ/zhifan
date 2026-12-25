@@ -1,6 +1,6 @@
-"""The saved answer one thread run carries, bounded and marked as data (#355).
+"""The saved answer one thread run carries, bounded and marked as data.
 
-Ownership (``docs/ARCHITECTURE_CONTRACT.md`` §5): the saved answer, its question,
+Ownership: the saved answer, its question,
 the hint facts recorded before it and the verdict written *with* it are decided by
 the study-thread / review-session / answer owners and arrive in the thread bundle
 as ``latestSubmission``. This module decides none of them. It *projects* that one
@@ -12,7 +12,7 @@ the learning-state snapshot reports only *whether* the newest answer used a hint
 After a restart - or once a conversation is trimmed to the prompt history budget -
 a coach that continues the thread could see *that* an answer existed but not the
 answer. A formal verdict rests on the original text, so an excerpt cannot stand in
-for it (#355).
+for it.
 
 Three rules are enforced here instead of at each caller:
 

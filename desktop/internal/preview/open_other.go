@@ -6,9 +6,9 @@ import "syscall"
 
 // openerProgram reports that this platform has no handler this package knows.
 //
-// `docs/MYGO_HOST_CONTRACT.md` §3.6 F2 keeps the release matrix at Windows, with
-// Linux as a buildable and verifiable channel; an unknown platform therefore fails
-// closed with [ErrUnavailable] rather than guessing a command.
+// The release matrix is Windows, with Linux as a buildable and verifiable
+// channel; an unknown platform therefore fails closed with [ErrUnavailable]
+// rather than guessing a command.
 func openerProgram() string { return "" }
 
 // openerArgs reports that this platform has no handler this package knows.

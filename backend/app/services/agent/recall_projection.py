@@ -1,28 +1,28 @@
 """The deterministic long-term-memory recall projection (read-only, no table).
 
-What this module owns (``docs/architecture/LONGTERM_MEMORY_CONTRACT.md``):
+What this module owns:
 
 * **which prior record may be mentioned now** (Layer 3). Three layers are three
   projections of the same domain facts, not a nesting: nothing here is a new
   fact, a new table, a new column or a new writer. Candidates come from the
-  tables that already exist and whose owners already write them (§2.1).
-* **the four recall keys** (§4.3): the same learning unit (K1), the same
-  weakness (K2), the same objective lineage (K3), the same unfinished action
-  (K4). **Time is never a key**: the day something happened only orders and
+  tables that already exist and whose owners already write them.
+* **the four recall keys**: the same learning unit, the same
+  weakness, the same objective lineage, the same unfinished action.
+  **Time is never a key**: the day something happened only orders and
   budgets the result, so "yesterday" cannot drag unrelated material in.
-* **the seven refusal rules** (§4.4): one counted code path each, so a test can
+* **the seven refusal rules**: one counted code path each, so a test can
   assert a rule fired instead of asserting on prose. The counters stay on this
   object and are **not** rendered into the prompt: a refused record's existence,
-  title and date are that record's content (R4), so the prompt only ever learns
+  title and date are that record's content, so the prompt only ever learns
   what was admitted.
-* **the budget** (§4.2): ``MAX_RECALL_ITEMS`` items and ``MAX_RECALL_CHARS``
+* **the budget**: ``MAX_RECALL_ITEMS`` items and ``MAX_RECALL_CHARS``
   characters of summary, with the exact omitted count reported - never a silent
   truncation.
-* **the total order** (§4.5): ``(kind, occurredOn desc, ref domain, ref id)``,
+* **the total order**: ``(kind, occurredOn desc, ref domain, ref id)``,
   so the same database state produces identical output twice. A preview and the
-  run it authorises must agree (ADR §1.3).
+  run it authorises must agree.
 
-Three states, and they are not two (§5.4):
+Three states, and they are not two:
 
 * ``recalled`` - at least one candidate;
 * ``none`` - the run authorised recall, the reads succeeded, and there is
@@ -33,17 +33,17 @@ Three states, and they are not two (§5.4):
 
 A read that *fails* is neither of the last two: it leaves as
 ``ContextSourceUnavailable`` (503), so "cannot read" is never reported as
-"nothing to recall" (§4.6).
+"nothing to recall".
 
 The readers live in ``recall_sources`` and the shared strings in
-``recall_vocabulary`` (G11 file-size budget); both are re-exported here, so
+``recall_vocabulary`` (file-size budget); both are re-exported here, so
 ``recall_projection`` stays the one import a caller needs.
 
-Not owned here: cross-thread verbatim text (M2 / #488), vector search,
+Not owned here: cross-thread verbatim text, vector search,
 embeddings, a model-chosen memory tool, and any write. There is no
 ``INSERT``/``UPDATE``/``DELETE`` in this module and none may be added; the
-projection is recomputed per run from scratch (§5.3: scope is never inherited
-from the previous run).
+projection is recomputed per run from scratch: scope is never inherited
+from the previous run.
 """
 
 from __future__ import annotations
@@ -114,9 +114,9 @@ def _now() -> str:
 def matched_keys(
     candidate_scope: Mapping[str, object], run_scope: RecallScope
 ) -> tuple[str, ...]:
-    """Which structured keys tie one candidate to the run (§4.3). K1/K3/K4 here.
+    """Which structured keys tie one candidate to the run.
 
-    K2 needs the row's own text (the same normalized concept twice inside one
+    The weakness key needs the row's own text (the same normalized concept twice inside one
     unit), so the recurrence detector adds it; it never matches alone.
     """
 
@@ -158,11 +158,11 @@ def admit(
     """One rule chain: ``""`` when admitted, else the rule that refused it.
 
     The order is the contract's order and it matters: a row that is not a
-    permitted source (R7) is refused before its scope is looked at, an
-    unauthorised thread (R2) before a cross-subject row (R6), and staleness (R5)
+    permitted source is refused before its scope is looked at, an
+    unauthorised thread before a cross-subject row, and staleness
     only after the row is proven to be in scope - a superseded row of *another*
     thread must not be counted anywhere, because counting it would announce that
-    something exists there (R4).
+    something exists there.
     """
 
     if domain not in RECALL_SOURCE_DOMAINS:
@@ -200,9 +200,10 @@ def admit(
         # "An unfinished action" only counts as a recall key when it is *this*
         # run's action: the same task id alone is not a reason to interrupt.
         return RULE_SCOPE
-    # K2 is not checked here: a recurrence is K1 (same unit) plus the same
-    # normalized concept twice, and the reader that counted the repetitions
-    # supplies the second half. ``_candidate`` records it on the candidate.
+    # The weakness key is not checked here: a recurrence is the same-unit key
+    # plus the same normalized concept twice, and the reader that counted the
+    # repetitions supplies the second half. ``_candidate`` records it on the
+    # candidate.
     return ""
 
 
@@ -216,7 +217,7 @@ class RecallCandidate:
     """One prior record this run may mention, with a stable way back to it.
 
     ``summary`` is a projection of structured fields, never the user's words:
-    M2 (#488) owns verbatim read-back, so ``verbatim_allowed`` is false for
+    Verbatim read-back is not owned here, so ``verbatim_allowed`` is false for
     everything this slice produces.
     """
 
@@ -301,7 +302,7 @@ def recall_prior_records(
 
     ``read_at`` defaults to the run's frozen ``snapshotAt``: a preview and the run
     it authorised are two resolutions of the same snapshot, so their projections
-    must be byte-identical (§4.5), and only a frozen read time can guarantee it.
+    must be byte-identical, and only a frozen read time can guarantee it.
     """
 
     stamp = read_at or context.snapshot_at or _now()
@@ -316,7 +317,7 @@ def recall_prior_records(
             detail={"reason": "recall_scope_unavailable", "error": type(exc).__name__},
         ) from exc
     if not scope.authorized():
-        # R3: an ordinary question with no selection has no right to look, and
+        # An ordinary question with no selection has no right to look, and
         # saying "nothing found" would imply we did.
         rejections[RULE_NO_REQUEST] = 1
         return RecallProjection(
@@ -337,7 +338,7 @@ def recall_prior_records(
             revoked_refs=controls.revoked_refs,
         )
     except sqlite3.Error as exc:
-        # §4.6: a reader that fails is not a reader that found nothing.
+        # A reader that fails is not a reader that found nothing.
         raise ContextSourceUnavailable(
             "读取此前的学习记录失败，本次请求没有发送。",
             detail={"reason": "recall_read_failed", "error": type(exc).__name__},
@@ -358,7 +359,7 @@ def recall_prior_records(
         if rule:
             rejections[rule] += 1
             if rule == RULE_STALE:
-                # In scope but no longer valid: reported as such (R5), never
+                # In scope but no longer valid: reported as such, never
                 # replaced by a different record the user did not ask about.
                 superseded += 1
             continue
@@ -394,7 +395,7 @@ def _epoch(value: str | None) -> int | None:
 
 
 def _order_key(candidate: RecallCandidate) -> tuple[int, int, str, str]:
-    """§4.5: kind, then newest first, then the stable tie-breakers.
+    """Kind, then newest first, then the stable tie-breakers.
 
     A missing or unparsable date sorts last (``0`` beats no negative epoch), and
     the pair ``(domain, id)`` makes the order total: two candidates can never
@@ -434,8 +435,9 @@ def _candidate(
 ) -> RecallCandidate:
     """Build the wire-faithful candidate. Only admitted (in-scope) rows get here.
 
-    This is where R4 is enforced structurally: a refused row never reaches this
-    function, so its id, title and date cannot be materialised into anything the
+    This is where the existence check is enforced structurally: a refused row
+    never reaches this function, so its id, title and date cannot be
+    materialised into anything the
     prompt could show. The explicit re-check below refuses to build a candidate
     for a row that has no key intersection, so a future caller cannot bypass the
     rule by calling the builder directly.
@@ -461,7 +463,7 @@ def _candidate(
         owner=row.owner,
         read_at=read_at,
         source_state=row.source_state,
-        # M2 (#488) owns verbatim read-back; nothing here may carry user text.
+        # Verbatim read-back is not owned here; nothing here may carry user text.
         verbatim_allowed=False,
         authorized_by=(
             AUTHORIZED_BY_EXPLICIT_GRANT if granted else AUTHORIZED_BY_SCOPE

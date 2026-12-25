@@ -24,7 +24,7 @@ import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-sto
 /**
  * `/coach/now`：一次坐下就能做完的教练界面。
  *
- * 边界（`docs/ARCHITECTURE_CONTRACT.md` §2.2）：
+ * 边界：
  * - **不拥有任何学习事实**。到期卡归「FSRS 卡片」/release 投影，手动复查归
  *   「新复习会话」，线程的下一步归「学习线程域」；本页只读它们，经既有 client，
  *   不新建接口、不写库。
@@ -38,8 +38,8 @@ import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-sto
  *   的入口，聚焦那张已经开着的标签。
  *
  * 读不到的来源被点名，而不是被当成「今天没有事项」：部分失败时计划只包含读到的
- * 那部分，并在页面上说明缺了哪一块。学习选择投影是一个**并列的只读来源**
- * （#1183）：它决定到期卡的先后与这一行的解释，读不到时计划就用各来源自己的
+ * 那部分，并在页面上说明缺了哪一块。学习选择投影是一个**并列的只读来源**：
+ * 它决定到期卡的先后与这一行的解释，读不到时计划就用各来源自己的
  * 顺序，不编一个「优先」。
  */
 type FactsSource = 'due' | 'checks' | 'threads' | 'selection'

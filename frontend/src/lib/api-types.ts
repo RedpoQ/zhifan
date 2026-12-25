@@ -171,7 +171,7 @@ export interface LearningHistory {
  * 一份正文的可读部分：`reading`（学习单元）与 `sectionReading`（资料自己的区间）共用。
  *
  * 两者都是**持久化原文**的读取结果，只是身份锚点不同：前者是学习单元，后者是资料
- * 结构中的一个区间（资料还没有教学组织时的正文入口，#387）。
+ * 结构中的一个区间（资料还没有教学组织时的正文入口）。
  */
 export type ReadingBody = {
   documentId: string
@@ -559,7 +559,7 @@ export type AgentProviderRequest = {
 
 /**
  * `POST /agent/providers/probe`: a configuration the user typed but has not
- * saved. Nothing is stored, and the answer never contains the key (#413).
+ * saved. Nothing is stored, and the answer never contains the key.
  */
 export type AgentProviderDraftProbeRequest = {
   baseUrl: string
@@ -714,7 +714,7 @@ export type AgentCapability = {
   credentialReadable?: boolean
   authentication_ready?: boolean
   /**
-   * The one startup `GET /models` against the selected provider (#413).
+   * The one startup `GET /models` against the selected provider.
    * `unknown` = not asked yet, `unreachable` = asked and refused. They are never
    * collapsed: the first is not a failure and the second is not a missing field.
    * `undefined` = server predates the field, so nothing is claimed.

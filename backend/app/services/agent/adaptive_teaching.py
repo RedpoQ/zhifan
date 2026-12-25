@@ -1,9 +1,9 @@
-"""Switchable Adaptive teaching turn assembly with an auditable run trace (#1027).
+"""Switchable Adaptive teaching turn assembly with an auditable run trace.
 
 Legacy stays the default. Adaptive reuses the fact envelopes and permission
 contract from ``adaptive_harness_contract`` and the prompt rendering ownership
 in ``prompt``. Markdown conversation keeps the JSON explainer visualization
-contract out of its prompt (#1136): visuals use the existing artifact and
+contract out of its prompt: visuals use the existing artifact and
 Activity carriers. It never parses learner language to force a teaching mode,
 never widens tool permissions and never writes formal learning evidence.
 """
@@ -152,7 +152,7 @@ def build_fact_envelopes(
     learning_context_wire: Mapping[str, object] | None,
     policy: ToolPolicySnapshot,
 ) -> tuple[contract.FactEnvelope, ...]:
-    """Wrap only existing owner outputs in the #1024 fact envelopes."""
+    """Wrap only existing owner outputs in the fact envelopes."""
 
     omitted, truncated, has_older = _history_fields(history_meta)
     envelopes: list[contract.FactEnvelope] = [

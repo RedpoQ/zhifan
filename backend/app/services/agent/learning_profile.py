@@ -289,9 +289,9 @@ def publish_run_skills(
     """Publish the server-routed candidates and the on-demand documents.
 
     Neither on-demand document is a teaching method and neither is routed: the
-    card catalog is the component spec a run loads only when it writes a card
-    (#758), and the Learning UI selection Skill is the expression-choice rules a
-    run loads only when it picks one (#1176). Publishing them here is what lets
+    card catalog is the component spec a run loads only when it writes a card,
+    and the Learning UI selection Skill is the expression-choice rules a run
+    loads only when it picks one. Publishing them here is what lets
     the per-turn directory name them instead of the whole spec, and it reuses the
     ``skill`` tool the model already has, so no new tool, endpoint or prefix
     rewrite is involved.

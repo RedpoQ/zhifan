@@ -6,7 +6,7 @@ two ways, and never by a substring of a display name or of the URL:
 * :data:`STREAMING_HOSTS` names the endpoints whose chat API documents a streamed
   reply. The hostname is compared exactly after normalisation, so a custom
   OpenAI-compatible proxy - however it is named, and whatever path it serves -
-  never inherits the claim (#1230 review);
+  never inherits the claim;
 * :data:`STREAMING_OPT_IN_ENV` lets an operator declare that a configuration does
   stream when it is not on that list. A prose claim about an unknown endpoint is a
   guess; an explicit declaration is a fact someone can be held to.
@@ -201,14 +201,14 @@ def require_client(
 ) -> tuple[LLMClient, str]:
     """The client and its provenance, or :class:`ModelUnavailable`.
 
-    ``conversation_id`` is the conversation this caller's requests belong to
-    (#520): a caller inside one passes its id, so the gateway bills and
+    ``conversation_id`` is the conversation this caller's requests belong to:
+    a caller inside one passes its id, so the gateway bills and
     rate-limits that conversation instead of the process -- the same value the DSH
     run path pins for the same conversation. Which endpoints need the header, and
     which value wins, stays in :mod:`app.services.provider_headers`
     (:func:`~app.services.provider_headers.session_id_for`); this function only
     hands the conversation over, and ``None`` (a caller with no conversation
-    context) is the behaviour every caller had before #520.
+    context) is the behaviour every caller had before.
     """
 
     access = require_access(
@@ -227,8 +227,8 @@ def client_for_attempt(
     """The client one generation attempt reads its reply with.
 
     This is the single place that answers "may this action's reply arrive as
-    text". It is asked by the explainer generation path (#1230) and will be asked
-    by the practice pack (#1231), so it lives beside the availability judgement
+    text". It is asked by the explainer generation path and will be asked
+    by the practice pack, so it lives beside the availability judgement
     rather than inside either action:
 
     * an attempt whose owning module bound no live sink (a synchronous route, a

@@ -1,6 +1,5 @@
 """Consistent backup and restore of the SQLite database plus its file resources.
-Contract: `docs/ARCHITECTURE_CONTRACT.md` §6, implementation plan §5.6. Creation,
-listing and inspection live here; the restore entry point is implemented in
+Creation, listing and inspection live here; the restore entry point is implemented in
 `app/services/backup_restore_service.py` (owner of the write path) and reached
 through `restore_backup` below.
 
@@ -118,7 +117,7 @@ class BackupError(ValueError):
 def default_db_path() -> Path:
     """Resolve the active database path for callers that may not import storage.
 
-    The API layer is forbidden from importing ``app.storage`` (gate G10), so it
+    The API layer is forbidden from importing ``app.storage``, so it
     asks the application layer instead. The attribute is read at call time so
     tests can monkeypatch the storage module.
     """

@@ -1,4 +1,4 @@
-"""Model prompt and parsing seam for the generic interactive explainer (#132).
+"""Model prompt and parsing seam for the generic interactive explainer.
 
 Phase 1 owns the contract, the trusted runtime and the templates; wiring this
 seam into ``interactive_explainer_service`` belongs to Phase 2 after the open

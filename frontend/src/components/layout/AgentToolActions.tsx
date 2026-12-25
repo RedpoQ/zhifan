@@ -104,7 +104,7 @@ export function ToolActionPanel({
    * 终态 run 的事件流是否已经读全（来自 run tracker）。
    *
    * 没读全时不把「事件里没有 applied」说成「确认没有带来执行结果」：那是否定事实，
-   * 而缺的恰好可能是终态前落地的 applied 回执（PR #860 W2）。
+   * 而缺的恰好可能是终态前落地的 applied 回执。
    */
   eventsComplete: boolean
   onConfirm: (actionId: string) => void

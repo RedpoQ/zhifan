@@ -1,16 +1,15 @@
 """Thin API for teaching artifacts.
 
-Contract: `docs/architecture/DESKTOP_V1_CONTRACTS.md` §6.2 —
-`GET /api/artifacts/{artifactId}` returning the ``ArtifactView`` envelope, or
+`GET /api/artifacts/{artifactId}` returns the ``ArtifactView`` envelope, or
 404 ``RESOURCE_NOT_FOUND`` when the id has no row.
 
 This layer only validates the path parameter, calls
 ``app/services/artifact_service`` and maps the error code. It never imports
-``app.storage`` (gate G10), never holds a transaction and never writes SQL; the
+``app.storage``, never holds a transaction and never writes SQL; the
 database path comes from ``service.default_db_path()``, and the read itself goes
-through the service's read-only connection, so a GET cannot write (§6.2).
+through the service's read-only connection, so a GET cannot write.
 
-BA-2 adds the on-demand chapter-explainer routes here (the only HTTP write for
+The on-demand chapter-explainer routes live here (the only HTTP write for
 this package):
 
 * ``POST /api/artifacts/explainers`` — generate-or-get one chapter explanation;
@@ -21,20 +20,20 @@ Both explainer routes return the same HTTP DTO envelope,
 ``{status, complexity, provenance, materialScope, artifact}``, built by the
 service. ``materialScope`` is ``"material"`` when the explanation is grounded in
 a bound learning unit and ``"none"`` when the thread has no material (a normal
-input, not an error — see ``PRODUCT_DEFINITION.md`` DEF-03). The
+input, not an error). The
 generic ``GET /api/artifacts/{artifactId}`` below still returns the bare
 ``ArtifactView`` (the OpenUI decoder contract) and the stored document is never
 rewritten by a read.
 
-The ``artifact.create`` tool handler (W2) remains the producer for
-``openui`` / ``lesson`` artifacts; there is no generic HTTP create path. A11
-adds same-artifact revision routes here: ``GET/POST /artifacts/{id}/revisions``,
+The ``artifact.create`` tool handler remains the producer for
+``openui`` / ``lesson`` artifacts; there is no generic HTTP create path.
+Same-artifact revision routes live here: ``GET/POST /artifacts/{id}/revisions``,
 ``POST /artifacts/{id}/revisions/{source}/restore`` and the read-only
 ``GET /artifacts/{id}/submissions?revision=N``, all delegating to
 ``artifact_revision_service`` (append-only, compare-and-set via
 ``expectedRevision``; validation belongs to ``artifact_revision_validation``).
 
-Router registration is owned by W0 (``app/api/router.py``); until that lands the
+Router registration is owned by ``app/api/router.py``; until that lands the
 router is not reachable through ``app.main:app``. Tests mount it directly.
 """
 from __future__ import annotations
@@ -95,7 +94,7 @@ def _call(fn, *args, **kwargs) -> Any:
         return fn(*args, db_path=service.default_db_path(), **kwargs)
     except service.ArtifactError as exc:
         # ``ArtifactError`` is the reused domain error class, so a new artifact
-        # failure cannot invent a code the frozen set (§1.5) does not have.
+        # failure cannot invent a code the frozen set does not have.
         raise HTTPException(
             status_code=exc.status,
             detail={"code": exc.code, "message": str(exc)},
@@ -175,7 +174,7 @@ def get_explainer_session(session_id: str):
 
 @router.get("/artifacts/explainers/sessions/{session_id}/preview")
 def read_explainer_session_preview(session_id: str):
-    """The first presentable block of an attempt that is still generating (#1230).
+    """The first presentable block of an attempt that is still generating.
 
     A read: it starts nothing, writes nothing and never calls the model. An
     attempt that already settled answers with ``preview: null`` - the published

@@ -13,13 +13,13 @@ The subset implemented here is exactly what DSH's MCP client needs:
     notifications/cancelled → abandons one in-flight call
     ping                  → {} (cheap liveness check)
 
-Rules from the Desktop V1 contracts and the DSH trial:
+Rules from the Desktop V1 protocol and the DSH trial:
 
 * **stdout carries protocol frames only.** Diagnostics go to ``stderr``; a single
   stray ``print`` would corrupt the stream, so nothing here writes to stdout
   except complete JSON-RPC frames.
 * The frozen run policy controls tool discovery and every invocation.
-* **The declared ``input_schema`` is enforced** (#479) before a call reaches the
+* **The declared ``input_schema`` is enforced** before a call reaches the
   dispatcher: a value outside the schema is refused as ``invalid_arguments`` with
   the field at fault, so it can neither reach a domain rule, nor be absorbed by
   the policy's material-scope comparison, nor be clamped silently downstream.
@@ -109,7 +109,7 @@ class WriteSlotBusy(AgentError):
     The server runs one write at a time per run so two proposals cannot interleave
     their confirmations. That slot can be held for as long as a confirmation may
     wait, so a second write call has to give up with a name instead of queuing
-    behind a wait it cannot observe (``#149`` R-03): the model gets a retryable
+    behind a wait it cannot observe: the model gets a retryable
     failure, not a tool call that never returns.
     """
 
@@ -399,7 +399,7 @@ class McpStdioServer:
                 )
                 return
             except Exception as exc:  # noqa: BLE001 - a tool bug is a failed tool call
-                # A domain refusal is not a broken tool (§7.1 rule 5): it keeps a
+                # A domain refusal is not a broken tool: it keeps a
                 # named reason, the domain's own message and a next step, so the
                 # model corrects the call instead of giving up on the capability.
                 refusal = domain_refusal_detail(exc)
@@ -449,7 +449,7 @@ class McpStdioServer:
                 self._workers = [worker for worker in self._workers if worker is not current]
 
     def _execute(self, call: _Call, spec: ToolSpec, arguments: Mapping[str, object]) -> ToolResult | None:
-        # The declared schema is the gate (#479): this is the one entry every
+        # The declared schema is the gate: this is the one entry every
         # model call comes through, and a refusal here reaches the model as
         # ``invalid_arguments`` with the field at fault, before any policy scope
         # comparison, before a handler runs and before a grant is spent.
@@ -463,7 +463,7 @@ class McpStdioServer:
             return call.cancelled.is_set() or self._closing.is_set()
 
         if not self._action_lock.acquire(timeout=self._write_wait_seconds):
-            # A named, bounded failure instead of an unbounded queue (#149 R-03).
+            # A named, bounded failure instead of an unbounded queue.
             raise WriteSlotBusy(
                 "另一个写操作还在等确认，这次调用没有执行。等它结束后再重试。",
                 detail={"reason": "write_busy", "waitedSeconds": self._write_wait_seconds},

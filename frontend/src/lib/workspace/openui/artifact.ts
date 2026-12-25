@@ -1,7 +1,7 @@
 /**
  * OpenUIArtifact 契约（自研第一切片）。
  *
- * 计划 §8.1 要求的字段都在这里：
+ * 契约要求的字段都在这里：
  * - `rendererKind`：由哪个渲染器解释（当前只有 `openui`）；
  * - `schemaVersion`：**artifact 外层**结构版本；
  * - `catalogVersion`：组件目录版本（组件增删或属性规则变化时递增）。v2 新增组件/属性，
@@ -44,7 +44,7 @@ export type OpenUIArtifact = {
   document: OpenUIDocument
   sources: ContentRef[]
   revision: number
-  /** 临时教学：可恢复，但允许用户清理（计划 §6.4）。 */
+  /** 临时教学：可恢复，但允许用户清理。 */
   ephemeral: boolean
   title: string | null
   /**

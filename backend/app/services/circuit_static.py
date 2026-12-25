@@ -1,4 +1,4 @@
-"""Single-loop DC circuit static prototype contract, solver and presentation (#1089).
+"""Single-loop DC circuit static prototype contract, solver and presentation.
 
 This module is a pure offline service with no persisted state and no product
 route. It owns the closed-set declarative circuit payload for one ideal voltage

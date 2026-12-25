@@ -1,4 +1,4 @@
-"""Shared title and summary bounds for one explainer model answer (#1017)."""
+"""Shared title and summary bounds for one explainer model answer."""
 from __future__ import annotations
 
 from collections.abc import Mapping

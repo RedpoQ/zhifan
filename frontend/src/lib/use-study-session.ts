@@ -47,7 +47,7 @@ export type SelectionReason = NextPracticeQuestionResponse['selectionReason']
  * 一次作答提交的全部状态。
  *
  * 四个相位互斥，所以「正在提交」不可能同时带着结果或错误——这类组合在类型层
- * 就写不出来（#578 R-11）。{@link StudySession} 上的 `submitLoading` /
+ * 就写不出来。{@link StudySession} 上的 `submitLoading` /
  * `submissionResult` / `submitError` 是它的**投影**，不是另外两份状态。
  */
 export type AnswerSubmission =
@@ -202,7 +202,7 @@ export function useStudySession({
    * The one submission call in flight, with the request generation that owns it.
    *
    * `submission` is state, so two calls in the same tick both read the previous
-   * phase and both issue a write (D-31: a double click recorded two attempts).
+   * phase and both issue a write: a double click recorded two attempts.
    * The generation check keeps the supersede semantics intact: once
    * {@link abandonSubmit} bumps the generation, this entry no longer matches and
    * the next submit is allowed through instead of joining an abandoned request.
@@ -229,7 +229,7 @@ export function useStudySession({
   /**
    * Supersede the in-flight submission: it may no longer write its result, and
    * the loading state it owned ends now rather than in a `finally` that is no
-   * longer the owner (D-07: starting a "next question" used to bump the request
+   * longer the owner. Starting a "next question" used to bump the request
    * generation, so the superseded submit's `finally` skipped
    * `setSubmission(IDLE_SUBMISSION)` and one failed next-question fetch sealed the
    * submit entry point for the rest of the session).
@@ -252,7 +252,7 @@ export function useStudySession({
         if (cancelled) return
 
         if (data.units.length === 0) {
-          // 打开练习页不是教学组织动作：开关打开时不隐式生成单元（Issue #287 P1）。
+          // 打开练习页不是教学组织动作：开关打开时不隐式生成单元。
           const policy = await readUnitsPolicy()
           if (cancelled) return
           if (!policy.onDemand) {
@@ -439,9 +439,9 @@ export function useStudySession({
    * Submit the current draft (or an explicit skip).
    *
    * Returns the promise of this intent: a second call in the same tick joins the
-   * one already in flight instead of issuing a second write (D-31). A request
+   * one already in flight instead of issuing a second write. A request
    * that was superseded no longer matches the generation, so the learner can
-   * still submit again after it (D-07).
+   * still submit again after it.
    */
   function submitAnswer(action?: 'skip'): Promise<void> {
     const running = submitInFlightRef.current
@@ -517,7 +517,7 @@ export function useStudySession({
       // showed a result, so the learner's answer is still the same intent and
       // its retry must replay the key it was recorded under. Retiring the key
       // here instead handed that retry a fresh key and the backend recorded a
-      // second Attempt for one answer (D-07b). Only drop our own key: after a
+      // second Attempt for one answer. Only drop our own key: after a
       // unit/question switch a newer submission may already own the slot.
       if (answerIdempotencyRef.current?.key === idempotencyKey) {
         answerIdempotencyRef.current = null
@@ -603,7 +603,7 @@ export function useStudySession({
     nextRequestIdRef.current = nextRequestId
     // A new question supersedes any submission still in flight: it may no longer
     // write, and its loading state ends here instead of waiting for a `finally`
-    // that is no longer the owner (D-07).
+    // that is no longer the owner.
     abandonSubmit()
     setNextQuestionLoading(true)
     setNextQuestionError(null)

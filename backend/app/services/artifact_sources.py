@@ -1,6 +1,6 @@
 """What a stored artifact may name as its source (``artifacts.sources_json``).
 
-One owner for the rule, two artifacts (#519, #531):
+One owner for the rule, two artifacts:
 
 * an artifact's source list carries the **identity** of what it was made from:
   the study thread, and the learning unit at its content revision. The card path
@@ -12,7 +12,7 @@ One owner for the rule, two artifacts (#519, #531):
   explanation's own document text. Locating a chunk proves the sentence exists in
   the user's material; it does not prove this answer used it, and a source the
   reader cannot find in the artifact is the same false citation as an invented
-  quote, only harder to notice (#519 review). ``rendered`` is the text the reader
+  quote, only harder to notice. ``rendered`` is the text the reader
   gets - the explanation body and its step panel - never an OpenUI prop tree;
 * nothing guesses which props are displayed. Props are untyped JSON, and the
   display/reference distinction is owned by the frontend catalog
@@ -20,8 +20,8 @@ One owner for the rule, two artifacts (#519, #531):
   second owner, and three reviews of the card path each found a different prop it
   got wrong: ``bindSliderId``, then ``diagram.edges[].from``/``to``. Cards
   therefore stopped recording per-passage sources rather than guessing, until the
-  catalog exposes which props are display and which are references (#531, split
-  out of #519). What a card stores is the identity below;
+  catalog exposes which props are display and which are references. What a card
+  stores is the identity below;
 * the list keeps the identity entries it already had, and nothing is invented
   when there is nothing to verify. An artifact made without material keeps no
   chapter entry - that emptiness is part of the explainer document's own contract

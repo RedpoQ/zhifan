@@ -1,4 +1,4 @@
-"""One read-only bootstrap for opening a study thread (#1226).
+"""One read-only bootstrap for opening a study thread.
 
 The bundle already consults the explainer cache to identify the practice
 target. A checked miss can also answer the opening pane. On a hit only the

@@ -108,7 +108,7 @@ export function AppShell() {
   noteShellRouteFamily(settingsMode ? 'settings' : 'workspace', pathname)
 
   /**
-   * Declare this navigation's thread before any reader can ask for its data (#1226).
+   * Declare this navigation's thread before any reader can ask for its data.
    *
    * The declaring happens here, in the shell, rather than on the thread page:
    * the sidebar's thread list and the workspace snapshot are read by the shell

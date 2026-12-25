@@ -48,7 +48,7 @@ export function dueReviewPath(cardId: string): string {
 /** 资料库／资料导入入口。 */
 export const UPLOAD_PATH = '/upload'
 /**
- * 全屏教练的「现在」入口（W4）。
+ * 全屏教练的「现在」入口。
  *
  * 它不是新的工作台族：只读今天的事项并渲染 30 分钟计划，教练会话仍在右侧面板。
  */
@@ -68,7 +68,7 @@ export function studyThreadMapPath(threadId: string): string {
 /**
  * 学习线程工作台的线程 id；其余路径一律 `null`。
  *
- * 只有工作台这一条路径有入口投影（#1226）。`/threads` 列表页与
+ * 只有工作台这一条路径有入口投影。`/threads` 列表页与
  * `/threads/:threadId/map` 是另外两个界面，它们不读工作台的那份数据，绑定它们
  * 只会让读取方等一份自己用不上的投影。
  */
@@ -87,13 +87,13 @@ export function studyThreadQuizPath(threadId: string): string {
   return `${studyThreadPath(threadId)}?tab=challenge`
 }
 
-/** 首页续学直达指定未答题：视图仍是巩固测验，`item` 只改变初始定位（#949）。 */
+/** 首页续学直达指定未答题：视图仍是巩固测验，`item` 只改变初始定位。 */
 export function studyThreadPracticeItemPath(threadId: string, itemId: string): string {
   const query = new URLSearchParams({ tab: 'challenge', item: itemId })
   return `${studyThreadPath(threadId)}?${query.toString()}`
 }
 
-/** 全部作答后的首页续学直达小结：视图仍是巩固测验，`summary=1` 只改变初始焦点（#949）。 */
+/** 全部作答后的首页续学直达小结：视图仍是巩固测验，`summary=1` 只改变初始焦点。 */
 export function studyThreadPracticeSummaryPath(threadId: string): string {
   const query = new URLSearchParams({ tab: 'challenge', summary: '1' })
   return `${studyThreadPath(threadId)}?${query.toString()}`
@@ -103,7 +103,7 @@ export function studyThreadPracticeSummaryPath(threadId: string): string {
  * 资料结构区间的正文路径：`/read/<documentId>?section=<锚点>`。
  *
  * 锚点就是大纲里已经显示的 `section.key`（标题路径可能带 `/` 与空格，所以放查询串、
- * 不占路径段）。资料还没有教学单元时也成立，阅读不以组织教学为前提（#387）。
+ * 不占路径段）。资料还没有教学单元时也成立，阅读不以组织教学为前提。
  */
 export function documentSectionReadingPath(documentId: string, sectionKey: string): string {
   const query = new URLSearchParams({ section: sectionKey })
@@ -195,7 +195,7 @@ export function goalIdFromPath(pathname: string): string | null {
  * Prefix → page title, first match wins.
  *
  * 重定向到 `/` 的旧路径（`/overview`、`/review`）**不在这里**：标题属于页面，
- * 页面不存在就不该继续显示旧导航口径的名字（Issue #159）。
+ * 页面不存在就不该继续显示旧导航口径的名字。
  */
 export const ROUTE_TITLES = [
   // 页面自己的 H1 是「现在」（`CoachNowPage`），标题与 H1 必须同一个词。
@@ -245,7 +245,7 @@ export function isSettingsPath(pathname: string): boolean {
 }
 
 /**
- * 设置页的分类清单（S1 起：分类导航的唯一所有者）。
+ * 设置页的分类清单（分类导航的唯一所有者）。
  *
  * 职责边界与 `PRIMARY_NAV` 一致：**名称、顺序、路径只在这里写一份**，
  * `SettingsNav`（左竖导航）与 `SettingsPage`（分区可见性）都读它，组件不再

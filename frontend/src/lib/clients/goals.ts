@@ -6,9 +6,9 @@ import { getTransport, type TransportResponse } from '@/lib/transport'
  *
  * This is the only module that talks to `/api/goals/*`. It goes through the
  * shared `getTransport()` (HTTP in the browser, IPC on the desktop), so pages and
- * components never touch `fetch` or `invoke` (gate G9 / contract §9.2).
+ * components never touch `fetch` or `invoke`.
  *
- * Shape notes taken from the frozen contracts and plan §5.1/§5.2:
+ * Shape notes taken from the frozen contracts:
  * - a goal is identified by a stable `id`; the editable fields live in the
  *   newest `intent` version, and every intent is immutable history;
  * - `lifecycleStatus` is derived from an append-only event stream;
@@ -126,7 +126,7 @@ export type PlanRevision = {
 export type GoalPlan = PlanRevision & { revisionNo: number; tasks: PlanTask[] }
 
 /**
- * 完成确认的三态（`docs/architecture/DESKTOP_V1_CONTRACTS.md` §10.3）。
+ * 完成确认的三态。
  *
  * 由后端在读取时计算，前端只如实展示：`unknown` 是**承诺**（历史或未完成
  * 目标不回填、不推断），不是一个待办；`reconfirm_required` 可由用户显式重新确认
@@ -376,7 +376,7 @@ export function changeGoalLifecycle(
 }
 
 /**
- * 显式追加一次完成条件确认（ADR 2026-11-08 方案 A）。
+ * 显式追加一次完成条件确认。
  *
  * `expectedIntentVersionNo` 必须来自**刚读到的** `GoalDetail.intent.versionNo`：
  * 它是「用户确认的是哪一版」的断言，猜一个值等于伪造那次确认。本函数不读版本，
@@ -461,7 +461,7 @@ export function updatePlanTask(
 }
 
 // ---------------------------------------------------------------------------
-// W5-06: self-reported learning outside the app (parse first, then one write)
+// Self-reported learning outside the app (parse first, then one write)
 // ---------------------------------------------------------------------------
 
 export type ReportQuantity = {
@@ -498,13 +498,13 @@ export type ExternalReportRecord = {
   timezone: string | null
   reportedAt: string
   /**
-   * Where the learner said they learned it (#118). The server always sends it;
+   * Where the learner said they learned it. The server always sends it;
    * `null` means "not recorded". Optional only so a response fixture written
    * before the field existed still type-checks.
    */
   platform?: string | null
   /**
-   * The original page, when there is one (#118). Same rule: the server always
+   * The original page, when there is one. Same rule: the server always
    * sends it, `null` means "not recorded".
    */
   sourceUrl?: string | null
@@ -540,7 +540,7 @@ export type RecordExternalReportInput = {
   durationMinutes?: number | null
   topics?: string[] | null
   referenceDate?: string | null
-  /** Optional provenance (#118); blank or omitted means "not recorded". */
+  /** Optional provenance; blank or omitted means "not recorded". */
   platform?: string | null
   sourceUrl?: string | null
 }
@@ -576,7 +576,7 @@ export function createExternalLearningRecord(
     rawText: string
     dedupeKey: string
     parsed?: Record<string, unknown>
-    /** Optional provenance (#118); blank or omitted means "not recorded". */
+    /** Optional provenance; blank or omitted means "not recorded". */
     platform?: string | null
     sourceUrl?: string | null
   },
@@ -606,7 +606,7 @@ export function getExternalLearningRecord(
 }
 
 // ---------------------------------------------------------------------------
-// W5-07: read-only progress projection (four independent components)
+// Read-only progress projection (four independent components)
 // ---------------------------------------------------------------------------
 
 export type ActivityCompletion = {
@@ -766,7 +766,7 @@ export function getGoalProgress(goalId: string, signal?: AbortSignal): Promise<G
  *
  * 只读、与具体目标无关：新建目标前就要能选。有资料的版本 `linkable` 为假时
  * `freshness` 说明原因（资料已重新解析），列表仍显示它，而不是让它凭空消失。
- * 无资料版本（#719）`documentIds` 为空、`linkable` 为真：它的边身份是版本自身。
+ * 无资料版本`documentIds` 为空、`linkable` 为真：它的边身份是版本自身。
  */
 export type EvidenceCandidate = {
   objectiveVersionId: string
@@ -809,7 +809,7 @@ export type EvidenceLinkInput = {
   objectiveVersionIds: string[]
   /**
    * The material scope the goal covers; every chosen material version must sit
-   * inside it. Empty is legal when every chosen version is material-free (#719):
+   * inside it. Empty is legal when every chosen version is material-free:
    * then the edge identity is the version itself, not a document.
    */
   documentIds: string[]
@@ -832,7 +832,7 @@ export type EvidenceLinkWrite = {
 }
 
 /**
- * 显式把已有能力版本关联到目标（#392）。
+ * 显式把已有能力版本关联到目标。
  *
  * 关联本身不产生证据：它只声明“这个目标的证据栏读这几个版本”。同一组版本重发
  * 返回 `unchanged`，不会堆出重复的历史版本。

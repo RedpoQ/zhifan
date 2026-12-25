@@ -3,16 +3,16 @@
 Split out of ``study_thread_practice_pack`` because it is a different job from
 running a pack command: this module answers two questions for the command that
 does — *which target does this thread's pack belong to* (a chapter of a document,
-a sealed Objective version that names no material, #718, or the thread's own
-explainer artifact, #782), and *what source text may the model see* for that
+a sealed Objective version that names no material, or the thread's own
+explainer artifact), and *what source text may the model see* for that
 target. It writes nothing: both readers open no transaction of their own and
 every statement here is a read.
 
 The target names a review scope too; the card identity of that scope stays
 ``release_projection_service.practice_card_id``'s and no module spells one of its
-own (#577).
+own.
 
-Ordinary practice without material (#782) is the third branch: a thread that has
+Ordinary practice without material is the third branch: a thread that has
 no chapter and no sealed Objective may still practise what its own explainer
 already explained. The explainer is *not* user material, so it travels with its
 ``materialScope`` marker and never takes the ``sourceText`` slot — the model is
@@ -66,8 +66,8 @@ class ExplainerContext:
     ``material_scope`` is the explainer owner's own marker (``material``: the
     explanation was written from the learner's material; ``none``: it was written
     from general knowledge). It travels with the text so no prompt has to guess,
-    and so a no-material explanation is never described as the learner's material
-    (#782). ``summary`` and ``blocks`` are already bounded for a model prompt.
+    and so a no-material explanation is never described as the learner's material.
+    ``summary`` and ``blocks`` are already bounded for a model prompt.
     """
 
     artifact_id: str
@@ -392,7 +392,7 @@ def explainer_context_for_connection(
 class PackTarget:
     """What one pack practises: a LearningUnit chapter, or an Objective version.
 
-    Two sources, one pack (#718). The unit branch is the material journey and
+    Two sources, one pack. The unit branch is the material journey and
     keeps its cache identity ``(unit, document revision)``. The objective branch
     practises a *sealed* version that names no material, so the version id is the
     whole identity and ``content_revision_id`` stays empty — a new seal changes
@@ -402,8 +402,8 @@ class PackTarget:
     Exactly one of the two ids is set; :func:`pack_target` is the only
     constructor, so the two nullable fields carry the same wire shape the pack
     receipt and the submission receipt use instead of a second vocabulary. The
-    target names a review scope too, and that scope's card identity stays
-    ``release_projection_service.practice_card_id``'s (#577).
+    target names a review scope too, and that scope's card identity comes from
+    ``release_projection_service.practice_card_id``.
     """
 
     unit_id: str | None
@@ -450,8 +450,8 @@ def pack_target(
     A document range is the material journey and wins, so an existing unit-bound
     thread keeps its exact behaviour even after it seals a version. Every other
     thread (no source, or a conversation context) may practise the Objective
-    version it last sealed in this thread (#718), and a thread that sealed none
-    practises its own explanation (#782). ``explainer`` is passed in rather than
+    version it last sealed in this thread, and a thread that sealed none
+    practises its own explanation. ``explainer`` is passed in rather than
     read here because only the caller knows the database the read should use.
     """
     source = load_json(thread["source_json"], None)
@@ -565,9 +565,9 @@ def objective_version_is_sealed(
 def require_pack_target(conn: sqlite3.Connection, thread: sqlite3.Row) -> PackTarget:
     """The pack target, refused when the thread has none or it is unusable.
 
-    The Objective pointer is the thread's own (#153), so the refusal here is the
+    The Objective pointer is the thread's own, so the refusal here is the
     pointer's integrity: the version it names must still be one sealed row, or the
-    pack would practise nothing. The explainer branch (#782) has no material to
+    pack would practise nothing. The explainer branch has no material to
     lose: its liveness is the artifact revision the identity names.
     """
     target = resolve_pack_target(conn, thread)
@@ -625,7 +625,7 @@ def read_pack_inputs(
 
     ``source_text`` is user material only. The explainer branch deliberately
     returns an empty string: its own text travels as the boundary-marked
-    ``explainer`` context, not as material the learner uploaded (#782).
+    ``explainer`` context, not as material the learner uploaded.
     """
     target = require_pack_target(conn, thread)
     if target.is_explainer:

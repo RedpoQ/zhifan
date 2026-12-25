@@ -593,7 +593,7 @@ async def ask_document(
     # same code/reason/message as question generation and grounded AI tasks.
     # No session id: document Q&A is one question over a document, not part of a
     # dialogue, so there is no conversation to follow and the client keeps
-    # ``provider_headers``' process-wide id (#520).
+    # ``provider_headers``' process-wide id.
     access = model_access.require_access()
     llm_client = access.client
 
@@ -686,7 +686,7 @@ class DocumentSectionReadingResponse(BaseModel):
 
     Same text/source/revision semantics as ``LearningUnitReadingResponse``; the
     identity is the document's own section anchor instead of a unit id, because
-    reading must exist before teaching organization (#387).
+    reading must exist before teaching organization.
     """
 
     documentId: str

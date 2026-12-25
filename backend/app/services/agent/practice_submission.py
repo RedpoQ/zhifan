@@ -1,6 +1,6 @@
-"""Parse the user-confirmed practice submission markers (#1002) into facts (#1003).
+"""Parse the user-confirmed practice submission markers into facts.
 
-The #1002 note panel sends only the selected step and the explicitly filled
+The note panel sends only the selected step and the explicitly filled
 expected/actual result, with a server-verified note revision in the learning
 context stamp. This module reads those markers and the confirmed revision; it
 never decides a diagnosis, writes a learning fact or executes code.
@@ -61,7 +61,7 @@ def _blocks(text: str) -> dict[str, str]:
 
 
 def parse_practice_submission(text: str | None) -> PracticeAttemptFact | None:
-    """One structured #1002 submission block from a user message or checkpoint."""
+    """One structured submission block from a user message or checkpoint."""
 
     if not isinstance(text, str) or not text.strip():
         return None

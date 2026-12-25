@@ -1,7 +1,7 @@
 """The bounded, read-only learning-state snapshot one Agent run may carry.
 
-Extracted from ``learning_context`` when that module outgrew its file-size budget
-(`docs/ARCHITECTURE_GATE.md` G11). The behaviour is unchanged: this module
+Extracted from ``learning_context`` when that module outgrew its file-size budget.
+The behaviour is unchanged: this module
 **projects** facts that existing owners decide and never decides any of them.
 
 * every group carries its ``source`` and ``timestamp``;
@@ -9,15 +9,15 @@ Extracted from ``learning_context`` when that module outgrew its file-size budge
 * each group is bounded by a stated character count and reports the exact
   ``omitted`` number it could not send.
 
-The two study-thread facts (#743) - the open question and whether a review is due
+The two study-thread facts - the open question and whether a review is due
 - are read from the thread bundle, which is the Agent's one agreed read of that
-owner (`docs/architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md`). The due answer
+owner. The due answer
 there is ``study_thread_due_review.due_review_for_thread``'s, so no calendar and
 no card ordering happens here.
 
 The ``GoalContext`` / ``MaterialContext`` / ``ThreadContext`` inputs are read by
 attribute only, so this module takes no runtime dependency on ``learning_context``
-and the two cannot form an import cycle (G6).
+and the two cannot form an import cycle.
 """
 
 from __future__ import annotations
@@ -117,7 +117,7 @@ def resolve_learning_state(
 ) -> dict[str, object]:
     """Build a bounded, read-only projection from the existing domain readers.
 
-    Ownership notes (docs/ARCHITECTURE_CONTRACT.md §5): this function **projects**
+    Ownership notes: this function **projects**
     facts and never decides them. Weaknesses come from the live owner
     (``weakness_items`` via ``list_current_weakness_items``); the open challenge
     and the due answer come from the thread bundle, which carries the challenge

@@ -154,7 +154,7 @@ def thread_dict(row: sqlite3.Row) -> dict[str, Any]:
         "noteId": row["note_id"],
         "conversationId": row["conversation_id"],
         "reviewSessionId": row["review_session_id"],
-        # The Objective version the learner last sealed in this thread (#153), or
+        # The Objective version the learner last sealed in this thread, or
         # NULL for a thread that never sealed one. The definition itself stays in
         # `objective_versions`; this is only the pointer the workbench reopens.
         "objectiveVersionId": row["objective_version_id"],

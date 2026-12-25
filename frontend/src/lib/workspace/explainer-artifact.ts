@@ -50,7 +50,7 @@ export type ExplainerArtifact = {
   provenance: string
   /** 请求的演示形态没能渲染时服务端记录的原因；没有降级则为 `null`。 */
   demoFallbackReason: string | null
-  /** 结构化降级字段（#1144）：`degraded` / `reason` / `textAlternative`。 */
+  /** 结构化降级字段：`degraded` / `reason` / `textAlternative`。 */
   degraded: boolean
   degradationReason: string | null
   textAlternative: string | null

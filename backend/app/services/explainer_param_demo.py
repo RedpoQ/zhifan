@@ -1,4 +1,4 @@
-"""The parameter demo's arithmetic and its SVG (#456).
+"""The parameter demo's arithmetic and its SVG.
 
 Why this module exists: ``steps`` turns pages and ``mechanism`` advances
 messages, so a math chapter ("拖滑杆看曲线怎么变") got no information from

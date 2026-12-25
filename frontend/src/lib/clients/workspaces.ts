@@ -1,17 +1,17 @@
 /**
  * 工作区快照 HTTP client。
  *
- * 契约：`docs/architecture/DESKTOP_V1_CONTRACTS.md` §2.1（W0 于 2026-11-05 冻结）
+ * 契约：
  * - `GET /api/workspaces/{workspaceId}/snapshot`、`PUT /api/workspaces/{workspaceId}/snapshot`；
  * - 保存必须带 `expectedRevision`；冲突返回 409 `REVISION_CONFLICT`，
  *   客户端保留本地布局并让用户选择，不静默覆盖；
  * - 坏快照或未知 `schema_version` 由后端返回 `payload = null` + `resetRequired = true`；
  * - `payload` 只包含布局/tab/尺寸/焦点/各 view 的 `serializeState()`，不含领域正文。
  *
- * 边界（`docs/ARCHITECTURE_CONTRACT.md` §2.2）：只经 `lib/transport.ts` 的
- * `getTransport()`；不 import `lib/api.ts`（W0 持有），也不新增 `fetch`/`invoke`。
+ * 边界：只经 `lib/transport.ts` 的
+ * `getTransport()`；不 import `lib/api.ts`，也不新增 `fetch`/`invoke`。
  *
- * 线上格式（W3 作为消费方提出、待 W1 实现时确认）：
+ * 线上格式（由消费方提出、待实现时确认）：
  * - GET 200：`{ workspaceId, revision, schemaVersion, updatedAt, payload, resetRequired }`
  * - GET 404：工作区还没有快照（首次使用）
  * - PUT body：`{ revision, expectedRevision, schemaVersion, payload }`

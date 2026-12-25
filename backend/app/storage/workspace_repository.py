@@ -1,6 +1,6 @@
 """Storage primitives for the single workspace snapshot row.
 
-Contract: `DESKTOP_V1_CONTRACTS.md` §2.1. W1 owns the SQL; the decision logic
+This module owns the SQL; the decision logic
 (what is a valid snapshot, when a save conflicts, how a bad row degrades) lives
 in ``app/services/workspace_snapshot_service.py``.
 

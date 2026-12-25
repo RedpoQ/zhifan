@@ -3,18 +3,18 @@
 Both the live save path (``app/services/note_service.py``) and the 0010 backfill
 (``app/storage/migrations/m0010_note_links.py``) must decide the same thing for
 the same title, otherwise an upgraded database shows a different status than a
-re-saved note - which is exactly the drift W7 found: the backfill had no
+re-saved note - which is exactly the drift the backfill introduced: it had no
 "target was deleted" branch and wrote ``unresolved`` where the save path wrote
 ``resolved`` (a broken link that claims the note never existed).
 
 So the policy lives here once, as a **pure function over candidate rows**: each
 candidate is ``(note_id, is_deleted)``. It performs no query and imports nothing
-from ``app.services``, which lets a migration step use it without breaking G1.
-The *lookup* stays where it belongs: the service asks
+from ``app.services``, so a migration step can use it. The *lookup* stays where
+it belongs: the service asks
 ``note_repository.find_notes_by_title``, the frozen migration uses its own SQL -
 what they cannot do is disagree about what the rows mean.
 
-Rules (plan §5.4, A17):
+Rules:
 
 1. exactly one live note with the title -> resolved to its stable id;
 2. several live notes -> ambiguous, candidates recorded, **no target**: silently

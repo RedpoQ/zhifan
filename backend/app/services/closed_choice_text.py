@@ -1,8 +1,8 @@
 """Which questions a typed answer is judged from a closed option set, and the refusal.
 
 A closed-choice question's whole answer space *is* its stored option set, so the
-one thing a typed answer to it can settle is which declared option it names
-(#523). Two facts decide whether that applies, and neither is a judging step:
+one thing a typed answer to it can settle is which declared option it names.
+Two facts decide whether that applies, and neither is a judging step:
 
 * **which rows** it covers - the two choice types, but never a self-checked task,
   whose completion only the learner can judge. A judgment row keeps its visible
@@ -12,12 +12,12 @@ one thing a typed answer to it can settle is which declared option it names
 * **the name of the refusal** when such a row states no closed option set at all
   (its stored options repeat a key or a label, or do not parse). The
   key-selection path refuses with the same name, so one condition keeps one name
-  (#537) instead of the typed path inventing a second one or saying nothing.
+  instead of the typed path inventing a second one or saying nothing.
 
 The verdict itself stays with the closed-option owner
 (:mod:`app.models.choice_criterion`); this module only decides whether that owner
 has anything to say. It lives in its own module for the reason
-:mod:`app.services.frozen_retrieval` does: the answer service sits at its G11
+:mod:`app.services.frozen_retrieval` does: the answer service sits at its
 line budget, and "does this question have a closed option set" is a contract
 question, not part of answering.
 """
@@ -36,7 +36,7 @@ from app.storage.history import is_self_checked_task
 
 #: Question types whose answer space *is* the stored option set. A typed answer
 #: to one of them can only settle which declared option it names, so it is judged
-#: by the closed-option owner and never by text similarity (#523).
+#: by the closed-option owner and never by text similarity.
 CLOSED_CHOICE_TEXT_TYPES: Final[frozenset[str]] = frozenset(
     {SINGLE_CHOICE, MULTIPLE_CHOICE}
 )
@@ -44,7 +44,7 @@ CLOSED_CHOICE_TEXT_TYPES: Final[frozenset[str]] = frozenset(
 #: Why a closed-choice row states no answer space a typed answer could name: its
 #: stored options repeat a key or a label, or are otherwise not a readable option
 #: set. The key-selection path already refuses with this name, so the typed-answer
-#: abstention reuses it rather than inventing a second one (#537).
+#: abstention reuses it rather than inventing a second one.
 NO_CLOSED_OPTION_SET: Final = "question_has_no_closed_option_set"
 
 
@@ -77,7 +77,7 @@ def abstains_by_name(question_row: Any) -> bool:
 
     Only a row that *declares* options gets the named abstention. A legacy open
     row (``options_json`` is ``[]``) never claimed a closed answer space, so it
-    keeps the silent ``unknown`` that #524's legacy contract pins: telling it apart
+    keeps the silent ``unknown`` that the legacy contract pins: telling it apart
     from a row whose options repeat a label is the whole point of this predicate.
     """
 

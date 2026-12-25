@@ -1,6 +1,6 @@
 """The one declaration of what a model action may spend, and how long it may take.
 
-Why this module exists (#527): before it, the answer to "how many completion
+Why this module exists: before it, the answer to "how many completion
 tokens may this call spend, and how long may it run" lived in five places that
 disagreed with each other -- the client default (1200 / 30 s, overridable by
 ``DEEPSEEK_MAX_TOKENS``), ``model_access._MAX_TOKENS`` (2400, applied to every
@@ -9,8 +9,7 @@ path that declared nothing), and three call sites that each wrote their own pair
 the practice pack). The four paths that declared nothing -- grounded AI tasks,
 document Q&A, the challenge prompt and response commentary -- therefore got
 2400/30 s on the provider path and 1200/30 s on the environment path: the budget
-a learner's request received was a fact about wiring, not about the action
-(``#518`` named those call sites).
+a learner's request received was a fact about wiring, not about the action.
 
 Rules this module keeps:
 
@@ -24,7 +23,7 @@ Rules this module keeps:
   user waits, so the frontend window cannot be derived from ``timeout_seconds``
   alone.
 * **the timeout is bounded by the window the caller has.** A route with no
-  declared frontend window rides the transport default (60 s, ``#149 R-02``);
+  declared frontend window rides the transport default (60 s);
   giving it a backend budget longer than that makes the frontend give up while
   the backend keeps working. Raising such a row needs a window in
   ``frontend/src/lib/request-timeouts.ts`` in the same change.
@@ -70,7 +69,7 @@ class Budget:
         return self.timeout_seconds * self.attempts
 
 
-#: Long, structured JSON with a reasoning preamble: the #438 soak measured 6 of
+#: Long, structured JSON with a reasoning preamble: a soak measured 6 of
 #: 11 explainer replies stopping at ``finish_reason=length`` under the generic
 #: 2400 (1518 of those tokens were reasoning before any JSON was emitted), and 17
 #: more dying at 30.1 s against a 31.4 s replay of the same prompt.
@@ -84,8 +83,8 @@ EXPLAINER = Budget(
     ),
 )
 
-#: Up to six questions with their ``source_refs``. #522 measured 3811 and 4975
-#: completion tokens on two real runs (2657 / 3936 reasoning); at 2400 the reply
+#: Up to six questions with their ``source_refs``. Two real runs measured 3811
+#: and 4975 completion tokens (2657 / 3936 reasoning); at 2400 the reply
 #: stopped at 1272 characters, mid-string, and reached the learner as a bare 502.
 #: The same call took 33.9 s and 42.6 s, so 30 s was short by 3.9 s.
 QUESTION_GENERATION = Budget(
@@ -100,7 +99,7 @@ QUESTION_GENERATION = Budget(
 )
 
 #: A pack is 3 items with an explanation on every option, and one request may
-#: spend two calls: the second carries the rule the first reply broke (#449 soak:
+#: spend two calls: the second carries the rule the first reply broke (in a soak,
 #: 20 of 116 packs, 17%, broke a rule the model can fix when told). A real
 #: gateway call already exceeded the 30 s default (503 MODEL_GENERATION_FAILED).
 PRACTICE_PACK = Budget(
@@ -114,12 +113,12 @@ PRACTICE_PACK = Budget(
     ),
 )
 
-#: The four rows below declared nothing before #527, so the client decided: the
+#: The four rows below declared no number, so the client decided: the
 #: provider path sent 2400/30 s, the environment path 1200/30 s. They now declare
 #: the value production already sent (2400). The 30 s timeout is kept, not
 #: enlarged, because these routes have no declared frontend window and ride the
 #: 60 s transport default: a longer backend budget would make the frontend give up
-#: while the backend still runs (#149 R-02). Raising one needs a measured run and a
+#: while the backend still runs. Raising one needs a measured run and a
 #: window in ``frontend/src/lib/request-timeouts.ts`` in the same change.
 CHALLENGE_PROMPT = Budget(
     action="challenge_prompt",

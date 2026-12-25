@@ -1,7 +1,7 @@
 /**
  * 前端等待上限：每条慢路由的「后端预算 + 一个固定余量」。
  *
- * 为什么需要它（#149 R-02）：传输层默认上限只是「调用方没声明」时的兜底，不是
+ * 为什么需要它：传输层默认上限只是「调用方没声明」时的兜底，不是
  * 任何一条路由的预算——HTTP 与 IPC 的兜底同为 60 s，见
  * `transport.ts::HTTP_DEFAULT_TIMEOUT_MS` 与 `src-tauri/src/lib.rs::IPC_DEFAULT_TIMEOUT`。
  * 解释器生成要 120 s、练习包生成要做两次模型调用、run 启动要等 launch 握手——
@@ -44,7 +44,7 @@ export const PRACTICE_PACK_TIMEOUT_MS = requestWindowMs('practice_pack')
 
 /**
  * `POST /api/learning-units/{id}/generate-questions` —— 一次模型调用
- * （`question_generation`；实测 33.9 s / 42.6 s，旧路径吃传输默认值时前端先判超时，#522）。
+ * （`question_generation`；实测 33.9 s / 42.6 s，旧路径吃传输默认值时前端先判超时）。
  */
 export const QUESTION_GENERATION_TIMEOUT_MS = requestWindowMs('question_generation')
 
@@ -58,13 +58,13 @@ export const QUESTION_GENERATION_TIMEOUT_MS = requestWindowMs('question_generati
 export const AGENT_RUN_START_TIMEOUT_MS = 30_000 + REQUEST_BUDGET_MARGIN_MS
 
 /**
- * 下面三条是**前端声明**的窗口，不是从后端推导出来的（#538）。
+ * 下面三条是**前端声明**的窗口，不是从后端推导出来的。
  *
  * 它们都不是模型动作（本地解析 / 本地抽取 / 本地整库复制），所以推导不到
  * `model-budgets.generated.ts`；后端也没有对应的上限可以引用——
  * `backend/app/services/document_ingestion.py`、`pdf_parser.py`、`backup_service.py`
  * 里都没有 timeout 常量，请求会在后端一直跑下去，直到前端这一侧超时放弃。这正是
- * 「前端先判死、后端还在写」的形状（#149 R-02），所以窗口只能由前端声明，并在这里
+ * 「前端先判死、后端还在写」的形状，所以窗口只能由前端声明，并在这里
  * 写明它的依据。
  *
  * 三条都**不低于**传输层兜底（`transport.ts::HTTP_DEFAULT_TIMEOUT_MS = 60_000`）：
@@ -96,8 +96,7 @@ export const DOCUMENT_REPROCESS_TIMEOUT_MS = 120_000
 export const LEARNING_UNIT_GENERATION_TIMEOUT_MS = 180_000
 
 /**
- * `POST /api/backups/{snapshotId}/restore` —— 从本机备份恢复（#713：
- * `backend/app/services/backup_restore_service.py::restore_backup`）：校验清单与每个
+ * `POST /api/backups/{snapshotId}/restore` —— 从本机备份恢复（`backend/app/services/backup_restore_service.py::restore_backup`）：校验清单与每个
  * 文件哈希、复制整份数据根到数据目录、重写资料路径并跑启动迁移，规模和创建备份同一量级。
  *
  * 数字依据：后端没有上限，与 {@link BACKUP_CREATE_TIMEOUT_MS} 同取 60 s 兜底的 6 倍：

@@ -1,6 +1,6 @@
-"""E2 post-review validation: the frozen write path and its replay.
+"""Post-review validation: the frozen write path and its replay.
 
-The E2 submission write retired with the weakness queue (R1-005 phase 1): every
+The post-review submission write retired with the weakness queue: every
 review task this module can load owns a WeaknessItem, so a new submission is
 refused with ``LEGACY_WEAKNESS_READ_ONLY`` and writes nothing. What stays live is
 the read of the validation question and the verbatim replay of a validation
@@ -233,7 +233,7 @@ def submit_review_validation(
                     observation=learner_observation(context),
                 )
 
-            # R1-005 phase 1: a WeaknessItem-backed task is history now. The
+            # A WeaknessItem-backed task is history now. The
             # same-key replay above still returns the recorded result verbatim;
             # a new submission must not write an Attempt, a validation row, or
             # a task status change. `_load_association` only returns a task

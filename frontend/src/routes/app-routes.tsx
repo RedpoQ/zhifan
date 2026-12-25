@@ -31,7 +31,7 @@ import {
  * 当前 IA：`/`（今日学习台）、`/goals`、`/goals/:goalId`（目标详情深链）、`/notes`、
  * `/learning`（中央工作区，见下）、`/settings`；资料导入在 `/upload`。
  *
- * 旧路由处置（Issue #159；产品裁决 2026-11-29、2026-12-05）：
+ * 旧路由处置（产品裁决 2026-11-29、2026-12-05）：
  * - `/overview`、`/review`、`/read`、`/reading`、`/recall`、`/history` 这 6 条**裸别名已删除**：
  *   它们没有页面内入口、只服务老书签，产品负责人 2026-12-05 裁决直接删除、不做重定向保留。
  *   现在由表尾的 `*` 兜底 replace 回 `/`，与未知路径同一条落点。
@@ -43,7 +43,7 @@ import {
  * 带资料/单元/卡片上下文的深链仍注册自己的页面：`/read/:documentId*`、`/reading/:documentId*`、
  * `/recall/:documentId/:unitId`、`/history/:documentId*`、`/review/due/:cardId`、`/study*`、
  * `/weakness*`、`/analysis/:documentId`、`/threads/:threadId`、`/goals/:goalId`。
- * 逐条处置见 `docs/DECISIONS.md` 2026-12-04「旧路由处置表（#159 收口）」。
+ * 旧路由的逐条处置记录在 2026-12-04 的处置表中。
  */
 export function createAppRoutes(): RouteObject[] {
   return [
@@ -73,7 +73,7 @@ export function createAppRoutes(): RouteObject[] {
         // 旧资料与学习链接。`/analysis` 保留为学习地图入口。
         { path: 'analysis', element: <LazyRoute><AnalysisPage /></LazyRoute> },
         { path: 'analysis/:documentId', element: <LazyRoute><AnalysisPage /></LazyRoute> },
-        // 资料自己那一段的正文：锚点来自大纲，不要求先组织教学（#387）。
+        // 资料自己那一段的正文：锚点来自大纲，不要求先组织教学。
         { path: 'read/:documentId', element: <SectionReadingPage /> },
         { path: 'read/:documentId/:unitId', element: <ReadingPage /> },
         { path: 'reading/:documentId', element: <ReadingMapAliasPage /> },

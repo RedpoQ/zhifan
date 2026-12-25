@@ -78,12 +78,12 @@ def revision_is_readable(
 
     A revision stays readable while it is the document's published one, or while
     a learning unit of that document still names it: reprocessing retains the
-    sidecars of the revisions its chapters keep (#414), so a unit's own pointer is
+    sidecars of the revisions its chapters keep, so a unit's own pointer is
     evidence the material can still be read, not a stale one.
 
     This is the retention evidence, not the readiness rule: whether a *thread
-    pointer* may still be opened belongs to ``study_thread_locatable_revisions``
-    (m0580). This answers "can this revision's chunks and sidecars still be
+    pointer* may still be opened belongs to ``study_thread_locatable_revisions``.
+    This answers "can this revision's chunks and sidecars still be
     resolved at all", and it names which revision a refused pointer moved with.
     """
     return conn.execute(

@@ -8,9 +8,8 @@ import (
 )
 
 // macOS and the BSDs have a process group but no /proc, so the tree can be
-// signalled and probed but not enumerated. That is the whole of what
-// `docs/MYGO_HOST_CONTRACT.md` §3.4 F2 asks of these targets: build, contain,
-// terminate — the release target is Windows.
+// signalled and probed but not enumerated. That is the whole of what these
+// targets need: build, contain, terminate — the release target is Windows.
 
 func (posixGuardian) list(int) ([]Process, error) {
 	return nil, ErrSnapshotUnsupported

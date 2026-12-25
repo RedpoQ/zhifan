@@ -6,7 +6,7 @@ thing: the scope columns a rule needs (``documentId``/``learningUnitId``/
 ``unfinished``). Nothing decides whether a row may be *mentioned* - that is
 ``recall_projection.admit``.
 
-Bounded reads (``docs/architecture/LONGTERM_MEMORY_CONTRACT.md`` §4): the run's
+Bounded reads: the run's
 own document/unit/thread rows, review tasks of its document, and a snapshot
 window of threads filtered by its objective lineage; out-of-scope rows only
 reach internal admission counters that never reach the wire, never a candidate.
@@ -92,7 +92,7 @@ def decode_source_json(value: object) -> dict[str, object] | None:
 class RecallScope:
     """The run's read scope, derived from its resolved context - never inherited.
 
-    ``authorized`` is the R3 question: does this run have anything that *can*
+    ``authorized`` is the scope question: does this run have anything that *can*
     authorise a look at history? A goal (objective lineage), a selected learning
     unit, or a study thread each do; an ordinary question with no selection does
     not.
@@ -133,7 +133,7 @@ def scope_from_context(
 ) -> RecallScope:
     """Project the run's own bindings into a read scope (no write, one check).
 
-    The scope comes from **this** run's context only (§5.3): there is nothing to
+    The scope comes from **this** run's context only: there is nothing to
     inherit from, so a thread switch cannot carry the previous run's rights.
 
     The material/unit a recall would read from is re-checked against the thread's
@@ -229,7 +229,7 @@ def read_rows(
     admitted only on the run's objective lineage, and the exact source refs
     granted for this scope. Rows outside that scope are rejected before any
     candidate is built and only increment internal counters that never reach
-    the wire (R4/R6). Revoked refs are filtered before admission; history stays.
+    the wire. Revoked refs are filtered before admission; history stays.
     """
 
     rows: list[RecallRow] = []
@@ -290,7 +290,7 @@ def _weakness_rows(conn: sqlite3.Connection, scope: RecallScope) -> list[RecallR
 
     ``list_weakness_items`` (not the current-revision variant) is used on purpose:
     a row whose unit revision is no longer current must be *reported* as
-    superseded (R5), not silently missing from the window.
+    superseded, not silently missing from the window.
     """
 
     rows = storage_repositories.list_weakness_items(conn, str(scope.document_id))
@@ -302,8 +302,9 @@ def _weakness_rows(conn: sqlite3.Connection, scope: RecallScope) -> list[RecallR
         if key:
             counts[key] = counts.get(key, 0) + 1
     result: list[RecallRow] = []
-    # One candidate per repeated concept: P2 is one teaching input, and two rows
-    # of the same concept are the same fact counted twice, not two candidates.
+    # One candidate per repeated concept: one concept is one teaching input, and
+    # two rows of the same concept are the same fact counted twice, not two
+    # candidates.
     repeated: dict[str, object] = {}
     for row in rows:
         if str(row["learning_unit_id"]) != scope.learning_unit_id:
@@ -312,7 +313,7 @@ def _weakness_rows(conn: sqlite3.Connection, scope: RecallScope) -> list[RecallR
         if concept_key and counts.get(concept_key, 0) >= 2:
             previous = repeated.get(concept_key)
             # The oldest surviving row for that concept represents it, tie-broken
-            # by id: the choice must be stable across calls (§4.5), and "when did
+            # by id: the choice must be stable across calls, and "when did
             # this start" is the honest anchor for a recurrence.
             if previous is None or (str(row["created_at"]), str(row["id"])) < (
                 str(previous["created_at"]),
@@ -418,7 +419,7 @@ def _attempt_rows(conn: sqlite3.Connection, scope: RecallScope) -> list[RecallRo
 def _review_task_rows(
     conn: sqlite3.Connection, scope: RecallScope, *, db_path: Path | str
 ) -> list[RecallRow]:
-    """Non-terminal review tasks of the document (K4 = the action is unfinished)."""
+    """Non-terminal review tasks of the document (the action is unfinished)."""
 
     completed = review_task_service.VALIDATED
     tasks = review_task_service.list_review_tasks_for_document(
@@ -511,7 +512,7 @@ def _unit_thread_rows(conn: sqlite3.Connection, scope: RecallScope) -> list[Reca
 def _lineage_thread_rows(
     conn: sqlite3.Connection, scope: RecallScope, *, seen: str | None
 ) -> list[RecallRow]:
-    """Threads bound to an Objective version of the run's own goal lineage (K3)."""
+    """Threads bound to an Objective version of the run's own goal lineage."""
 
     result: list[RecallRow] = []
     for row in study_thread_repository.list_threads(

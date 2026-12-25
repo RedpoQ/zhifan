@@ -1,4 +1,4 @@
-"""Deterministic parser for learner-reported learning outside the app (W5-06).
+"""Deterministic parser for learner-reported learning outside the app.
 
 What this module is:
 
@@ -6,7 +6,7 @@ What this module is:
   come from explicit patterns in the learner's own words. No model call, no
   network, no clock unless a ``reference_date`` is supplied;
 * a thin write path: after parsing it calls
-  ``app/services/activity_service.record_external_learning`` — W1 owns that
+  ``app/services/activity_service.record_external_learning`` — the activity service owns that
   table, its idempotency key and its transaction. There is no second insert and
   no second fingerprint here.
 
@@ -19,7 +19,7 @@ What this module refuses to do:
   ``None`` (never ``0``), and an ambiguous parse (two different dates, two
   different percentages) resolves to ``None`` plus an explicit ``ambiguities``
   entry instead of picking one;
-* it does not store a second copy of the original words: W1's
+* it does not store a second copy of the original words: the activity service's
   ``external_learning_records.raw_text`` keeps them, and the parse echoes
   ``parserVersion`` so a later re-parse is attributable.
 """
@@ -105,7 +105,7 @@ _MINUTES_PER_HOUR = 60
 
 @dataclass(frozen=True, slots=True)
 class ExternalReportWrite:
-    """Result of one manual/parsed record write (W1 owns the row itself)."""
+    """Result of one manual/parsed record write (the activity service owns the row itself)."""
 
     status: str
     parse: dict[str, Any]
@@ -369,7 +369,7 @@ def record_external_learning_report(
     platform: str | None = None,
     source_url: str | None = None,
 ) -> ExternalReportWrite:
-    """Parse the report, then hand the single write to W1's activity service.
+    """Parse the report, then hand the single write to the activity service.
 
     The reference date only matters for relative words ("昨天"). It is taken from
     the explicit report date, then the reported instant; without either, the

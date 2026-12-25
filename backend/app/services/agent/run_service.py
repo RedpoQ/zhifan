@@ -82,8 +82,8 @@ if TYPE_CHECKING:
 
 
 # ---------------------------------------------------------------------------
-# Errors (definitions in ``run_errors``; each carries a frozen code from
-# contracts §1.5. Every name is re-exported here because that is where the
+# Errors (definitions in ``run_errors``; each carries a frozen code.
+# Every name is re-exported here because that is where the
 # existing import sites expect it.)
 # ---------------------------------------------------------------------------
 

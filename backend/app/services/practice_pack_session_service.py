@@ -1,4 +1,4 @@
-"""The durable lifecycle of one practice-pack generation attempt (#1229).
+"""The durable lifecycle of one practice-pack generation attempt.
 
 What this module owns: the stored state of a pack generation - the row that makes
 a duplicate request join the running one, the terminal states a learner can
@@ -330,8 +330,8 @@ def _run_background(
     only logged. The slot is released in ``finally``, because a cancelled attempt
     still holds a live provider call and its write still has to be refused.
 
-    The attempt's fragment sink is bound *here*, in the owner of the attempt
-    (#1231): the model seam asks "is the attempt running on this thread watched?"
+    The attempt's fragment sink is bound *here*, in the owner of the attempt:
+    the model seam asks "is the attempt running on this thread watched?"
     and only this block can answer yes. The block ends with the worker, so a
     settled, cancelled or failed attempt leaves no preview behind - and the legacy
     synchronous route, which never enters this block, keeps the plain JSON
@@ -399,7 +399,7 @@ def _join(
     receipt, so replaying through the cache path is free; a failed, cancelled or
     interrupted holder is reported as itself, because that is the answer the
     learner's own click got. Silently starting a second paid attempt is exactly
-    what this ticket removes.
+    what this wait removes.
     """
     session_id = str(session["id"])
     deadline = time.monotonic() + _wait_budget()
@@ -649,7 +649,7 @@ def read_preview(
     unreviewed question on screen after the learner was told the attempt ended.
 
     Nothing here is durable: a reloaded pane reads the session, not a half-written
-    reply, so a refresh has no preview to restore (#1231).
+    reply, so a refresh has no preview to restore.
     """
     session = read_session(session_id, thread_id=thread_id, db_path=db_path)
     block = live_reply.registry.read(session_id)

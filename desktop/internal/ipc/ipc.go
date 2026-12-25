@@ -1,17 +1,16 @@
 // Package ipc is the Go host's half of the desktop IPC bridge: the NDJSON frame
-// transport to the Python worker (`app.ipc_worker`) and the semantics
-// `docs/DESKTOP_IPC_PROTOCOL.md` (FROZEN, protocol 1) fixes for it.
+// transport to the Python worker (`app.ipc_worker`) and the semantics protocol 1
+// fixes for it.
 //
 // It owns framing, request correlation, cancellation, timeouts, size limits, and
 // the property that a request reaches exactly one terminal state. It owns no
 // business rule: the worker answers with FastAPI's own status and body, and a
-// business error crosses as a result frame, never as a protocol error
-// (`docs/MYGO_HOST_CONTRACT.md` N7).
+// business error crosses as a result frame, never as a protocol error.
 //
 // One Bridge belongs to one worker generation. That generation's stdout reaching
-// EOF fails that generation's requests and nothing else (N5/A11), and a frame
-// that arrives for an id the bridge is no longer waiting for is dropped and
-// counted rather than reassigned (N6/A4).
+// EOF fails that generation's requests and nothing else, and a frame that arrives
+// for an id the bridge is no longer waiting for is dropped and counted rather
+// than reassigned.
 package ipc
 
 import (
@@ -20,36 +19,36 @@ import (
 	"time"
 )
 
-// The numbers of the protocol and of the host contract. They are the ones
-// `docs/MYGO_HOST_CONTRACT.md` §3.1 A1-A8 records from the Tauri implementation;
-// a change here is a change to the contract, not to this file.
+// The numbers of the protocol and of the host contract, as recorded from the
+// Tauri implementation; a change here is a change to the contract, not to this
+// file.
 const (
 	// ProtocolVersion is the only protocol this host speaks. A `ready` frame
-	// naming any other version fails the handshake (A6).
+	// naming any other version fails the handshake.
 	ProtocolVersion = 1
 
-	// MaxFrameBytes is the per-frame ceiling of the protocol (§3). An outgoing
+	// MaxFrameBytes is the per-frame ceiling of the protocol. An outgoing
 	// frame above it is refused here, before it reaches the worker: the worker
 	// answers an oversized frame by exiting with code 3, which would end every
-	// request in flight instead of the one that was too big (A2).
+	// request in flight instead of the one that was too big.
 	MaxFrameBytes = 32 << 20
 
-	// MaxUploadBytes bounds a multipart file after base64 decoding (A3). The
+	// MaxUploadBytes bounds a multipart file after base64 decoding. The
 	// worker re-checks it; the host refuses first so the failure is a coded
 	// error instead of a protocol violation inside the worker.
 	MaxUploadBytes = 24 << 20
 
 	// ReadyTimeout is how long a freshly spawned worker may take to report
-	// ready before the start is a failure (A6).
+	// ready before the start is a failure.
 	ReadyTimeout = 30 * time.Second
 
 	// DefaultTimeout bounds a call that declared no timeoutMs of its own. It is
 	// a fallback, never a route budget: whatever the backend budget is, a client
-	// that needs more says so (A7, #149 R-02).
+	// that needs more says so.
 	DefaultTimeout = 60 * time.Second
 
 	// UploadTimeout is the fallback for the one slow route that declares
-	// nothing (A7).
+	// nothing.
 	UploadTimeout = 180 * time.Second
 
 	// UploadPath is that route.
@@ -59,24 +58,22 @@ const (
 	// /api, so it is the one path the page cannot reach through Send.
 	HealthPath = "/health"
 
-	// HealthTimeout is the budget of that probe (A10's counterpart in the Tauri
-	// host, lib.rs:2070).
+	// HealthTimeout is the budget of that probe (`lib.rs:2070` in the Tauri host).
 	HealthTimeout = 1500 * time.Millisecond
 
 	// CancelTombstoneLimit bounds the ids whose cancel arrived before their call
-	// frame did (A5). It is far above the number of requests in flight at once,
+	// frame did. It is far above the number of requests in flight at once,
 	// so a real pairing is never evicted; an id that never becomes a call is
 	// evicted oldest-first, exactly as the worker does it
 	// (`CANCELLED_TOMBSTONE_LIMIT` in app/ipc_worker.py).
 	CancelTombstoneLimit = 256
 
 	// CancelledStatus is the status the worker answers a cancelled call with.
-	// It is a business result, not a protocol error (protocol §4.5).
+	// It is a business result, not a protocol error.
 	CancelledStatus = 499
 )
 
-// The failure codes a call can carry. The set is closed: §5.4 of
-// `docs/MYGO_HOST_CONTRACT.md` maps every one of them, and `transport.ts`
+// The failure codes a call can carry. The set is closed, and `transport.ts`
 // branches on IPC_CANCELLED by name. A code is never invented here.
 const (
 	// CodeInvalidPath: `path` is not an `/api/` path or contains a dot segment.
@@ -100,7 +97,7 @@ const (
 // Error is a protocol-layer failure: a stable code and a bounded message.
 //
 // It is not a business error. A 4xx or 5xx from FastAPI crosses as a Result with
-// that status and body, so the page's error mapping stays the HTTP one (N7).
+// that status and body, so the page's error mapping stays the HTTP one.
 type Error struct {
 	Code    string
 	Message string
@@ -125,7 +122,7 @@ func IsCancelled(err error) bool {
 
 // File is one in-memory file of a multipart request. The bytes travel as base64
 // and never as a path, so there is no path traversal and no arbitrary read
-// behind this type (protocol §7).
+// behind this type.
 type File struct {
 	Name        string  `json:"name"`
 	ContentType *string `json:"contentType,omitempty"`
@@ -165,7 +162,7 @@ type Result struct {
 	Encoding string
 }
 
-// ValidatePath is the host's own copy of the path rule (A1). The worker checks
+// ValidatePath is the host's own copy of the path rule. The worker checks
 // it again; neither check is redundant, because a host that relied on the worker
 // would let a rendered process ask the worker to leave the API namespace.
 //
@@ -200,7 +197,7 @@ func splitPath(path string) []string {
 	return append(segments, path[start:])
 }
 
-// EffectiveTimeout is the budget a call runs under (A7): the caller's own
+// EffectiveTimeout is the budget a call runs under: the caller's own
 // override wins, then the upload route's fallback, then the default. The
 // resolved value is what the frame carries to the worker, so both sides give up
 // at the same moment.
