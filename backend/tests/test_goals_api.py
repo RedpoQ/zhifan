@@ -346,19 +346,15 @@ def test_progress_endpoint_returns_four_components_and_no_percentage(
     assert client.get(f"/api/goals/{goal['id']}").json()["lifecycleStatus"] == "active"
 
 
-def test_progress_overview_and_budget_conflicts(api: tuple[TestClient, Path]) -> None:
+def test_budget_conflicts(api: tuple[TestClient, Path]) -> None:
     client, db_path = api
     _create(client, name="听力", weeklyBudgetMinutes=90)
     _create(client, name="写作", goalKind="project", weeklyBudgetMinutes=60)
     before = db_path.read_bytes()
 
-    overview = client.get("/api/goals/progress")
     conflict = client.get("/api/goals/budget-conflicts", params={"availableWeeklyMinutes": 120})
     no_time = client.get("/api/goals/budget-conflicts")
 
-    assert overview.status_code == 200, overview.text
-    assert overview.json()["total"] == 2
-    assert overview.json()["combinedPercentage"] is None
     assert conflict.status_code == 200, conflict.text
     assert conflict.json()["status"] == "conflict"
     assert conflict.json()["conflicts"][0]["overageMinutes"] == 30

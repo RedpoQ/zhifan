@@ -93,7 +93,6 @@ vi.mock('@/lib/clients/goals', async (importOriginal) => {
   return {
     ...actual,
     listGoals: vi.fn().mockResolvedValue({ goals: [], total: 0 }),
-    getGoalsProgress: vi.fn().mockResolvedValue({ goals: [], total: 0 }),
     getBudgetConflicts: vi.fn().mockResolvedValue({ conflicts: [], total: 0 }),
   }
 })

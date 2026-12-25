@@ -258,11 +258,6 @@ def list_goals(lifecycle: LifecycleStatus | None = Query(default=None)):
     return _call(service.list_goals, lifecycle_status=lifecycle)
 
 
-# Declared before ``/goals/{goal_id}`` so the literal paths are not swallowed.
-@router.get("/goals/progress")
-def goal_progress_overview():
-    return _call(progress_service.read_goal_progress_overview)
-
 
 @router.get("/goals/budget-conflicts")
 def budget_conflicts(

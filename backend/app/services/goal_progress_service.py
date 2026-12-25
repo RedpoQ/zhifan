@@ -47,7 +47,6 @@ from app.storage.goal_intent_repository import (
 )
 from app.storage.goal_objective_repository import get_goal_bindings, list_goal_versions
 from app.storage.goal_progress_repository import (
-    count_external_records,
     count_observations_for_goal,
     list_goal_activities,
     list_goal_external_records,
@@ -312,62 +311,6 @@ def read_goal_progress(goal_id: str, *, db_path: Path | str) -> dict[str, Any]:
             "components": list(PROGRESS_COMPONENTS),
             # The contract, stated in the payload: there is no single number.
             "combinedPercentage": None,
-            "limitations": list(_BASE_LIMITATIONS),
-        }
-
-
-def read_goal_progress_overview(*, db_path: Path | str) -> dict[str, Any]:
-    """Every goal keeps the same four columns; nothing is ranked or summed."""
-    with closing(get_readonly_connection(db_path)) as conn:
-        conn.execute("BEGIN")
-        entries = []
-        for row in list_goal_rows(conn):
-            goal_id = str(row["id"])
-            intent = _intent_projection(conn, goal_id)
-            plan = current_plan_revision(conn, goal_id)
-            counts = count_plan_tasks_by_status(conn, plan["id"]) if plan is not None else {}
-            sealed = [version for version in list_goal_versions(conn, goal_id) if version["sealed_at"]]
-            entries.append(
-                {
-                    "goalId": goal_id,
-                    "intentStatus": intent["intentStatus"],
-                    "name": intent["name"],
-                    "shortName": intent["shortName"],
-                    "goalKind": intent["goalKind"],
-                    "deadline": intent["deadline"],
-                    "weeklyBudgetMinutes": intent["weeklyBudgetMinutes"],
-                    "lifecycleStatus": _lifecycle_status(conn, goal_id),
-                    "activityCompletion": {
-                        "kind": "activity_completion",
-                        "activities": len(list_goal_activities(conn, goal_id)),
-                    },
-                    "taskCompletion": {
-                        "kind": "task_completion",
-                        "planRevisionNo": None if plan is None else plan["revision_no"],
-                        "tasks": sum(counts.values()),
-                        "done": counts.get("done", 0),
-                    },
-                    "selfReport": {
-                        "kind": "self_report",
-                        "records": len(list_goal_external_records(conn, goal_id)),
-                        "verification": "not_verified",
-                    },
-                    "evidenceConclusion": {
-                        "kind": "evidence_conclusion",
-                        "status": "not_established" if not sealed else "sealed_model_present",
-                        "sealedGoalVersionCount": len(sealed),
-                        "combinedPercentage": None,
-                    },
-                }
-            )
-        return {
-            "projectionVersion": PROJECTION_VERSION,
-            "readOnly": True,
-            "goals": entries,
-            "total": len(entries),
-            "components": list(PROGRESS_COMPONENTS),
-            "combinedPercentage": None,
-            "externalRecords": count_external_records(conn),
             "limitations": list(_BASE_LIMITATIONS),
         }
 
