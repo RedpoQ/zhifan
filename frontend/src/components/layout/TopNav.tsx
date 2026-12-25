@@ -30,12 +30,11 @@ export const TopNav = forwardRef<HTMLDivElement, TopNavProps>(function TopNav(
     <header
       data-testid="shell-topbar"
       data-compact={compact ? 'true' : undefined}
-      data-tauri-drag-region
       className={calm
-        ? 'flex h-12 shrink-0 items-center gap-2 px-4'
+        ? 'shell-drag shell-titlebar shell-titlebar-inset flex h-12 shrink-0 items-center gap-2 pl-4'
         : compact
-          ? 'flex min-h-11 shrink-0 items-center gap-1 border-b border-[var(--border-soft)] bg-[var(--app-bg)]/85 px-2 backdrop-blur-sm md:h-9 md:min-h-9 md:px-3'
-          : 'flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border-soft)] bg-[var(--app-bg)]/85 px-3 backdrop-blur-sm md:h-9 md:min-h-9 md:px-4'
+          ? 'shell-drag shell-titlebar shell-titlebar-inset-compact flex min-h-11 shrink-0 items-center gap-1 border-b border-[var(--border-soft)] bg-[var(--app-bg)]/85 pl-2 backdrop-blur-sm md:h-9 md:min-h-9 md:pl-3'
+          : 'shell-drag shell-titlebar shell-titlebar-inset flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border-soft)] bg-[var(--app-bg)]/85 pl-3 backdrop-blur-sm md:h-9 md:min-h-9 md:pl-4'
       }
     >
       <MobileNavigation onNavigationClose={onNavigationClose} />
@@ -45,14 +44,13 @@ export const TopNav = forwardRef<HTMLDivElement, TopNavProps>(function TopNav(
       */}
       <div
         ref={tabs ? undefined : slotRef}
-        data-tauri-drag-region={tabs ? undefined : true}
         className={tabs ? 'flex min-w-0 flex-1 items-center' : 'flex min-w-0 flex-1 items-center'}
         data-testid={tabs ? 'shell-topbar-tabs' : 'shell-topbar-slot'}
       >
         {tabs ?? null}
       </div>
       {actions ? (
-        <div className={compact ? 'flex shrink-0 items-center gap-1' : 'flex shrink-0 items-center gap-2'}>
+        <div className={compact ? 'shell-no-drag flex shrink-0 items-center gap-1' : 'shell-no-drag flex shrink-0 items-center gap-2'}>
           {actions}
         </div>
       ) : null}

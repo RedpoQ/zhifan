@@ -48,23 +48,6 @@ def list_goal_external_records(conn: sqlite3.Connection, goal_id: str) -> list[s
     )
 
 
-def count_external_records(conn: sqlite3.Connection) -> dict[str, int]:
-    """How many reports exist overall and how many carry a goal link."""
-    row = conn.execute(
-        """
-        SELECT
-          (SELECT COUNT(*) FROM external_learning_records) AS total,
-          (SELECT COUNT(*) FROM external_learning_records r
-             WHERE r.activity_id IS NOT NULL
-               AND EXISTS (SELECT 1 FROM activity_goals g WHERE g.activity_id = r.activity_id))
-            AS linked;
-        """
-    ).fetchone()
-    total = int(row["total"])
-    linked = int(row["linked"])
-    return {"total": total, "linked": linked, "unlinked": total - linked}
-
-
 def count_observations_for_goal(conn: sqlite3.Connection, goal_id: str) -> int:
     """Observations recorded inside activities of this goal (facts, not grades)."""
     row = conn.execute(

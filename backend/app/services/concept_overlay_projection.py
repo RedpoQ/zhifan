@@ -107,15 +107,6 @@ def _json_key(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _unique_text(values: Sequence[object]) -> list[str]:
-    result: list[str] = []
-    for value in values:
-        text = _text(value)
-        if text and text not in result:
-            result.append(text)
-    return result
-
-
 def _bounded_text(value: object, limit: int) -> tuple[str, bool]:
     text = _text(value)
     if len(text) <= limit:

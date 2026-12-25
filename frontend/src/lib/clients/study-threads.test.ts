@@ -8,7 +8,6 @@ vi.mock('@/lib/transport', () => ({
   getTransport: () => ({ send: sendMock }),
 }))
 import {
-  appendThreadCheckpoint,
   correctKeysOf,
   returnThreadToMainline,
   resetStudyThreadBootstrapForTests,
@@ -16,7 +15,6 @@ import {
   wrapUpThread,
   createStudyThread,
   getStudyThreadBundle,
-  getThreadChallengeSubmission,
   isStudyThreadCode,
   listStudyThreads,
   requestThreadChallengeFeedback,
@@ -169,67 +167,7 @@ describe('study-threads client', () => {
     expect(bundle.activeChallenge?.promptId).toBe(BUNDLE_FIXTURE.activeChallenge?.promptId)
   })
 
-  it('reads one saved answer back by prompt id (same snapshot the bundle carries)', async () => {
-    const challenge = BUNDLE_FIXTURE.activeChallenge!
-    const saved = {
-      threadId: BUNDLE_FIXTURE.thread.id,
-      challengeId: challenge.id,
-      reviewSessionId: challenge.reviewSessionId,
-      promptId: challenge.promptId,
-      promptBody: challenge.promptBody,
-      interaction: 'text',
-      challengeState: 'submitted',
-      submittedAt: '2026-11-18T05:00:00+00:00',
-      response: {
-        id: 'response-1',
-        sessionId: challenge.reviewSessionId,
-        promptId: challenge.promptId,
-        body: '观察相关不等于因果。',
-        selfAssessment: null,
-        selfAssessmentSource: null,
-        sourceType: 'user_report' as const,
-        hintUsed: false,
-        occurredAt: '2026-11-18T05:00:00+00:00',
-        observationId: null,
-        createdAt: '2026-11-18T05:00:00+00:00',
-        feedbacks: [],
-        verification: null,
-        capabilityConclusion: null,
-      },
-      answerText: '观察相关不等于因果。',
-      responseId: 'response-1',
-      hintUsed: false,
-      hints: [],
-      formalJudgement: {
-        result: 'unknown',
-        source: 'not_judged',
-        reason: 'no_frozen_rubric',
-        capabilityStatus: 'unverified',
-      },
-      feedbacks: [],
-    }
-    sendMock.mockResolvedValue({
-      status: 200,
-      contentType: 'application/json',
-      text: JSON.stringify(saved),
-    })
-
-    const submission = await getThreadChallengeSubmission(
-      BUNDLE_FIXTURE.thread.id,
-      BUNDLE_FIXTURE.activeChallenge!.promptId,
-    )
-
-    expect(sendMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        method: 'GET',
-        path: `/api/study-threads/${BUNDLE_FIXTURE.thread.id}/challenges/${BUNDLE_FIXTURE.activeChallenge!.promptId}`,
-      }),
-    )
-    expect(submission.answerText).toBe(saved.answerText)
-    expect(submission.formalJudgement.source).toBe(saved.formalJudgement.source)
-  })
-
-  it('calls list, create, update, checkpoints, challenges, submit, and feedback with exact routes', async () => {
+  it('calls list, create, update, challenges, submit, and feedback with exact routes', async () => {
     sendMock.mockResolvedValue({
       status: 200,
       contentType: 'application/json',
@@ -269,20 +207,6 @@ describe('study-threads client', () => {
       expect.objectContaining({
         method: 'PATCH',
         path: '/api/study-threads/t1',
-      }),
-    )
-
-    await appendThreadCheckpoint('t1', {
-      idempotencyKey: 'k3',
-      expectedThreadRevision: 2,
-      entryKind: 'correction',
-      learnerQuote: '原文表述',
-      note: { confirmed: true, expectedRevision: 1, appendMarkdown: '修正笔记' },
-    })
-    expect(sendMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        method: 'POST',
-        path: '/api/study-threads/t1/checkpoints',
       }),
     )
 

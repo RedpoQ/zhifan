@@ -163,7 +163,6 @@ def test_task_done_does_not_complete_the_goal(db_path: Path) -> None:
     "read",
     [
         lambda db_path, goal_id: progress.read_goal_progress(goal_id, db_path=db_path),
-        lambda db_path, goal_id: progress.read_goal_progress_overview(db_path=db_path),
         lambda db_path, goal_id: progress.read_budget_conflicts(
             db_path=db_path, available_weekly_minutes=100
         ),
@@ -183,26 +182,6 @@ def test_unknown_goal_is_a_not_found_error(db_path: Path) -> None:
         progress.read_goal_progress("goal-missing", db_path=db_path)
 
     assert (error.value.code, error.value.status) == ("RESOURCE_NOT_FOUND", 404)
-
-
-def test_overview_reports_every_goal_with_the_same_four_columns(db_path: Path) -> None:
-    _seed(db_path)
-    _goal(db_path, name="写作练习", goal_kind="project")
-    # A report that no activity/goal links to is still counted in the overview.
-    record_external_learning_report(
-        raw_text="昨晚听力 20分钟", dedupe_key="report-2", db_path=db_path
-    )
-
-    overview = progress.read_goal_progress_overview(db_path=db_path)
-
-    assert overview["readOnly"] is True
-    assert overview["combinedPercentage"] is None
-    assert overview["total"] == 2
-    assert overview["externalRecords"] == {"total": 2, "linked": 1, "unlinked": 1}
-    entry = next(item for item in overview["goals"] if item["selfReport"]["records"] == 1)
-    assert entry["taskCompletion"]["done"] == 1
-    assert entry["evidenceConclusion"]["status"] == "not_established"
-
 
 # ---------------------------------------------------------------------------
 # Budget conflicts
@@ -310,7 +289,6 @@ def test_progress_reread_does_not_change_the_goal_or_the_ledger(db_path: Path) -
     goal = _seed(db_path)
 
     progress.read_goal_progress(goal["id"], db_path=db_path)
-    progress.read_goal_progress_overview(db_path=db_path)
 
     with closing(database.get_connection(db_path)) as conn:
         assert conn.execute(

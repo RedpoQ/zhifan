@@ -15,7 +15,7 @@
  *   （{@link EXPLAINER_SESSION_POLL_MS}），不发明「超时就当作失败」的判定：
  *   前端先判死正是 #149 R-02 要避免的「报错但后台仍在生成」。
  */
-import { ArtifactApiError, type UnitExplainerResponse } from '@/lib/clients/artifacts'
+import { ArtifactApiError } from '@/lib/clients/artifacts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 /** 一次生成尝试在存储里的状态。`idle` 只出现在「这个绑定没有任何尝试」时。 */
@@ -66,13 +66,6 @@ export interface ExplainerSessionTarget {
 export const EXPLAINER_SESSION_POLL_MS = 1_000
 
 const BASE = '/api/artifacts/explainers/sessions'
-
-function bindingQuery(target: ExplainerSessionTarget): Record<string, string> {
-  const query: Record<string, string> = {}
-  if (target.learningUnitId) query.learningUnitId = target.learningUnitId
-  if (target.studyThreadId) query.studyThreadId = target.studyThreadId
-  return query
-}
 
 function readError(response: TransportResponse): Error {
   let code: string | null = null
@@ -136,26 +129,6 @@ export async function startExplainerSession(
   return parse<ExplainerSession>(response, '发起讲解生成')
 }
 
-/**
- * 读这个绑定最近一次尝试；从未生成过时返回 `null`。
- *
- * 刷新页面、切换视图、重连之后都用这一个读来恢复面板：它不触发模型调用，
- * 也不写库。
- */
-export async function readExplainerSession(
-  target: ExplainerSessionTarget,
-  signal?: AbortSignal,
-): Promise<ExplainerSession | null> {
-  const response = await getTransport().send({
-    method: 'GET',
-    path: BASE,
-    query: bindingQuery(target),
-    ...(signal ? { signal } : {}),
-  })
-  const session = parse<ExplainerSession>(response, '读取讲解生成状态')
-  return session.sessionId === null ? null : session
-}
-
 export async function getExplainerSession(
   sessionId: string,
   signal?: AbortSignal,
@@ -181,27 +154,6 @@ export async function cancelExplainerSession(
     ...(signal ? { signal } : {}),
   })
   return parse<ExplainerSession>(response, '取消讲解生成')
-}
-
-/**
- * 读一次生成中的预览。
- *
- * 一条只读请求：不发起生成、不写库、不调用模型。会话已经收敛时后端回答
- * `preview: null`——那时该读的是已发布的讲解，而不是一段还在长出来的文字。
- */
-export async function readExplainerPreview(
-  sessionId: string,
-  signal?: AbortSignal,
-): Promise<ExplainerPreview | null> {
-  const response = await getTransport().send({
-    method: 'GET',
-    path: `${BASE}/${encodeURIComponent(sessionId)}/preview`,
-    ...(signal ? { signal } : {}),
-  })
-  const body = parse<{ preview?: ExplainerPreview | null }>(response, '读取讲解预览')
-  const preview = body.preview
-  if (!preview || typeof preview.text !== 'string' || !preview.text) return null
-  return { title: typeof preview.title === 'string' ? preview.title : '', text: preview.text }
 }
 
 /**
@@ -299,15 +251,4 @@ export async function pollExplainerSession(
       handlers.signal?.addEventListener('abort', onAbort, { once: true })
     })
   }
-}
-
-/**
- * 会话完成之后取正式讲解。
- *
- * 完成只说明「有一个 revision 落库了」，正文仍然从既有的讲解读接口拿，
- * 这里不复制解码与降级判定（那是 `decodeExplainerArtifact` 的所有权）。
- */
-export type ExplainerSessionResolution = {
-  session: ExplainerSession
-  explainer: UnitExplainerResponse
 }

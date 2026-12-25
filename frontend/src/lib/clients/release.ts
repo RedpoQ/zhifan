@@ -31,11 +31,6 @@ export type UnitRelease = {
   conditions: ReleaseConditions
 }
 
-export type ReleaseSummary = {
-  released: number
-  total: number
-}
-
 /** 复习目标的两形态：Objective 版本优先，没有时才回退到学习单元（#289）。 */
 export type ReviewTargetKind = 'objective' | 'unit'
 
@@ -277,14 +272,6 @@ export function decodeUnitRelease(input: unknown): UnitRelease {
         'release.conditions',
       ),
     },
-  }
-}
-
-export function decodeReleaseSummary(input: unknown): ReleaseSummary {
-  const root = readObject(input, 'summary')
-  return {
-    released: readFiniteNumber(root, 'released', 'summary'),
-    total: readFiniteNumber(root, 'total', 'summary'),
   }
 }
 
@@ -700,16 +687,4 @@ export async function getLearningUnitsRelease(
     if (release.learningUnitId !== unitId) throw parseFailure('releases.learning_unit_id')
     return [unitId, release]
   }))
-}
-
-export async function getThreadReleaseSummary(
-  threadId: string,
-  signal?: AbortSignal,
-): Promise<ReleaseSummary> {
-  const response = await getTransport().send({
-    method: 'GET',
-    path: `/api/study-threads/${encodeURIComponent(threadId)}/release-summary`,
-    ...(signal ? { signal } : {}),
-  })
-  return decodeReleaseSummary(await readJson(response))
 }

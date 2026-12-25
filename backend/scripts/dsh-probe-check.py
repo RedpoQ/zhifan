@@ -45,16 +45,14 @@ def _ensure_worktree_import() -> None:
         )
 
 
-def _probe_plan(patch: Path, persona: Path, profile_patch: Path):
-    from app.services.agent.dsh_runtime import DEFAULT_PROFILE
-
+def _probe_plan(patch: Path, persona: Path, profile_patch: Path, profile: str):
     return (
         ("version", ("--version",)),
-        ("default-config", ("--profile", DEFAULT_PROFILE, "--dump-default-config")),
+        ("default-config", ("--profile", profile, "--dump-default-config")),
         (
             "effective-config",
             (
-                "--profile", DEFAULT_PROFILE,
+                "--profile", profile,
                 "--patch", str(patch),
                 "--patch", str(persona),
                 "--patch", str(profile_patch),
@@ -131,6 +129,11 @@ def main(argv: list[str] | None = None) -> int:
         help="explicit executable; default resolves the way assembly does",
     )
     parser.add_argument(
+        "--profile",
+        default="",
+        help="launch profile to probe; default is the assembly profile",
+    )
+    parser.add_argument(
         "--timeout",
         type=float,
         default=0.0,
@@ -140,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
 
     _ensure_worktree_import()
     from app.services.agent.child_env import inherited_names
+    from app.services.agent.dsh_runtime import DEFAULT_PROFILE
     from app.services.agent.learning_profile import (
         PROFILE_DIRNAME,
         materialize_learning_profile,
@@ -165,8 +169,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     timeout = args.timeout or DSH_PROBE_TIMEOUT_SECONDS
+    launch_profile = args.profile or DEFAULT_PROFILE
     print(f"dsh = {' '.join(launch)}")
     print(f"pinned version = {EXPECTED_DSH_VERSION}")
+    print(f"profile = {launch_profile}")
     print(f"probe timeout = {timeout:.1f}s per probe")
     print(f"inherited env = {', '.join(inherited_names()) or '<none>'}")
     print("")
@@ -185,7 +191,8 @@ def main(argv: list[str] | None = None) -> int:
         total = 0.0
         version_output = ""
         failed: list[str] = []
-        for name, probe_args in _probe_plan(patch, persona, profile.patch):
+        probes = _probe_plan(patch, persona, profile.patch, launch_profile)
+        for name, probe_args in probes:
             outcome = _run_probe(launch, probe_args, home, timeout)
             total += float(outcome["seconds"])
             if name == "version" and outcome["status"] == 0:

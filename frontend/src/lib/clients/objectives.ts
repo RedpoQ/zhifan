@@ -354,20 +354,6 @@ function sealBody(input: CreateObjectiveInput): Record<string, unknown> {
   }
 }
 
-/** Standalone seal of one Objective version (`POST /api/objectives`). */
-export async function createObjective(
-  input: CreateObjectiveInput,
-  signal?: AbortSignal,
-): Promise<ObjectiveVersion> {
-  const body = await request<Record<string, unknown>>({
-    method: 'POST',
-    path: '/api/objectives',
-    json: sealBody(input),
-    signal,
-  })
-  return toVersion(body)
-}
-
 export type SealThreadObjectiveResult = {
   /**
    * `already_applied` means the server replayed the committed answer for this

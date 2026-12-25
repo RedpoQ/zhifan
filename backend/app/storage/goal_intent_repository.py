@@ -84,12 +84,6 @@ def insert_intent_version(
     )
 
 
-def get_intent_version(conn: sqlite3.Connection, version_id: str) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT * FROM goal_intent_versions WHERE id = ?;", (version_id,)
-    ).fetchone()
-
-
 def current_intent_version(conn: sqlite3.Connection, goal_id: str) -> sqlite3.Row | None:
     """Newest intent version of a goal, or ``None`` when it has none yet."""
     return conn.execute(

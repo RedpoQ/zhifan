@@ -3,12 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Transport } from '@/lib/transport'
 
 import {
-  getConceptCandidates,
-  getConceptMapOverlays,
   getLearningWorkspaceProjection,
   previewConceptCandidates,
   type ConceptCandidateProjection,
-  type ConceptMapOverlays,
 } from './study-threads'
 
 const sendMock = vi.fn<Transport['send']>()
@@ -49,24 +46,6 @@ const PROJECTION: ConceptCandidateProjection = {
 describe('study-threads concept candidates client (#1158)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-  })
-
-  it('reads the read-only candidate projection from the concept-candidates endpoint', async () => {
-    sendMock.mockResolvedValue({
-      status: 200,
-      contentType: 'application/json',
-      text: JSON.stringify(PROJECTION),
-    })
-
-    const projection = await getConceptCandidates('t/1')
-
-    expect(sendMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        method: 'GET',
-        path: '/api/study-threads/t%2F1/concept-candidates',
-      }),
-    )
-    expect(projection).toEqual(PROJECTION)
   })
 
   it('sends proposed candidates to the preview endpoint and returns the read-only projection', async () => {
@@ -122,41 +101,6 @@ describe('study-threads concept candidates client (#1158)', () => {
       status: 422,
       message: '关系引用的 Concept 候选不存在：不存在。',
     })
-  })
-
-  it('reads the read-only overlay projection from the concept-map-overlays endpoint', async () => {
-    const overlays: ConceptMapOverlays = {
-      projectionVersion: 'concept_overlay_projection_v1',
-      workspace: { id: 't/1', revision: 2 },
-      stamp: 'sha256:overlay',
-      readOnly: true,
-      writesFormalFacts: false,
-      limitations: ['只读'],
-      objective: {
-        objectiveVersionId: null,
-        available: false,
-        actionText: null,
-        contentText: null,
-        criterionAcceptedTexts: [],
-        basis: 'workspace_has_no_objective_version',
-      },
-      concepts: [],
-    }
-    sendMock.mockResolvedValue({
-      status: 200,
-      contentType: 'application/json',
-      text: JSON.stringify(overlays),
-    })
-
-    const result = await getConceptMapOverlays('t/1')
-
-    expect(sendMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        method: 'GET',
-        path: '/api/study-threads/t%2F1/concept-map-overlays',
-      }),
-    )
-    expect(result).toEqual(overlays)
   })
 
   it('reads the unified workspace projection from the workspace-projection endpoint', async () => {

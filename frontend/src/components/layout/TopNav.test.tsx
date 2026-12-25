@@ -89,4 +89,37 @@ describe('TopNav', () => {
 
     expect(screen.getByRole('banner')).toBeInTheDocument()
   })
+
+  it('uses MyGo drag regions and reserves room for the window controls', () => {
+    for (const pathname of ['/notes', '/study/doc-1']) {
+      const { unmount } = renderTopNav(pathname, <button type="button">shell-action</button>)
+      const banner = screen.getByRole('banner')
+      expect(banner.className).toContain('shell-drag')
+      expect(banner.className).toContain('shell-titlebar')
+      expect(banner.className).toMatch(/shell-titlebar-inset(-compact)?/)
+      // 旧 Tauri 属性在 MyGo 里没有运行时读取者。
+      expect(banner.hasAttribute('data-tauri-drag-region')).toBe(false)
+      // 动作容器显式 no-drag；控件本身由全局规则兜底为 no-drag。
+      const actions = banner.lastElementChild as HTMLElement
+      expect(actions.className).toContain('shell-no-drag')
+      unmount()
+    }
+  })
+
+  it('keeps the compact top bar inset aligned with the window controls', () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/study/doc-1']}>
+        <TopNav compact />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('banner').className).toContain('shell-titlebar-inset-compact')
+    expect(container.querySelector('[data-tauri-drag-region]')).toBeNull()
+  })
+
+  it('keeps the mobile navigation dialog out of the top bar drag region', () => {
+    const { container } = renderTopNav('/notes')
+    const dialog = container.querySelector('#navigation-dialog')
+    expect(dialog?.parentElement?.className).toContain('shell-no-drag')
+    expect(dialog?.parentElement?.className).toContain('md:hidden')
+  })
 })

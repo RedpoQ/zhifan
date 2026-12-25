@@ -48,12 +48,6 @@ def end_turn(artifact_id: str) -> None:
         finished.set()
 
 
-def active_turns() -> int:
-    """How many chapters this process is currently generating."""
-    with _LOCK:
-        return len(_TURNS)
-
-
 def reset_for_tests() -> None:
     """Drop every lease; a test that leaves one behind would block the next."""
     with _LOCK:

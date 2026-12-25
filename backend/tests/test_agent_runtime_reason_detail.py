@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -22,8 +23,16 @@ from app.api import agent as agent_api
 from app.services.agent import wiring
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.runtime_adapter import RuntimeAssemblyState
-from app.services.agent.runtime_assembly import DSH_PROBE_TIMEOUT_SECONDS
-from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
+from app.services.agent.runtime_assembly import (
+    DSH_PROBE_TIMEOUT_SECONDS,
+    register_persisted_runtime,
+)
+from app.services.agent.runtime_registry import (
+    ConfigurableRuntimeProvider,
+    RuntimeCompatibility,
+    RuntimeInfo,
+    RuntimeSource,
+)
 from app.services.agent.wiring import build_services
 from app.storage import database
 from tests.agent_support import MutableClock
@@ -69,17 +78,20 @@ def db_path(tmp_path: Path) -> Path:
     return path
 
 
-def _wire(db_path: Path, tmp_path: Path) -> ConfigurableRuntimeProvider:
-    runtimes = ConfigurableRuntimeProvider()
+def _services(db_path: Path, tmp_path: Path):
     services = build_services(
         store=MemoryAgentStore(),
         db_path=db_path,
         clock=MutableClock(),
-        runtimes=runtimes,
+        runtimes=ConfigurableRuntimeProvider(),
     )
     services.providers._secret_dir = tmp_path / "agent-secrets"
     wiring.configure(services)
-    return runtimes
+    return services
+
+
+def _wire(db_path: Path, tmp_path: Path) -> ConfigurableRuntimeProvider:
+    return _services(db_path, tmp_path).runtimes
 
 
 def _capability() -> dict:
@@ -155,3 +167,144 @@ def test_probe_wall_clock_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(seen["timeout"], float)
     # 只是把预算调大，没有引入无限等待。
     assert time.monotonic() > 0
+
+
+LEGACY_CAPABILITY_KEYS = (
+    "runtime_ready",
+    "runtime_state",
+    "profile_ready",
+    "credential_configured",
+    "reason",
+    "reasonDetail",
+    "activeProviderId",
+    "selectionReady",
+    "authMode",
+    "authStatus",
+    "credentialConfigured",
+    "credentialReadable",
+    "authentication_ready",
+    "providerConnectivity",
+)
+
+
+def test_the_registry_owns_the_summary_and_clears_it_for_a_new_attempt() -> None:
+    runtimes = ConfigurableRuntimeProvider()
+    assert runtimes.runtime_info is None
+    assert RuntimeInfo().to_wire() == {
+        "kind": None,
+        "version": None,
+        "source": None,
+        "compatibility": None,
+        "failedStep": None,
+    }
+    info = RuntimeInfo(
+        kind="dsh",
+        version="0.3.0-rc.4",
+        source=RuntimeSource.EXPLICIT,
+        compatibility=RuntimeCompatibility.COMPATIBLE,
+    )
+    assert runtimes.claim_assembly() is True
+    runtimes.note_runtime_info(info)
+    runtimes.finish_assembly(assembled=False, detail="运行时探测失败：旧")
+    assert runtimes.runtime_info == info
+    assert info.to_wire() == {
+        "kind": "dsh",
+        "version": "0.3.0-rc.4",
+        "source": "explicit",
+        "compatibility": "compatible",
+        "failedStep": None,
+    }
+    # 重试清空上一次的摘要：装配中的读取不能引用上一轮的结论。
+    assert runtimes.claim_assembly() is True
+    assert runtimes.runtime_info is None
+
+
+def test_capability_keeps_legacy_fields_when_no_summary_was_recorded(
+    db_path: Path, tmp_path: Path
+) -> None:
+    _wire(db_path, tmp_path)
+
+    body = _capability()
+
+    for key in LEGACY_CAPABILITY_KEYS:
+        assert key in body, key
+    assert body["runtime_ready"] is False
+    assert body["runtime_state"] == "unavailable"
+    assert body["reason"] == "no_runtime"
+    assert body["runtimeInfo"] is None
+
+
+def test_capability_answers_without_a_composition_keeps_legacy_fields() -> None:
+    wiring.reset()
+
+    body = _capability()
+
+    assert body["runtime_ready"] is False
+    assert body["profile_ready"] is False
+    assert body["credential_configured"] is False
+    assert body["reason"] == "no_runtime"
+    assert body["runtimeInfo"] is None
+
+
+def test_capability_reports_no_summary_while_a_retry_is_assembling(
+    db_path: Path, tmp_path: Path
+) -> None:
+    runtimes = _wire(db_path, tmp_path)
+    assert runtimes.claim_assembly() is True
+    runtimes.note_runtime_info(RuntimeInfo(compatibility=RuntimeCompatibility.INCOMPATIBLE))
+    runtimes.finish_assembly(assembled=False, detail="运行时探测失败：旧")
+    assert runtimes.claim_assembly() is True
+
+    body = _capability()
+
+    assert body["runtime_state"] == "assembling"
+    assert body["reasonDetail"] is None
+    assert body["runtimeInfo"] is None
+
+
+def test_capability_reports_a_missing_runtime_as_the_launch_stage(
+    db_path: Path, tmp_path: Path
+) -> None:
+    services = _services(db_path, tmp_path)
+    assert services.runtimes.claim_assembly() is True
+    assert register_persisted_runtime(
+        services, data_dir=tmp_path / "data", dsh_bin=tmp_path / "missing-dsh"
+    ) is False
+    services.runtimes.finish_assembly(assembled=False)
+
+    body = _capability()
+
+    assert body["runtime_ready"] is False
+    assert body["runtime_state"] == "unavailable"
+    assert body["reason"] == "no_runtime"
+    assert body["runtimeInfo"] == {
+        "kind": "dsh",
+        "version": None,
+        "source": None,
+        "compatibility": "unavailable",
+        "failedStep": "launch",
+    }
+    assert str(tmp_path) not in json.dumps(body, ensure_ascii=False)
+
+
+def test_capability_reports_the_in_process_native_runtime(
+    db_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services = _services(db_path, tmp_path)
+    monkeypatch.setenv("ZHIFAN_AGENT_RUNTIME", "native")
+    assert services.runtimes.claim_assembly() is True
+    assert register_persisted_runtime(services, data_dir=tmp_path / "data") is True
+    services.runtimes.finish_assembly(assembled=True)
+
+    body = _capability()
+
+    assert body["runtime_ready"] is True
+    assert body["runtime_state"] == "ready"
+    assert body["runtimeInfo"] == {
+        "kind": "native",
+        "version": None,
+        "source": "in_process",
+        "compatibility": "compatible",
+        "failedStep": None,
+    }
+    assert str(tmp_path) not in json.dumps(body, ensure_ascii=False)

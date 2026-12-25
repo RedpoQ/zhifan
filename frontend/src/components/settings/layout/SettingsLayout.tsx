@@ -44,6 +44,14 @@ export function SettingsLayout({ mainRef }: SettingsLayoutProps) {
         data-shell-leaf="center"
         style={{ flex: '1 1 0' }}
       >
+        {/* 设置页没有 TopNav：隐藏系统标题栏时用一条同高拖拽带让出窗口控制
+            按钮的位置；浏览器里变量缺省 0，不占高度。 */}
+        <div
+          data-testid="settings-titlebar"
+          aria-hidden="true"
+          className="shell-drag shrink-0"
+          style={{ height: 'var(--mygo-titlebar-height, 0px)' }}
+        />
         <main
           id="main-content"
           ref={mainRef}

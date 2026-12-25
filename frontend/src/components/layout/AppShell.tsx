@@ -507,7 +507,7 @@ export function AppShell() {
                 'max-md:fixed max-md:inset-y-0 max-md:right-0 max-md:z-40 md:sticky md:top-0 md:h-dvh',
               )}
             >
-              <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3">
+              <div className="shell-titlebar shell-titlebar-inset flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] pl-3">
                 <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">知返 Agent</p>
                 <Button
                   variant="ghost"

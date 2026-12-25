@@ -111,21 +111,6 @@ def running_for_key(
     return None if row is None else dict(row)
 
 
-def latest_for_key(
-    conn: sqlite3.Connection, request_key: str
-) -> dict[str, Any] | None:
-    """The most recent attempt for one request key, in any state."""
-    row = conn.execute(
-        f"""
-        SELECT {_COLUMN_LIST} FROM explainer_generation_sessions
-         WHERE request_key = ?
-         ORDER BY created_at DESC, id DESC LIMIT 1;
-        """,
-        (request_key,),
-    ).fetchone()
-    return None if row is None else dict(row)
-
-
 def latest_for_binding(
     conn: sqlite3.Connection,
     *,

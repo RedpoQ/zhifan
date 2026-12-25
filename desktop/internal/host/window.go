@@ -80,9 +80,15 @@ func (m MainWindow) Options() mygo.WindowOptions {
 		MinWidth:        WindowMinWidth,
 		MinHeight:       WindowMinHeight,
 		BackgroundColor: WindowBackground,
-		Hidden:          true,
-		StateKey:        MainWindowStateKey,
-		Page:            mygo.PageOptions{TrustedOrigins: m.TrustedOrigins},
+		// #1276: the page draws the whole top bar (TopNav / workspace frame /
+		// sidebar header) and the native caption is removed; MyGo keeps the
+		// Windows 11 caption buttons floating over the page and reports their
+		// room through the --mygo-titlebar-* variables.
+		TitleBarStyle:  mygo.TitleBarHidden,
+		TitleBarHeight: WindowTitleBarHeight,
+		Hidden:         true,
+		StateKey:       MainWindowStateKey,
+		Page:           mygo.PageOptions{TrustedOrigins: m.TrustedOrigins},
 	}
 }
 

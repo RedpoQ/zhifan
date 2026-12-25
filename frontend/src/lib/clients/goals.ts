@@ -440,16 +440,6 @@ export function acceptPlan(
   })
 }
 
-export function listPlanTasks(
-  goalId: string,
-  revisionId: string,
-  signal?: AbortSignal,
-): Promise<{ planRevisionId: string; goalId: string; revisionNo: number | null; tasks: PlanTask[] }> {
-  return request('GET', `${goalPath(goalId)}/plans/${encodeURIComponent(revisionId)}/tasks`, {
-    signal,
-  })
-}
-
 export function updatePlanTask(
   goalId: string,
   taskId: string,
@@ -723,37 +713,6 @@ export type GoalProgress = {
   limitations: string[]
 }
 
-export type ProgressOverviewEntry = {
-  goalId: string
-  intentStatus: 'current' | 'missing'
-  name: string | null
-  shortName: string | null
-  goalKind: GoalKind | null
-  deadline: string | null
-  weeklyBudgetMinutes: number | null
-  lifecycleStatus: LifecycleStatus | 'unspecified'
-  activityCompletion: { kind: 'activity_completion'; activities: number }
-  taskCompletion: { kind: 'task_completion'; planRevisionNo: number | null; tasks: number; done: number }
-  selfReport: { kind: 'self_report'; records: number; verification: 'not_verified' }
-  evidenceConclusion: {
-    kind: 'evidence_conclusion'
-    status: 'not_established' | 'sealed_model_present'
-    sealedGoalVersionCount: number
-    combinedPercentage: null
-  }
-}
-
-export type ProgressOverview = {
-  projectionVersion: string
-  readOnly: true
-  goals: ProgressOverviewEntry[]
-  total: number
-  components: string[]
-  combinedPercentage: null
-  externalRecords: { total: number; linked: number; unlinked: number }
-  limitations: string[]
-}
-
 export type BudgetGoal = {
   goalId: string
   name: string | null
@@ -800,10 +759,6 @@ export type BudgetConflictResult = {
 
 export function getGoalProgress(goalId: string, signal?: AbortSignal): Promise<GoalProgress> {
   return request<GoalProgress>('GET', `${goalPath(goalId)}/progress`, { signal })
-}
-
-export function getGoalsProgress(signal?: AbortSignal): Promise<ProgressOverview> {
-  return request<ProgressOverview>('GET', '/api/goals/progress', { signal })
 }
 
 /**

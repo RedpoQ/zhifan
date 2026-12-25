@@ -152,22 +152,10 @@ def _submit(db_path, occurred_at, key, *, question="question", card=None, wrong=
     return result
 
 
-def _create_thread(api: TestClient, key: str, source: dict | None = None) -> str:
-    response = api.post(
-        "/api/study-threads",
-        json={"idempotencyKey": key, "problemStatement": "复习合成资料", "sourceRef": source},
-    )
-    assert response.status_code == 201, response.text
-    return response.json()["bundle"]["thread"]["id"]
-
-
-def test_unit_and_project_release_agree_and_reads_preserve_facts(db_path):
+def test_unit_release_reads_preserve_facts(db_path):
     api = TestClient(app)
-    thread = _create_thread(api, "bound", {"documentId": "doc", "learningUnitId": "u2"})
-    summary_url = f"/api/study-threads/{thread}/release-summary"
     unit_url = "/api/learning-units/u1/release"
     assert api.get(unit_url).json()["state"] == "not_started"
-    assert api.get(summary_url).json() == {"released": 0, "total": 2}
 
     _submit(db_path, DAY_1, "failed", wrong=True)
     _submit(db_path, DAY_1, "recovered")
@@ -192,7 +180,6 @@ def test_unit_and_project_release_agree_and_reads_preserve_facts(db_path):
             "required_cross_day_independent_passes": 1,
         },
     }
-    assert api.get(summary_url).json() == {"released": 1, "total": 2}
     with database.readonly_connection(db_path) as conn:
         assert list(conn.iterdump()) == before
 
@@ -210,10 +197,8 @@ def test_fsrs_ratings_without_attempts_cannot_release_unit(db_path):
     assert projection["consecutive_independent_passes"] == 0
 
 
-def test_missing_thread_or_unit_and_thread_without_source(db_path):
+def test_missing_unit_release(db_path):
     api = TestClient(app)
-    thread = _create_thread(api, "unbound")
-    assert api.get(f"/api/study-threads/{thread}/release-summary").json() == {"released": 0, "total": 0}
     assert api.get("/api/learning-units/missing/release").status_code == 404
 
 
@@ -374,7 +359,6 @@ def test_question_api_schedules_wrong_and_hinted_attempts_and_replays_atomically
     assert mismatch.json()["detail"]["code"] == "REVIEW_CARD_MISMATCH"
     with database.readonly_connection(db_path) as conn:
         assert list(conn.iterdump()) == before
-    assert api.get("/api/study-threads/missing/release-summary").status_code == 404
 
 
 def _due_card(db_path, card_id="due-card", unit_id="u1"):

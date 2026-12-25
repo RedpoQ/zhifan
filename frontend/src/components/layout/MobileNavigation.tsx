@@ -81,7 +81,7 @@ export function MobileNavigation({ onNavigationClose }: { onNavigationClose?: (r
     return () => query.removeEventListener('change', onResize)
   }, [])
 
-  return <div className="md:hidden">
+  return <div className="shell-no-drag md:hidden">
     <Button ref={trigger} variant="ghost" aria-label="打开导航" aria-haspopup="dialog" aria-controls="navigation-dialog" onClick={openNavigation} className="h-11 w-11 p-0"><Icon icon={Menu} /></Button>
     <dialog ref={dialog} id="navigation-dialog" aria-labelledby="navigation-title" className="shell-navigation-dialog" onKeyDown={containFocus} onClick={(event) => { if (event.target === event.currentTarget) close() }} onCancel={(event) => { event.preventDefault(); close() }} onClose={(event) => {
       // A queued close event can arrive after the dialog has reopened.

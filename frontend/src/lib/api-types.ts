@@ -471,33 +471,6 @@ export type ReviewTaskListResponse = {
   total: number
 }
 
-export type ReviewValidationQuestion = {
-  reviewTaskId: string
-  questionId: string
-  learningUnitId: string
-  type: string
-  interactionMode: QuestionInteractionMode
-  stem: string
-  options: QuestionOption[]
-  difficulty: string | null
-}
-
-export type ReviewValidationResponse = {
-  observation?: ObservationMetadata
-  reviewTaskId: string
-  attemptId: string
-  result: AnswerSubmitResponse['result']
-  missingPoints: string[]
-  errorReason: string
-  explanation?: string
-  sourceRefs?: WeaknessItemSourceRef[]
-  taskStatus: ReviewTaskStatus
-  validationCount: number
-  validatedAt: string | null
-  replayed: boolean
-  historical?: boolean
-}
-
 /* ------------------------------------------------------------------ *
  * Agent providers, prices and usage (frozen backend contract).
  *

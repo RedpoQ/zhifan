@@ -177,6 +177,9 @@ func openWindow(cfg config, started time.Time) *session {
 
 	sess := &session{window: win}
 	page := win.Page()
+	// #1276: the page's theme background decides the hidden title bar's
+	// button glyphs, so 深色 pages do not have dark glyphs on a dark bar.
+	shape.FollowPageTheme(win)
 	// B6: the close request is the first step of the exit chain, so it is on
 	// record before anything gets to refuse or delay it.
 	win.OnClose(func(*mygo.CloseEvent) { diag.Log(diag.WindowCloseRequested()) })

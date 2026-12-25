@@ -177,7 +177,7 @@ export function resetThreadReadSeedsForTests(): void {
 }
 
 /** Park the projection's slices for the readers that want them. */
-export function seedThreadReads(extras: StudyThreadEntryExtras): void {
+function seedThreadReads(extras: StudyThreadEntryExtras): void {
   if (!scope || scope.threadId !== extras.threadId) return
   scope.threads = {
     threads: extras.threads.threads,
@@ -206,12 +206,6 @@ export function dropThreadReadSeeds(threadId: string): void {
   scope.conversation = null
   scope.learningContext = null
   scope.generation += 1
-}
-
-/** The bound scope's projection read, or `null` when nothing is bound. */
-export function entryExtrasForScope(threadId: string): Promise<StudyThreadEntryExtras> | null {
-  if (scope?.threadId !== threadId) return null
-  return scope.ensureExtras()
 }
 
 /**

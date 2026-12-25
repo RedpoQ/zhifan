@@ -227,71 +227,6 @@ export type ConversationArtifacts = {
   artifacts: ConversationArtifactRef[]
 }
 
-export type ToolView = {
-  name: string
-  group: string
-  risk: 'read' | 'propose' | 'write'
-  description: string
-  inputSchema: Record<string, unknown>
-  requiresGrant: boolean
-  available: boolean
-  unavailableReason: string | null
-  dependsOn: string | null
-}
-
-export type ProviderProfileView = {
-  profileId: string
-  provider: string
-  modelId: string
-  baseUrl: string
-  protocol: string
-  /** Name of the environment variable holding the key, never the key itself. */
-  apiKeyEnv: string | null
-  capabilities: string[]
-  maxOutputTokens: number | null
-  hasCredentialRef: boolean
-}
-
-export type RunUsageCall = {
-  id: string
-  runId: string
-  providerProfileId: string
-  provider: string
-  modelId: string
-  startedAt: string
-  endedAt: string | null
-  durationMs: number | null
-  status: string
-  promptTokens: number | null
-  completionTokens: number | null
-  totalTokens: number | null
-  usageSource: 'provider' | 'unknown'
-  costEstimate: number | null
-  costCurrency: string | null
-  priceVersion: string | null
-}
-
-export type RunUsage = {
-  runId: string
-  calls: number
-  usageSource: 'provider' | 'unknown'
-  promptTokens: number | null
-  completionTokens: number | null
-  totalTokens: number | null
-  cost: number | null
-  costCurrency: string | null
-  costSource: string | null
-  /** True when at least one call was not measured, so totals are unknown. */
-  partial: boolean
-}
-
-export type RunUsagePage = {
-  summary: RunUsage
-  calls: RunUsageCall[]
-  nextCursor: string | null
-  hasMore: boolean
-}
-
 export type ConfirmResult = {
   actionId: string
   authorizationRef: string
@@ -776,36 +711,6 @@ export function rejectAction(
     `/api/agent/actions/${encodeURIComponent(actionId)}/reject`,
     { json: { reason, ...actionScopeBody(options.scope) }, signal: options.signal },
   )
-}
-
-export function listTools(signal?: AbortSignal): Promise<ToolView[]> {
-  return request<{ tools: ToolView[] }>('GET', '/api/agent/tools', { signal }).then(
-    (body) => body.tools,
-  )
-}
-
-export function getRunUsage(
-  runId: string,
-  options: { cursor?: string; limit?: number; signal?: AbortSignal } = {},
-): Promise<RunUsagePage> {
-  const query: Record<string, string> = {}
-  if (options.cursor !== undefined) {
-    query.cursor = options.cursor
-  }
-  if (options.limit !== undefined) {
-    query.limit = String(options.limit)
-  }
-  return request<RunUsagePage>(
-    'GET',
-    `/api/agent/runs/${encodeURIComponent(runId)}/usage`,
-    { ...(Object.keys(query).length ? { query } : {}), signal: options.signal },
-  )
-}
-
-export function listProfiles(signal?: AbortSignal): Promise<ProviderProfileView[]> {
-  return request<{ profiles: ProviderProfileView[] }>('GET', '/api/agent/profiles', {
-    signal,
-  }).then((body) => body.profiles)
 }
 
 export async function listMessages(

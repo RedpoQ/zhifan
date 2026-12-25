@@ -179,14 +179,3 @@ def source_anchor_mismatches(
         f"invalid-anchor:{reason}" for reason in report["invalid"]
     ]
     return mismatches
-
-
-def source_anchor_drift(
-    manifest: Mapping[str, Any],
-    artifact: Path,
-    *,
-    rejected: Iterable[str] = (),
-) -> list[str]:
-    """Paths whose archived bytes disagree with or are missing from the anchor."""
-    report = source_anchor_report(manifest, artifact, rejected=rejected)
-    return _anchor_paths(report)
