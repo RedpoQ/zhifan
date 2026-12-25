@@ -44,9 +44,7 @@ from app.storage.repositories import (
     get_answer_attempt,
     get_learning_unit,
     get_question,
-    list_current_learning_units,
 )
-from app.storage.study_thread_repository import get_thread
 
 ReleaseState = Literal["not_started", "learning", "consolidating", "released"]
 ReviewMaterialState = Literal["current", "retained_same_content"]
@@ -88,12 +86,6 @@ class UnitRelease:
 class _UnitProjection:
     release: UnitRelease
     has_hint_history: bool
-
-
-@dataclass(frozen=True)
-class ReleaseSummary:
-    released: int
-    total: int
 
 
 @dataclass(frozen=True)
@@ -763,29 +755,3 @@ def read_units_release(
             projection.release.learning_unit_id: projection.release
             for projection in _project_units(conn, existing_ids)
         }
-
-
-def read_thread_release_summary(
-    thread_id: str, *, db_path: Path | str | None = None
-) -> ReleaseSummary | None:
-    """Count the source document's visible units at its current revision."""
-    with readonly_connection(db_path) as conn:
-        conn.execute("BEGIN")
-        thread = get_thread(conn, thread_id)
-        if thread is None:
-            return None
-        source = json.loads(thread["source_json"] or "null")
-        # A thread may start from a conversation context or from nothing at all;
-        # neither names a document, so there are no units to count.
-        document_id = None if source is None else source.get("documentId")
-        if document_id is None:
-            return ReleaseSummary(released=0, total=0)
-        units = list_current_learning_units(conn, document_id)
-        projections = _project_units(
-            conn,
-            (unit["id"] for unit in units if unit["status"] not in HIDDEN_UNIT_STATUSES),
-        )
-        return ReleaseSummary(
-            released=sum(unit.release.state == "released" for unit in projections),
-            total=len(projections),
-        )

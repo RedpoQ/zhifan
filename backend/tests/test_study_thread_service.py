@@ -16,7 +16,6 @@ import pytest
 from app.services import (
     document_reading,
     note_service,
-    release_projection_service,
     study_thread_service,
 )
 from app.storage import database
@@ -709,26 +708,8 @@ def test_read_entry_points_never_create_a_thread(db_path: Path) -> None:
     study_thread_service.list_practice_questions(thread["id"], db_path=db_path)
     study_thread_service.get_practice_pack(thread["id"], db_path=db_path)
     document_reading.read_learning_unit("doc-1", "unit-1", db_path=db_path)
-    release_projection_service.read_thread_release_summary(
-        thread["id"], db_path=db_path
-    )
 
     assert _counts(db_path) == before
-
-
-def test_projections_of_a_conversation_thread_read_no_material(db_path: Path) -> None:
-    conversation_id = _seed_conversation(db_path)
-    thread = _create(db_path, source={"conversationId": conversation_id})["bundle"][
-        "thread"
-    ]
-
-    summary = release_projection_service.read_thread_release_summary(
-        thread["id"], db_path=db_path
-    )
-    assert (summary.released, summary.total) == (0, 0)
-    pack = study_thread_service.get_practice_pack(thread["id"], db_path=db_path)
-    assert pack["status"] == "missing"
-    assert pack["reason"] == "thread_has_no_source_unit"
 
 
 def test_a_conversation_thread_challenges_with_a_concept_scope(db_path: Path) -> None:

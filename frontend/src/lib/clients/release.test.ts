@@ -8,7 +8,6 @@ import {
   decodeUnitRelease,
   getLearningUnitRelease,
   getLearningUnitsRelease,
-  getThreadReleaseSummary,
   isReleaseUnavailable,
 } from './release'
 
@@ -103,16 +102,6 @@ describe('release client（B0 只读投影）', () => {
     await expect(getLearningUnitsRelease([])).rejects.toThrow('请提供单元。')
     transport.send.mockResolvedValueOnce(respond(200, { u2: RELEASE_WIRE }))
     await expect(getLearningUnitsRelease(['u2'])).rejects.toThrow(/learning_unit_id/)
-  })
-
-  it('GET 线程释放汇总走传输层', async () => {
-    transport.send.mockResolvedValueOnce(respond(200, { released: 0, total: 2 }))
-
-    await expect(getThreadReleaseSummary('thread-1')).resolves.toEqual({ released: 0, total: 2 })
-    expect(transport.send).toHaveBeenCalledWith({
-      method: 'GET',
-      path: '/api/study-threads/thread-1/release-summary',
-    })
   })
 
   it('今日队列解码保留服务端单元名与限量读数，目标 GET 带 cardId', async () => {
@@ -300,7 +289,7 @@ describe('release client（B0 只读投影）', () => {
     expect((missing as Error).message).toBe('学习单元不存在。')
 
     transport.send.mockResolvedValueOnce(respond(500, 'not json'))
-    await expect(getThreadReleaseSummary('t1')).rejects.toThrow(/HTTP 500/)
+    await expect(getLearningUnitRelease('u1')).rejects.toThrow(/HTTP 500/)
   })
 })
 

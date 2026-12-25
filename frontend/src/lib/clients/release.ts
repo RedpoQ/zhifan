@@ -334,9 +334,7 @@ function readStringList(
     if (typeof entry !== 'string') throw parseFailure(`${path}.${key}[${index}]`)
     return entry
   })
-}
-
-function decodePreparationItem(input: unknown, path: string): DueReviewPreparationItem {
+}function decodePreparationItem(input: unknown, path: string): DueReviewPreparationItem {
   const row = readObject(input, path)
   return {
     available: readBoolean(row, 'available', path),
@@ -700,16 +698,4 @@ export async function getLearningUnitsRelease(
     if (release.learningUnitId !== unitId) throw parseFailure('releases.learning_unit_id')
     return [unitId, release]
   }))
-}
-
-export async function getThreadReleaseSummary(
-  threadId: string,
-  signal?: AbortSignal,
-): Promise<ReleaseSummary> {
-  const response = await getTransport().send({
-    method: 'GET',
-    path: `/api/study-threads/${encodeURIComponent(threadId)}/release-summary`,
-    ...(signal ? { signal } : {}),
-  })
-  return decodeReleaseSummary(await readJson(response))
 }

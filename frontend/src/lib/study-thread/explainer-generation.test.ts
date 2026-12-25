@@ -10,8 +10,6 @@ import {
   isSettledSession,
   isUnproductiveSession,
   pollExplainerSession,
-  readExplainerPreview,
-  readExplainerSession,
   startExplainerSession,
   type ExplainerSession,
 } from '@/lib/clients/explainer-sessions'
@@ -125,12 +123,6 @@ describe('讲解会话客户端', () => {
     const second = await startExplainerSession({ learningUnitId: 'unit-1' })
 
     expect(first.sessionId).toBe(second.sessionId)
-  })
-
-  it('从未生成过时读到 null，而不是一条错误', async () => {
-    transport.send.mockResolvedValueOnce(respond(200, session({ sessionId: null, state: 'idle' })))
-
-    await expect(readExplainerSession({ studyThreadId: 'thread-1' })).resolves.toBeNull()
   })
 
   it('后端重启留下的中断会话照常可读，错误码来自冻结集合', async () => {
@@ -432,31 +424,6 @@ describe('生成中的首次内容预览（#1230）', () => {
 
   const completed = () =>
     session({ state: 'completed', artifactId: 'art_1', artifactRevision: 1, finishedAt: 't' })
-
-  it('预览打的是会话自己的预览路由，读不到正文就是 null', async () => {
-    transport.send.mockResolvedValueOnce(respond(200, { preview: null }))
-
-    const preview = await readExplainerPreview('exs_1')
-
-    expect(transport.send).toHaveBeenCalledWith({
-      method: 'GET',
-      path: '/api/artifacts/explainers/sessions/exs_1/preview',
-    })
-    expect(preview).toBeNull()
-  })
-
-  it('预览只有标题与正文，空正文不算预览', async () => {
-    transport.send.mockResolvedValueOnce(
-      respond(200, { preview: { title: '二分查找', text: '取中点比较。' } }),
-    )
-    expect(await readExplainerPreview('exs_1')).toEqual({
-      title: '二分查找',
-      text: '取中点比较。',
-    })
-
-    transport.send.mockResolvedValueOnce(respond(200, { preview: { title: 'T', text: '' } }))
-    expect(await readExplainerPreview('exs_1')).toBeNull()
-  })
 
   it('读到空预览时把清空交给调用方，旧正文不会留在面板上', async () => {
     // 同一次生成里，模型重试会让会话的预览先变成空、再出现新的一段。后端
